@@ -179,6 +179,318 @@ console = Console()
 
 RELEASE_NOTES_DIR = BASE_DIR / "docs" / "release_notes"
 
+# ---------------------------------------------------------------------------
+# Main launcher config + first-run onboarding.
+#
+# `main_config.xml` lives next to main.py and is created automatically with
+# sane defaults. The `onboarding_run` flag tracks whether the guided setup
+# has completed so we only prompt once (re-runnable from the main menu).
+# ---------------------------------------------------------------------------
+
+MAIN_CONFIG_PATH = BASE_DIR / "main_config.xml"
+
+# All values are stored as strings in XML; booleans use "true"/"false".
+# "unknown" means the user chose Skip for that question.
+DEFAULT_MAIN_CONFIG: dict[str, str] = {
+    "onboarding_run": "false",
+    "has_numpad": "unknown",
+    "mod_support_enabled": "false",
+    "multiplayer_enabled": "false",
+    "main_profile_username": "",
+    "controller_support": "unknown",
+    "send_crash_reports": "false",
+}
+
+# Main profile usernames: letters/numbers only, 1-30 chars, no special chars.
+USERNAME_RE = re.compile(r"^[A-Za-z0-9]{1,30}$")
+
+
+def get_main_config_path(path: str | Path | None = None) -> Path:
+    """Resolve which main_config.xml path to use (override for tests)."""
+    return Path(path) if path is not None else MAIN_CONFIG_PATH
+
+
+def is_valid_profile_username(name: str | None) -> bool:
+    """Check multiplayer profile name rules: alphanumeric, 1-30 chars."""
+    if not isinstance(name, str):
+        return False
+    return USERNAME_RE.match(name) is not None
+
+
+def load_main_config(path: str | Path | None = None) -> dict[str, str]:
+    """Read main_config.xml, merging over defaults. Never raises.
+
+    Missing file / corrupt XML / missing keys all fall back to defaults
+    so the launcher always has a usable config dict.
+    """
+    config_path = get_main_config_path(path)
+    config = dict(DEFAULT_MAIN_CONFIG)
+    try:
+        import xml.etree.ElementTree as ET
+
+        tree = ET.parse(str(config_path))
+        root = tree.getroot()
+        for key in DEFAULT_MAIN_CONFIG:
+            node = root.find(key)
+            if node is not None and node.text is not None:
+                text = node.text.strip()
+                # Empty username tag means "null"/unset — keep as "".
+                if text or key == "main_profile_username":
+                    config[key] = text
+    except FileNotFoundError:
+        pass
+    except Exception as exc:
+        console.print(
+            f"[yellow]Warning: could not parse {config_path.name} ({exc}); using defaults.[/yellow]"
+        )
+    # Normalise boolean-ish fields to canonical lowercase values.
+    for key in (
+        "onboarding_run",
+        "mod_support_enabled",
+        "multiplayer_enabled",
+        "send_crash_reports",
+    ):
+        config[key] = config[key].strip().lower()
+        if config[key] not in ("true", "false"):
+            config[key] = DEFAULT_MAIN_CONFIG[key]
+    for key in ("has_numpad", "controller_support"):
+        config[key] = config[key].strip().lower()
+        if config[key] not in ("true", "false", "unknown"):
+            config[key] = DEFAULT_MAIN_CONFIG[key]
+    config["main_profile_username"] = config["main_profile_username"].strip()
+    if config["main_profile_username"] and not is_valid_profile_username(
+        config["main_profile_username"]
+    ):
+        # Don't carry forward a username that breaks current rules.
+        config["main_profile_username"] = ""
+    return config
+
+
+def save_main_config(
+    config: dict[str, str], path: str | Path | None = None
+) -> Path:
+    """Write the config dict to main_config.xml. Returns the path written."""
+    import xml.etree.ElementTree as ET
+    from xml.dom import minidom
+
+    config_path = get_main_config_path(path)
+    root = ET.Element("main_config")
+    for key in DEFAULT_MAIN_CONFIG:
+        child = ET.SubElement(root, key)
+        child.text = str(config.get(key, DEFAULT_MAIN_CONFIG[key]))
+    # Pretty-print with a header comment so the file is human-editable.
+    rough = ET.tostring(root, encoding="utf-8")
+    pretty = minidom.parseString(rough).toprettyxml(indent="    ", encoding="UTF-8")
+    assert isinstance(pretty, bytes)
+    text = pretty.decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    # Insert explanatory comment after the XML declaration line.
+    if lines and lines[0].startswith("<?xml"):
+        lines.insert(
+            1, "<!-- Milk Toast Taco launcher config. Edit by hand or re-run onboarding. -->\n"
+        )
+        text = "".join(lines)
+    config_path.write_text(text, encoding="utf-8")
+    return config_path
+
+
+def ensure_main_config(path: str | Path | None = None) -> dict[str, str]:
+    """Load main_config.xml, creating it with defaults if it doesn't exist."""
+    config_path = get_main_config_path(path)
+    if not config_path.exists():
+        config = dict(DEFAULT_MAIN_CONFIG)
+        try:
+            save_main_config(config, config_path)
+        except OSError as exc:
+            console.print(
+                f"[yellow]Warning: could not create {config_path.name}: {exc}[/yellow]"
+            )
+        return config
+    return load_main_config(config_path)
+
+
+def _onboarding_style() -> "questionary.Style":
+    """Shared questionary style matching the rest of the launcher."""
+    return questionary.Style(
+        [
+            ("qmark", "fg:cyan bold"),
+            ("question", "bold white"),
+            ("answer", "fg:green bold"),
+            ("pointer", "fg:magenta bold"),
+            ("highlighted", "fg:cyan bold"),
+            ("selected", "fg:green bold"),
+        ]
+    )
+
+
+def run_onboarding(
+    config: dict[str, str] | None = None,
+    path: str | Path | None = None,
+    force: bool = False,
+) -> dict[str, str]:
+    """Run the guided first-time setup, save to main_config.xml, return config.
+
+    Args:
+        config: starting config (defaults to whatever is on disk).
+        path: override config file location (used by tests).
+        force: if True, jump straight into the questions (used by the
+            "Re-run onboarding" menu entry); otherwise ask the
+            Welcome Yes/Skip prompt first.
+    """
+    config_path = get_main_config_path(path)
+    if config is None:
+        config = ensure_main_config(config_path)
+    else:
+        config = {**DEFAULT_MAIN_CONFIG, **config}
+    style = _onboarding_style()
+
+    show_header(compact=True)
+    console.print(
+        Panel(
+            "[bold cyan]Welcome to Milk Toast Taco![/bold cyan]\n"
+            "[dim]Let's get you set up. This only takes a minute.[/dim]",
+            title="[bold white]Onboarding[/bold white]",
+            border_style="cyan",
+        )
+    )
+
+    # Step 0: opt in (skipped on forced re-runs from the main menu).
+    if not force:
+        welcome = questionary.select(
+            "Welcome to Milk Toast Taco! Would you like to complete onboarding?",
+            choices=[
+                Choice("Yes, set things up", value="yes"),
+                Choice("Skip for now", value="skip"),
+            ],
+            style=style,
+        ).ask()
+        if welcome != "yes":
+            # Mark as run so we don't nag on every launch; the user can
+            # re-run anytime from the main menu to answer for real.
+            config["onboarding_run"] = "true"
+            try:
+                save_main_config(config, config_path)
+            except OSError as exc:
+                console.print(f"[red]Could not save {config_path.name}: {exc}[/red]")
+            console.print(
+                "\n[yellow]Onboarding skipped. Defaults saved — "
+                "pick 'Re-run onboarding' from the main menu anytime.[/yellow]"
+            )
+            console.print()
+            Prompt.ask("[dim]Press Enter to continue to the main menu[/dim]", default="")
+            return config
+
+    # Q1: numpad (Yes / No / Skip -> "unknown").
+    numpad = questionary.select(
+        "Does your keyboard have a numpad?",
+        choices=[
+            Choice("Yes", value="true"),
+            Choice("No", value="false"),
+            Choice("Skip", value="unknown"),
+        ],
+        style=style,
+    ).ask()
+    config["has_numpad"] = (
+        numpad if numpad in ("true", "false", "unknown") else "unknown"
+    )
+
+    # Q2: mod support (Yes / No).
+    mods = questionary.select(
+        "Would you like to enable mod support for Milk Toast Taco?",
+        choices=[Choice("Yes", value="true"), Choice("No", value="false")],
+        default=Choice("No", value="false"),
+        style=style,
+    ).ask()
+    config["mod_support_enabled"] = "true" if mods == "true" else "false"
+
+    # Q3: multiplayer (Yes / No). Yes -> pick a profile username.
+    multiplayer = questionary.select(
+        "Would you like to enable multiplayer support for Milk Toast Taco?",
+        choices=[Choice("Yes", value="true"), Choice("No", value="false")],
+        default=Choice("No", value="false"),
+        style=style,
+    ).ask()
+    if multiplayer == "true":
+        config["multiplayer_enabled"] = "true"
+        username: str | None = None
+        while True:
+            username = questionary.text(
+                "Pick your main profile username (letters/numbers only, max 30 characters):",
+                style=style,
+            ).ask()
+            if username is None:
+                # Aborted (Ctrl+C): fall back to multiplayer off.
+                config["multiplayer_enabled"] = "false"
+                config["main_profile_username"] = ""
+                break
+            username = username.strip()
+            if is_valid_profile_username(username):
+                config["main_profile_username"] = username
+                break
+            console.print(
+                "[red]Invalid username. Use letters and numbers only, "
+                "1-30 characters, no special characters.[/red]"
+            )
+    else:
+        # Declined (or aborted prompt): multiplayer off, no profile.
+        config["multiplayer_enabled"] = "false"
+        config["main_profile_username"] = ""
+
+    # Q4: controller support (Yes / No / Skip -> "unknown").
+    controller = questionary.select(
+        "Would you like to enable controller support for Milk Toast Taco?",
+        choices=[
+            Choice("Yes", value="true"),
+            Choice("No", value="false"),
+            Choice("Skip", value="unknown"),
+        ],
+        style=style,
+    ).ask()
+    config["controller_support"] = (
+        controller if controller in ("true", "false", "unknown") else "unknown"
+    )
+
+    # Q5: anonymous crash reports (Yes / No, default No).
+    crash = questionary.select(
+        "Would you like to allow sending of anonymous game crash "
+        "information to WoofWorks Studios?",
+        choices=[Choice("Yes", value="true"), Choice("No", value="false")],
+        default=Choice("No", value="false"),
+        style=style,
+    ).ask()
+    config["send_crash_reports"] = "true" if crash == "true" else "false"
+
+    # Done: flag completion and persist.
+    config["onboarding_run"] = "true"
+    try:
+        save_main_config(config, config_path)
+    except OSError as exc:
+        console.print(f"[red]Could not save {config_path.name}: {exc}[/red]")
+        console.print()
+        Prompt.ask("[dim]Press Enter to continue[/dim]", default="")
+        return config
+
+    console.print()
+    console.print(
+        Panel(
+            "[bold green]You have completed onboarding![/bold green]\n"
+            f"[dim]Settings saved to `{config_path.name}`[/dim]",
+            title="[bold white]All done[/bold white]",
+            border_style="green",
+        )
+    )
+    console.print()
+    Prompt.ask("[dim]Press Enter to continue to the main menu[/dim]", default="")
+    return config
+
+
+def maybe_run_startup_onboarding(path: str | Path | None = None) -> dict[str, str]:
+    """Ensure the config exists; run onboarding first if never completed."""
+    config = ensure_main_config(path)
+    if config.get("onboarding_run", "false") != "true":
+        config = run_onboarding(config=config, path=path, force=False)
+    return config
+
 BANNER = r"""
 ░▒█▀▄▀█░░▀░░█░░█░▄░░░▀▀█▀▀░▄▀▀▄░█▀▀▄░█▀▀░▀█▀░░░▀▀█▀▀░█▀▀▄░█▀▄░▄▀▀▄░░
 ░▒█▒█▒█░░█▀░█░░█▀▄░░░░▒█░░░█░░█░█▄▄█░▀▀▄░░█░░░░░▒█░░░█▄▄█░█░░░█░░█░░
@@ -637,6 +949,10 @@ def show_release_notes():
 
 
 def main():
+    # First-run guided setup (creates main_config.xml if needed). After this
+    # returns we always have a config and the user is at the normal menu.
+    maybe_run_startup_onboarding()
+
     while True:
         show_header()
 
@@ -648,6 +964,7 @@ def main():
                 Choice("Launch Dashboard V5 (Command Prompt)", value="dashboard_v5"),
                 Choice("Release Notes", value="release_notes"),
                 Choice("Tips", value="tips"),
+                Choice("Re-run onboarding", value="onboarding"),
                 Choice("Quit", value="quit"),
             ],
             style=questionary.Style(
@@ -672,6 +989,8 @@ def main():
             show_release_notes()
         elif choice == "tips":
             show_tips()
+        elif choice == "onboarding":
+            run_onboarding(force=True)
         elif choice == "quit" or choice is None:
             _clear_screen()
             console.print(
