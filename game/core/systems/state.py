@@ -7,6 +7,22 @@ try:
 except ImportError:
     def warning(m): print(m)
 
+# Bus emit (lazy-safe): economy.balance_changed shouts. Never allowed to
+# break money logic, so all emits go through _shout() which swallows errors.
+try:
+    from game.core.bus import emit as _bus_emit
+except ImportError:
+    def _bus_emit(*a, **k):
+        return None
+
+
+def _shout(topic, payload):
+    """Emit a bus event; never raise (money logic must not depend on listeners)."""
+    try:
+        _bus_emit(topic, payload, source="state")
+    except Exception:
+        pass
+
 DEFAULT_MONEY = 0
 DEFAULT_WANTED = 0
 
@@ -34,6 +50,8 @@ def update_player_money(player_id, value):
     """Set the player's money value. Returns the new balance."""
     data = _ensure(player_id)
     data["money"] = float(value)
+    # Shout so HUD/dashboards/systems can react (set_balance delegates here).
+    _shout("economy.balance_changed", {"player_id": int(player_id), "balance": float(data["money"])})
     return float(data["money"])
 
 
@@ -77,6 +95,7 @@ def add_funds(player_id, amount: float) -> float:
         raise ValueError("amount must be > 0")
     data = _ensure(player_id)
     data["money"] = float(data["money"] + amount)
+    _shout("economy.balance_changed", {"player_id": int(player_id), "balance": float(data["money"])})
     return float(data["money"])
 
 
@@ -88,6 +107,8 @@ def deduct_funds(player_id, amount: float) -> bool:
     if float(data["money"]) + 1e-9 < amount:
         return False
     data["money"] = float(data["money"] - amount)
+    # Only shout on actual change (insufficient-funds attempts stay quiet).
+    _shout("economy.balance_changed", {"player_id": int(player_id), "balance": float(data["money"])})
     return True
 
 

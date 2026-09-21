@@ -26,6 +26,22 @@ except ImportError:
             return fn
         return _d
 
+# Bus emit (lazy-safe): player.add/move/remove shouts. Never allowed to
+# break player logic, so all emits go through _shout() which swallows errors.
+try:
+    from game.core.bus import emit as _bus_emit
+except ImportError:
+    def _bus_emit(*a, **k):
+        return None
+
+
+def _shout(topic, payload):
+    """Emit a bus event; never raise (player logic must not depend on listeners)."""
+    try:
+        _bus_emit(topic, payload, source="player_manager")
+    except Exception:
+        pass
+
 
 @_command("player.add", "Add a new player at pos [x,y,z]", category="dev")
 def add_player(player_id, pos):
@@ -49,6 +65,7 @@ def add_player(player_id, pos):
         ensure_inventory(player_id)
     except Exception:
         pass
+    _shout("player.add", {"player_id": player_id, "pos": list(pos)})
     return True
 
 
@@ -66,6 +83,7 @@ def update_player_pos(player_id, pos):
 
     _players[player_id] = tuple(pos)
     _sync_player_pos1()
+    _shout("player.move", {"player_id": player_id, "pos": list(pos)})
     return True
 
 
@@ -94,6 +112,7 @@ def remove_player(player_id):
         remove_inventory(player_id)
     except Exception:
         pass
+    _shout("player.remove", {"player_id": player_id})
     return True
 
 

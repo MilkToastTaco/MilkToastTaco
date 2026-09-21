@@ -19,6 +19,7 @@
   <event topic="player.add">
     <description>A new player joined.</description>
     <field name="player_id" type="int" required="true" />
+    <field name="pos" type="list" required="false" />
   </event>
 
   <event topic="player.remove">

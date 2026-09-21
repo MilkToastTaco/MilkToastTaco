@@ -119,3 +119,11 @@ Off by default. Forwards matching events to `game.core.output` as
 `listener_count(topic?)`, `list_subscriptions()`, `queue_size()`,
 `clear_queue()`, `clear_history()`, `_reset_for_tests()` (clears runtime
 state but keeps XML defs; `clear_cache()` resets defs).
+
+## Live emitters (v1)
+
+- `state.py` money mutators → `economy.balance_changed {player_id, balance}`
+  (covers `wallet`, `bank`, shops, `economy.*` commands — exactly once).
+- `player_manager` → `player.add {player_id, pos}`, `player.move`,
+  `player.remove {player_id}`.
+- Quiet by design: save/load restore, failed ops, and reads emit nothing.
