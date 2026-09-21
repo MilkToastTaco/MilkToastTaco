@@ -29,3 +29,4 @@ Never remove existing completion log entries.
 **Completion Log Below:**
 [8:23AM/18/09/2026] - This is a example completion log entry.
 [1:30PM/21/09/2026] - ECS system v1 done: new game/core/ecs/ package (World/Component/System/XML prefabs+archetypes with inheritance/ecs.* commands/ecs save provider), data/ecs_prefabs.xml, 30 tests in game/core/tests/test_ecs.py (98 total pass), docs/ecs.md + docs/release_notes/ecs_v1_2026-09-21.md. No legacy systems modified; migration planned later.
+[2:00PM/21/09/2026] - Central Command Bus v1 done: new game/core/bus.py (pub/sub with */** wildcards, priorities, post/drain queue, sticky events, history/replay, XML defs with warn-only validation, ECS attach_world + WorldBusSystem, output bridge, bus.* commands), data/bus_events.xml (11 topics), 39 tests in game/core/tests/test_bus.py (137 total pass), docs/bus.md + docs/release_notes/bus_v1_2026-09-21.md. Standalone, no legacy systems modified.

@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  bus_events.xml - MTT Central Command Bus known event definitions.
+
+  Documents well-known topics so systems agree on payload shapes.
+  Validation is warn-only: emit()/post() still deliver on mismatch.
+
+  Field types: int | float | bool | str | list
+  required="true" fields must be present in dict payloads.
+-->
+<bus_events>
+  <!-- Player lifecycle (matches player_manager command shapes). -->
+  <event topic="player.move">
+    <description>A player's position changed.</description>
+    <field name="player_id" type="int" required="true" />
+    <field name="pos" type="list" required="true" />
+  </event>
+
+  <event topic="player.add">
+    <description>A new player joined.</description>
+    <field name="player_id" type="int" required="true" />
+  </event>
+
+  <event topic="player.remove">
+    <description>A player left / was removed.</description>
+    <field name="player_id" type="int" required="true" />
+  </event>
+
+  <!-- Economy (matches wallet/state shapes). -->
+  <event topic="economy.balance_changed">
+    <description>A player's money balance changed.</description>
+    <field name="player_id" type="int" required="true" />
+    <field name="balance" type="float" required="true" />
+  </event>
+
+  <!-- Inventory. -->
+  <event topic="inventory.changed">
+    <description>A player's inventory contents changed.</description>
+    <field name="player_id" type="int" required="true" />
+    <field name="item_id" type="int" required="false" />
+    <field name="quantity" type="int" required="false" />
+  </event>
+
+  <!-- ECS hook (emitted by bus.attach_world / WorldBusSystem). -->
+  <event topic="ecs.entity_created">
+    <description>An ECS entity was created.</description>
+    <field name="entity_id" type="int" required="true" />
+  </event>
+
+  <event topic="ecs.entity_destroyed">
+    <description>An ECS entity was destroyed.</description>
+    <field name="entity_id" type="int" required="true" />
+  </event>
+
+  <event topic="ecs.component_added">
+    <description>A component was attached to an entity.</description>
+    <field name="entity_id" type="int" required="true" />
+    <field name="type" type="str" required="true" />
+  </event>
+
+  <event topic="ecs.component_removed">
+    <description>A component was removed from an entity.</description>
+    <field name="entity_id" type="int" required="true" />
+    <field name="type" type="str" required="true" />
+  </event>
+
+  <event topic="ecs.tick">
+    <description>An ECS World finished one update tick.</description>
+    <field name="dt" type="float" required="true" />
+  </event>
+
+  <!-- Game clock (for a future time system to emit). -->
+  <event topic="game.tick">
+    <description>One game-logic tick elapsed.</description>
+    <field name="dt" type="float" required="true" />
+  </event>
+</bus_events>
