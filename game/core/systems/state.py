@@ -2,6 +2,8 @@
 # Central home for per-player money + wanted_level. Plain dict + functions only.
 from __future__ import annotations
 
+import math
+
 try:
     from game.core.systems.orchestrator import warning
 except ImportError:
@@ -46,10 +48,33 @@ def _ensure(player_id):
     return players[pid]
 
 
+def _coerce_amount(value, *, allow_zero: bool, field: str = "amount") -> float:
+    """Coerce a money value to a finite float with consistent errors.
+
+    Rejects bools, non-numeric strings, NaN/inf. Callers decide whether
+    zero is allowed (set_balance yes, add/deduct no).
+    """
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a number, got bool")
+    try:
+        coerced = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be numeric, got {value!r}") from exc
+    if not math.isfinite(coerced):
+        raise ValueError(f"{field} must be finite, got {value!r}")
+    if allow_zero:
+        if coerced < 0:
+            raise ValueError("amount must be >= 0")
+    elif coerced <= 0:
+        raise ValueError("amount must be > 0")
+    return coerced
+
+
 def update_player_money(player_id, value):
     """Set the player's money value. Returns the new balance."""
+    amount = _coerce_amount(value, allow_zero=True)
     data = _ensure(player_id)
-    data["money"] = float(value)
+    data["money"] = float(amount)
     # Shout so HUD/dashboards/systems can react (set_balance delegates here).
     _shout("economy.balance_changed", {"player_id": int(player_id), "balance": float(data["money"])})
     return float(data["money"])
@@ -85,14 +110,13 @@ def get_balance(player_id) -> float:
 
 
 def set_balance(player_id, amount: float) -> float:
-    if amount < 0:
-        raise ValueError("amount must be >= 0")
-    return update_player_money(player_id, float(amount))
+    # Validated + coerced consistently via _coerce_amount (strings like "100"
+    # work, bools/NaN/inf/negatives raise ValueError).
+    return update_player_money(player_id, _coerce_amount(amount, allow_zero=True))
 
 
 def add_funds(player_id, amount: float) -> float:
-    if amount <= 0:
-        raise ValueError("amount must be > 0")
+    amount = _coerce_amount(amount, allow_zero=False)
     data = _ensure(player_id)
     data["money"] = float(data["money"] + amount)
     _shout("economy.balance_changed", {"player_id": int(player_id), "balance": float(data["money"])})
@@ -101,8 +125,7 @@ def add_funds(player_id, amount: float) -> float:
 
 def deduct_funds(player_id, amount: float) -> bool:
     """Deduct if enough funds. Returns True on success, False if insufficient."""
-    if amount <= 0:
-        raise ValueError("amount must be > 0")
+    amount = _coerce_amount(amount, allow_zero=False)
     data = _ensure(player_id)
     if float(data["money"]) + 1e-9 < amount:
         return False
@@ -113,6 +136,7 @@ def deduct_funds(player_id, amount: float) -> bool:
 
 
 def can_afford(player_id, amount: float) -> bool:
+    amount = _coerce_amount(amount, allow_zero=False)
     return get_balance(player_id) + 1e-9 >= amount
 
 

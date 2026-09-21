@@ -12,6 +12,7 @@ first membership; but players can hold cards from multiple banks now.
 """
 from __future__ import annotations
 
+import math
 import random
 import time
 import uuid
@@ -457,10 +458,20 @@ def transfer_funds(player_id: int, from_card_id: str, to_card_id: str, amount: f
       - Credit card — pays off debt (debt -= amount, capped at 0)
     """
     _load_banks()
-    pid = int(player_id)
-    amt = float(amount)
-    if amt <= 0:
-        return {"status": "error", "message": "Amount must be > 0"}
+    # Coerce ids/amounts safely — invalid credentials must return an error
+    # dict, never raise and never create money.
+    try:
+        pid = int(player_id)
+    except (TypeError, ValueError):
+        return {"status": "error", "message": f"Invalid player_id {player_id!r}"}
+    if isinstance(amount, bool):
+        return {"status": "error", "message": "Amount must be a number"}
+    try:
+        amt = float(amount)
+    except (TypeError, ValueError):
+        return {"status": "error", "message": f"Invalid amount {amount!r}"}
+    if not math.isfinite(amt) or amt <= 0:
+        return {"status": "error", "message": "Amount must be a finite number > 0"}
     if not to_card_id:
         return {"status": "error", "message": "Destination card required"}
     # normalize loan keyword
@@ -501,8 +512,9 @@ def transfer_funds(player_id: int, from_card_id: str, to_card_id: str, amount: f
     try:
         # deduct source
         if is_loan:
-            # create a loan: pick first credit to track debt if possible, else free money
-            # For UX, we treat loan as borrowing from best credit line if exists
+            # A loan must be tracked against a real credit line with enough
+            # available credit. Missing/invalid credentials must never mint
+            # free money, so refuse when no line can cover the amount.
             loan_track = None
             for c in _cards.get(pid, []):
                 if c.type == "credit" and c.active:
@@ -510,19 +522,14 @@ def transfer_funds(player_id: int, from_card_id: str, to_card_id: str, amount: f
                     if avail + 1e-9 >= amt:
                         loan_track = c
                         break
-            if loan_track:
-                loan_track.debt = float(loan_track.debt) + amt
-                try:
-                    from game.core.output import warning as _warn
-                    _warn(f"Bank Loan ${amt:,.0f} → charged to {loan_track.bank} credit (debt ${loan_track.debt:,.0f}/{loan_track.credit_limit:,})", channel="toast", source="bank")
-                except Exception:
-                    pass
-            else:
-                try:
-                    from game.core.output import info as _info
-                    _info(f"Bank Loan ${amt:,.0f} approved (no credit card to track — treat as free funds)", channel="toast", source="bank")
-                except Exception:
-                    pass
+            if loan_track is None:
+                return {"status": "error", "message": "Bank loan refused: no active credit card with enough available credit to track the loan"}
+            loan_track.debt = float(loan_track.debt) + amt
+            try:
+                from game.core.output import warning as _warn
+                _warn(f"Bank Loan ${amt:,.0f} → charged to {loan_track.bank} credit (debt ${loan_track.debt:,.0f}/{loan_track.credit_limit:,})", channel="toast", source="bank")
+            except Exception:
+                pass
         elif from_card.type == "debit":
             from_card.balance = float(from_card.balance) - amt
         else:  # credit

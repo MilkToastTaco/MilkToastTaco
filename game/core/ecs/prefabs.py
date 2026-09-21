@@ -309,6 +309,33 @@ def _instantiate_components(comp_map: CompMap):
     return instances
 
 
+def _attach_with_rollback(world, comp_map: CompMap, kind: str, name: str) -> int:
+    """Create an entity and attach all components; rollback on any failure.
+
+    If any add_component call fails, the fresh entity (and any components
+    already attached) is destroyed so callers never see a half-built entity.
+
+    Raises:
+        RuntimeError: If attaching any component fails (entity rolled back).
+    """
+    eid = world.create_entity()
+    try:
+        for inst in _instantiate_components(comp_map):
+            try:
+                world.add_component(eid, inst)
+            except Exception as exc:
+                warning(f"ECS spawn: failed to attach {type(inst).__name__} to {eid}: {exc}")
+                raise RuntimeError(f"Failed to spawn {kind} '{name}': could not attach {type(inst).__name__}") from exc
+    except Exception:
+        # Roll back the partial entity so failed spawns leave no trace.
+        try:
+            world.destroy_entity(eid)
+        except Exception:
+            pass
+        raise
+    return eid
+
+
 def spawn_prefab(world, prefab_name: str, overrides: Optional[Dict[str, Dict[str, Any]]] = None) -> int:
     """Spawn a prefab into `world` and return the new entity id.
 
@@ -320,31 +347,25 @@ def spawn_prefab(world, prefab_name: str, overrides: Optional[Dict[str, Dict[str
 
     Raises:
         ValueError: If the prefab name is unknown.
+        RuntimeError: If any component fails to attach (entity rolled back).
     """
     comp_map = resolve_prefab(prefab_name)
     if overrides:
         comp_map = _merge_maps(comp_map, deepcopy(overrides))
-    eid = world.create_entity()
-    for inst in _instantiate_components(comp_map):
-        try:
-            world.add_component(eid, inst)
-        except Exception as exc:
-            warning(f"ECS spawn: failed to attach {type(inst).__name__} to {eid}: {exc}")
-    return eid
+    return _attach_with_rollback(world, comp_map, "prefab", prefab_name)
 
 
 def spawn_archetype(world, archetype_name: str, overrides: Optional[Dict[str, Dict[str, Any]]] = None) -> int:
-    """Spawn an archetype directly (same as prefab but from <archetypes>)."""
+    """Spawn an archetype directly (same as prefab but from <archetypes>).
+
+    Raises:
+        ValueError: If the archetype name is unknown.
+        RuntimeError: If any component fails to attach (entity rolled back).
+    """
     comp_map = resolve_archetype(archetype_name)
     if overrides:
         comp_map = _merge_maps(comp_map, deepcopy(overrides))
-    eid = world.create_entity()
-    for inst in _instantiate_components(comp_map):
-        try:
-            world.add_component(eid, inst)
-        except Exception as exc:
-            warning(f"ECS spawn: failed to attach {type(inst).__name__} to {eid}: {exc}")
-    return eid
+    return _attach_with_rollback(world, comp_map, "archetype", archetype_name)
 
 
 __all__ = [

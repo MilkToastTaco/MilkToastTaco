@@ -23,4 +23,8 @@ def player_wanted_check(player_id):
 
 
 def update_player_wanted_level(offense_name):
+    """Look up offence severity; returns None for unknown offences."""
     severity = offense_severity(offense_name)
+    if severity is None:
+        return None
+    return severity

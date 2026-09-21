@@ -3,11 +3,11 @@
 - [x] Fix missing Callable import in dashboardv5.py
 - [x] Fix incorrect orchestrator imports so package imports work reliably
 - [x] Remove sys.exit() calls from library/module code where they can kill imports
-- [ ] Fix add_component() so invalid entity IDs don't unexpectedly crash
-- [ ] Fix set_balance() so values are validated/coerced consistently
-- [ ] Fix transfer_funds() so missing/invalid payment credentials can't create money
-- [ ] Add rollback to ECS prefab creation if component creation fails
-- [ ] Fix offense_severity() so unknown offences have an explicit result/error
+- [x] Fix add_component() so invalid entity IDs don't unexpectedly crash
+- [x] Fix set_balance() so values are validated/coerced consistently
+- [x] Fix transfer_funds() so missing/invalid payment credentials can't create money
+- [x] Add rollback to ECS prefab creation if component creation fails
+- [x] Fix offense_severity() so unknown offences have an explicit result/error
 - [ ] Fix orchestrator abort/cancel/cancle result handling so callers can distinguish the outcomes
 - [ ] Make corrupted individual XML fields/cards/items fail gracefully instead of destroying the whole save
 - [ ] Remove duplicate save providers (gametime/time, bank/bank_cards, wallet/economy) or define one clear source of truth

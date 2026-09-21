@@ -98,8 +98,19 @@ class World:
         return type(comp_or_type).__name__
 
     def add_component(self, entity_id: int, component: Any) -> Any:
-        """Attach a component instance to an entity (overwrites same type)."""
-        eid = int(entity_id)
+        """Attach a component instance to an entity (overwrites same type).
+
+        Raises:
+            TypeError: If the entity id cannot be coerced to int, or the
+                component is None.
+            KeyError: If no live entity has this id (backwards compatible).
+        """
+        if component is None:
+            raise TypeError("add_component requires a component instance, got None")
+        try:
+            eid = int(entity_id)
+        except (TypeError, ValueError) as exc:
+            raise TypeError(f"Invalid entity id {entity_id!r}: must be int-coercible") from exc
         if eid not in self._entities:
             raise KeyError(f"Entity {eid} does not exist")
         key = self._type_name(component)

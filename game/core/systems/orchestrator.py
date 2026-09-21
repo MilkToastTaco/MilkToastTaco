@@ -224,10 +224,13 @@ offenses = {
 
 def offense_severity(offense_name):
     """
-    This is just a simple placeholder function that handles checking offence severity. Should eventually check it against a offences.xml file instead of hardcoded.
+    Return the severity (1-50) for a known offence, or None for unknown names.
+
+    Unknown offences warn and return None explicitly (callers must check
+    `is None`) instead of falling through implicitly. Should eventually
+    check against an offences.xml file instead of hardcoded data.
     """
     if offense_name in offenses:
-        offence_severity = offenses[offense_name]
-        return offence_severity
-    elif offense_name not in offenses:
-        warning("offence_name provided is not a valid offence. action aborted.")
+        return offenses[offense_name]
+    warning(f"offence_name '{offense_name}' is not a valid offence. action aborted.")
+    return None
