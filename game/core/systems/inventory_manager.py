@@ -192,15 +192,39 @@ class Inventory:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Inventory":
-        inv = cls(max_weight=data.get("max_weight", DEFAULT_MAX_WEIGHT))
-        for entry in data.get("stacks", []):
+        # One corrupt stack must never destroy the whole inventory: coerce
+        # each entry and skip the ones that don't make sense (with a warning).
+        try:
+            max_w = float(data.get("max_weight", DEFAULT_MAX_WEIGHT))
+        except (TypeError, ValueError):
+            warning(f"Inventory.from_dict: bad max_weight {data.get('max_weight')!r}, using default")
+            max_w = float(DEFAULT_MAX_WEIGHT)
+        if max_w <= 0:
+            warning(f"Inventory.from_dict: non-positive max_weight {max_w}, using default")
+            max_w = float(DEFAULT_MAX_WEIGHT)
+        inv = cls(max_weight=max_w)
+        stacks = data.get("stacks", [])
+        if not isinstance(stacks, list):
+            warning(f"Inventory.from_dict: 'stacks' is not a list, starting empty")
+            return inv
+        for entry in stacks:
             try:
-                dt = datetime.datetime.fromisoformat(entry["acquired_at"])
-            except Exception:
-                dt = datetime.datetime.now(datetime.timezone.utc)
-            inv._stacks[entry["item_id"]] = InventoryStack(
-                item_id=entry["item_id"], quantity=entry["quantity"], acquired_at=dt
-            )
+                if not isinstance(entry, dict):
+                    raise ValueError(f"not a dict: {entry!r}")
+                item_id = int(entry["item_id"])
+                quantity = int(entry["quantity"])
+                if quantity <= 0:
+                    raise ValueError(f"quantity {quantity} must be > 0")
+                try:
+                    dt = datetime.datetime.fromisoformat(entry["acquired_at"])
+                except Exception:
+                    dt = datetime.datetime.now(datetime.timezone.utc)
+                inv._stacks[item_id] = InventoryStack(
+                    item_id=item_id, quantity=quantity, acquired_at=dt
+                )
+            except Exception as e:
+                warning(f"Inventory.from_dict: skipping corrupt stack {entry!r}: {e}")
+                continue
         return inv
 
 

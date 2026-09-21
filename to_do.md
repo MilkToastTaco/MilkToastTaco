@@ -9,12 +9,12 @@
 - [x] Add rollback to ECS prefab creation if component creation fails
 - [x] Fix offense_severity() so unknown offences have an explicit result/error
 - [ ] Fix orchestrator abort/cancel/cancle result handling so callers can distinguish the outcomes
-- [ ] Make corrupted individual XML fields/cards/items fail gracefully instead of destroying the whole save
-- [ ] Remove duplicate save providers (gametime/time, bank/bank_cards, wallet/economy) or define one clear source of truth
-- [ ] Stop world.to_dict() silently dropping components with a bare except
-- [ ] Add basic rollback/cleanup for failed save operations
-- [ ] Clean up stale .xml.tmp files when appropriate
-- [ ] Standardise save-directory handling (saves vs saves_world1)
+- [x] Make corrupted individual XML fields/cards/items fail gracefully instead of destroying the whole save
+- [x] Remove duplicate save providers (gametime/time, bank/bank_cards, wallet/economy) or define one clear source of truth
+- [x] Stop world.to_dict() silently dropping components with a bare except
+- [x] Add basic rollback/cleanup for failed save operations
+- [x] Clean up stale .xml.tmp files when appropriate
+- [x] Standardise save-directory handling (saves vs saves_world1)
 - [ ] Remove the old Launcher/launcher.py
 - [ ] Fix recursive new_update() behaviour
 - [ ] Remove duplicate dependency definitions where possible
@@ -24,5 +24,5 @@
 - [ ] Standardise project paths around Path instead of mixing os.path and Path.cwd()
 - [ ] Replace important bare except: pass blocks with proper exception handling/logging
 - [ ] Decide whether the root launcher/dashboard shims are actually needed and remove redundant ones
-- [ ] Make sure generated scan_reports/ aren't accidentally tracked
-- [ ] Make sure save directories are covered by .gitignore
+- [x] Make sure generated scan_reports/ aren't accidentally tracked
+- [x] Make sure save directories are covered by .gitignore

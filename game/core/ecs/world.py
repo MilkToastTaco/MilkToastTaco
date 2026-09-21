@@ -258,7 +258,15 @@ class World:
 
     # -- save / load ---------------------------------------------------
     def to_dict(self) -> Dict[str, Any]:
-        """Return JSON-safe snapshot {next_id, entities: {id: {type: fields}}}."""
+        """Return JSON-safe snapshot {next_id, entities: {id: {type: fields}}}.
+
+        Components that fail to serialize warn (with entity + type) and are
+        skipped — never a silent bare-except drop.
+        """
+        try:
+            from game.core.systems.orchestrator import warning as _warn
+        except ImportError:
+            def _warn(msg): print(msg)
         entities: Dict[str, Any] = {}
         for eid in sorted(self._entities):
             comp_map: Dict[str, Any] = {}
@@ -266,7 +274,8 @@ class World:
                 if eid in store:
                     try:
                         comp_map[key] = component_to_dict(store[eid])
-                    except Exception:
+                    except Exception as exc:
+                        _warn(f"ECS save: dropping unserializable '{key}' on entity {eid}: {exc}")
                         continue
             entities[str(eid)] = comp_map
         return {"next_id": self._next_id, "entities": entities}

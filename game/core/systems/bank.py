@@ -157,18 +157,38 @@ class BankCard:
 
     @classmethod
     def from_dict(cls, data: dict) -> "BankCard":
+        # Coerce defensively so one corrupt field can't kill a whole save;
+        # callers skip cards that still fail to build (with a warning).
+        if not isinstance(data, dict):
+            raise ValueError(f"card data must be a dict, got {type(data).__name__}")
+        def _int(key: str, default: int) -> int:
+            try:
+                return int(data.get(key, default))
+            except (TypeError, ValueError):
+                return default
+        def _float(key: str, default: float) -> float:
+            try:
+                value = float(data.get(key, default))
+            except (TypeError, ValueError):
+                return default
+            if value != value or value in (float("inf"), float("-inf")):
+                return default
+            return value
+        card_type = str(data.get("type", "debit"))
+        if card_type not in ("debit", "credit"):
+            card_type = "debit"
         return cls(
-            card_id=str(data.get("card_id","")),
-            bank=str(data.get("bank","")),
-            type=str(data.get("type","debit")),
-            number=str(data.get("number","")),
-            expiry=str(data.get("expiry","12/29")),
-            debit_limit=int(data.get("debit_limit",0)),
-            credit_limit=int(data.get("credit_limit",0)),
-            debt=float(data.get("debt",0.0)),
-            balance=float(data.get("balance", 0.0)),
+            card_id=str(data.get("card_id", "")),
+            bank=str(data.get("bank", "")),
+            type=card_type,
+            number=str(data.get("number", "")),
+            expiry=str(data.get("expiry", "12/29")),
+            debit_limit=_int("debit_limit", 0),
+            credit_limit=_int("credit_limit", 0),
+            debt=_float("debt", 0.0),
+            balance=_float("balance", 0.0),
             active=bool(data.get("active", True)),
-            created_at=float(data.get("created_at", time.time())),
+            created_at=_float("created_at", time.time()),
         )
 
 _cards: Dict[int, List[BankCard]] = {}
@@ -749,7 +769,19 @@ def _load_bank(state):
             pid = int(k)
             if not isinstance(lst, list):
                 continue
-            _cards[pid] = [BankCard.from_dict(d) for d in lst if isinstance(d, dict)]
+            # Per-card grace: one corrupt card warns + skips, rest still load.
+            cards = []
+            for d in lst:
+                try:
+                    cards.append(BankCard.from_dict(d))
+                except Exception as e:
+                    try:
+                        from game.core.systems.orchestrator import warning as _warn
+                        _warn(f"_load_bank: skipping corrupt card for player {pid}: {e}")
+                    except Exception:
+                        pass
+                    continue
+            _cards[pid] = cards
         except Exception:
             continue
     # restore legacy current_bank_member if set, otherwise derive from cards
@@ -771,9 +803,10 @@ def _load_bank(state):
 # public alias for HUD code (dashboard imports BANKS)
 BANKS = _BANKS
 
+# Canonical source of truth for bank saves is "bank". Old saves may contain
+# a "bank_cards" section; save_manager.load_game maps it onto _load_bank.
 try:
     from game.core.systems.save_registry import register_save_provider as _reg
     _reg("bank", _save_bank, _load_bank)
-    _reg("bank_cards", _save_bank, _load_bank)  # alias
 except Exception:
     pass

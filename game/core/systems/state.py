@@ -190,10 +190,11 @@ def _load_money_slice(state):
             warning(f"_load_money_slice for '{k}': {e}")
 
 
+# Canonical source of truth for money saves is "state" (full per-player
+# money + wanted_level). Old saves may contain "wallet"/"economy" slices;
+# save_manager.load_game maps those alias keys onto _load_money_slice.
 try:
     from game.core.systems.save_registry import register_save_provider as _reg
     _reg("state", _save_state, _load_state)
-    _reg("wallet", _save_money_slice, _load_money_slice)
-    _reg("economy", _save_money_slice, _load_money_slice)  # alias for HUD
 except Exception:
     pass

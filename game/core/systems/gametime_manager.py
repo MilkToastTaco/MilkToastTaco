@@ -810,15 +810,11 @@ def _load_gametime(state: Any) -> None:
             _tick_count = 0
 
 
+# Canonical source of truth for time saves is "gametime". Old saves may
+# contain a "time" section; save_manager.load_game maps it onto _load_gametime.
 try:
     from game.core.systems.save_registry import register_save_provider as _reg
     _reg("gametime", _save_gametime, _load_gametime)
-    # Alias keys so either "time" or "gametime" in old saves works if someone
-    # hand-edits. The save manager iterates providers; we only need one key
-    # but alias helps for backwards compat if both are checked on load?
-    # Instead we register an alias key "time" that shares same fns (save writes
-    # both keys, load restores either — idempotent).
-    _reg("time", _save_gametime, _load_gametime)
 except Exception:
     pass
 

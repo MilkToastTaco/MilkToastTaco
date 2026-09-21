@@ -159,20 +159,40 @@ class OwnedProperty:
 
     @classmethod
     def from_dict(cls, data: dict) -> "OwnedProperty":
+        # Defensive coercion: one corrupt field must not kill a whole save.
+        if not isinstance(data, dict):
+            raise ValueError(f"property data must be a dict, got {type(data).__name__}")
+        def _int(key: str, default: int) -> int:
+            try:
+                return int(data.get(key, default))
+            except (TypeError, ValueError):
+                return default
+        def _float(key: str, default: float) -> float:
+            try:
+                return float(data.get(key, default))
+            except (TypeError, ValueError):
+                return default
+        def _opt_float(key: str):
+            if data.get(key) is None:
+                return None
+            try:
+                return float(data[key])
+            except (TypeError, ValueError):
+                return None
         return cls(
             property_id=str(data.get("property_id", "")),
             name=str(data.get("name", "")),
             type=str(data.get("type", "")),
             agent_id=str(data.get("agent_id", "")),
             location=str(data.get("location", "")),
-            price_paid=int(data.get("price_paid", 0)),
-            fee_paid=int(data.get("fee_paid", 0)),
-            total_paid=int(data.get("total_paid", 0)),
+            price_paid=_int("price_paid", 0),
+            fee_paid=_int("fee_paid", 0),
+            total_paid=_int("total_paid", 0),
             tenure=str(data.get("tenure", "owned")),
-            acquired_at=float(data.get("acquired_at", time.time())),
-            lease_start=float(data["lease_start"]) if data.get("lease_start") is not None else None,
-            lease_end=float(data["lease_end"]) if data.get("lease_end") is not None else None,
-            rent_price=int(data.get("rent_price", 0)),
+            acquired_at=_float("acquired_at", time.time()),
+            lease_start=_opt_float("lease_start"),
+            lease_end=_opt_float("lease_end"),
+            rent_price=_int("rent_price", 0),
             stats=dict(data.get("stats", {})) if isinstance(data.get("stats"), dict) else {},
             stored_vehicles=list(data.get("stored_vehicles", [])) if isinstance(data.get("stored_vehicles"), list) else [],
             description=str(data.get("description", "")),
@@ -1365,13 +1385,24 @@ def _load_realestate(state: Any):
     # backwards compat: if state itself looks like { "1": [op_dict,...] } without wrapper
     if not owned_map and any(isinstance(v, list) for v in state.values()) and all(isinstance(k, str) and k.isdigit() for k in state.keys()):
         owned_map = state
+    def _load_list(lst, pid, ctx: str):
+        # Per-property grace: one corrupt entry warns + skips, rest still load.
+        owned = []
+        for d in lst:
+            try:
+                owned.append(OwnedProperty.from_dict(d))
+            except Exception as e:
+                _warn(f"_load_realestate: skipping corrupt property for player {pid} ({ctx}): {e}")
+                continue
+        return owned
+
     if isinstance(owned_map, dict):
         for k, lst in owned_map.items():
             try:
                 pid = int(k)
                 if not isinstance(lst, list):
                     continue
-                _owned[pid] = [OwnedProperty.from_dict(d) for d in lst if isinstance(d, dict)]
+                _owned[pid] = _load_list(lst, pid, "owned")
             except Exception as e:
                 _warn(f"_load_realestate for '{k}': {e}")
     # also handle legacy flat owned under key "properties"
@@ -1380,7 +1411,7 @@ def _load_realestate(state: Any):
             try:
                 pid = int(k)
                 if isinstance(lst, list):
-                    _owned[pid] = [OwnedProperty.from_dict(d) for d in lst if isinstance(d, dict)]
+                    _owned[pid] = _load_list(lst, pid, "properties")
             except Exception:
                 pass
 

@@ -10,6 +10,13 @@ Save files are XML — consistent with the rest of MTT's data files (see
 game/core/xml_loader.py and data/items.xml) — stored under saves/ at the
 project root (gitignored — saves are local player state, not source).
 
+Save-directory convention (single source of truth):
+- saves/ — game saves, owned by this manager (DEFAULT_SAVE_DIR). Only
+  `saves/.gitkeep` is tracked; everything else is local player state.
+- saves_world1/ — ASCII renderer world cache (terrain/fog/discovery),
+  owned by game/core/renderer/Ascii1/*. NOT game saves; do not read or
+  write game-save XML there. Also gitignored.
+
 Reading reuses core.xml_loader.load_xml_file() directly, so save files
 get the same graceful-fallback / strict-mode / XMLLoadError behavior as
 every other XML file in the project. Writing/serialization of the actual
@@ -39,7 +46,52 @@ DEFAULT_SAVE_DIR = _PROJECT_ROOT / "saves"
 def _resolve_save_dir(directory: Optional[str] = None) -> Path:
     save_dir = Path(directory) if directory else DEFAULT_SAVE_DIR
     save_dir.mkdir(parents=True, exist_ok=True)
+    cleanup_stale_tmps(save_dir)
     return save_dir
+
+
+def cleanup_stale_tmps(directory: Optional[str] = None) -> int:
+    """Remove leftover `*.xml.tmp` files from crashed/interrupted saves.
+
+    Returns the number of files removed. Never raises (warns instead) so
+    normal save/load paths can't break because of cleanup.
+    """
+    try:
+        save_dir = Path(directory) if directory else DEFAULT_SAVE_DIR
+        if not save_dir.is_dir():
+            return 0
+        removed = 0
+        for tmp in save_dir.glob("*.xml.tmp"):
+            try:
+                tmp.unlink()
+                removed += 1
+            except OSError as e:
+                warning(f"Could not remove stale tmp file '{tmp}': {e}")
+        if removed:
+            warning(f"Cleaned up {removed} stale tmp save file(s) in '{save_dir}'")
+        return removed
+    except Exception as e:
+        warning(f"Stale tmp cleanup failed: {e}")
+        return 0
+
+
+def _atomic_write(tree: ET.ElementTree, file_path: Path) -> None:
+    """Write `tree` to `file_path` via tmp + replace (crash-safe).
+
+    On failure the tmp file is removed so no stale `*.xml.tmp` is left
+    behind, and the original save (if any) is untouched.
+    """
+    tmp_path = file_path.with_suffix(".xml.tmp")
+    try:
+        tree.write(tmp_path, encoding="utf-8", xml_declaration=True)
+        os.replace(tmp_path, file_path)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _sanitize_filename(name: str) -> str:
@@ -86,11 +138,9 @@ def save_game(save_name: str, directory: Optional[str] = None) -> str:
     ET.indent(root, space="  ")  # pretty-print (Python 3.9+; project requires 3.11+)
     tree = ET.ElementTree(root)
 
-    # Write to a temp file first and replace, so a crash mid-write can't
-    # corrupt an existing save.
-    tmp_path = file_path.with_suffix(".xml.tmp")
-    tree.write(tmp_path, encoding="utf-8", xml_declaration=True)
-    os.replace(tmp_path, file_path)
+    # Atomic write via tmp + replace (rollback: tmp removed on failure,
+    # existing save untouched).
+    _atomic_write(tree, file_path)
 
     return str(file_path)
 
@@ -132,15 +182,36 @@ def load_game(save_name: str, directory: Optional[str] = None, strict: bool = Fa
         warning(f"Save '{save_name}' has no <systems> element, nothing to restore")
         return True
 
-    providers = get_providers()
+    # Canonical source of truth per system (to_do.md dedupe): saves only
+    # ever write the canonical keys, but old saves may contain alias keys.
+    # Aliases resolve to the canonical loader so hand-edited/legacy saves
+    # still restore. "wallet"/"economy" slices merge via _load_money_slice.
+    _LOAD_ALIASES = {"time": "gametime", "bank_cards": "bank"}
+
+    def _resolve_load_fn(key: str):
+        providers = get_providers()
+        if key in providers:
+            return providers[key][1]
+        canonical = _LOAD_ALIASES.get(key)
+        if canonical and canonical in providers:
+            warning(f"Save uses legacy '{key}' section, restoring as '{canonical}'")
+            return providers[canonical][1]
+        if key in ("wallet", "economy"):
+            try:
+                from game.core.systems.state import _load_money_slice as _slice
+                warning(f"Save uses legacy '{key}' money slice, merging into state")
+                return _slice
+            except ImportError:
+                return None
+        return None
+
     for system_el in systems_el.findall("system"):
         key = system_el.get("key", "")
-        provider = providers.get(key)
-        if provider is None:
+        load_fn = _resolve_load_fn(key)
+        if load_fn is None:
             warning(f"Save contains data for unknown system '{key}', skipping")
             continue
 
-        _save_fn, load_fn = provider
         try:
             state = element_to_value(system_el)
             load_fn(state)
@@ -262,7 +333,5 @@ def save_state(save_name: str, data: dict, directory: Optional[str] = None) -> s
 
     ET.indent(root, space="  ")
     tree = ET.ElementTree(root)
-    tmp_path = file_path.with_suffix(".xml.tmp")
-    tree.write(tmp_path, encoding="utf-8", xml_declaration=True)
-    os.replace(tmp_path, file_path)
+    _atomic_write(tree, file_path)
     return str(file_path)

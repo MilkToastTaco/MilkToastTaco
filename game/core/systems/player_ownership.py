@@ -52,13 +52,24 @@ class OwnedVehicle:
 
     @classmethod
     def from_dict(cls, data: dict) -> "OwnedVehicle":
+        # Defensive coercion: one corrupt field must not kill a whole save.
+        if not isinstance(data, dict):
+            raise ValueError(f"vehicle data must be a dict, got {type(data).__name__}")
+        try:
+            price = int(data.get("price_paid", 0))
+        except (TypeError, ValueError):
+            price = 0
+        try:
+            acquired = float(data.get("acquired_at", time.time()))
+        except (TypeError, ValueError):
+            acquired = time.time()
         return cls(
             instance_id=str(data.get("instance_id", "")),
             vehicle_id=str(data.get("vehicle_id", "")),
             category=str(data.get("category", "")),
             name=str(data.get("name", "")),
-            price_paid=int(data.get("price_paid", 0)),
-            acquired_at=float(data.get("acquired_at", time.time())),
+            price_paid=price,
+            acquired_at=acquired,
             license_plate=data.get("license_plate"),
             stats=dict(data.get("stats", {})) if isinstance(data.get("stats"), dict) else {},
         )
@@ -293,7 +304,15 @@ def _load_ownership(state: Any):
                 pid = int(k)
                 if not isinstance(lst, list):
                     continue
-                _owned_vehicles[pid] = [OwnedVehicle.from_dict(d) for d in lst if isinstance(d, dict)]
+                # Per-vehicle grace: one corrupt entry warns + skips.
+                owned = []
+                for d in lst:
+                    try:
+                        owned.append(OwnedVehicle.from_dict(d))
+                    except Exception as e:
+                        _warn(f"_load_ownership: skipping corrupt vehicle for player {pid}: {e}")
+                        continue
+                _owned_vehicles[pid] = owned
             except Exception as e:
                 _warn(f"_load_ownership vehicles for '{k}': {e}")
     # backwards compat: old saves stored vehicles as list under "vehicles" incorrectly?
@@ -305,7 +324,14 @@ def _load_ownership(state: Any):
             for k, lst in state.items():
                 try:
                     pid = int(k)
-                    _owned_vehicles[pid] = [OwnedVehicle.from_dict(d) for d in lst if isinstance(d, dict)]
+                    owned = []
+                    for d in lst:
+                        try:
+                            owned.append(OwnedVehicle.from_dict(d))
+                        except Exception as e:
+                            _warn(f"_load_ownership: skipping corrupt legacy vehicle for player {pid}: {e}")
+                            continue
+                    _owned_vehicles[pid] = owned
                 except Exception as e:
                     _warn(f"_load_ownership legacy for '{k}': {e}")
     if isinstance(gen, dict):

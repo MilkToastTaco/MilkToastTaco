@@ -1,6 +1,7 @@
 # MTT related
 logs/
 saves_world1/
+scan_reports/
 .mtt_prompt_history
 
 # Byte-compiled / optimized / DLL files
