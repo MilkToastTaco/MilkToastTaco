@@ -76,10 +76,11 @@ def run(debug: bool | None = None):
         except Exception:
             _fullscreen = False
 
-        # Create and show the pywebview window
+        # Create and show the pywebview window (as_uri handles
+        # spaces/encoding per RFC 8089; f"file://..." does not).
         webview.create_window(
             title="Milk Toast Taco",
-            url=f"file://{html_path}",
+            url=Path(html_path).resolve().as_uri(),
             js_api=api,
             min_size=(1200, 800),
             fullscreen=_fullscreen,

@@ -1,5 +1,4 @@
 import datetime
-import os
 
 devmode = (
     True  # This should eventually be loaded from a config.xml, but hardcoded for now.
@@ -191,15 +190,11 @@ def warning(
     timestamp = datetime.datetime.now().isoformat(sep=" ", timespec="seconds")
     msg = f"[{timestamp}] WARNING: {warning_note}"
     print(msg)
-    # Append to log file
+    # Append to log file (Path-based; same location as before: game/logs/log.txt)
     try:
-        log_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-            "logs",
-            "log.txt",
-        )
-        # Fallback: if logs dir doesn't exist, try relative
-        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        from pathlib import Path as _Path
+        log_path = _Path(__file__).resolve().parent.parent.parent / "logs" / "log.txt"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         with open(log_path, "a", encoding="utf-8") as f:
             f.write(msg + "\n")
     except Exception as e:

@@ -651,7 +651,7 @@ def run(debug: bool | None = None):
         fullscreen = bool(s.get("fullscreen", False))
     except Exception:
         fullscreen = False
-    webview.create_window(title="Milk Toast Taco — Dashboard V3", url=f"file://{html_path}", js_api=api, min_size=(1200, 800), fullscreen=fullscreen)
+    webview.create_window(title="Milk Toast Taco — Dashboard V3", url=Path(html_path).resolve().as_uri(), js_api=api, min_size=(1200, 800), fullscreen=fullscreen)
     webview.start(debug=debug)
 
 

@@ -130,13 +130,48 @@ def ensure_requirements(auto_install: bool = True) -> bool:
     return True
 
 
+def _auto_install_allowed() -> bool:
+    """True when pip installs may run without asking (CI / explicit opt-in)."""
+    if os.environ.get("MTT_AUTO_INSTALL") == "1":
+        return True
+    return "--yes" in sys.argv or "-y" in sys.argv
+
+
+def _ask_install_permission(missing: list[str]) -> bool:
+    """Ask the user (plain stdin, no third-party deps) before pip-installing.
+
+    Returns True if installation may proceed. Never raises: a closed/EOF
+    stdin or non-tty session means No.
+    """
+    # Non-interactive sessions must never hang on input() — refuse instead.
+    try:
+        if not sys.stdin.isatty():
+            print("[MTT] Non-interactive session: refusing auto-install.")
+            return False
+    except Exception:
+        return False
+    print(f"[MTT] {len(missing)} requirement(s) missing. Install them now? [Y/n]")
+    try:
+        answer = input("> ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print("[MTT] Install declined.")
+        return False
+    return answer in ("", "y", "yes")
+
+
 def _deps_bootstrap() -> None:
-    """Run before any third-party import. Honors MTT_SKIP_DEPS / --skip-deps."""
+    """Check third-party deps before launch. Never pip-installs unprompted.
+
+    Honors MTT_SKIP_DEPS / --skip-deps (skip the check), --check-deps
+    (report-only), and MTT_AUTO_INSTALL=1 / --yes / -y (install without
+    asking, for CI / fresh-checkout one-liners). Otherwise the user is
+    asked on plain stdin before anything is installed.
+    """
     if os.environ.get("MTT_SKIP_DEPS") == "1" or "--skip-deps" in sys.argv:
         return
+    reqs = _parse_requirement_lines(REQUIREMENTS_FILE)
+    missing = _find_missing_requirements(reqs)
     if "--check-deps" in sys.argv:
-        reqs = _parse_requirement_lines(REQUIREMENTS_FILE)
-        missing = _find_missing_requirements(reqs)
         if missing:
             print("[MTT] Missing requirements:")
             for req in missing:
@@ -144,7 +179,18 @@ def _deps_bootstrap() -> None:
             sys.exit(1)
         print("[MTT] All requirements satisfied.")
         sys.exit(0)
-    ok = ensure_requirements(auto_install=True)
+    if not missing:
+        return
+    print(f"[MTT] Missing {len(missing)} requirement(s):")
+    for req in missing:
+        print(f"[MTT]   - {req}")
+    if _auto_install_allowed() or _ask_install_permission(missing):
+        ok = ensure_requirements(auto_install=True)
+    else:
+        print("[MTT] Install declined. Run manually:")
+        print(f"[MTT]   {sys.executable} -m pip install -r {REQUIREMENTS_FILE}")
+        print("[MTT] Or re-run with --yes to install without asking.")
+        ok = False
     if not ok:
         sys.exit(1)
 
@@ -185,8 +231,15 @@ def _ensure_launcher_deps() -> "Console":
     global _LAUNCHER_IMPORT_ERROR, console
     _deps_bootstrap()
     if _LAUNCHER_IMPORT_ERROR is not None or questionary is None or Console is None:
-        print("[MTT] Launcher dependencies not importable, attempting install...")
-        if not ensure_requirements(auto_install=True):
+        print("[MTT] Launcher dependencies not importable.")
+        reqs = _parse_requirement_lines(REQUIREMENTS_FILE)
+        missing = _find_missing_requirements(reqs)
+        if _auto_install_allowed() or _ask_install_permission(missing):
+            if not ensure_requirements(auto_install=True):
+                sys.exit(1)
+        else:
+            print("[MTT] Cannot show the launcher menu without questionary/rich. Run:")
+            print(f"[MTT]   {sys.executable} -m pip install -r {REQUIREMENTS_FILE}")
             sys.exit(1)
         import questionary as _q
         from questionary import Choice as _Choice
@@ -576,189 +629,107 @@ def show_header(compact: bool = False):
     console.print()
 
 
-def launch_ascii_renderer():
-    show_header(compact=True)
-    console.print(
-        Panel(
-            "[bold green]Booting ASCII Renderer Engine...[/bold green]",
-            border_style="green",
-        )
-    )
+def _launch_module(label: str, module: str, run_attr: str, booting: str,
+                   loading: str, launching: str, hint: str, tip: str) -> None:
+    """Launch a renderer/dashboard in a subprocess, failing gracefully.
 
-    with console.status(
-        "[bold green]Loading environment maps and shader buffers...", spinner="dots"
-    ):
+    The child runs in a subprocess so its event loop / sys.exit() can never
+    kill the launcher TUI: non-zero exits and signals become a one-line
+    warning, and only an OSError/FileNotFoundError starting the subprocess
+    itself falls back to a direct import (which swallows SystemExit).
+    """
+    show_header(compact=True)
+    console.print(Panel(f"[bold green]{booting}[/bold green]", border_style="green"))
+
+    with console.status(f"[bold green]{loading}[/bold green]", spinner="dots"):
         time.sleep(0.6)
 
-    console.print("[bold cyan]>>> Launching ASCII Renderer...[/bold cyan]")
-    console.print(
-        "[dim]Close the pygame window or press Esc to return to the launcher.[/dim]\n"
-    )
+    console.print(f"[bold cyan]{launching}[/bold cyan]")
+    console.print(f"[dim]{hint}[/dim]\n")
 
-    # Prefer subprocess so the pygame main loop + sys.exit() doesn't kill the launcher.
-    # Falls back to direct import if subprocess fails (e.g. in embedded test harnesses).
+    # Prefer subprocess so the child main loop + sys.exit() doesn't kill the launcher.
+    # Falls back to direct import if the subprocess can't start (e.g. embedded test harness).
     try:
-        result = subprocess.run([sys.executable, "-m", "game.core.renderer.Ascii1.ascii"])
-        if result.returncode == 0:
-            console.print("[green]Renderer closed cleanly.[/green]")
-        else:
-            console.print(
-                f"[yellow]Renderer exited with code {result.returncode}.[/yellow]"
-            )
+        result = subprocess.run([sys.executable, "-m", module])
     except KeyboardInterrupt:
-        console.print("\n[yellow]Renderer interrupted by user.[/yellow]")
+        console.print(f"\n[yellow]{label} interrupted by user.[/yellow]")
+    except OSError as exc:
+        # Subprocess itself failed to start — try direct import before giving up.
+        console.print(f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]")
+        _run_direct(label, module, run_attr, tip)
     except Exception as exc:
-        console.print(
-            f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]"
-        )
-        try:
-            from game.core.renderer.Ascii1.ascii import main as ascii_main
-
-            try:
-                ascii_main()
-            except SystemExit as se:
-                # ascii.py calls sys.exit() on clean quit — treat 0/None as success
-                code = se.code if se.code is not None else 0
-                if code == 0:
-                    console.print("[green]Renderer closed cleanly.[/green]")
-                else:
-                    console.print(f"[yellow]Renderer exited with code {code}.[/yellow]")
-        except SystemExit:
-            pass
-        except Exception as exc2:
-            console.print(f"[red]Failed to launch ASCII renderer: {exc2}[/red]")
-            console.print(
-                "[dim]Tip: run manually with: python -m game.core.renderer.Ascii1.ascii[/dim]"
-            )
+        console.print(f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]")
+        _run_direct(label, module, run_attr, tip)
+    else:
+        if result.returncode == 0:
+            console.print(f"[green]{label} closed cleanly.[/green]")
+        else:
+            console.print(f"[yellow]{label} exited with code {result.returncode}.[/yellow]")
 
     console.print()
     Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
+
+
+def _run_direct(label: str, module: str, run_attr: str, tip: str) -> None:
+    """Direct-import fallback when the subprocess can't start. Never raises."""
+    try:
+        mod = __import__(module, fromlist=[run_attr])
+        entry = getattr(mod, run_attr)
+    except Exception as exc:
+        console.print(f"[red]Failed to launch {label}: {exc}[/red]")
+        console.print(f"[dim]Tip: run manually with: python -m {module}[/dim]")
+        return
+    try:
+        entry()
+    except SystemExit as se:
+        # Child modules call sys.exit() on quit/error — 0/None means success.
+        code = se.code if se.code is not None else 0
+        if code == 0:
+            console.print(f"[green]{label} closed cleanly.[/green]")
+        else:
+            console.print(f"[yellow]{label} exited with code {code}.[/yellow]")
+    except Exception as exc:
+        console.print(f"[red]Failed to launch {label}: {exc}[/red]")
+        console.print(f"[dim]{tip}[/dim]")
+
+
+def launch_ascii_renderer():
+    _launch_module(
+        label="Renderer",
+        module="game.core.renderer.Ascii1.ascii",
+        run_attr="main",
+        booting="Booting ASCII Renderer Engine...",
+        loading="Loading environment maps and shader buffers...",
+        launching=">>> Launching ASCII Renderer...",
+        hint="Close the pygame window or press Esc to return to the launcher.",
+        tip="Tip: run manually with: python -m game.core.renderer.Ascii1.ascii",
+    )
 
 
 def launch_dashboard_v2():
-    show_header(compact=True)
-    console.print(
-        Panel(
-            "[bold green]Booting Dashboard V2...[/bold green]",
-            border_style="green",
-        )
+    _launch_module(
+        label="Dashboard V2",
+        module="game.core.renderer.dashboard_v2.dashboard_v2",
+        run_attr="run",
+        booting="Booting Dashboard V2...",
+        loading="Loading XMB themes and system debugger...",
+        launching=">>> Launching Dashboard V2...",
+        hint="Close the Dashboard V2 window or press Esc to return to the launcher.",
+        tip="Tip: run manually with: python -m game.core.renderer.dashboard_v2.dashboard_v2",
     )
-
-    with console.status(
-        "[bold green]Loading XMB themes and system debugger...", spinner="dots"
-    ):
-        time.sleep(0.6)
-
-    console.print("[bold cyan]>>> Launching Dashboard V2...[/bold cyan]")
-    console.print(
-        "[dim]Close the Dashboard V2 window or press Esc to return to the launcher.[/dim]\n"
-    )
-
-    # Prefer subprocess so the pywebview main loop + sys.exit() doesn't kill the launcher.
-    # Falls back to direct import if subprocess fails (e.g. in embedded test harnesses).
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "game.core.renderer.dashboard_v2.dashboard_v2"]
-        )
-        if result.returncode == 0:
-            console.print("[green]Dashboard V2 closed cleanly.[/green]")
-        else:
-            console.print(
-                f"[yellow]Dashboard V2 exited with code {result.returncode}.[/yellow]"
-            )
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Dashboard V2 interrupted by user.[/yellow]")
-    except Exception as exc:
-        console.print(
-            f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]"
-        )
-        try:
-            from game.core.renderer.dashboard_v2.dashboard_v2 import run as dashboard_v2_run
-
-            try:
-                dashboard_v2_run()
-            except SystemExit as se:
-                # dashboard_v2.py calls sys.exit() on error — treat 0/None as success
-                code = se.code if se.code is not None else 0
-                if code == 0:
-                    console.print("[green]Dashboard V2 closed cleanly.[/green]")
-                else:
-                    console.print(
-                        f"[yellow]Dashboard V2 exited with code {code}.[/yellow]"
-                    )
-        except SystemExit:
-            pass
-        except Exception as exc2:
-            console.print(f"[red]Failed to launch Dashboard V2: {exc2}[/red]")
-            console.print(
-                "[dim]Tip: run manually with: python -m game.core.renderer.dashboard_v2.dashboard_v2[/dim]"
-            )
-
-    console.print()
-    Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
 
 
 def launch_dashboard_v5():
-    show_header(compact=True)
-    console.print(
-        Panel(
-            "[bold green]Booting Dashboard V5...[/bold green]",
-            border_style="green",
-        )
+    _launch_module(
+        label="Dashboard V5",
+        module="game.core.renderer.dashboard_v5.dashboardv5",
+        run_attr="run",
+        booting="Booting Dashboard V5...",
+        loading="Loading command registry and prompt...",
+        launching=">>> Launching Dashboard V5...",
+        hint="Type 'exit' or 'launcher' (or Ctrl+C twice) to return to the launcher.",
+        tip="Tip: run manually with: python -m game.core.renderer.dashboard_v5.dashboardv5",
     )
-
-    with console.status(
-        "[bold green]Loading command registry and prompt...", spinner="dots"
-    ):
-        time.sleep(0.6)
-
-    console.print("[bold cyan]>>> Launching Dashboard V5...[/bold cyan]")
-    console.print(
-        "[dim]Type 'exit' or 'launcher' (or Ctrl+C twice) to return to the launcher.[/dim]\n"
-    )
-
-    # Prefer subprocess so the Textual main loop + sys.exit() doesn't kill the launcher.
-    # Falls back to direct import if subprocess fails (e.g. in embedded test harnesses).
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "game.core.renderer.dashboard_v5.dashboardv5"]
-        )
-        if result.returncode == 0:
-            console.print("[green]Dashboard V5 closed cleanly.[/green]")
-        else:
-            console.print(
-                f"[yellow]Dashboard V5 exited with code {result.returncode}.[/yellow]"
-            )
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Dashboard V5 interrupted by user.[/yellow]")
-    except Exception as exc:
-        console.print(
-            f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]"
-        )
-        try:
-            from game.core.renderer.dashboard_v5.dashboardv5 import run as dashboard_v5_run
-
-            try:
-                dashboard_v5_run()
-            except SystemExit as se:
-                # dashboardv5.py calls sys.exit() on error — treat 0/None as success
-                code = se.code if se.code is not None else 0
-                if code == 0:
-                    console.print("[green]Dashboard V5 closed cleanly.[/green]")
-                else:
-                    console.print(
-                        f"[yellow]Dashboard V5 exited with code {code}.[/yellow]"
-                    )
-        except SystemExit:
-            pass
-        except Exception as exc2:
-            console.print(f"[red]Failed to launch Dashboard V5: {exc2}[/red]")
-            console.print(
-                "[dim]Tip: run manually with: python -m game.core.renderer.dashboard_v5.dashboardv5[/dim]"
-            )
-
-    console.print()
-    Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
 
 
 def show_tips():

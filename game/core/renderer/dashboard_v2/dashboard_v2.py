@@ -861,7 +861,7 @@ def run(debug: bool | None = None):
 
     webview.create_window(
         title="Milk Toast Taco — Dashboard V2",
-        url=f"file://{html_path}",
+        url=Path(html_path).resolve().as_uri(),
         js_api=api,
         min_size=(1200, 800),
         fullscreen=fullscreen,

@@ -34,7 +34,6 @@ Rules:
 
 from __future__ import annotations
 
-import os
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -173,7 +172,7 @@ def _load_defs_from_root(root) -> tuple[Dict[str, ArchetypeDef], Dict[str, Prefa
 
 def _resolve_path(path: str) -> str:
     """Resolve prefab XML path relative to cwd or project root."""
-    if os.path.isabs(path) and Path(path).is_file():
+    if Path(path).is_absolute() and Path(path).is_file():
         return path
     candidate = Path(path)
     if candidate.is_file():

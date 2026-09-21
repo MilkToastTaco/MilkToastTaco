@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import collections
 import datetime
-import os
 import threading
 import time
 from copy import deepcopy
@@ -526,7 +525,7 @@ _VALID_FIELD_TYPES = {"int", "float", "bool", "str", "list"}
 
 def _resolve_defs_path(path: str) -> str:
     """Resolve defs path relative to cwd or project root."""
-    if os.path.isabs(path) and Path(path).is_file():
+    if Path(path).is_absolute() and Path(path).is_file():
         return path
     candidate = Path(path)
     if candidate.is_file():

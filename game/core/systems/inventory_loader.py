@@ -6,7 +6,6 @@ Uses core.xml_loader for safe parsing; logs via orchestrator.warning.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -123,7 +122,7 @@ def load_item_defs(path: str = "data/items.xml", strict: bool = False, use_cache
     global _ITEM_DEFS, _LOADED_PATH
 
     # Resolve path relative to project root (one level above game/core/systems)
-    if not os.path.isabs(path):
+    if not Path(path).is_absolute():
         # Try relative to cwd first, then relative to project root
         candidate = Path(path)
         if not candidate.is_file():
