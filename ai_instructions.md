@@ -1,0 +1,30 @@
+# Instructions for working on Milk Toast Taco:
+
+## Rules:
+- Do not remove working functionality without a reason.
+- Prefer XML for game data. CSV were necessary
+- Keep existing APIs backwards compatible where practical.
+- Update this document when a milestone is completed.
+- Always update the Completion log when completing ANY noticeable changes or updates.
+- When working in HTML for Milk Toast Taco, make all styles as consistent as possible with existing pages (Unless otherwise prompted)
+- When working on Milk Toast Taco systems, prioritise Modularity. Every system should be written with the thought of Modifying, rewriting, or deprecating things in future. all errors should be handled gracefully.
+- ALWAYS comment on your code with brief explanations of functionality and how functions or systems operate (if applicable)
+- Data should almost never be hard coded. Wherever possible, load from xml OR csv files from the `data/` directory.
+- After completion of work or a listed task on the to_do list, if your edits pass tests, commit them and write a release note under `docs/release_notes/` detailing all your changes, additions, etc.. 
+- For major features, create new documentation for it under `docs/` (`.MD` files)
+
+
+## Design Considerations:
+- Complexity is good! its what we're aiming for. If you have to write a new system to support another new system? Go for it! Just try not to recreate what can be done with existing systems (basically don’t create overlapping systems. If you need a new system that is close to something a existing system does, and the new system is not too big, try add it to the existing system if possible. Otherwise create a new system.)
+
+
+## Completion Log
+
+```
+Format: TIME/DD/MM/YYYY - [Your notes]
+```
+Optionally include any milestones your changes are working towards if applicable.
+Never remove existing completion log entries.
+
+**Completion Log Below:**
+[8:23AM/18/09/2026] - This is a example completion log entry.
