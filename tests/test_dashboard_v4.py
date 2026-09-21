@@ -9,9 +9,9 @@ import unittest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PyQt6.QtWidgets import QApplication
-from core.renderer.dashboard_v4.dashboard_v4 import DashboardV4API
-from core.renderer.dashboard_v4.theme import get_theme_palette, get_theme_qss, THEME_PALETTES
-from core.renderer.dashboard_v4.ui.main_window import DashboardV4MainWindow
+from game.core.renderer.dashboard_v4.dashboard_v4 import DashboardV4API
+from game.core.renderer.dashboard_v4.theme import get_theme_palette, get_theme_qss, THEME_PALETTES
+from game.core.renderer.dashboard_v4.ui.main_window import DashboardV4MainWindow
 
 
 class TestDashboardV4(unittest.TestCase):

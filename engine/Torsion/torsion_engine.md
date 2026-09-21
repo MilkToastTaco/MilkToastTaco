@@ -91,7 +91,7 @@ python -m torsion.examples.basic  # headless 3 frames; with panda3d opens window
 ### MTT Integration Sketch
 
 ```python
-# core/systems/world3d.py (future)
+# game/core/systems/world3d.py (future)
 import torsion
 from torsion import Vec3
 

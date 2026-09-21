@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
     realestate_agents.xml — MTT Real Estate Agents Catalog
-    Loaded by core/systems/realestate/realestate.py
+    Loaded by game/core/systems/realestate.py
 
     Each <agent> represents a real estate agency / individual agent.
     Rating is 0.0-5.0, fee_percent is added to purchases/rent as commission.

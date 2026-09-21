@@ -2,14 +2,14 @@
 """
 Project-root shim for MTT Dashboard V2.
 
-Canonical implementation lives at core/renderer/dashboard_v2/dashboard_v2.py
-(mirroring the XMB pattern core/renderer/main_menu/xmb.py).
+Canonical implementation lives at game/core/renderer/dashboard_v2/dashboard_v2.py
+(mirroring the XMB pattern game/core/renderer/main_menu/xmb.py).
 
 This shim exists so `python dashboard_v2.py` and
-`python -m core.renderer.dashboard_v2.dashboard_v2` both work.
+`python -m game.core.renderer.dashboard_v2.dashboard_v2` both work.
 """
 
-from core.renderer.dashboard_v2.dashboard_v2 import DashboardV2API, get_dashboard_v2_html_path, run
+from game.core.renderer.dashboard_v2.dashboard_v2 import DashboardV2API, get_dashboard_v2_html_path, run
 
 __all__ = ["DashboardV2API", "get_dashboard_v2_html_path", "run"]
 

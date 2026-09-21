@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
     banks.xml — MTT Bank Catalog
-    Loaded by core/systems/economy/bank.py (fallback to BANKS_FALLBACK if missing).
+    Loaded by game/core/systems/bank.py (fallback to BANKS_FALLBACK if missing).
 
     Each <bank> is a joinable bank. All numeric values are per-bank config.
     - subscription_fee : monthly membership fee deducted from wallet (0 = free)

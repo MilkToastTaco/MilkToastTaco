@@ -38,7 +38,7 @@ python -m build
 
 ## Project layout
 
-- `core/` — the main Python package (systems, loaders, etc.)
+- `game/core/` — the main Python package (systems, loaders, etc.)
 - `tests/` — integration-style tests
 - `docs/` — design and planning documents
 - `releases/` — patch notes

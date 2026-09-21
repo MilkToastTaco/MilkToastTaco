@@ -1,5 +1,5 @@
 import unittest
-from core.systems import player_manager
+from game.core.systems import player_manager
 
 
 class TestPlayerManager(unittest.TestCase):

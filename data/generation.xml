@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
     generation.xml — MTT ASCII Terrain Generation Rules
-    Loaded by core/renderer/Ascii1/terrain_generation.py
+    Loaded by game/core/renderer/Ascii1/terrain_generation.py
 
     Edit this file to tweak world generation WITHOUT touching code.
     - Re-launch the renderer or delete saves_world1/ to see changes

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!--
-    config.xml — MTT ASCII Renderer Mode (data/ mirror, primary is core/renderer/Ascii1/config.xml)
-    Loaded by core/renderer/Ascii1/ascii.py (also checks here as fallback)
-    See core/renderer/Ascii1/config.xml for full documentation on minimap/fog/hud blocks.
+    config.xml — MTT ASCII Renderer Mode (data/ mirror, primary is game/core/renderer/Ascii1/config.xml)
+    Loaded by game/core/renderer/Ascii1/ascii.py (also checks here as fallback)
+    See game/core/renderer/Ascii1/config.xml for full documentation on minimap/fog/hud blocks.
 -->
 <config version="1">
     <renderer_mode>2</renderer_mode>

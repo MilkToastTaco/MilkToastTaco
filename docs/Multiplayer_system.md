@@ -2,7 +2,7 @@
 
 Universal Multiplayer System for MTT!
 
-Lives under `core/multiplayer/`.
+Lives under `game/core/multiplayer/`.
 
 In MTT multiplayer, the **Server** is the 'prime authority'.
 The Server Manages everything, clients listen to the server, clients can send input to the server and the server updates the state and sends it back to the client.

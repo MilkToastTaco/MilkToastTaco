@@ -218,7 +218,7 @@ def launch_ascii_renderer():
     # Prefer subprocess so the pygame main loop + sys.exit() doesn't kill the launcher.
     # Falls back to direct import if subprocess fails (e.g. in embedded test harnesses).
     try:
-        result = subprocess.run([sys.executable, "-m", "core.renderer.Ascii1.ascii"])
+        result = subprocess.run([sys.executable, "-m", "game.core.renderer.Ascii1.ascii"])
         if result.returncode == 0:
             console.print("[green]Renderer closed cleanly.[/green]")
         else:
@@ -232,7 +232,7 @@ def launch_ascii_renderer():
             f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]"
         )
         try:
-            from core.renderer.Ascii1.ascii import main as ascii_main
+            from game.core.renderer.Ascii1.ascii import main as ascii_main
 
             try:
                 ascii_main()
@@ -248,7 +248,7 @@ def launch_ascii_renderer():
         except Exception as exc2:
             console.print(f"[red]Failed to launch ASCII renderer: {exc2}[/red]")
             console.print(
-                "[dim]Tip: run manually with: python -m core.renderer.Ascii1.ascii[/dim]"
+                "[dim]Tip: run manually with: python -m game.core.renderer.Ascii1.ascii[/dim]"
             )
 
     console.print()
@@ -278,7 +278,7 @@ def launch_dashboard_v2():
     # Falls back to direct import if subprocess fails (e.g. in embedded test harnesses).
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "core.renderer.dashboard_v2.dashboard_v2"]
+            [sys.executable, "-m", "game.core.renderer.dashboard_v2.dashboard_v2"]
         )
         if result.returncode == 0:
             console.print("[green]Dashboard V2 closed cleanly.[/green]")
@@ -293,7 +293,7 @@ def launch_dashboard_v2():
             f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]"
         )
         try:
-            from core.renderer.dashboard_v2.dashboard_v2 import run as dashboard_v2_run
+            from game.core.renderer.dashboard_v2.dashboard_v2 import run as dashboard_v2_run
 
             try:
                 dashboard_v2_run()
@@ -311,7 +311,7 @@ def launch_dashboard_v2():
         except Exception as exc2:
             console.print(f"[red]Failed to launch Dashboard V2: {exc2}[/red]")
             console.print(
-                "[dim]Tip: run manually with: python -m core.renderer.dashboard_v2.dashboard_v2[/dim]"
+                "[dim]Tip: run manually with: python -m game.core.renderer.dashboard_v2.dashboard_v2[/dim]"
             )
 
     console.print()
@@ -341,7 +341,7 @@ def launch_dashboard_v5():
     # Falls back to direct import if subprocess fails (e.g. in embedded test harnesses).
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "core.renderer.dashboard_v5.dashboardv5"]
+            [sys.executable, "-m", "game.core.renderer.dashboard_v5.dashboardv5"]
         )
         if result.returncode == 0:
             console.print("[green]Dashboard V5 closed cleanly.[/green]")
@@ -356,7 +356,7 @@ def launch_dashboard_v5():
             f"[red]Subprocess launch failed ({exc}), trying direct import...[/red]"
         )
         try:
-            from core.renderer.dashboard_v5.dashboardv5 import run as dashboard_v5_run
+            from game.core.renderer.dashboard_v5.dashboardv5 import run as dashboard_v5_run
 
             try:
                 dashboard_v5_run()
@@ -374,7 +374,7 @@ def launch_dashboard_v5():
         except Exception as exc2:
             console.print(f"[red]Failed to launch Dashboard V5: {exc2}[/red]")
             console.print(
-                "[dim]Tip: run manually with: python -m core.renderer.dashboard_v5.dashboardv5[/dim]"
+                "[dim]Tip: run manually with: python -m game.core.renderer.dashboard_v5.dashboardv5[/dim]"
             )
 
     console.print()

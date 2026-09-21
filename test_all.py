@@ -43,7 +43,7 @@ MYPY_NOISE_RES = [
     re.compile(r"See https?://mypy\.readthedocs"),
     re.compile(r"Possible overload variants:"),
     re.compile(r"^\s*note:", re.IGNORECASE),
-    # Fallback-import pattern used all over core/ (try: from orchestrator...):
+    # Fallback-import pattern used all over game/core/ (try: from orchestrator...):
     re.compile(r"already defined \(possibly by an import\) \[no-redef\]"),
     re.compile(r"All conditional function variants must have identical signatures\s*\[misc\]"),
     re.compile(r"Redefinition:\s*\[misc\]|\s*Original:"),

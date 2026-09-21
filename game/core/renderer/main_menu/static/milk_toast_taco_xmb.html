@@ -1,0 +1,1841 @@
+<!DOCTYPE html>
+<!-- Milk Toast Taco XMB Dashboard -->
+<!-- Location: game/core/renderer/main_menu/static/milk_toast_taco_xmb.html (next to xmb.py) -->
+<!-- Served via Python: game/core/renderer/main_menu/xmb.py:get_xmb_html_path() -> main.py:get_xmb_html_path() -->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Milk Toast Taco - XMB Interface</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="./local-icons.js"></script>
+    <!-- Local icons: assets/icons/ (Material Symbols) – replaces CDN Font Awesome -->
+    <!-- No CDN: fonts are system stack, icons are local SVG (assets/icons/*.svg) -->
+    <style>
+        /* System font stack – replaces Google Fonts CDN (offline-safe) */
+
+        :root {
+            --xmb-highlight: rgba(255, 255, 255, 0.9);
+            --xmb-dim: rgba(255, 255, 255, 0.4);
+            --cat-width: 240px;
+            --item-height: 50px;
+            --transition-speed: 0.25s;
+            --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+            /* Themeable vars */
+            --bg-main: #050914;
+            --bg-to: #0a1128;
+            --wave1: rgba(30, 80, 150, 0.15);
+            --wave2: rgba(80, 30, 150, 0.1);
+        }
+        /* MTT Local Icon System — replaces Font Awesome CDN (assets/icons/*.svg) */
+        .mtt-icon { width: 1em; height: 1em; display: inline-block; vertical-align: -0.15em; flex-shrink: 0; line-height: 1; }
+        .mtt-icon svg { width: 100%; height: 100%; display: block; fill: currentColor; }
+        .mtt-icon.mtt-spin { animation: mttSpin 1s linear infinite; }
+        @keyframes mttSpin { from { transform: rotate(0deg);} to { transform: rotate(360deg);} }
+        /* XMB category icons are large – mtt-icon scales with font-size */
+        .category-icon.mtt-icon { font-size: 2.5rem; width: 50px; height: 50px; display: inline-flex; align-items: center; justify-content: center; }
+        .category-icon.mtt-icon svg { width: 2.5rem; height: 2.5rem; }
+
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-main);
+            color: white;
+            user-select: none;
+        }
+
+        .bg-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: -1;
+            overflow: hidden;
+            background: linear-gradient(135deg, var(--bg-main) 0%, var(--bg-to) 100%);
+            transition: background 0.6s var(--ease);
+        }
+
+        .wave {
+            position: absolute;
+            width: 200%;
+            height: 200%;
+            top: -50%;
+            left: -50%;
+            background: radial-gradient(ellipse at center, var(--wave1) 0%, transparent 60%);
+            animation: rotateWave 30s linear infinite;
+            transform-origin: center center;
+            transition: background 0.6s var(--ease);
+        }
+
+        .wave:nth-child(2) {
+            background: radial-gradient(ellipse at center, var(--wave2) 0%, transparent 50%);
+            animation: rotateWave 45s linear infinite reverse;
+        }
+
+        @keyframes rotateWave {
+            0% { transform: rotate(0deg) scale(1); }
+            50% { transform: rotate(180deg) scale(1.2); }
+            100% { transform: rotate(360deg) scale(1); }
+        }
+
+        #xmb-viewport {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        /* The main horizontal track */
+        #xmb-row {
+            position: absolute;
+            top: 40vh;
+            left: 30vw;
+            display: flex;
+            transition: transform var(--transition-speed) var(--ease);
+            will-change: transform;
+        }
+
+        .category-group {
+            width: var(--cat-width);
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            opacity: 0.5;
+            transition: opacity var(--transition-speed) var(--ease), transform var(--transition-speed) var(--ease);
+            transform: scale(0.85);
+        }
+
+        .category-group.active {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .category-icon-container {
+            display: flex;
+            align-items: center;
+            height: 60px;
+            margin-bottom: 20px;
+            transition: text-shadow var(--transition-speed);
+        }
+
+        .category-group.active .category-icon-container {
+            text-shadow: 0 0 15px rgba(255,255,255,0.8);
+        }
+
+        .category-icon {
+            font-size: 2.5rem;
+            margin-right: 15px;
+            width: 50px;
+            text-align: center;
+        }
+
+        .category-title {
+            font-size: 1.5rem;
+            font-weight: 300;
+            white-space: nowrap;
+            opacity: 0;
+            transform: translateX(-15px);
+            transition: all 0.3s var(--ease);
+        }
+
+        .category-group.active .category-title {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+        .items-column-wrapper {
+            position: absolute;
+            top: 80px;
+            left: 0;
+            width: 100%;
+            height: 60vh;
+            overflow: visible;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity calc(var(--transition-speed) * 1.5) var(--ease);
+        }
+
+        .category-group.active .items-column-wrapper {
+            opacity: 1;
+            visibility: visible;
+        }
+
+        .items-column {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            transition: transform var(--transition-speed) var(--ease);
+            will-change: transform;
+        }
+
+        .item {
+            height: var(--item-height);
+            display: flex;
+            align-items: center;
+            font-size: 1.1rem;
+            font-weight: 300;
+            color: var(--xmb-dim);
+            transition: all var(--transition-speed) var(--ease);
+            padding-left: 65px;
+            white-space: nowrap;
+        }
+
+        .item.active {
+            color: var(--xmb-highlight);
+            font-size: 1.3rem;
+            font-weight: 400;
+            text-shadow: 0 0 10px rgba(255,255,255,0.5);
+            transform: translateX(10px);
+        }
+
+        #info-panel {
+            position: absolute;
+            bottom: 10vh;
+            right: 5vw;
+            width: 40vw;
+            max-width: 600px;
+            background: rgba(0, 0, 0, 0.4);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 12px;
+            padding: 24px;
+            backdrop-filter: blur(10px);
+            opacity: 0;
+            transform: translateY(20px);
+            transition: all 0.4s var(--ease);
+            pointer-events: none;
+        }
+
+        #info-panel.visible {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        #info-title {
+            font-size: 1.4rem;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: #fff;
+        }
+
+        #info-desc {
+            font-size: 0.95rem;
+            color: #ccc;
+            line-height: 1.5;
+        }
+
+        #clock {
+            position: absolute;
+            top: 5vh;
+            right: 5vw;
+            font-size: 1.2rem;
+            font-weight: 200;
+            letter-spacing: 2px;
+        }
+        
+        .controls-hint {
+            position: absolute;
+            bottom: 3vh;
+            left: 3vw;
+            font-size: 0.8rem;
+            color: rgba(255,255,255,0.5);
+            font-weight: 300;
+            letter-spacing: 1px;
+        }
+
+        /* --- Popup / Overlay System --- */
+        .overlay {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0,0,0,0.6);
+            backdrop-filter: blur(8px);
+            z-index: 100;
+            opacity: 1;
+            transition: opacity 0.3s var(--ease), visibility 0.3s var(--ease);
+        }
+        .overlay.hidden {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+        .modal {
+            background: linear-gradient(135deg, rgba(20,20,35,0.95) 0%, rgba(10,10,25,0.98) 100%);
+            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 16px;
+            padding: 32px 36px;
+            max-width: 480px;
+            width: 90%;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.6), 0 0 30px rgba(255,255,255,0.05);
+            transform: scale(1);
+            transition: transform 0.3s var(--ease);
+            text-align: center;
+        }
+        .overlay.hidden .modal {
+            transform: scale(0.92);
+        }
+        .modal-icon {
+            font-size: 2.8rem;
+            margin-bottom: 16px;
+            color: #fbbf24;
+            text-shadow: 0 0 20px rgba(251,191,36,0.4);
+        }
+        .modal h2 {
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-bottom: 12px;
+            color: #fff;
+        }
+        .modal p {
+            font-size: 0.95rem;
+            color: #ccc;
+            line-height: 1.6;
+            margin-bottom: 24px;
+        }
+        .modal p strong {
+            color: #fff;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #3b82f6 0%, #6366f1 100%);
+            border: none;
+            color: white;
+            padding: 10px 28px;
+            border-radius: 10px;
+            font-size: 0.95rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s var(--ease);
+            box-shadow: 0 4px 15px rgba(59,130,246,0.3);
+            outline: none;
+        }
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 20px rgba(59,130,246,0.4);
+        }
+        .btn-primary:active {
+            transform: translateY(0);
+        }
+        .btn-primary.kb-focus {
+            box-shadow: 0 0 0 2px rgba(255,255,255,0.9), 0 6px 20px rgba(59,130,246,0.5);
+            transform: translateY(-1px) scale(1.02);
+        }
+        .btn-secondary {
+            background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.15);
+            color: #ccc;
+            padding: 10px 28px;
+            border-radius: 10px;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: all 0.2s var(--ease);
+            margin-left: 10px;
+        }
+        .btn-secondary:hover {
+            background: rgba(255,255,255,0.12);
+            color: #fff;
+        }
+
+        /* Settings overlay specifics */
+        .settings-modal {
+            max-width: 560px;
+            text-align: left;
+        }
+        .settings-modal h2 {
+            text-align: center;
+        }
+        .settings-modal .modal-icon {
+            text-align: center;
+            display: block;
+        }
+        .setting-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 16px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.08);
+            border-radius: 10px;
+            transition: background 0.2s var(--ease), box-shadow 0.2s var(--ease);
+            padding-left: 12px;
+            padding-right: 12px;
+            margin-left: -12px;
+            margin-right: -12px;
+        }
+        .setting-row.kb-focus {
+            background: rgba(255,255,255,0.08);
+            box-shadow: 0 0 0 1px rgba(129,140,248,0.4), 0 0 15px rgba(99,102,241,0.15);
+        }
+        .setting-label {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+        .setting-label span:first-child {
+            font-size: 1.05rem;
+            font-weight: 500;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .setting-label span:last-child {
+            font-size: 0.85rem;
+            color: #999;
+            font-weight: 300;
+        }
+        /* Toggle switch */
+        .toggle {
+            position: relative;
+            width: 54px;
+            height: 30px;
+            background: rgba(255,255,255,0.15);
+            border-radius: 999px;
+            cursor: pointer;
+            transition: background 0.3s var(--ease), box-shadow 0.3s var(--ease);
+            border: 1px solid rgba(255,255,255,0.1);
+            flex-shrink: 0;
+        }
+        .toggle.on {
+            background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+            border-color: rgba(99,102,241,0.5);
+            box-shadow: 0 0 12px rgba(99,102,241,0.4);
+        }
+        .toggle.kb-focus {
+            box-shadow: 0 0 0 2px rgba(255,255,255,0.9), 0 0 12px rgba(99,102,241,0.5);
+        }
+        .toggle.kb-focus.on {
+            box-shadow: 0 0 0 2px rgba(255,255,255,0.9), 0 0 16px rgba(99,102,241,0.6);
+        }
+        .toggle-knob {
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 22px;
+            height: 22px;
+            background: white;
+            border-radius: 50%;
+            transition: transform 0.3s cubic-bezier(0.4,0,0.2,1);
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+        .toggle.on .toggle-knob {
+            transform: translateX(24px);
+        }
+        /* Theme grid */
+        .theme-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            margin-top: 16px;
+        }
+        .theme-option {
+            background: rgba(255,255,255,0.06);
+            border: 2px solid rgba(255,255,255,0.08);
+            border-radius: 12px;
+            padding: 14px 10px;
+            cursor: pointer;
+            transition: all 0.2s var(--ease);
+            text-align: center;
+        }
+        .theme-option:hover {
+            background: rgba(255,255,255,0.1);
+            border-color: rgba(255,255,255,0.15);
+            transform: translateY(-1px);
+        }
+        .theme-option.active {
+            background: linear-gradient(135deg, rgba(59,130,246,0.2) 0%, rgba(139,92,246,0.2) 100%);
+            border-color: #6366f1;
+            box-shadow: 0 0 15px rgba(99,102,241,0.25);
+        }
+        .theme-option.kb-focus {
+            border-color: rgba(255,255,255,0.9);
+            box-shadow: 0 0 0 1px rgba(255,255,255,0.9), 0 0 18px rgba(255,255,255,0.18);
+            transform: translateY(-1px) scale(1.02);
+            background: rgba(255,255,255,0.12);
+        }
+        .theme-option.kb-focus.active {
+            border-color: #fff;
+            box-shadow: 0 0 0 1px #fff, 0 0 20px rgba(99,102,241,0.4);
+        }
+        .theme-swatch {
+            width: 100%;
+            height: 36px;
+            border-radius: 8px;
+            margin-bottom: 8px;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .theme-name {
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: #fff;
+        }
+        .theme-option.active .theme-name {
+            color: #a5b4fc;
+        }
+        .theme-desc {
+            font-size: 0.7rem;
+            color: #888;
+            margin-top: 2px;
+        }
+        .settings-actions {
+            display: flex;
+            justify-content: center;
+            margin-top: 24px;
+            gap: 10px;
+        }
+        .kbd-hint {
+            text-align: center;
+            margin-top: 14px;
+            font-size: 0.7rem;
+            color: rgba(255,255,255,0.35);
+            letter-spacing: 0.6px;
+            font-weight: 300;
+        }
+        .kbd-hint kbd {
+            background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.12);
+            border-bottom-width: 2px;
+            padding: 1px 5px;
+            border-radius: 4px;
+            font-family: inherit;
+            font-size: 0.65rem;
+            margin: 0 1px;
+        }
+        @media (max-width: 600px) {
+            .theme-grid { grid-template-columns: repeat(2, 1fr); }
+        }
+        /* Dashboard XMB submenu — proper XMB style, not a popup */
+        #dashboard-xmb-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 50;
+            display: block;
+            opacity: 1;
+            visibility: visible;
+            transition: opacity 0.3s var(--ease), visibility 0.3s var(--ease);
+            /* subtle drill-down veil — keeps waves visible but dims main XMB */
+            background: radial-gradient(ellipse at 30% 50%, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.55) 100%);
+            backdrop-filter: blur(1.5px);
+        }
+        #dashboard-xmb-layer.hidden {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+        #dashboard-xmb-layer.hidden #dashboard-xmb-row {
+            transform: translateX(40px);
+            opacity: 0;
+        }
+        #dashboard-xmb-row {
+            position: absolute;
+            top: 40vh;
+            left: 30vw;
+            display: flex;
+            transition: transform var(--transition-speed) var(--ease), opacity var(--transition-speed) var(--ease);
+            will-change: transform;
+        }
+        /* breadcrumb / back hint above the category */
+        .xmb-submenu-breadcrumb {
+            position: absolute;
+            top: calc(40vh - 46px);
+            left: 30vw;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.75rem;
+            font-weight: 300;
+            letter-spacing: 1.2px;
+            color: rgba(255,255,255,0.55);
+            text-transform: uppercase;
+            transition: opacity 0.25s var(--ease);
+        }
+        .xmb-submenu-breadcrumb i { font-size: 0.7rem; opacity: 0.7; }
+        .xmb-submenu-breadcrumb strong { color: rgba(255,255,255,0.9); font-weight: 400; }
+        #dashboard-xmb-layer.hidden .xmb-submenu-breadcrumb { opacity: 0; }
+        /* dev gate note anchored bottom-left like controls-hint */
+        .xmb-submenu-devnote {
+            position: absolute;
+            bottom: 6.5vh;
+            left: 3vw;
+            right: 46vw;
+            font-size: 0.78rem;
+            color: rgba(255,255,255,0.45);
+            line-height: 1.45;
+            font-weight: 300;
+        }
+        .xmb-submenu-devnote strong { color: #fde68a; font-weight: 400; }
+        .xmb-submenu-devnote i { margin-right: 4px; }
+        /* badge inline next to item label — XMB native */
+        .xmb-badge {
+            display: inline-flex;
+            align-items: center;
+            font-size: 0.62rem;
+            letter-spacing: 0.6px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            margin-left: 10px;
+            font-weight: 600;
+            vertical-align: middle;
+            border: 1px solid transparent;
+            text-transform: uppercase;
+        }
+        .xmb-badge.stable { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.35); color: #86efac; }
+        .xmb-badge.dev { background: rgba(251,191,36,0.18); border-color: rgba(251,191,36,0.35); color: #fde68a; }
+        .xmb-badge.legacy { background: rgba(156,163,175,0.18); border-color: rgba(156,163,175,0.3); color: #d1d5db; }
+        /* hide main XMB when any XMB submenu open — only submenu + background remain */
+        body.dashboard-open #xmb-viewport,
+        body.settings-open #xmb-viewport { opacity: 0; visibility: hidden; pointer-events: none; filter: blur(1.5px); transform: scale(0.98); transition: opacity 0.28s var(--ease), visibility 0.28s var(--ease), filter 0.28s var(--ease), transform 0.28s var(--ease); }
+        body.dashboard-open #clock, body.settings-open #clock,
+        body.dashboard-open #controls-hint, body.settings-open #controls-hint,
+        body.dashboard-open #gamepad-hint, body.settings-open #gamepad-hint { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.25s var(--ease), visibility 0.25s var(--ease); }
+        /* submenu active item glow — stronger than main XMB */
+        #dashboard-xmb-layer .item, #settings-xmb-layer .item { color: rgba(255,255,255,0.42); }
+        #dashboard-xmb-layer .item.active, #settings-xmb-layer .item.active { color: #ffffff !important; font-size: 1.38rem; font-weight: 500; text-shadow: 0 0 12px rgba(255,255,255,0.85), 0 0 22px rgba(96,165,250,0.45), 0 0 36px rgba(139,92,246,0.22); transform: translateX(14px); }
+        /* Settings XMB submenu — mirrors dashboard layer */
+        #settings-xmb-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 50;
+            display: block;
+            opacity: 1;
+            visibility: visible;
+            transition: opacity 0.3s var(--ease), visibility 0.3s var(--ease);
+            background: radial-gradient(ellipse at 30% 50%, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0.55) 100%);
+            backdrop-filter: blur(1.5px);
+        }
+        #settings-xmb-layer.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+        #settings-xmb-layer.hidden #settings-xmb-row { transform: translateX(40px); opacity: 0; }
+        #settings-xmb-row {
+            position: absolute;
+            top: 40vh;
+            left: 30vw;
+            display: flex;
+            transition: transform var(--transition-speed) var(--ease), opacity var(--transition-speed) var(--ease);
+            will-change: transform;
+        }
+        #settings-xmb-layer.hidden .xmb-submenu-breadcrumb { opacity: 0; }
+        /* theme swatch inline */
+        .xmb-swatch { display:inline-block; width:14px; height:14px; border-radius:999px; margin-right:8px; border:1px solid rgba(255,255,255,0.2); vertical-align:middle; }
+        .xmb-badge.on { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.4); color: #86efac; }
+        .xmb-badge.off { background: rgba(107,114,128,0.16); border-color: rgba(107,114,128,0.3); color: #9ca3af; }
+        .xmb-badge.active { background: rgba(99,102,241,0.22); border-color: #818cf8; color: #c7d2fe; box-shadow: 0 0 10px rgba(99,102,241,0.25); }
+        .dev-gate-note { text-align: center; font-size: 0.8rem; color: rgba(255,255,255,0.45); margin-top: 14px; line-height: 1.4; }
+        .dev-gate-note strong { color: #fde68a; }
+        /* General config modal reuse */
+        .general-modal { max-width: 560px; text-align: left; }
+        .general-modal h2 { text-align: center; }
+        .general-modal .modal-icon { text-align: center; display: block; }
+    </style>
+</head>
+<body>
+
+    <!-- Background -->
+    <div class="bg-container">
+        <div class="wave"></div>
+        <div class="wave"></div>
+    </div>
+
+    <!-- UI Overlays -->
+    <div id="clock">00:00 AM</div>
+    <div class="controls-hint" id="controls-hint">USE ARROW KEYS / D-PAD TO NAVIGATE • ENTER / A TO SELECT • BACKSPACE / B / ESC TO CLOSE</div>
+    <div id="gamepad-hint" style="position:absolute; bottom:3vh; right:3vw; font-size:0.7rem; color:rgba(255,255,255,0.3); display:none; align-items:center; gap:6px; letter-spacing:0.5px;"><span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M182-200q-51 0-79-35.5T82-322l42-300q9-60 53.5-99T282-760h396q60 0 104.5 39t53.5 99l42 300q7 51-21 86.5T778-200q-21 0-39-7.5T706-230l-90-90H344l-90 90q-15 15-33 22.5t-39 7.5Zm16-86 114-114h336l114 114q2 2 16 6 11 0 17.5-6.5T800-304l-44-308q-4-29-26-48.5T678-680H282q-30 0-52 19.5T204-612l-44 308q-2 11 4.5 17.5T182-280q2 0 16-6Zm510.5-165.5Q720-463 720-480t-11.5-28.5Q697-520 680-520t-28.5 11.5Q640-497 640-480t11.5 28.5Q663-440 680-440t28.5-11.5Zm-80-120Q640-583 640-600t-11.5-28.5Q617-640 600-640t-28.5 11.5Q560-617 560-600t11.5 28.5Q583-560 600-560t28.5-11.5ZM310-440h60v-70h70v-60h-70v-70h-60v70h-70v60h70v70Zm170-40Z"/></svg></span> <span id="gamepad-status">Controller connected</span></div>
+
+    <div id="info-panel">
+        <div id="info-title">Title</div>
+        <div id="info-desc">Description goes here...</div>
+    </div>
+
+    <!-- Main XMB Viewport -->
+    <div id="xmb-viewport">
+        <div id="xmb-row"></div>
+    </div>
+
+    <!-- Not-Implemented Popup -->
+    <div id="popup-overlay" class="overlay hidden" onclick="if(event.target===this) hidePopup()">
+        <div class="modal">
+            <div class="modal-icon"><span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M686-132 444-376q-20 8-40.5 12t-43.5 4q-100 0-170-70t-70-170q0-36 10-68.5t28-61.5l146 146 72-72-146-146q29-18 61.5-28t68.5-10q100 0 170 70t70 170q0 23-4 43.5T584-516l244 242q12 12 12 29t-12 29l-84 84q-12 12-29 12t-29-12Zm29-85 27-27-256-256q18-20 26-46.5t8-53.5q0-60-38.5-104.5T386-758l74 74q12 12 12 28t-12 28L332-500q-12 12-28 12t-28-12l-74-74q9 57 53.5 95.5T360-440q26 0 52-8t47-25l256 256ZM472-488Z"/></svg></span></div>
+            <h2>Not Implemented Yet</h2>
+            <p>This feature is not implemented yet.<br><strong>Try using the Dashboard</strong> for now — it's where all the real magic happens. <span class="mtt-icon" aria-hidden="true" style="color:#a78bfa"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M852-212 732-332l56-56 120 120-56 56ZM708-692l-56-56 120-120 56 56-120 120Zm-456 0L132-812l56-56 120 120-56 56ZM108-212l-56-56 120-120 56 56-120 120Zm246-75 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Zm247-361Z"/></svg></span></p>
+            <button id="popup-btn" class="btn-primary kb-focus" onclick="hidePopup()"><span class="mtt-icon" aria-hidden="true" style="margin-right:6px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg></span> Got it</button>
+            <div class="kbd-hint"><kbd>ENTER</kbd> / <kbd>BACKSPACE</kbd> / <kbd>ESC</kbd> to close</div>
+        </div>
+    </div>
+
+    <!-- XMB Settings Overlay -->
+    <div id="settings-overlay" class="overlay hidden" onclick="if(event.target===this) hideSettings()">
+        <div class="modal settings-modal">
+            <div class="modal-icon"><span class="mtt-icon" aria-hidden="true" style="color:#a78bfa"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M400-240v-80h160v80H400ZM240-440v-80h480v80H240ZM120-640v-80h720v80H120Z"/></svg></span></div>
+            <h2>XMB Options</h2>
+            <p style="text-align:center; margin-bottom:18px; color:#aaa; font-size:0.9rem;">Personalize your XMB experience. Settings save to <code style="background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px; font-size:0.8rem;">xmbsettings.xml</code></p>
+            
+            <div id="setting-row-fullscreen" class="setting-row">
+                <div class="setting-label">
+                    <span><span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg></span> Open in Fullscreen</span>
+                    <span>Launch the XMB directly in fullscreen mode</span>
+                </div>
+                <div id="fullscreen-toggle" class="toggle" onclick="toggleFullscreenSetting()" role="switch" aria-checked="false" tabindex="-1">
+                    <div class="toggle-knob"></div>
+                </div>
+            </div>
+
+            <div style="margin-top: 8px;">
+                <div class="setting-label" style="margin-bottom:4px;">
+                    <span><span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="m270-120-10-88 114-314q15 14 32.5 23.5T444-484L334-182l-64 62Zm420 0-64-62-110-302q20-5 37.5-14.5T586-522l114 314-10 88ZM395-555q-35-35-35-85 0-39 22.5-69.5T440-752v-88h80v88q35 12 57.5 42.5T600-640q0 50-35 85t-85 35q-50 0-85-35Zm113.5-56.5Q520-623 520-640t-11.5-28.5Q497-680 480-680t-28.5 11.5Q440-657 440-640t11.5 28.5Q463-600 480-600t28.5-11.5Z"/></svg></span> Theme</span>
+                    <span>Choose your XMB color vibe</span>
+                </div>
+                <div id="theme-grid" class="theme-grid">
+                    <!-- injected by JS -->
+                </div>
+            </div>
+
+            <div class="settings-actions">
+                <button id="settings-done-btn" class="btn-primary" onclick="hideSettings()"><span class="mtt-icon" aria-hidden="true" style="margin-right:6px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg></span> Done</button>
+            </div>
+            <div class="kbd-hint"><kbd>↑</kbd><kbd>↓</kbd> navigate • <kbd>←</kbd><kbd>→</kbd> theme grid • <kbd>ENTER</kbd> select • <kbd>BACKSPACE</kbd>/<kbd>ESC</kbd> close</div>
+        </div>
+    </div>
+
+    <!-- General Config Overlay (Dev Mode) -->
+    <div id="general-config-overlay" class="overlay hidden" onclick="if(event.target===this) hideGeneralConfig()">
+        <div class="modal general-modal">
+            <div class="modal-icon"><span class="mtt-icon" aria-hidden="true" style="color:#fbbf24"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M739-83.5q-7-2.5-13-8.5L522-296q-6-6-8.5-13t-2.5-15q0-8 2.5-15t8.5-13l85-85q6-6 13-8.5t15-2.5q8 0 15 2.5t13 8.5l204 204q6 6 8.5 13t2.5 15q0 8-2.5 15t-8.5 13l-85 85q-6 6-13 8.5T754-81q-8 0-15-2.5Zm15-92.5 29-29-147-147-29 29 147 147ZM189.5-83q-7.5-3-13.5-9l-84-84q-6-6-9-13.5T80-205q0-8 3-15t9-13l212-212h85l34-34-165-165h-57L80-765l113-113 121 121v57l165 165 116-116-43-43 56-56H495l-28-28 142-142 28 28v113l56-56 142 142q17 17 26 38.5t9 45.5q0 24-9 46t-26 39l-85-85-56 56-42-42-207 207v84L233-92q-6 6-13 9t-15 3q-8 0-15.5-3Zm15.5-93 170-170v-29h-29L176-205l29 29Zm0 0-29-29 15 14 14 15Zm549 0 29-29-29 29Z"/></svg></span></div>
+            <h2>General Config Settings</h2>
+            <p style="text-align:center; margin-bottom:18px; color:#aaa; font-size:0.9rem;">General behavior toggles. Saved to <code style="background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px; font-size:0.8rem;">xmbsettings.xml</code></p>
+            <div id="setting-row-devmode" class="setting-row">
+                <div class="setting-label">
+                    <span><span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M200-120q-51 0-72.5-45.5T138-250l222-270v-240h-40q-17 0-28.5-11.5T280-800q0-17 11.5-28.5T320-840h320q17 0 28.5 11.5T680-800q0 17-11.5 28.5T640-760h-40v240l222 270q32 39 10.5 84.5T760-120H200Zm0-80h560L520-492v-268h-80v268L200-200Zm280-280Z"/></svg></span> Dev Mode</span>
+                    <span>When off you only see Dashboard V2. Turn on to reveal all 4 dashboards</span>
+                </div>
+                <div id="devmode-toggle" class="toggle" onclick="toggleDevMode()" role="switch" aria-checked="false" tabindex="-1">
+                    <div class="toggle-knob"></div>
+                </div>
+            </div>
+            <div class="settings-actions">
+                <button id="general-done-btn" class="btn-primary" onclick="hideGeneralConfig()"><span class="mtt-icon" aria-hidden="true" style="margin-right:6px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg></span> Done</button>
+            </div>
+            <div class="kbd-hint"><kbd>↑</kbd><kbd>↓</kbd> navigate • <kbd>ENTER</kbd>/<kbd>←</kbd><kbd>→</kbd> toggle • <kbd>BACKSPACE</kbd>/<kbd>ESC</kbd> close</div>
+        </div>
+    </div>
+
+    <!-- Dashboard XMB Submenu — proper XMB (not a modal) -->
+    <div id="dashboard-xmb-layer" class="hidden" aria-hidden="true" onclick="if(event.target===this) hideDashboardSubmenu()">
+        <div class="xmb-submenu-breadcrumb"><span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M560-240 320-480l240-240 56 56-184 184 184 184-56 56Z"/></svg></span> Game Modes <span style="opacity:0.5">›</span> <strong>Dashboard</strong> <span style="opacity:0.35; margin-left:8px; letter-spacing:0.8px; text-transform:none; font-size:0.68rem;"><kbd style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); border-bottom-width:2px; padding:1px 5px; border-radius:4px; font-family:inherit;">B</kbd> / <kbd style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); border-bottom-width:2px; padding:1px 5px; border-radius:4px; font-family:inherit;">BACKSPACE</kbd> back</span></div>
+        <div id="dashboard-xmb-row">
+            <div class="category-group active" id="dash-cat">
+                <div class="category-icon-container">
+                    <span class="mtt-icon category-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M520-600v-240h320v240H520ZM120-440v-400h320v400H120Zm400 320v-400h320v400H520Zm-400 0v-240h320v240H120Zm80-400h160v-240H200v240Zm400 320h160v-240H600v240Zm0-480h160v-80H600v80ZM200-200h160v-80H200v80Zm160-320Zm240-160Zm0 240ZM360-280Z"/></svg></span>
+                    <div class="category-title">Dashboard</div>
+                </div>
+                <div class="items-column-wrapper" style="opacity:1; visibility:visible">
+                    <div class="items-column" id="dash-col"></div>
+                </div>
+            </div>
+        </div>
+        <div id="dashboard-dev-note" class="xmb-submenu-devnote"></div>
+    </div>
+
+    <!-- XMB Settings XMB Submenu — proper XMB (not a modal) -->
+    <div id="settings-xmb-layer" class="hidden" aria-hidden="true" onclick="if(event.target===this) hideSettingsXMB()">
+        <div class="xmb-submenu-breadcrumb"><span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M560-240 320-480l240-240 56 56-184 184 184 184-56 56Z"/></svg></span> XMB Options <span style="opacity:0.5">›</span> <strong>Settings</strong> <span style="opacity:0.35; margin-left:8px; letter-spacing:0.8px; text-transform:none; font-size:0.68rem;"><kbd style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); border-bottom-width:2px; padding:1px 5px; border-radius:4px; font-family:inherit;">B</kbd> / <kbd style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.12); border-bottom-width:2px; padding:1px 5px; border-radius:4px; font-family:inherit;">BACKSPACE</kbd> back</span></div>
+        <div id="settings-xmb-row">
+            <div class="category-group active" id="settings-cat">
+                <div class="category-icon-container">
+                    <span class="mtt-icon category-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M400-240v-80h160v80H400ZM240-440v-80h480v80H240ZM120-640v-80h720v80H120Z"/></svg></span>
+                    <div class="category-title">XMB Options</div>
+                </div>
+                <div class="items-column-wrapper" style="opacity:1; visibility:visible">
+                    <div class="items-column" id="settings-col"></div>
+                </div>
+            </div>
+        </div>
+        <div id="settings-dev-note" class="xmb-submenu-devnote"></div>
+    </div>
+
+    <script>
+        // --- Theme definitions (mirrors python xmb_settings.THEMES) ---
+        const THEMES = {
+            default:       { name: "Default",       desc: "Deep-space blue", bg: "#050914", to: "#0a1128", wave1: "rgba(30, 80, 150, 0.15)", wave2: "rgba(80, 30, 150, 0.1)" },
+            dark_purple:   { name: "Dark Purple",   desc: "Royal void",      bg: "#0d0514", to: "#1a0a2e", wave1: "rgba(120, 40, 180, 0.18)", wave2: "rgba(60, 20, 120, 0.12)" },
+            crimson_red:   { name: "Crimson Red",   desc: "Ember core",      bg: "#140505", to: "#2e0a0a", wave1: "rgba(180, 30, 30, 0.16)", wave2: "rgba(120, 20, 60, 0.12)" },
+            midnight_green:{ name: "Midnight Green",desc: "Forest night",    bg: "#05140a", to: "#0a2814", wave1: "rgba(30, 150, 80, 0.14)", wave2: "rgba(20, 100, 60, 0.11)" },
+            ocean_blue:    { name: "Ocean Blue",    desc: "Abyssal teal",    bg: "#05141a", to: "#0a2830", wave1: "rgba(20, 140, 160, 0.16)", wave2: "rgba(30, 80, 150, 0.11)" },
+            sunset_orange: { name: "Sunset Orange", desc: "Dusk ember",      bg: "#140a05", to: "#2e1a0a", wave1: "rgba(200, 90, 20, 0.15)", wave2: "rgba(160, 40, 80, 0.11)" },
+        };
+        const THEME_IDS = Object.keys(THEMES);
+        let currentTheme = "default";
+        let fullscreenEnabled = false;
+        let devModeEnabled = false;
+
+        // --- Settings keyboard navigation state ---
+        let settingsFocusRow = 0; // 0=fullscreen toggle, 1=theme grid, 2=done button
+        let settingsThemeIndex = 0; // index into THEME_IDS when row==1
+
+        // --- Dashboard submenu data + dev-mode gating ---
+        const ALL_DASHBOARDS = [
+            { id: "v2",      name: "MTT Dashboard V2",      badge: "Stable", icon: "fa-rocket",     desc: "Game System Debugger — XMB themes, fullscreen follows settings. Recommended.", api: "launch_dashboard_v2", terminal: "python -m game.core.renderer.dashboard_v2.dashboard_v2" },
+            { id: "legacy",  name: "MTT Dashboard",         badge: "Legacy", icon: "fa-table-columns", desc: "Original dashboard — outdated, please use V2 instead.", api: "launch_dashboard",   terminal: "python -m game.core.renderer.dashboard.dashboard" },
+            { id: "v3",      name: "Dashboard V3",          badge: "Dev",    icon: "fa-gamepad",    desc: "Console Hub — controller-first, no commands, pure UI.", api: "launch_dashboard_v3", terminal: "python -m game.core.renderer.dashboard_v3.dashboard_v3" },
+            { id: "v4",      name: "Dashboard V4",          badge: "New",      icon: "fa-window-maximize", desc: "Native Desktop Hub — PyQt6 with dark console themes, full command bridge.", api: "launch_dashboard_v4", terminal: "python -m game.core.renderer.dashboard_v4.dashboard_v4" },
+        ];
+        let dashboardFocusIndex = 0; // index into filtered list
+        let generalFocusRow = 0; // 0=dev toggle, 1=done
+
+        function getFilteredDashboards() {
+            if (devModeEnabled) return ALL_DASHBOARDS.slice();
+            return ALL_DASHBOARDS.filter(d => d.id === "v2");
+        }
+
+        function applyTheme(themeId) {
+            const t = THEMES[themeId] || THEMES.default;
+            currentTheme = themeId;
+            const r = document.documentElement;
+            r.style.setProperty('--bg-main', t.bg);
+            r.style.setProperty('--bg-to', t.to);
+            r.style.setProperty('--wave1', t.wave1);
+            r.style.setProperty('--wave2', t.wave2);
+            document.body.style.backgroundColor = t.bg;
+            document.querySelectorAll('.theme-option').forEach(el => {
+                el.classList.toggle('active', el.dataset.theme === themeId);
+            });
+            // sync keyboard theme index to newly selected theme
+            const idx = THEME_IDS.indexOf(themeId);
+            if (idx !== -1) settingsThemeIndex = idx;
+        }
+
+        function buildThemeGrid() {
+            const grid = document.getElementById('theme-grid');
+            grid.innerHTML = '';
+            THEME_IDS.forEach((id, idx) => {
+                const t = THEMES[id];
+                const opt = document.createElement('div');
+                opt.className = 'theme-option' + (id === currentTheme ? ' active' : '');
+                opt.dataset.theme = id;
+                opt.dataset.index = String(idx);
+                opt.innerHTML = `
+                    <div class="theme-swatch" style="background: linear-gradient(135deg, ${t.bg} 0%, ${t.to} 100%);"></div>
+                    <div class="theme-name">${t.name}</div>
+                    <div class="theme-desc">${t.desc}</div>
+                `;
+                opt.onclick = () => {
+                    settingsFocusRow = 1;
+                    settingsThemeIndex = idx;
+                    updateSettingsFocusUI();
+                    selectTheme(id);
+                };
+                grid.appendChild(opt);
+            });
+            updateSettingsFocusUI();
+        }
+
+        async function selectTheme(themeId) {
+            applyTheme(themeId);
+            playTick('select');
+            try {
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.set_theme) {
+                    await window.pywebview.api.set_theme(themeId);
+                } else {
+                    localStorage.setItem('xmb_theme', themeId);
+                }
+            } catch(e) { console.error('set_theme failed', e); }
+            // re-apply focus highlight after re-render side effects
+            updateSettingsFocusUI();
+        }
+
+        function updateFullscreenToggleUI() {
+            const tog = document.getElementById('fullscreen-toggle');
+            if (!tog) return;
+            tog.classList.toggle('on', fullscreenEnabled);
+            tog.setAttribute('aria-checked', String(fullscreenEnabled));
+        }
+
+        async function toggleFullscreenSetting() {
+            fullscreenEnabled = !fullscreenEnabled;
+            updateFullscreenToggleUI();
+            playTick('select');
+            try {
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.set_fullscreen) {
+                    await window.pywebview.api.set_fullscreen(fullscreenEnabled);
+                } else {
+                    localStorage.setItem('xmb_fullscreen', String(fullscreenEnabled));
+                }
+            } catch(e) { console.error('set_fullscreen failed', e); }
+            updateSettingsFocusUI();
+        }
+
+        function whenPywebviewReady() {
+            return new Promise(resolve => {
+                if (window.pywebview && window.pywebview.api) { resolve(true); return; }
+                let settled = false;
+                const done = () => { if (settled) return; settled = true; resolve(true); };
+                window.addEventListener('pywebviewready', done, { once: true });
+                let tries = 0;
+                const iv = setInterval(() => {
+                    if (window.pywebview && window.pywebview.api) { clearInterval(iv); done(); }
+                    else if (++tries > 50) { clearInterval(iv); if (!settled) { settled = true; resolve(false); } }
+                }, 100);
+            });
+        }
+
+        async function loadXmbSettings() {
+            let loadedFromPython = false;
+            try {
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.get_xmb_settings) {
+                    const res = await window.pywebview.api.get_xmb_settings();
+                    if (res && res.settings) {
+                        fullscreenEnabled = !!res.settings.fullscreen;
+                        // strip whitespace, ensure valid
+                        let t = (res.settings.theme || 'default').trim();
+                        if (THEMES[t]) currentTheme = t;
+                        else currentTheme = 'default';
+                        devModeEnabled = !!res.settings.dev_mode;
+                        loadedFromPython = true;
+                    }
+                }
+                // fallback: also check localStorage if python didn't load (browser preview)
+                if (!loadedFromPython) {
+                    const fs = localStorage.getItem('xmb_fullscreen');
+                    if (fs !== null) fullscreenEnabled = fs === 'true';
+                    const th = localStorage.getItem('xmb_theme');
+                    if (th && THEMES[th]) currentTheme = th;
+                    const dm = localStorage.getItem('xmb_dev_mode');
+                    if (dm !== null) devModeEnabled = dm === 'true';
+                } else {
+                    // sync python -> localStorage for browser preview consistency
+                    try { localStorage.setItem('xmb_dev_mode', String(devModeEnabled)); } catch(e) {}
+                    try { localStorage.setItem('xmb_fullscreen', String(fullscreenEnabled)); } catch(e) {}
+                    try { localStorage.setItem('xmb_theme', currentTheme); } catch(e) {}
+                }
+                // also try dedicated dev_mode API for forward compat
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.get_dev_mode) {
+                    try {
+                        const dmRes = await window.pywebview.api.get_dev_mode();
+                        if (dmRes && typeof dmRes.dev_mode === 'boolean') devModeEnabled = !!dmRes.dev_mode;
+                    } catch(e) {}
+                }
+            } catch(e) { console.error('load settings failed', e); }
+            const idx = THEME_IDS.indexOf(currentTheme);
+            settingsThemeIndex = idx === -1 ? 0 : idx;
+            applyTheme(currentTheme);
+            updateFullscreenToggleUI();
+            updateDevModeToggleUI();
+            buildThemeGrid();
+        }
+
+        function updateDevModeToggleUI() {
+            const tog = document.getElementById('devmode-toggle');
+            if (!tog) return;
+            tog.classList.toggle('on', devModeEnabled);
+            tog.setAttribute('aria-checked', String(devModeEnabled));
+        }
+
+        async function toggleDevMode() {
+            devModeEnabled = !devModeEnabled;
+            updateDevModeToggleUI();
+            playTick('select');
+            try {
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.set_dev_mode) {
+                    await window.pywebview.api.set_dev_mode(devModeEnabled);
+                } else {
+                    localStorage.setItem('xmb_dev_mode', String(devModeEnabled));
+                }
+            } catch(e) { console.error('set_dev_mode failed', e); }
+            // legacy no-op
+            try { updateGeneralConfigFocusUI(); } catch(e) {}
+            if (isDashboardOpen()) { buildDashboardList(); updateDashboardFocusUI(); }
+            if (isSettingsOpen()) { buildSettingsXMBList(); updateSettingsXMBFocusUI(); }
+        }
+        // legacy modal focus — now proxied to XMB layer
+        function updateSettingsFocusUI() {
+            if (isSettingsOpen()) { buildSettingsXMBList(); updateSettingsXMBFocusUI(); }
+        }
+
+        // --- Popup helpers ---
+        function showPopup(msg) {
+            const overlay = document.getElementById('popup-overlay');
+            const p = overlay.querySelector('p');
+            if (msg) p.innerHTML = msg;
+            else p.innerHTML = 'This feature is not implemented yet.<br><strong>Try using the Dashboard</strong> for now — it\'s where all the real magic happens. <span class="mtt-icon" aria-hidden="true" style="color:#a78bfa"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M852-212 732-332l56-56 120 120-56 56ZM708-692l-56-56 120-120 56 56-120 120Zm-456 0L132-812l56-56 120 120-56 56ZM108-212l-56-56 120-120 56 56-120 120Zm246-75 126-76 126 77-33-144 111-96-146-13-58-136-58 135-146 13 111 97-33 143ZM233-120l65-281L80-590l288-25 112-265 112 265 288 25-218 189 65 281-247-149-247 149Zm247-361Z"/></svg></span>';
+            overlay.classList.remove('hidden');
+            // popup has only one focusable button
+            const btn = document.getElementById('popup-btn');
+            if (btn) { btn.classList.add('kb-focus'); }
+            playTick('select');
+        }
+        function hidePopup() {
+            const overlay = document.getElementById('popup-overlay');
+            if (overlay.classList.contains('hidden')) return;
+            overlay.classList.add('hidden');
+            const btn = document.getElementById('popup-btn');
+            if (btn) btn.classList.remove('kb-focus');
+            playTick('move');
+        }
+        function isPopupOpen() {
+            return !document.getElementById('popup-overlay').classList.contains('hidden');
+        }
+        function isSettingsOpen() {
+            const el = document.getElementById('settings-xmb-layer');
+            return el && !el.classList.contains('hidden');
+        }
+        // legacy: general config now merged into settings XMB layer
+        function isGeneralConfigOpen() { return false; }
+        function isDashboardOpen() {
+            const el = document.getElementById('dashboard-xmb-layer');
+            return el && !el.classList.contains('hidden');
+        }
+        function isOverlayOpen() {
+            return isPopupOpen() || isSettingsOpen() || isDashboardOpen();
+        }
+
+        // --- XMB Settings helpers (proper XMB style, replaces modal dialogs) ---
+        let settingsXMBFocus = 0;
+        // helper to get ordered settings items for XMB list
+        function getSettingsXMBItems() {
+            const items = [];
+            // 0: Fullscreen toggle
+            items.push({ id: 'fullscreen', name: fullscreenEnabled ? 'Fullscreen: On' : 'Fullscreen: Off', desc: 'Launch the XMB directly in fullscreen mode (saves to xmbsettings.xml).', badge: fullscreenEnabled ? 'ON' : 'OFF', badgeCls: fullscreenEnabled ? 'on' : 'off', icon: 'fa-expand' });
+            // 1..n: Themes as individual XMB items
+            THEME_IDS.forEach(tid => {
+                const t = THEMES[tid];
+                const active = tid === currentTheme;
+                items.push({ id: 'theme:'+tid, themeId: tid, name: t.name, desc: t.desc + (active ? ' — Active' : ''), badge: active ? 'Active' : '', badgeCls: active ? 'active' : '', swatch: t.bg, icon: 'fa-palette', active });
+            });
+            // last: Dev Mode toggle
+            items.push({ id: 'devmode', name: devModeEnabled ? 'Dev Mode: On' : 'Dev Mode: Off', desc: 'When off you only see Dashboard V2. Turn on to reveal all 4 dashboards (saves to xmbsettings.xml).', badge: devModeEnabled ? 'ON' : 'OFF', badgeCls: devModeEnabled ? 'on' : 'off', icon: 'fa-flask' });
+            return items;
+        }
+        function buildSettingsXMBList() {
+            const col = document.getElementById('settings-col');
+            const noteEl = document.getElementById('settings-dev-note');
+            if (!col) return;
+            const items = getSettingsXMBItems();
+            if (settingsXMBFocus >= items.length) settingsXMBFocus = items.length - 1;
+            if (settingsXMBFocus < 0) settingsXMBFocus = 0;
+            col.innerHTML = '';
+            items.forEach((it, idx) => {
+                const el = document.createElement('div');
+                el.className = 'item' + (idx === settingsXMBFocus ? ' active' : '');
+                el.id = `settings-item-${idx}`;
+                let prefix = '';
+                if (it.swatch) prefix = `<span class="xmb-swatch" style="background:${it.swatch}"></span>`;
+                else if (it.icon) prefix = `<span class="mtt-icon" data-fa="${it.icon}" style="margin-right:8px; opacity:0.7"></span>`;
+                const badge = it.badge ? `<span class="xmb-badge ${it.badgeCls}">${it.badge}</span>` : '';
+                el.innerHTML = `${prefix}${it.name}${badge}`;
+                el.onclick = () => { settingsXMBFocus = idx; updateSettingsXMBFocusUI(); activateSettingsXMBItem(idx); };
+                col.appendChild(el);
+            });
+            noteEl.innerHTML = '<span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M424-320q0-81 14.5-116.5T500-514q41-36 62.5-62.5T584-637q0-41-27.5-68T480-732q-51 0-77.5 31T365-638l-103-44q21-64 77-111t141-47q105 0 161.5 58.5T698-641q0 50-21.5 85.5T609-475q-49 47-59.5 71.5T539-320H424Zm56 240q-33 0-56.5-23.5T400-160q0-33 23.5-56.5T480-240q33 0 56.5 23.5T560-160q0 33-23.5 56.5T480-80Z"/></svg></span> Saved to <code style="background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px; font-size:0.78rem;">xmbsettings.xml</code> — changes apply instantly.';
+            updateSettingsXMBInfoPanel();
+        }
+        function updateSettingsXMBFocusUI() {
+            const col = document.getElementById('settings-col');
+            if (!col) return;
+            const offset = -(settingsXMBFocus * itemHeight);
+            col.style.transform = `translateY(${offset}px)`;
+            col.querySelectorAll('.item').forEach((el, idx) => el.classList.toggle('active', idx === settingsXMBFocus));
+            updateSettingsXMBInfoPanel();
+        }
+        function updateSettingsXMBInfoPanel() {
+            const panel = document.getElementById('info-panel');
+            const titleEl = document.getElementById('info-title');
+            const descEl = document.getElementById('info-desc');
+            const items = getSettingsXMBItems();
+            const it = items[settingsXMBFocus];
+            if (!it) return;
+            panel.classList.remove('visible');
+            setTimeout(() => {
+                titleEl.innerText = it.name.replace(/:.*/, '').trim() || it.name;
+                // for themes show full name + desc, for toggles show state desc
+                descEl.innerText = it.desc;
+                panel.classList.add('visible');
+            }, 120);
+        }
+        function showSettingsXMB(initialIndex = 0) {
+            const layer = document.getElementById('settings-xmb-layer');
+            const items = getSettingsXMBItems();
+            settingsXMBFocus = Math.max(0, Math.min(initialIndex, items.length - 1));
+            buildSettingsXMBList();
+            layer.classList.remove('hidden');
+            layer.setAttribute('aria-hidden', 'false');
+            document.body.classList.add('settings-open');
+            updateSettingsXMBFocusUI();
+            playTick('select');
+        }
+        function hideSettingsXMB() {
+            const layer = document.getElementById('settings-xmb-layer');
+            if (layer.classList.contains('hidden')) return;
+            layer.classList.add('hidden');
+            layer.setAttribute('aria-hidden', 'true');
+            document.body.classList.remove('settings-open');
+            playTick('move');
+            setTimeout(() => updateInfoPanel(), 120);
+        }
+        // compat aliases (old modal names)
+        function showSettings() { showSettingsXMB(0); }
+        function hideSettings() { hideSettingsXMB(); }
+        function showGeneralConfig() { const items=getSettingsXMBItems(); const idx=items.findIndex(i=>i.id==='devmode'); showSettingsXMB(idx===-1?0:idx); }
+        function hideGeneralConfig() { hideSettingsXMB(); }
+        function updateGeneralConfigFocusUI() {}
+        function updateSettingsFocusUI() { if (isSettingsOpen()) buildSettingsXMBList(); }
+        function handleGeneralConfigKey(e) { return handleSettingsXMBKey(e); }
+        async function activateSettingsXMBItem(idx) {
+            const items = getSettingsXMBItems();
+            const it = items[idx];
+            if (!it) return;
+            if (it.id === 'fullscreen') { await toggleFullscreenSetting(); buildSettingsXMBList(); updateSettingsXMBFocusUI(); }
+            else if (it.id && it.id.startsWith('theme:')) { await selectTheme(it.themeId); buildSettingsXMBList(); updateSettingsXMBFocusUI(); }
+            else if (it.id === 'devmode') { await toggleDevMode(); buildSettingsXMBList(); updateSettingsXMBFocusUI(); }
+        }
+        function handleSettingsXMBKey(e) {
+            const key = e.key;
+            const items = getSettingsXMBItems();
+            const total = items.length || 1;
+            if (key === 'Escape' || key === 'Backspace' || key === 'ArrowLeft') { e.preventDefault(); hideSettingsXMB(); return true; }
+            if (key === 'ArrowUp') { e.preventDefault(); settingsXMBFocus = (settingsXMBFocus - 1 + total) % total; playTick('move'); updateSettingsXMBFocusUI(); return true; }
+            if (key === 'ArrowDown') { e.preventDefault(); settingsXMBFocus = (settingsXMBFocus + 1) % total; playTick('move'); updateSettingsXMBFocusUI(); return true; }
+            if (key === 'ArrowRight') { e.preventDefault(); playTick('move'); return true; }
+            if (key === 'Enter' || key === ' ' || key === 'Spacebar') { e.preventDefault(); activateSettingsXMBItem(settingsXMBFocus); return true; }
+            return false;
+        }
+        // keep old name for navigation dispatcher
+        function handleSettingsKey(e) { return handleSettingsXMBKey(e); }
+
+        // --- Dashboard XMB submenu helpers (proper XMB style) ---
+        function buildDashboardList() {
+            const col = document.getElementById('dash-col');
+            const noteEl = document.getElementById('dashboard-dev-note');
+            const filtered = getFilteredDashboards();
+            if (dashboardFocusIndex >= filtered.length) dashboardFocusIndex = Math.max(0, filtered.length - 1);
+            if (dashboardFocusIndex < 0) dashboardFocusIndex = 0;
+            col.innerHTML = '';
+            filtered.forEach((d, idx) => {
+                const el = document.createElement('div');
+                el.className = 'item' + (idx === dashboardFocusIndex ? ' active' : '');
+                el.id = `dash-item-${idx}`;
+                const badgeCls = d.badge === 'Stable' ? 'stable' : (d.badge === 'Dev' ? 'dev' : 'legacy');
+                el.innerHTML = `${d.name} <span class="xmb-badge ${badgeCls}">${d.badge}</span>`;
+                el.onclick = () => { dashboardFocusIndex = idx; updateDashboardFocusUI(); launchDashboardByIndex(idx); };
+                col.appendChild(el);
+            });
+            // badge for note
+            if (!devModeEnabled) {
+                noteEl.innerHTML = '<span class="mtt-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M240-80q-33 0-56.5-23.5T160-160v-400q0-33 23.5-56.5T240-640h40v-80q0-83 58.5-141.5T480-920q83 0 141.5 58.5T680-720v80h40q33 0 56.5 23.5T800-560v400q0 33-23.5 56.5T720-80H240Zm0-80h480v-400H240v400Zm296.5-143.5Q560-327 560-360t-23.5-56.5Q513-440 480-440t-56.5 23.5Q400-393 400-360t23.5 56.5Q447-280 480-280t56.5-23.5ZM360-640h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80ZM240-160v-400 400Z"/></svg></span> Dev Mode is <strong>off</strong> — only V2 is shown. Enable in <strong>XMB Options → General Config Settings</strong> to unlock all dashboards.';
+            } else {
+                noteEl.innerHTML = '<span class="mtt-icon" aria-hidden="true" style="color:#fde68a"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M200-120q-51 0-72.5-45.5T138-250l222-270v-240h-40q-17 0-28.5-11.5T280-800q0-17 11.5-28.5T320-840h320q17 0 28.5 11.5T680-800q0 17-11.5 28.5T640-760h-40v240l222 270q32 39 10.5 84.5T760-120H200Zm0-80h560L520-492v-268h-80v268L200-200Zm280-280Z"/></svg></span> Dev Mode is <strong>on</strong> — all dashboards unlocked. <span style="opacity:0.6">Includes legacy/dev builds.</span>';
+            }
+            updateDashboardInfoPanel();
+        }
+        function updateDashboardFocusUI() {
+            const filtered = getFilteredDashboards();
+            const col = document.getElementById('dash-col');
+            if (!col) return;
+            // translate like main XMB
+            const offset = -(dashboardFocusIndex * itemHeight);
+            col.style.transform = `translateY(${offset}px)`;
+            col.querySelectorAll('.item').forEach((el, idx) => {
+                el.classList.toggle('active', idx === dashboardFocusIndex);
+            });
+            updateDashboardInfoPanel();
+        }
+        function updateDashboardInfoPanel() {
+            const panel = document.getElementById('info-panel');
+            const titleEl = document.getElementById('info-title');
+            const descEl = document.getElementById('info-desc');
+            const filtered = getFilteredDashboards();
+            const d = filtered[dashboardFocusIndex];
+            if (!d) return;
+            // reuse same info-panel but show dashboard desc; mimic XMB fade
+            panel.classList.remove('visible');
+            setTimeout(() => {
+                titleEl.innerText = d.name;
+                descEl.innerText = d.desc;
+                panel.classList.add('visible');
+            }, 120);
+        }
+        function showDashboardSubmenu() {
+            const layer = document.getElementById('dashboard-xmb-layer');
+            dashboardFocusIndex = 0;
+            buildDashboardList();
+            layer.classList.remove('hidden');
+            layer.setAttribute('aria-hidden', 'false');
+            document.body.classList.add('dashboard-open');
+            // ensure info panel updates after build
+            updateDashboardFocusUI();
+            playTick('select');
+        }
+        function hideDashboardSubmenu() {
+            const layer = document.getElementById('dashboard-xmb-layer');
+            if (layer.classList.contains('hidden')) return;
+            layer.classList.add('hidden');
+            layer.setAttribute('aria-hidden', 'true');
+            document.body.classList.remove('dashboard-open');
+            playTick('move');
+            // restore main XMB info panel for current category/item
+            setTimeout(() => updateInfoPanel(), 120);
+        }
+        async function launchDashboardByIndex(idx) {
+            const filtered = getFilteredDashboards();
+            const d = filtered[idx];
+            if (!d) return;
+            playTick('select');
+            if (d.id === 'legacy') {
+                hideDashboardSubmenu();
+                showPopup(`<strong style=\"color:#fbbf24\"><span class=\"mtt-icon\" aria-hidden=\"true\" style=\"margin-right:6px\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 -960 960 960\" width=\"24\" height=\"24\" fill=\"currentColor\"><path d=\"m40-120 440-760 440 760H40Zm138-80h604L480-720 178-200Zm330.5-51.5Q520-263 520-280t-11.5-28.5Q497-320 480-320t-28.5 11.5Q440-297 440-280t11.5 28.5Q463-240 480-240t28.5-11.5ZM440-360h80v-200h-80v200Zm40-100Z\"/></svg></span> Dashboard Outdated</strong><br>This dashboard is outdated. Please use Dashboard V2 Instead <span class=\"mtt-icon\" aria-hidden=\"true\" style=\"color:#60a5fa; margin-left:4px\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 -960 960 960\" width=\"24\" height=\"24\" fill=\"currentColor\"><path d=\"M647-440H160v-80h487L423-744l57-56 320 320-320 320-57-56 224-224Z\"/></svg></span>`);
+                return;
+            }
+            if (window.pywebview && window.pywebview.api && window.pywebview.api[d.api]) {
+                try {
+                    const res = await window.pywebview.api[d.api]();
+                    if (res && res.status === 'success') {
+                        hideDashboardSubmenu();
+                        const iconColor = d.id==='v2' ? '#60a5fa' : d.id==='v3' ? '#22c55e' : '#a78bfa';
+                        showPopup(`<strong>${d.name}</strong> launching...<br><span style=\"opacity:0.7\">${d.desc} XMB is closing — ${d.name} will appear. <span class=\"mtt-icon\" data-fa=\"${d.icon}\" style=\"color:${iconColor}\"></span></span>`);
+                        setTimeout(()=>{ try{ window.close(); }catch(e){} }, 900);
+                        return;
+                    } else if (res && res.status === 'error') {
+                        showPopup(`Failed to launch ${d.name}:<br><code style=\"background:rgba(255,255,255,0.08); padding:4px 8px; border-radius:6px;\">${res.message||'unknown error'}</code>`);
+                        return;
+                    }
+                } catch(e){ console.error(e); }
+                showPopup(`Failed to launch ${d.name} — check console/py logs.<br><span style=\"opacity:0.7\">You can also run <code>${d.terminal}</code></span>`);
+            } else {
+                showPopup(`${d.name} launch needs the desktop app (pywebview).<br>Preview: run <code style=\"background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px;\">${d.terminal}</code> in your terminal. <span class=\"mtt-icon\" aria-hidden=\"true\" style=\"color:#34d399\"><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 -960 960 960\" width=\"24\" height=\"24\" fill=\"currentColor\"><path d=\"M480-160v-80h320v80H480ZM220-320l-56-56 183-184-183-184 56-56 240 240-240 240Z\"/></svg></span>`);
+            }
+        }
+        function handleDashboardKey(e) {
+            const key = e.key;
+            const filtered = getFilteredDashboards();
+            const total = filtered.length || 1;
+            if (key === 'Escape' || key === 'Backspace' || key === 'ArrowLeft') { e.preventDefault(); hideDashboardSubmenu(); return true; }
+            if (key === 'ArrowUp') {
+                e.preventDefault();
+                dashboardFocusIndex = (dashboardFocusIndex - 1 + total) % total;
+                playTick('move');
+                updateDashboardFocusUI();
+                return true;
+            }
+            if (key === 'ArrowDown') {
+                e.preventDefault();
+                dashboardFocusIndex = (dashboardFocusIndex + 1) % total;
+                playTick('move');
+                updateDashboardFocusUI();
+                return true;
+            }
+            if (key === 'ArrowRight') {
+                // Right in XMB normally would drill deeper; here just feedback
+                e.preventDefault(); playTick('move'); return true;
+            }
+            if (key === 'Enter' || key === ' ' || key === 'Spacebar') {
+                e.preventDefault();
+                launchDashboardByIndex(dashboardFocusIndex);
+                return true;
+            }
+            return false;
+        }
+
+        function getThemeGridCols() {
+            // match CSS: 3 cols normally, 2 cols under 600px
+            return window.innerWidth <= 600 ? 2 : 3;
+        }
+
+        function handlePopupKey(e) {
+            const key = e.key;
+            if (key === 'Escape' || key === 'Backspace' || key === 'Enter' || key === ' ' || key === 'Spacebar') {
+                e.preventDefault();
+                hidePopup();
+                return true;
+            }
+            // arrow keys also dismiss (XMB style: any confirm/back closes)
+            if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
+                // give subtle feedback but not close? Keep close on back-like keys only
+                // do nothing, but prevent XMB navigation underneath
+                e.preventDefault();
+                return true;
+            }
+            return false;
+        }
+
+        // legacy modal grid handler removed — now XMB style (handleSettingsXMBKey). Alias kept above.
+
+        // ---- Gamepad / Controller Support (D-Pad + A/B) ----
+        // Maps to keyboard: D-Pad -> Arrow keys, A (btn 0) -> Enter, B (btn 1) -> Backspace
+        let gamepadRAF = null;
+        let lastGamepadState = { up:false, down:false, left:false, right:false, a:false, b:false };
+        let gamepadRepeat = { up:0, down:0, left:0, right:0 };
+        let gamepadConnectedShown = false;
+
+        function simulateKey(key) {
+            const e = new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true });
+            window.dispatchEvent(e);
+        }
+
+        function updateGamepadHint(connected, name) {
+            const hint = document.getElementById('gamepad-hint');
+            const status = document.getElementById('gamepad-status');
+            if (!hint) return;
+            if (connected) {
+                hint.style.display = 'flex';
+                if (status) status.textContent = name ? `Controller: ${name}` : 'Controller connected';
+                // auto-hide after 3s
+                setTimeout(() => { if (hint) hint.style.opacity = '0.6'; }, 100);
+            } else {
+                hint.style.display = 'none';
+            }
+        }
+
+        function pollGamepad() {
+            const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+            let gp = null;
+            for (let i=0; i<pads.length; i++) { if (pads[i]) { gp = pads[i]; break; } }
+            if (gp) {
+                if (!gamepadConnectedShown) {
+                    gamepadConnectedShown = true;
+                    updateGamepadHint(true, gp.id);
+                    console.log('Gamepad connected:', gp.id);
+                }
+                const now = performance.now();
+                const dead = 0.5;
+                const ax0 = gp.axes[0] || 0;
+                const ax1 = gp.axes[1] || 0;
+                const btn = (idx) => !!(gp.buttons[idx] && gp.buttons[idx].pressed);
+                // D-Pad via buttons 12-15 plus left stick axes
+                const up = btn(12) || ax1 < -dead;
+                const down = btn(13) || ax1 > dead;
+                const left = btn(14) || ax0 < -dead;
+                const right = btn(15) || ax0 > dead;
+                const a = btn(0);
+                const b = btn(1);
+
+                const handleDir = (pressed, wasPressed, name, key) => {
+                    if (pressed) {
+                        if (!wasPressed) {
+                            simulateKey(key);
+                            gamepadRepeat[name] = now + 320; // initial hold delay
+                        } else if (now >= gamepadRepeat[name]) {
+                            simulateKey(key);
+                            gamepadRepeat[name] = now + 130; // repeat rate
+                        }
+                    }
+                };
+                handleDir(up, lastGamepadState.up, 'up', 'ArrowUp');
+                handleDir(down, lastGamepadState.down, 'down', 'ArrowDown');
+                handleDir(left, lastGamepadState.left, 'left', 'ArrowLeft');
+                handleDir(right, lastGamepadState.right, 'right', 'ArrowRight');
+
+                if (a && !lastGamepadState.a) simulateKey('Enter');
+                if (b && !lastGamepadState.b) simulateKey('Backspace');
+
+                lastGamepadState = { up, down, left, right, a, b };
+            } else {
+                // No pad - reset state so next connect doesn't think buttons held
+                if (gamepadConnectedShown && !pads.some(p=>p)) {
+                    // keep hint visible but could hide on disconnect event
+                }
+                lastGamepadState = { up:false, down:false, left:false, right:false, a:false, b:false };
+            }
+            gamepadRAF = requestAnimationFrame(pollGamepad);
+        }
+
+        function startGamepadLoop() {
+            if (gamepadRAF !== null) return;
+            gamepadRAF = requestAnimationFrame(pollGamepad);
+        }
+
+        window.addEventListener('gamepadconnected', (e) => {
+            console.log('Gamepad connected event:', e.gamepad.id);
+            gamepadConnectedShown = false; // force hint update next poll
+            updateGamepadHint(true, e.gamepad.id);
+            startGamepadLoop();
+        });
+        window.addEventListener('gamepaddisconnected', (e) => {
+            console.log('Gamepad disconnected:', e.gamepad.id);
+            updateGamepadHint(false);
+            gamepadConnectedShown = false;
+        });
+        // Fallback: start polling anyway (some browsers don't fire connect until button press)
+        // will auto-detect pad on first poll without event
+
+        // Menu data - will be populated dynamically from Python API
+        let xmbData = [];
+        
+        let activeCatIndex = 0;
+        let activeItemIndices = [];
+        let isMoving = false;
+        
+        // Fallback menu structure in case pywebview is not available
+        const fallbackXmbData = [
+            {
+                id: "game_modes",
+                title: "Game Modes",
+                icon: "fa-gamepad",
+                items: [
+                    { name: "Play Career Mode", desc: "Start a new or continue an existing Career Mode save. Build a reputation, own property, and grow across industries over time." },
+                    { name: "Play Sandbox Mode", desc: "Jump into a free-play world with no objectives. Spawn vehicles, tune the economy, and build without restriction." },
+                    { name: "Dashboard", desc: "Browse all Dashboard versions — V2 is stable, others require Dev Mode. Press Enter to open." },
+                    { name: "View Military Campaigns", desc: "Browse historical and modern combat campaigns, from WWI dogfights to network-centric modern warfare, and launch a mission." }
+                ]
+            },
+            {
+                id: "options",
+                title: "Options",
+                icon: "fa-cog",
+                items: [
+                    { name: "Mod Browser", desc: "Browse, enable, and configure installed mods. All mod data is YAML/CSV driven, no compilation required." },
+                    { name: "Game Options", desc: "Adjust display, audio, controls, and multiplayer settings." }
+                ]
+            },
+            {
+                id: "xmb_options",
+                title: "XMB Options",
+                icon: "fa-sliders",
+                items: [
+                    { name: "Display Settings", desc: "Configure fullscreen and display preferences for the XMB." },
+                    { name: "Theme Settings", desc: "Change the XMB visual theme — colors, waves, and accents." },
+                    { name: "General Config Settings", desc: "Configure general behavior — Dev Mode controls access to extra Dashboards." }
+                ]
+            },
+            {
+                id: "misc",
+                title: "Misc",
+                icon: "fa-ellipsis-h",
+                items: [
+                    { name: "Quit", desc: "Save progress and return to desktop." }
+                ]
+            }
+        ];
+        
+        // Initialize menu structure from Python API or use fallback
+        async function initializeMenuStructure() {
+            try {
+                if (typeof window.pywebview !== 'undefined' && window.pywebview.api) {
+                    const menuStructure = await window.pywebview.api.get_menu_structure();
+                    xmbData = menuStructure;
+                    console.log('Menu structure loaded from Python API');
+                } else {
+                    xmbData = fallbackXmbData;
+                    console.log('Using fallback menu structure (pywebview not available)');
+                }
+            } catch (error) {
+                console.error('Error loading menu structure:', error);
+                xmbData = fallbackXmbData;
+                console.log('Using fallback menu structure due to error');
+            }
+            
+            activeItemIndices = new Array(xmbData.length).fill(0);
+            buildDOM();
+            setupNavigation();
+            // load settings after DOM
+            await loadXmbSettings();
+        }
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playTick(type = 'move') {
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            if (type === 'move') {
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(600, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(300, audioCtx.currentTime + 0.03);
+                gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+            } else if (type === 'select') {
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(1200, audioCtx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            }
+
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.05);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        const rowEl = document.getElementById('xmb-row');
+        const catWidth = 240;
+        const itemHeight = 50;
+
+        async function handleMenuSelection() {
+            const catId = xmbData[activeCatIndex].id;
+            const itemIndex = activeItemIndices[activeCatIndex];
+            const selectedItem = xmbData[activeCatIndex].items[itemIndex];
+
+            // --- local UI actions that don't need pywebview ---
+            const notImplementedMsg = 'This feature is not implemented yet.<br><strong>Try using the Dashboard</strong> for now! <span class="mtt-icon" aria-hidden="true" style="color:#60a5fa"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M280-80v-100l120-84v-144L80-280v-120l320-224v-176q0-33 23.5-56.5T480-880q33 0 56.5 23.5T560-800v176l320 224v120L560-408v144l120 84v100l-200-60-200 60Z"/></svg></span>';
+
+            // Game Modes -> Dashboard submenu (dev-mode filtered)
+            if (catId === 'game_modes' && selectedItem.name === 'Dashboard') {
+                // Ensure fresh dev_mode value before opening
+                try {
+                    if (window.pywebview && window.pywebview.api && window.pywebview.api.get_dev_mode) {
+                        const r = await window.pywebview.api.get_dev_mode();
+                        if (r && typeof r.dev_mode === 'boolean') devModeEnabled = !!r.dev_mode;
+                    } else if (window.pywebview && window.pywebview.api && window.pywebview.api.get_xmb_settings) {
+                        const r2 = await window.pywebview.api.get_xmb_settings();
+                        if (r2 && r2.settings) devModeEnabled = !!r2.settings.dev_mode;
+                    } else {
+                        const dm = localStorage.getItem('xmb_dev_mode');
+                        if (dm !== null) devModeEnabled = dm === 'true';
+                    }
+                } catch(e) {}
+                showDashboardSubmenu();
+                // also ping python for analytics
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.open_dashboard_submenu) {
+                    try { await window.pywebview.api.open_dashboard_submenu(); } catch(e) {}
+                }
+                return;
+            }
+            if (catId === 'game_modes' && (selectedItem.name === 'Play Career Mode' || selectedItem.name === 'Play Sandbox Mode' || selectedItem.name === 'View Military Campaigns')) {
+                showPopup(notImplementedMsg);
+                if (window.pywebview && window.pywebview.api) {
+                    try {
+                        if (selectedItem.name === 'Play Career Mode') await window.pywebview.api.play_career_mode();
+                        else if (selectedItem.name === 'Play Sandbox Mode') await window.pywebview.api.play_sandbox_mode();
+                        else await window.pywebview.api.view_military_campaigns();
+                    } catch(e) { console.error(e); }
+                }
+                return;
+            }
+            if (catId === 'xmb_options') {
+                // sync settings before opening XMB submenu
+                try {
+                    if (window.pywebview && window.pywebview.api && window.pywebview.api.get_xmb_settings) {
+                        const r = await window.pywebview.api.get_xmb_settings();
+                        if (r && r.settings) {
+                            fullscreenEnabled = !!r.settings.fullscreen;
+                            devModeEnabled = !!r.settings.dev_mode;
+                            let t=(r.settings.theme||'default').trim();
+                            if (THEMES[t]) currentTheme=t;
+                        }
+                    }
+                } catch(e) {}
+                // focus: Display -> fullscreen (0), Theme -> first theme (1), General -> devMode (last)
+                let focusIdx = 0;
+                if (selectedItem.name === 'Theme Settings') focusIdx = 1;
+                else if (selectedItem.name === 'General Config Settings') {
+                    const items = getSettingsXMBItems();
+                    const devIdx = items.findIndex(i=>i.id==='devmode');
+                    focusIdx = devIdx===-1?0:devIdx;
+                }
+                showSettingsXMB(focusIdx);
+                if (window.pywebview && window.pywebview.api) {
+                    try {
+                        if (selectedItem.name === 'Display Settings') await window.pywebview.api.open_xmb_display_settings();
+                        else if (selectedItem.name === 'Theme Settings') await window.pywebview.api.open_xmb_theme_settings();
+                        else if (selectedItem.name === 'General Config Settings') await window.pywebview.api.open_xmb_general_config();
+                    } catch(e) {}
+                }
+                return;
+            }
+            // Dashboard V2 — XMB-themed debugger (new)
+            if (catId === 'misc' && selectedItem.name === 'Dashboard V2') {
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.launch_dashboard_v2) {
+                    try {
+                        const res = await window.pywebview.api.launch_dashboard_v2();
+                        if (res && res.status === 'success') {
+                            showPopup(`<strong>Dashboard V2</strong> launching...<br><span style="opacity:0.7">Game System Debugger — XMB theme synced • fullscreen follows <code>xmbsettings.xml</code>. XMB is closing — V2 will appear. <span class="mtt-icon" aria-hidden="true" style="color:#60a5fa"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M280-80v-100l120-84v-144L80-280v-120l320-224v-176q0-33 23.5-56.5T480-880q33 0 56.5 23.5T560-800v176l320 224v120L560-408v144l120 84v100l-200-60-200 60Z"/></svg></span></span>`);
+                            setTimeout(()=>{ try{ window.close(); }catch(e){} }, 900);
+                            return;
+                        } else if (res && res.status === 'error') {
+                            showPopup(`Failed to launch Dashboard V2:<br><code style="background:rgba(255,255,255,0.08); padding:4px 8px; border-radius:6px;">${res.message||'unknown error'}</code>`);
+                            return;
+                        }
+                    } catch(e){ console.error(e); }
+                    showPopup('Failed to launch Dashboard V2 — check console/py logs.<br><span style="opacity:0.7">You can also run <code>python -m game.core.renderer.dashboard_v2.dashboard_v2</code></span>');
+                } else {
+                    showPopup('Dashboard V2 launch needs the desktop app (pywebview).<br>Preview: run <code style="background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px;">python -m game.core.renderer.dashboard_v2.dashboard_v2</code> in your terminal. <span class="mtt-icon" aria-hidden="true" style="color:#34d399"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M480-160v-80h320v80H480ZM220-320l-56-56 183-184-183-184 56-56 240 240-240 240Z"/></svg></span>');
+                }
+                return;
+            }
+            // Dashboard V3 — Console Hub (controller-first, pure UI)
+            if (catId === 'misc' && selectedItem.name === 'Dashboard V3') {
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.launch_dashboard_v3) {
+                    try {
+                        const res = await window.pywebview.api.launch_dashboard_v3();
+                        if (res && res.status === 'success') {
+                            showPopup(`<strong>Dashboard V3</strong> launching...<br><span style="opacity:0.7">Console Hub — controller-first, no commands. Big-screen friendly. XMB is closing — V3 will appear. <span class="mtt-icon" aria-hidden="true" style="color:#22c55e"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M182-200q-51 0-79-35.5T82-322l42-300q9-60 53.5-99T282-760h396q60 0 104.5 39t53.5 99l42 300q7 51-21 86.5T778-200q-21 0-39-7.5T706-230l-90-90H344l-90 90q-15 15-33 22.5t-39 7.5Zm16-86 114-114h336l114 114q2 2 16 6 11 0 17.5-6.5T800-304l-44-308q-4-29-26-48.5T678-680H282q-30 0-52 19.5T204-612l-44 308q-2 11 4.5 17.5T182-280q2 0 16-6Zm510.5-165.5Q720-463 720-480t-11.5-28.5Q697-520 680-520t-28.5 11.5Q640-497 640-480t11.5 28.5Q663-440 680-440t28.5-11.5Zm-80-120Q640-583 640-600t-11.5-28.5Q617-640 600-640t-28.5 11.5Q560-617 560-600t11.5 28.5Q583-560 600-560t28.5-11.5ZM310-440h60v-70h70v-60h-70v-70h-60v70h-70v60h70v70Zm170-40Z"/></svg></span></span>`);
+                            setTimeout(()=>{ try{ window.close(); }catch(e){} }, 900);
+                            return;
+                        } else if (res && res.status === 'error') {
+                            showPopup(`Failed to launch Dashboard V3:<br><code style="background:rgba(255,255,255,0.08); padding:4px 8px; border-radius:6px;">${res.message||'unknown error'}</code>`);
+                            return;
+                        }
+                    } catch(e){ console.error(e); }
+                    showPopup('Failed to launch Dashboard V3 — check console/py logs.<br><span style="opacity:0.7">You can also run <code>python -m game.core.renderer.dashboard_v3.dashboard_v3</code></span>');
+                } else {
+                    showPopup('Dashboard V3 launch needs the desktop app (pywebview).<br>Preview: run <code style="background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px;">python -m game.core.renderer.dashboard_v3.dashboard_v3</code> in your terminal. <span class="mtt-icon" aria-hidden="true" style="color:#34d399"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M480-160v-80h320v80H480ZM220-320l-56-56 183-184-183-184 56-56 240 240-240 240Z"/></svg></span>');
+                }
+                return;
+            }
+            // Dashboard V4 — Native Desktop Hub (PyQt6)
+            if (catId === 'misc' && selectedItem.name === 'Dashboard V4') {
+                if (window.pywebview && window.pywebview.api && window.pywebview.api.launch_dashboard_v4) {
+                    try {
+                        const res = await window.pywebview.api.launch_dashboard_v4();
+                        if (res && res.status === 'success') {
+                            showPopup(`<strong>Dashboard V4</strong> launching...<br><span style="opacity:0.7">PyQt6 Native Desktop Hub with dark console themes. XMB is closing — V4 will appear. <span class="mtt-icon" aria-hidden="true" style="color:#38bdf8"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M120-120v-320h80v184l504-504H520v-80h320v320h-80v-184L256-200h184v80H120Z"/></svg></span></span>`);
+                            setTimeout(()=>{ try{ window.close(); }catch(e){} }, 900);
+                            return;
+                        } else if (res && res.status === 'error') {
+                            showPopup(`Failed to launch Dashboard V4:<br><code style="background:rgba(255,255,255,0.08); padding:4px 8px; border-radius:6px;">${res.message||'unknown error'}</code>`);
+                            return;
+                        }
+                    } catch(e){ console.error(e); }
+                    showPopup('Failed to launch Dashboard V4 — check console/py logs.<br><span style="opacity:0.7">You can also run <code>python -m game.core.renderer.dashboard_v4.dashboard_v4</code> or <code>python dashboard_v4.py</code></span>');
+                } else {
+                    showPopup('Dashboard V4 launch needs the desktop app (pywebview).<br>Preview: run <code style="background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px;">python -m game.core.renderer.dashboard_v4.dashboard_v4</code> in your terminal. <span class="mtt-icon" aria-hidden="true" style="color:#34d399"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M480-160v-80h320v80H480ZM220-320l-56-56 183-184-183-184 56-56 240 240-240 240Z"/></svg></span><br><span style="opacity:0.7">Requires <code>pip install -e .[dashboard_v4]</code> (imgui + pygame + PyOpenGL)</span>');
+                }
+                return;
+            }
+            // Dashboard (legacy) — blocked: outdated, redirect to Dashboard V2
+            if (catId === 'misc' && (selectedItem.name === 'Launch MTT Dashboard' || selectedItem.name === 'Launch MTT Dashboard (Dev Mode)')) {
+                showPopup(`<strong style="color:#fbbf24"><span class="mtt-icon" aria-hidden="true" style="margin-right:6px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="m40-120 440-760 440 760H40Zm138-80h604L480-720 178-200Zm330.5-51.5Q520-263 520-280t-11.5-28.5Q497-320 480-320t-28.5 11.5Q440-297 440-280t11.5 28.5Q463-240 480-240t28.5-11.5ZM440-360h80v-200h-80v200Zm40-100Z"/></svg></span> Dashboard Outdated</strong><br>This dashboard is outdated. Please use Dashboard V2 Instead <span class="mtt-icon" aria-hidden="true" style="color:#60a5fa; margin-left:4px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M647-440H160v-80h487L423-744l57-56 320 320-320 320-57-56 224-224Z"/></svg></span>`);
+                return;
+            }
+            if (catId === 'misc' && selectedItem.name === 'Quit') {
+                if (typeof window.pywebview !== 'undefined' && window.pywebview.api && window.pywebview.api.quit_game) {
+                    try { await window.pywebview.api.quit_game(); } catch(e){ console.error(e); }
+                    setTimeout(()=>window.close(), 300);
+                } else {
+                    console.log('Quit (no pywebview) - would close window');
+                    showPopup('Quit would close the program when running as desktop app.<br><em style="color:#888">Not available in browser preview.</em>');
+                }
+                return;
+            }
+
+            if (typeof window.pywebview === 'undefined' || !window.pywebview.api) {
+                console.log(`Selected: ${catId} > ${selectedItem.name} (pywebview not available)`);
+                if (catId === 'options') showPopup(notImplementedMsg);
+                return;
+            }
+            
+            try {
+                if (catId === 'options' && selectedItem.name === 'Mod Browser') {
+                    await window.pywebview.api.open_mod_browser();
+                    showPopup(notImplementedMsg);
+                } else if (catId === 'options' && selectedItem.name === 'Game Options') {
+                    await window.pywebview.api.open_game_options();
+                    showPopup(notImplementedMsg);
+                } else {
+                    const status = await window.pywebview.api.get_game_status();
+                    console.log('Game Status:', status);
+                }
+            } catch (error) {
+                console.error('Error calling Python API:', error);
+            }
+        }
+
+        function buildDOM() {
+            rowEl.innerHTML = '';
+            xmbData.forEach((cat, cIdx) => {
+                const catGroup = document.createElement('div');
+                catGroup.className = `category-group ${cIdx === 0 ? 'active' : ''}`;
+                catGroup.id = `cat-${cIdx}`;
+
+                const iconContainer = document.createElement('div');
+                iconContainer.className = 'category-icon-container';
+                iconContainer.innerHTML = `
+                    <span class="mtt-icon category-icon" data-fa="${cat.icon}"></span>
+                    <div class="category-title">${cat.title}</div>
+                `;
+                catGroup.appendChild(iconContainer);
+
+                const columnWrapper = document.createElement('div');
+                columnWrapper.className = 'items-column-wrapper';
+                
+                const itemsColumn = document.createElement('div');
+                itemsColumn.className = 'items-column';
+                itemsColumn.id = `col-${cIdx}`;
+
+                cat.items.forEach((item, iIdx) => {
+                    const itemEl = document.createElement('div');
+                    itemEl.className = `item ${cIdx === 0 && iIdx === 0 ? 'active' : ''}`;
+                    itemEl.id = `item-${cIdx}-${iIdx}`;
+                    itemEl.innerText = item.name;
+                    itemsColumn.appendChild(itemEl);
+                });
+
+                columnWrapper.appendChild(itemsColumn);
+                catGroup.appendChild(columnWrapper);
+                rowEl.appendChild(catGroup);
+            });
+        }
+
+        function updateUI() {
+            const rowOffset = -(activeCatIndex * catWidth);
+            rowEl.style.transform = `translateX(${rowOffset}px)`;
+
+            document.querySelectorAll('.category-group').forEach((el, idx) => {
+                if (idx === activeCatIndex) el.classList.add('active');
+                else el.classList.remove('active');
+            });
+
+            const activeCol = document.getElementById(`col-${activeCatIndex}`);
+            if (activeCol) {
+                const currentItemIndex = activeItemIndices[activeCatIndex];
+                const colOffset = -(currentItemIndex * itemHeight);
+                activeCol.style.transform = `translateY(${colOffset}px)`;
+            }
+
+            document.querySelectorAll(`#col-${activeCatIndex} .item`).forEach((el, idx) => {
+                if (idx === activeItemIndices[activeCatIndex]) el.classList.add('active');
+                else el.classList.remove('active');
+            });
+
+            updateInfoPanel();
+        }
+
+        function updateInfoPanel() {
+            const panel = document.getElementById('info-panel');
+            const titleEl = document.getElementById('info-title');
+            const descEl = document.getElementById('info-desc');
+            
+            const currentItemIndex = activeItemIndices[activeCatIndex];
+            const activeData = xmbData[activeCatIndex].items[currentItemIndex];
+
+            panel.classList.remove('visible');
+            
+            setTimeout(() => {
+                titleEl.innerText = activeData.name;
+                descEl.innerText = activeData.desc;
+                panel.classList.add('visible');
+            }, 150);
+        }
+
+        
+        function setupNavigation() {
+            window.addEventListener('keydown', (e) => {
+                // Overlay priority: popup > dashboard > general config > settings
+                if (isPopupOpen()) {
+                    handlePopupKey(e);
+                    return;
+                }
+                if (isDashboardOpen()) {
+                    handleDashboardKey(e);
+                    return;
+                }
+                if (isGeneralConfigOpen()) {
+                    handleGeneralConfigKey(e);
+                    return;
+                }
+                if (isSettingsOpen()) {
+                    handleSettingsKey(e);
+                    return;
+                }
+
+                if (isMoving) return;
+                
+                let moved = false;
+
+                switch(e.key) {
+                    case 'ArrowRight':
+                        if (activeCatIndex < xmbData.length - 1) {
+                            activeCatIndex++;
+                            moved = true;
+                        }
+                        break;
+                    case 'ArrowLeft':
+                        if (activeCatIndex > 0) {
+                            activeCatIndex--;
+                            moved = true;
+                        }
+                        break;
+                    case 'ArrowDown':
+                        const maxItems = xmbData[activeCatIndex].items.length - 1;
+                        if (activeItemIndices[activeCatIndex] < maxItems) {
+                            activeItemIndices[activeCatIndex]++;
+                            moved = true;
+                        }
+                        break;
+                    case 'ArrowUp':
+                        if (activeItemIndices[activeCatIndex] > 0) {
+                            activeItemIndices[activeCatIndex]--;
+                            moved = true;
+                        }
+                        break;
+                    case 'Enter':
+                        e.preventDefault();
+                        playTick('select');
+                        const activeItemEl = document.getElementById(`item-${activeCatIndex}-${activeItemIndices[activeCatIndex]}`);
+                        if(activeItemEl) {
+                            activeItemEl.style.transform = 'translateX(20px) scale(1.1)';
+                            activeItemEl.style.color = '#fff';
+                            setTimeout(() => {
+                                activeItemEl.style.transform = '';
+                                activeItemEl.style.color = '';
+                            }, 200);
+                        }
+                        handleMenuSelection();
+                        break;
+                    case 'Backspace':
+                        // XMB-style back: if in overlay would have been handled, otherwise no-op (could add future hierarchy)
+                        e.preventDefault();
+                        playTick('move');
+                        break;
+                    case 'Escape':
+                        // no op when no overlay
+                        break;
+                }
+
+                if (moved) {
+                    playTick('move');
+                    updateUI();
+                    isMoving = true;
+                    setTimeout(() => { isMoving = false; }, 100); 
+                }
+            });
+        }
+
+        function updateClock() {
+            const now = new Date();
+            let hours = now.getHours();
+            let minutes = now.getMinutes();
+            const ampm = hours >= 12 ? 'PM' : 'AM';
+            
+            hours = hours % 12;
+            hours = hours ? hours : 12; 
+            minutes = minutes < 10 ? '0' + minutes : minutes;
+            
+            document.getElementById('clock').innerText = `${hours}:${minutes} ${ampm}`;
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initializeMenuStructure();
+            updateClock();
+            setInterval(updateClock, 10000);
+
+            document.body.addEventListener('click', () => {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+            }, { once: true });
+
+            // Start gamepad polling (handles both event-driven and poll-fallback)
+            startGamepadLoop();
+
+            // Re-load from Python once pywebview is actually ready (fixes theme not loading on startup)
+            whenPywebviewReady().then(async (ready) => {
+                if (!ready) return;
+                console.log('pywebview ready - reloading settings/menu from Python');
+                try {
+                    const menuStructure = await window.pywebview.api.get_menu_structure();
+                    // Only rebuild if structure changed
+                    if (JSON.stringify(menuStructure) !== JSON.stringify(xmbData)) {
+                        xmbData = menuStructure;
+                        activeItemIndices = new Array(xmbData.length).fill(0);
+                        buildDOM();
+                        updateUI();
+                    }
+                } catch(e) { console.error('menu reload failed', e); }
+                try {
+                    await loadXmbSettings();
+                } catch(e) { console.error('settings reload failed', e); }
+            });
+        });
+
+    </script>
+</body>
+</html>

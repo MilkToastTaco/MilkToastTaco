@@ -45,7 +45,7 @@ Homepage = "https://github.com/FunnyTom777/MilkToastTaco"
 milk-toast-taco = "main:run"
 
 [tool.setuptools.packages.find]
-include = ["core*", "torsion*", "engine*"]
+include = ["game*", "torsion*", "engine*"]
 
 [tool.unittest]
-# Run with: python -m unittest discover -s core -p "test_*.py"
+# Run with: python -m unittest discover -s game/core -p "test_*.py"

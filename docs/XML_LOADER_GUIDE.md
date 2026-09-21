@@ -13,7 +13,7 @@ provides utilities for extracting and validating data.
 """
 Basic usage - load an XML file:
 
-    from core.xml_loader import load_xml_file
+    from game.core.xml_loader import load_xml_file
 
     root = load_xml_file('data/config.xml')
     if root is not None:
@@ -205,7 +205,7 @@ Example:
 """
 Example 1: Loading Bank Data
 
-    from core.xml_loader import load_xml_file, get_element_text, get_child_elements
+    from game.core.xml_loader import load_xml_file, get_element_text, get_child_elements
 
     root = load_xml_file('banks.xml')
     if root is not None:
@@ -217,7 +217,7 @@ Example 1: Loading Bank Data
 
 Example 2: Validating Configuration
 
-    from core.xml_loader import load_xml_file, validate_xml_structure
+    from game.core.xml_loader import load_xml_file, validate_xml_structure
     
     root = load_xml_file('config.xml')
     if root is not None:
@@ -235,7 +235,7 @@ Example 2: Validating Configuration
 
 Example 3: Batch Loading
 
-    from core.xml_loader import load_xml_files_from_directory, element_to_dict
+    from game.core.xml_loader import load_xml_files_from_directory, element_to_dict
     
     # Load all XML files from a directory
     data_files = load_xml_files_from_directory('game_data/')
@@ -248,7 +248,7 @@ Example 3: Batch Loading
 
 Example 4: Accessing Nested Data
 
-    from core.xml_loader import load_xml_file, get_child_elements, get_element_text
+    from game.core.xml_loader import load_xml_file, get_child_elements, get_element_text
     
     root = load_xml_file('complex.xml')
     if root is not None:
@@ -299,7 +299,7 @@ The xml_loader module follows these principles:
 """
 The xml_loader can be used by any MTT system that needs to load data:
 
-    from core.xml_loader import load_xml_file, get_element_text, get_child_elements
+    from game.core.xml_loader import load_xml_file, get_element_text, get_child_elements
     
     # In a bank/economy system:
     banks_root = load_xml_file('config/banks.xml')

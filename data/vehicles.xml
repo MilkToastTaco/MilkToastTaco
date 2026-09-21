@@ -2,7 +2,7 @@
 <!--
     vehicles.xml — MTT Vehicle Shop Catalog (FS22-style)
     Defines categories and vehicles sold in the Vehicle Shop.
-    Loaded by core/systems/shop/vehicle_shop.py (also via inventory loader pattern).
+    Loaded by game/core/systems/vehicle_shop.py (also via inventory loader pattern).
     Add new categories/vehicles here; shop auto-discovers them.
 -->
 <vehicles version="1">

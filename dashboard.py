@@ -2,14 +2,14 @@
 """
 Project-root shim for the MTT Dashboard.
 
-Canonical implementation lives at core/renderer/dashboard/dashboard.py
-(mirroring the XMB pattern core/renderer/main_menu/xmb.py).
+Canonical implementation lives at game/core/renderer/dashboard/dashboard.py
+(mirroring the XMB pattern game/core/renderer/main_menu/xmb.py).
 
-This shim exists so `python dashboard.py` and `python -m core.renderer.dashboard.dashboard`
+This shim exists so `python dashboard.py` and `python -m game.core.renderer.dashboard.dashboard`
 both work, and to satisfy the issue spec wording "its own 'dashboard.py'".
 """
 
-from core.renderer.dashboard.dashboard import DashboardAPI, get_dashboard_html_path, run
+from game.core.renderer.dashboard.dashboard import DashboardAPI, get_dashboard_html_path, run
 
 __all__ = ["DashboardAPI", "get_dashboard_html_path", "run"]
 

@@ -2,7 +2,7 @@ import os
 
 from rich import print
 
-from core.systems import orchestrator
+from game.core.systems import orchestrator
 
 os.system("cls" if os.name == "nt" else "clear")
 

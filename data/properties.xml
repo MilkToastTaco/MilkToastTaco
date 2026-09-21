@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
     properties.xml — MTT Real Estate Catalog
-    Loaded by core/systems/realestate/realestate.py
+    Loaded by game/core/systems/realestate.py
 
     Each <property> is a purchasable or rentable listing.
     - type: house | apartment | vacant_land | business | commercial | farm

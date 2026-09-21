@@ -20,7 +20,7 @@ except ImportError:
     )
     sys.exit(1)
 
-from core.renderer.main_menu.xmb import XMBDashboardAPI
+from game.core.renderer.main_menu.xmb import XMBDashboardAPI
 
 
 def get_xmb_html_path():
@@ -29,16 +29,16 @@ def get_xmb_html_path():
     Returns:
         str: Path to milk_toast_taco_xmb.html
     """
-    # HTML now lives next to xmb.py: core/renderer/main_menu/static/
+    # HTML now lives next to xmb.py: game/core/renderer/main_menu/static/
     # Keep resolution via XMBDashboardAPI to avoid duplication.
-    from core.renderer.main_menu.xmb import get_xmb_html_path as _get_path
+    from game.core.renderer.main_menu.xmb import get_xmb_html_path as _get_path
 
     html_path = Path(_get_path())
 
     if not html_path.exists():
         raise FileNotFoundError(
             f"XMB HTML dashboard not found at {html_path}\n"
-            f"Please ensure core/renderer/main_menu/static/milk_toast_taco_xmb.html exists."
+            f"Please ensure game/core/renderer/main_menu/static/milk_toast_taco_xmb.html exists."
         )
 
     return str(html_path)
@@ -66,7 +66,7 @@ def run(debug: bool | None = None):
 
         # Load XMB settings for fullscreen preference
         try:
-            from core.renderer.main_menu.xmb_settings import load_settings
+            from game.core.renderer.main_menu.xmb_settings import load_settings
 
             _xmb_settings = load_settings()
             _fullscreen = bool(_xmb_settings.get("fullscreen", False))
