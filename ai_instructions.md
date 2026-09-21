@@ -28,3 +28,4 @@ Never remove existing completion log entries.
 
 **Completion Log Below:**
 [8:23AM/18/09/2026] - This is a example completion log entry.
+[1:30PM/21/09/2026] - ECS system v1 done: new game/core/ecs/ package (World/Component/System/XML prefabs+archetypes with inheritance/ecs.* commands/ecs save provider), data/ecs_prefabs.xml, 30 tests in game/core/tests/test_ecs.py (98 total pass), docs/ecs.md + docs/release_notes/ecs_v1_2026-09-21.md. No legacy systems modified; migration planned later.

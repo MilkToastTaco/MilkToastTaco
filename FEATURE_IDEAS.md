@@ -24,4 +24,4 @@
 - [ ] **Animal System** Detailed Animal System `🟩 lp` [details](ideas/animal-system.md)
 - [ ] **Multiplayer Company System** A system for creating companies in multiplayer. `🟩 lp` [details](ideas/multiplayer-company-system.md)
 - [ ] **Central Command Bus** A central command bus (Systems can shout into the void, other systems can listen). `🟨 hp`
-- [ ] **ECS system** A Entity Component System (ECS) for Milk Toast Taco! `🟨 hp`
+- [ ] **ECS system** A Entity Component System (ECS) for Milk Toast Taco! `🟨 hp` `🟪 wip` (v1: `game/core/ecs/` + `data/ecs_prefabs.xml` + `docs/ecs.md`, see `docs/release_notes/ecs_v1_2026-09-21.md`)

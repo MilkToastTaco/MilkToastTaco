@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ecs_prefabs.xml - MTT Entity Component System templates.
+
+  Two kinds of templates:
+    <archetype> - reusable component bundle (spawnable via ecs.spawn_archetype,
+                  or pulled into a prefab via archetype="...").
+    <prefab>    - spawnable template (via ecs.spawn_prefab).
+
+  Inheritance:
+    - archetype inherits="other_archetype" merges parent first, child wins.
+    - prefab inherits="other_prefab" merges parent prefab first, child wins.
+    - prefab archetype="some_archetype" pulls that archetype in first,
+      then parent prefab, then the prefab's own <component> entries.
+
+  Components reference registered type names (see game/core/ecs/components.py):
+    Position(x,y,z) Velocity(x,y,z) Health(current,maximum)
+    Name(value) Tags(tags list via <tags><item>..</item></tags> or "a,b")
+    Description(text)
+
+  Field values parse as bool > int > float > string automatically.
+-->
+<ecs>
+  <archetypes>
+    <archetype name="actor">
+      <component type="Position"><x>0</x><y>0</y><z>0</z></component>
+      <component type="Velocity"><x>0</x><y>0</y><z>0</z></component>
+      <component type="Health"><current>100</current><maximum>100</maximum></component>
+      <component type="Name"><value>actor</value></component>
+    </archetype>
+
+    <!-- Inherits everything from actor, overrides Name + adds Tags. -->
+    <archetype name="townsfolk" inherits="actor">
+      <component type="Name"><value>Villager</value></component>
+      <component type="Tags">
+        <tags><item>npc</item><item>civilian</item></tags>
+      </component>
+      <component type="Description"><text>A regular townsfolk going about their day.</text></component>
+    </archetype>
+
+    <!-- Multi-level chain: actor -> townsfolk -> merchant. -->
+    <archetype name="merchant" inherits="townsfolk">
+      <component type="Name"><value>Merchant</value></component>
+      <component type="Health"><current>80</current><maximum>80</maximum></component>
+      <component type="Tags">
+        <tags><item>npc</item><item>civilian</item><item>merchant</item></tags>
+      </component>
+    </archetype>
+
+    <archetype name="prop">
+      <component type="Position"><x>0</x><y>0</y><z>0</z></component>
+      <component type="Name"><value>prop</value></component>
+      <component type="Tags">
+        <tags><item>prop</item><item>static</item></tags>
+      </component>
+    </archetype>
+  </archetypes>
+
+  <prefabs>
+    <!-- Pulls the townsfolk archetype, overrides just the name. -->
+    <prefab name="bob" archetype="townsfolk">
+      <component type="Name"><value>Bob</value></component>
+      <component type="Position"><x>10</x><y>0</y><z>5</z></component>
+    </prefab>
+
+    <!-- Prefab-to-prefab inheritance: starts from bob, overrides health. -->
+    <prefab name="bob_hurt" inherits="bob">
+      <component type="Health"><current>40</current></component>
+    </prefab>
+
+    <prefab name="bob_merchant" archetype="merchant">
+      <component type="Name"><value>Bob the Merchant</value></component>
+      <component type="Position"><x>12</x><y>0</y><z>7</z></component>
+    </prefab>
+
+    <prefab name="crate" archetype="prop">
+      <component type="Name"><value>Wooden crate</value></component>
+      <component type="Description"><text>A sturdy wooden crate. Smells faintly of bread.</text></component>
+    </prefab>
+  </prefabs>
+</ecs>
