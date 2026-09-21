@@ -23,3 +23,4 @@
 - [ ] **Job/Contract system** Job/Contract system for earning money. `🟥 ni` `🟩 lp`
 - [ ] **Animal System** Detailed Animal System `🟩 lp` [details](ideas/animal-system.md)
 - [ ] **Multiplayer Company System** A system for creating companies in multiplayer. `🟩 lp` [details](ideas/multiplayer-company-system.md)
+- [ ] **Central Command Bus** A central command bus (Systems can shout into the void, other systems can listen). `🟨 hp`
