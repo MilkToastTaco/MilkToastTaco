@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
-    <h1 align="center"><a href="index.html" aria-label="Back to homepage"><img src="../assets/logos/woofworks_logo1.png" width="60" alt="Woofworks logo - click to go back to homepage"></a> Welcome to Milk Toast Taco!</h1>
+    <h1 align="center"><a href="index.html" aria-label="Back to homepage"><img src="../../assets/logos/woofworks_logo1.png" width="60" alt="Woofworks logo - click to go back to homepage"></a> Welcome to Milk Toast Taco!</h1>
     <p align="center" class="silent">click Mr. dino to go back to the homepage :D</p>
     <hr>
     <br>
@@ -92,45 +92,6 @@
             <button id="load-local-game">Load Local Game</button>
             <p id="button-status" class="silent" role="status"></p>
         </fieldset>
-        <hr>
-        <h2 align="center">Game Stage:</h2>
-        <div id="game-stage" align="center" hidden>
-            <p id="game-status" class="silent" role="status">Press Start Game to spin Mr. Dino :D</p>
-            <div id="game-view"></div>
-        </div>
     </main>
-
-    <!-- PixiJS is vendored locally (vendor/pixi.min.js) so the game stays
-         fully offline and works straight from file:// — no CDNs. -->
-    <script src="vendor/pixi.min.js"></script>
-    <script src="game.js"></script>
-    <script>
-        (function () {
-            var stage = document.getElementById('game-stage');
-            var view = document.getElementById('game-view');
-            var status = document.getElementById('game-status');
-            var btnStatus = document.getElementById('button-status');
-
-            document.getElementById('start-game').addEventListener('click', function () {
-                // Unhide the stage, then let MttGame spin Mr. Dino (PixiJS,
-                // or canvas fallback if Pixi is unavailable for any reason).
-                stage.hidden = false;
-                try {
-                    window.MttGame.start(view, status, {});
-                } catch (err) {
-                    status.textContent = 'The game exploded... try again? :D';
-                }
-                stage.scrollIntoView();
-            });
-
-            document.getElementById('load-cloud-game').addEventListener('click', function () {
-                btnStatus.textContent = 'Cloud saves are not real yet lol... press Start Game instead :D';
-            });
-
-            document.getElementById('load-local-game').addEventListener('click', function () {
-                btnStatus.textContent = 'No local saves found (save system coming soon!) :D';
-            });
-        })();
-    </script>
 </body>
 </html>
