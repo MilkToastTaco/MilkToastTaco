@@ -1,14 +1,12 @@
 import secrets
 import string
 
+# Absolute import so package imports work regardless of CWD/sys.path.
 try:
     from game.core.systems.orchestrator import warning
 except ImportError:
-    try:
-        from orchestrator import warning
-    except ImportError:
-        def warning(*a, **k):
-            pass
+    def warning(*a, **k):
+        pass
 
 
 registered_license_plates = []

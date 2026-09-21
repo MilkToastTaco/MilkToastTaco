@@ -1,8 +1,8 @@
 # Fixes Needed:
-- [ ] Fix broken main:run → main:main entry point in pyproject.toml
-- [ ] Fix missing Callable import in dashboardv5.py
-- [ ] Fix incorrect orchestrator imports so package imports work reliably
-- [ ] Remove sys.exit() calls from library/module code where they can kill imports
+- [x] Fix broken main:run → main:main entry point in pyproject.toml
+- [x] Fix missing Callable import in dashboardv5.py
+- [x] Fix incorrect orchestrator imports so package imports work reliably
+- [x] Remove sys.exit() calls from library/module code where they can kill imports
 - [ ] Fix add_component() so invalid entity IDs don't unexpectedly crash
 - [ ] Fix set_balance() so values are validated/coerced consistently
 - [ ] Fix transfer_funds() so missing/invalid payment credentials can't create money

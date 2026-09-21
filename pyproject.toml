@@ -42,7 +42,7 @@ dev = ["build>=1.2"]
 Homepage = "https://github.com/FunnyTom777/MilkToastTaco"
 
 [project.scripts]
-milk-toast-taco = "main:run"
+milk-toast-taco = "main:main"
 
 [tool.setuptools.packages.find]
 include = ["game*", "torsion*", "engine*"]

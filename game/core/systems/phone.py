@@ -1,7 +1,16 @@
+# Absolute import so package imports work regardless of CWD/sys.path.
 try:
     from game.core.systems.orchestrator import display_phone_ui, warning, thisdoesnothing
 except ImportError:
-    from orchestrator import display_phone_ui, warning, thisdoesnothing
+    # Fallback stubs so importing this module never crashes.
+    def display_phone_ui(*a, **k):
+        print("*Displayed Phone UI* (orchestrator unavailable)")
+
+    def warning(*a, **k):
+        pass
+
+    def thisdoesnothing(*a, **k):
+        pass
 
 try:
     from game.core.command_registry import command as _command

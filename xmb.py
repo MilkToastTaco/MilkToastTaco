@@ -10,16 +10,9 @@ import os
 import sys
 from pathlib import Path
 
-try:
-    import webview
-except ImportError:
-    print(
-        "Error: pywebview is not installed.\n"
-        "Install it with: pip install -e '.[xmb]'\n"
-        "Or: pip install pywebview"
-    )
-    sys.exit(1)
-
+# NOTE: pywebview is imported lazily inside run() so that
+# `import xmb` never exits the interpreter when the optional
+# desktop dependency is missing (library imports must be exit-safe).
 from game.core.renderer.main_menu.xmb import XMBDashboardAPI
 
 
@@ -58,6 +51,16 @@ def run(debug: bool | None = None):
         debug = bool(debug)
 
     try:
+        try:
+            import webview
+        except ImportError:
+            print(
+                "Error: pywebview is not installed.\n"
+                "Install it with: pip install -e '.[xmb]'\n"
+                "Or: pip install pywebview",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         # Get the path to the XMB HTML dashboard
         html_path = get_xmb_html_path()
 

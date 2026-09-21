@@ -149,7 +149,9 @@ def _deps_bootstrap() -> None:
         sys.exit(1)
 
 
-_deps_bootstrap()
+# NOTE: No bootstrap or pip install runs on import — library imports must
+# never exit the interpreter. `main()`/`run()` call `_ensure_launcher_deps()`.
+_LAUNCHER_IMPORT_ERROR: Exception | None = None
 
 try:
     import questionary
@@ -160,22 +162,57 @@ try:
     from rich.panel import Panel
     from rich.prompt import Prompt
     from rich.text import Text
-except ImportError:
-    # Most likely the bootstrap above was skipped or just installed packages
-    # into a location that needs a fresh import. Try once more, then explain.
-    print("[MTT] Launcher dependencies not importable, attempting install...")
-    if not ensure_requirements(auto_install=True):
-        sys.exit(1)
-    import questionary
-    from questionary import Choice
-    from rich.align import Align
-    from rich.console import Console
-    from rich.markdown import Markdown
-    from rich.panel import Panel
-    from rich.prompt import Prompt
-    from rich.text import Text
+except ImportError as _exc:
+    # Defer handling to main(): importing `main` must never sys.exit().
+    _LAUNCHER_IMPORT_ERROR = _exc
+    questionary = None  # type: ignore
+    Choice = None  # type: ignore
+    Align = None  # type: ignore
+    Console = None  # type: ignore
+    Markdown = None  # type: ignore
+    Panel = None  # type: ignore
+    Prompt = None  # type: ignore
+    Text = None  # type: ignore
 
-console = Console()
+
+def _ensure_launcher_deps() -> "Console":
+    """Bootstrap deps + re-import launcher UI libs. Only called from main().
+
+    Returns a rich Console. Exits (SystemExit) only when actually launching,
+    never on `import main`.
+    """
+    global questionary, Choice, Align, Console, Markdown, Panel, Prompt, Text
+    global _LAUNCHER_IMPORT_ERROR, console
+    _deps_bootstrap()
+    if _LAUNCHER_IMPORT_ERROR is not None or questionary is None or Console is None:
+        print("[MTT] Launcher dependencies not importable, attempting install...")
+        if not ensure_requirements(auto_install=True):
+            sys.exit(1)
+        import questionary as _q
+        from questionary import Choice as _Choice
+        from rich.align import Align as _Align
+        from rich.console import Console as _Console
+        from rich.markdown import Markdown as _Markdown
+        from rich.panel import Panel as _Panel
+        from rich.prompt import Prompt as _Prompt
+        from rich.text import Text as _Text
+        questionary = _q
+        Choice = _Choice
+        Align = _Align
+        Console = _Console
+        Markdown = _Markdown
+        Panel = _Panel
+        Prompt = _Prompt
+        Text = _Text
+        _LAUNCHER_IMPORT_ERROR = None
+    console = Console()
+    return console
+
+
+try:
+    console = Console() if Console is not None else None  # type: ignore
+except Exception:
+    console = None  # type: ignore
 
 RELEASE_NOTES_DIR = BASE_DIR / "docs" / "release_notes"
 
@@ -949,6 +986,9 @@ def show_release_notes():
 
 
 def main():
+    # Ensure third-party launcher deps (bootstrap + imports). This is the
+    # only place that may sys.exit() — `import main` never does.
+    _ensure_launcher_deps()
     # First-run guided setup (creates main_config.xml if needed). After this
     # returns we always have a config and the user is at the normal menu.
     maybe_run_startup_onboarding()
@@ -997,6 +1037,13 @@ def main():
                 "[bold magenta]Shutting down Milk Toast Taco launcher. Goodbye![/bold magenta]"
             )
             sys.exit()
+
+
+# Backwards-compat alias: pyproject previously pointed at `main:run`.
+# `run` simply forwards to `main` so old entry points keep working.
+def run():
+    """Legacy entry-point alias for `main`."""
+    return main()
 
 
 if __name__ == "__main__":

@@ -4,7 +4,15 @@ except ImportError:
     from state import get_player_stat
 
 
-from orchestrator import offense_severity
+# Use absolute package import so `import game.core.systems.police`
+# works regardless of CWD/sys.path. Fall back to a stub (never crash import).
+try:
+    from game.core.systems.orchestrator import offense_severity
+except ImportError:
+    def offense_severity(offense_name):
+        """Fallback stub when orchestrator is unavailable."""
+        print(f"WARNING: offense_severity unavailable (unknown offence '{offense_name}').")
+        return None
 
 
 def player_wanted_check(player_id):

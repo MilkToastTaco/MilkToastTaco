@@ -1,7 +1,16 @@
+# Absolute import so package imports work regardless of CWD/sys.path.
 try:
     from game.core.systems.orchestrator import devmode, debug_mode, request_player_input, warning
 except ImportError:
-    from orchestrator import devmode, debug_mode, request_player_input, warning
+    # Fallback stubs so importing this module never crashes on missing orchestrator.
+    devmode = False
+    debug_mode = False
+
+    def request_player_input(text="", input_type="string", **kwargs):
+        raise RuntimeError("orchestrator.request_player_input unavailable")
+
+    def warning(*a, **k):
+        pass
 
 
 def financepurchase(player_id, financed_item, item_value, item_name, repayment_period):

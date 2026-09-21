@@ -570,17 +570,14 @@ except ImportError:
         def _d(fn): return fn
         return _d
 
+# Absolute import so package imports work regardless of CWD/sys.path.
 try:
     from game.core.systems.orchestrator import inform_player as _infp, warning as _warn2
     import game.core.systems.orchestrator as _orch2
 except ImportError:
-    try:
-        from orchestrator import inform_player as _infp, warning as _warn2
-        import orchestrator as _orch2
-    except Exception:
-        def _infp(m): print(m)
-        def _warn2(m): print(m)
-        _orch2 = None
+    def _infp(m): print(m)
+    def _warn2(m): print(m)
+    _orch2 = None
 
 @_command("bank.apply", "Apply for bank membership (creates debit+credit cards)", category="player")
 def apply_bank_membership(player_id, bank_name):

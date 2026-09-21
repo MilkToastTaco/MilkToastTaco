@@ -37,7 +37,7 @@ import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # Paths ---------------------------------------------------------------------
 # game/core/renderer/dashboard_v5/dashboardv5.py -> parents[4] -> MilkToastTaco/
