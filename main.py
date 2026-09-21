@@ -156,6 +156,7 @@ try:
     from questionary import Choice
     from rich.align import Align
     from rich.console import Console
+    from rich.markdown import Markdown
     from rich.panel import Panel
     from rich.prompt import Prompt
     from rich.text import Text
@@ -169,11 +170,14 @@ except ImportError:
     from questionary import Choice
     from rich.align import Align
     from rich.console import Console
+    from rich.markdown import Markdown
     from rich.panel import Panel
     from rich.prompt import Prompt
     from rich.text import Text
 
 console = Console()
+
+RELEASE_NOTES_DIR = BASE_DIR / "docs" / "release_notes"
 
 BANNER = r"""
 ░▒█▀▄▀█░░▀░░█░░█░▄░░░▀▀█▀▀░▄▀▀▄░█▀▀▄░█▀▀░▀█▀░░░▀▀█▀▀░█▀▀▄░█▀▄░▄▀▀▄░░
@@ -182,8 +186,35 @@ BANNER = r"""
 """
 
 
-def show_header():
-    console.clear()
+def _clear_screen():
+    """Best-effort clear: rich clear + native cls/clear.
+
+    `console.clear()` alone leaves old banners in scrollback / some
+    Windows terminals, which stacked the big logo 3x when drilling
+    Main -> Release Notes -> Note detail.
+    """
+    try:
+        console.clear()
+    except Exception:
+        pass
+    try:
+        os.system("cls" if os.name == "nt" else "clear")
+    except Exception:
+        pass
+
+
+def show_header(compact: bool = False):
+    """Print the launcher header. Compact = small bar for sub-menus (no big logo)."""
+    _clear_screen()
+    if compact:
+        console.print(
+            Panel.fit(
+                "[bold cyan]Milk Toast Taco[/bold cyan] [dim]| Simulation Engine Control Panel v2.4.0[/dim]",
+                border_style="magenta",
+            )
+        )
+        console.print()
+        return
     console.print(Align.center(Text(BANNER, style="bold cyan")))
     console.print(
         Align.center(
@@ -197,7 +228,7 @@ def show_header():
 
 
 def launch_ascii_renderer():
-    show_header()
+    show_header(compact=True)
     console.print(
         Panel(
             "[bold green]Booting ASCII Renderer Engine...[/bold green]",
@@ -256,7 +287,7 @@ def launch_ascii_renderer():
 
 
 def launch_dashboard_v2():
-    show_header()
+    show_header(compact=True)
     console.print(
         Panel(
             "[bold green]Booting Dashboard V2...[/bold green]",
@@ -319,7 +350,7 @@ def launch_dashboard_v2():
 
 
 def launch_dashboard_v5():
-    show_header()
+    show_header(compact=True)
     console.print(
         Panel(
             "[bold green]Booting Dashboard V5...[/bold green]",
@@ -382,7 +413,7 @@ def launch_dashboard_v5():
 
 
 def show_tips():
-    show_header()
+    show_header(compact=True)
 
     tips = [
         "[bold cyan]Tip 1:[/bold cyan] Milk Toast Taco is currently ... not very playable... im working on it!",
@@ -400,6 +431,211 @@ def show_tips():
     Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
 
 
+RELEASE_NOTE_DATE_RE = re.compile(r"(?P<day>\d{2})-(?P<month>\d{2})-(?P<year>\d{4})")
+
+
+def _is_hidden_release_note(path: Path) -> bool:
+    """Guide/readme/helper files live in the folder but never list."""
+    name = path.name.lower()
+    return (
+        name.startswith("_")
+        or name.startswith(".")
+        or name == "readme.md"
+        or "guide" in name
+    )
+
+
+def parse_release_note_date(path: Path):
+    """Parse DD-MM-YYYY from a release-note filename. Returns date or None."""
+    from datetime import date as _date
+
+    match = RELEASE_NOTE_DATE_RE.search(path.stem)
+    if not match:
+        return None
+    try:
+        return _date(
+            int(match.group("year")),
+            int(match.group("month")),
+            int(match.group("day")),
+        )
+    except ValueError:
+        return None
+
+
+def format_release_note_date(path: Path) -> str:
+    """Display DD-MM-YYYY.md as DD/MM/YYYY (slashes are illegal in filenames)."""
+    parsed = parse_release_note_date(path)
+    if parsed is not None:
+        return parsed.strftime("%d/%m/%Y")
+    return path.stem.replace("-", "/")
+
+
+def list_release_notes(notes_dir: Path | None = None) -> list[Path]:
+    """Return date-named release notes (DD-MM-YYYY.md), newest first.
+
+    Skips helper files (guide/readme/_*). Files without a valid date
+    sort after dated ones, then by name/mtime.
+    """
+    from datetime import date as _date
+
+    directory = notes_dir or RELEASE_NOTES_DIR
+    try:
+        files = [
+            p
+            for p in directory.iterdir()
+            if p.is_file() and p.suffix.lower() == ".md" and not _is_hidden_release_note(p)
+        ]
+    except OSError:
+        return []
+
+    def _sort_key(p: Path):
+        parsed = parse_release_note_date(p)
+        try:
+            mtime = p.stat().st_mtime if p.exists() else 0
+        except OSError:
+            mtime = 0
+        # Dated notes first (newest first via reverse=True); undated sink.
+        return (parsed is not None, parsed or _date.min, mtime, p.name)
+
+    files.sort(key=_sort_key, reverse=True)
+    return files
+
+
+def get_release_note_title(path: Path) -> str:
+    """Pretty title for a release note: first '# ...' line, else DD/MM/YYYY."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for raw_line in handle:
+                line = raw_line.strip()
+                if line.startswith("#"):
+                    return line.lstrip("#").strip()
+    except OSError:
+        pass
+    return format_release_note_date(path)
+
+
+def show_release_note(path: str | Path):
+    """Render a single release note nicely with rich Markdown."""
+    show_header(compact=True)
+    # Accept str (filename or path) or Path — questionary may hand back strs.
+    if isinstance(path, Path):
+        note_path = path
+    else:
+        candidate = Path(str(path))
+        note_path = candidate if candidate.is_absolute() else RELEASE_NOTES_DIR / candidate
+        if not note_path.exists():
+            # Fall back to matching by filename against known notes.
+            for known in list_release_notes():
+                if known.name == candidate.name or str(known) == str(path):
+                    note_path = known
+                    break
+    path = note_path
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        console.print(f"[red]Could not read {path.name}: {exc}[/red]")
+        console.print()
+        Prompt.ask("[dim]Press Enter to go back[/dim]", default="")
+        return
+    title = get_release_note_title(path)
+    try:
+        console.print(
+            Panel(
+                Markdown(text),
+                title=f"[bold white]{title}[/bold white]",
+                subtitle=f"[dim]{path.name}[/dim]",
+                border_style="green",
+            )
+        )
+    except UnicodeEncodeError:
+        # Windows legacy console (cp1252) can't render some unicode
+        # (e.g. arrows). Fall back to plain text with replacements.
+        safe_text = text.encode(
+            getattr(console.file, "encoding", None) or "cp1252", errors="replace"
+        ).decode(
+            getattr(console.file, "encoding", None) or "cp1252", errors="replace"
+        )
+        safe_title = title.encode("ascii", errors="replace").decode("ascii")
+        console.print(
+            Panel(
+                safe_text,
+                title=f"[bold white]{safe_title}[/bold white]",
+                subtitle=f"[dim]{path.name}[/dim]",
+                border_style="green",
+            )
+        )
+    console.print()
+    Prompt.ask("[dim]Press Enter to go back to release notes[/dim]", default="")
+
+
+def show_release_notes():
+    """Browse docs/release_notes/: list, read, and go back to the menu."""
+    while True:
+        show_header(compact=True)
+        notes = list_release_notes()
+        if not notes:
+            console.print(
+                Panel(
+                    "[yellow]No release notes found.[/yellow]\n"
+                    f"[dim]Looked in: {RELEASE_NOTES_DIR}[/dim]",
+                    title="[bold white]Release Notes[/bold white]",
+                    border_style="yellow",
+                )
+            )
+            console.print()
+            Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
+            return
+
+        # NOTE: values are plain filename strings (not Path objects) because
+        # some questionary versions hand back the display label instead of
+        # the value object, which previously crashed "Back" with
+        # AttributeError: 'str' object has no attribute 'read_text'.
+        choices = [
+            Choice(
+                f"{format_release_note_date(p)} — {get_release_note_title(p)}",
+                value=p.name,
+            )
+            for p in notes
+        ]
+        choices.append(Choice("Back to main menu", value="__back__"))
+
+        selected = questionary.select(
+            "Release Notes — pick one to read:",
+            choices=choices,
+            style=questionary.Style(
+                [
+                    ("qmark", "fg:cyan bold"),
+                    ("question", "bold white"),
+                    ("answer", "fg:green bold"),
+                    ("pointer", "fg:magenta bold"),
+                    ("highlighted", "fg:cyan bold"),
+                    ("selected", "fg:green bold"),
+                ]
+            ),
+        ).ask()
+
+        if selected is None or selected == "__back__" or selected == "Back to main menu":
+            return
+        # If questionary returns the display label instead of the value,
+        # resolve it back to the note (label format: "DATE — title").
+        note_path: Path | None = None
+        for note in notes:
+            label = f"{format_release_note_date(note)} — {get_release_note_title(note)}"
+            if selected == note.name or selected == label or selected == str(note):
+                note_path = note
+                break
+        if note_path is None:
+            # Last resort: treat selection as a filename under the notes dir.
+            candidate = RELEASE_NOTES_DIR / str(selected)
+            note_path = candidate if candidate.exists() else None
+        if note_path is None:
+            console.print(f"[red]Could not find release note: {selected}[/red]")
+            console.print()
+            Prompt.ask("[dim]Press Enter to continue[/dim]", default="")
+            continue
+        show_release_note(note_path)
+
+
 def main():
     while True:
         show_header()
@@ -410,6 +646,7 @@ def main():
                 Choice("Launch ASCII renderer", value="ascii"),
                 Choice("Launch Dashboard V2 (Soft Deprecated)", value="dashboard_v2"),
                 Choice("Launch Dashboard V5 (Command Prompt)", value="dashboard_v5"),
+                Choice("Release Notes", value="release_notes"),
                 Choice("Tips", value="tips"),
                 Choice("Quit", value="quit"),
             ],
@@ -431,10 +668,12 @@ def main():
             launch_dashboard_v2()
         elif choice == "dashboard_v5":
             launch_dashboard_v5()
+        elif choice == "release_notes":
+            show_release_notes()
         elif choice == "tips":
             show_tips()
         elif choice == "quit" or choice is None:
-            console.clear()
+            _clear_screen()
             console.print(
                 "[bold magenta]Shutting down Milk Toast Taco launcher. Goodbye![/bold magenta]"
             )
