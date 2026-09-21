@@ -15,10 +15,10 @@
 - [x] Add basic rollback/cleanup for failed save operations
 - [x] Clean up stale .xml.tmp files when appropriate
 - [x] Standardise save-directory handling (saves vs saves_world1)
-- [ ] Remove the old Launcher/launcher.py
+- [x] Remove the old Launcher/launcher.py
 - [ ] Fix recursive new_update() behaviour
 - [ ] Remove duplicate dependency definitions where possible
-- [ ] Stop automatically running pip install during normal main.py import/startup
+- [x] Stop automatically running pip install during normal main.py import/startup
 - [ ] Make subprocess calls used by the launcher fail gracefully instead of unexpectedly killing the TUI
 - [ ] Fix file:// URL construction with Path.as_uri()
 - [ ] Standardise project paths around Path instead of mixing os.path and Path.cwd()
