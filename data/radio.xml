@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  radio.xml - MTT radio bands, channels, and speech/physics defaults.
+
+  Distances (base_range) are in the same world units as player_manager
+  positions. Tune later when the world scale is locked to metres/km.
+
+  Bands are the future home for CB / VHF / UHF radios — handhelds, mobiles,
+  base stations, and (later) repeaters all share this physics.
+-->
+<radio>
+  <defaults>
+    <words_per_second>2.5</words_per_second>
+    <dropout_quality>0.08</dropout_quality>
+    <min_quality>0.02</min_quality>
+    <interference_weight>0.65</interference_weight>
+    <height_scale>0.002</height_scale>
+  </defaults>
+
+  <bands>
+    <!-- 27 MHz CB — 40-channel AM, typical legal 4 W. Ground-wave-ish. -->
+    <band
+      id="cb"
+      name="Citizen Band"
+      min_mhz="26.965"
+      max_mhz="27.405"
+      reference_watts="4"
+      max_watts="12"
+      base_range="80"
+      bandwidth_khz="10"
+      freq_exponent="0.2"
+      height_gain="0.001"
+    >
+      <channel number="1" mhz="26.965"/>
+      <channel number="2" mhz="26.975"/>
+      <channel number="3" mhz="26.985"/>
+      <channel number="4" mhz="27.005"/>
+      <channel number="5" mhz="27.015"/>
+      <channel number="6" mhz="27.025"/>
+      <channel number="7" mhz="27.035"/>
+      <channel number="8" mhz="27.055"/>
+      <channel number="9" mhz="27.065" tag="emergency"/>
+      <channel number="10" mhz="27.075"/>
+      <channel number="11" mhz="27.085"/>
+      <channel number="12" mhz="27.105"/>
+      <channel number="13" mhz="27.115"/>
+      <channel number="14" mhz="27.125"/>
+      <channel number="15" mhz="27.135"/>
+      <channel number="16" mhz="27.155"/>
+      <channel number="17" mhz="27.165"/>
+      <channel number="18" mhz="27.175"/>
+      <channel number="19" mhz="27.185" tag="highway"/>
+      <channel number="20" mhz="27.205"/>
+      <channel number="21" mhz="27.215"/>
+      <channel number="22" mhz="27.225"/>
+      <channel number="23" mhz="27.255"/>
+      <channel number="24" mhz="27.235"/>
+      <channel number="25" mhz="27.245"/>
+      <channel number="26" mhz="27.265"/>
+      <channel number="27" mhz="27.275"/>
+      <channel number="28" mhz="27.285"/>
+      <channel number="29" mhz="27.295"/>
+      <channel number="30" mhz="27.305"/>
+      <channel number="31" mhz="27.315"/>
+      <channel number="32" mhz="27.325"/>
+      <channel number="33" mhz="27.335"/>
+      <channel number="34" mhz="27.345"/>
+      <channel number="35" mhz="27.355"/>
+      <channel number="36" mhz="27.365"/>
+      <channel number="37" mhz="27.375"/>
+      <channel number="38" mhz="27.385"/>
+      <channel number="39" mhz="27.395"/>
+      <channel number="40" mhz="27.405"/>
+    </band>
+
+    <!-- VHF — marine / 2 m style. Longer LOS, 25 W mobile reference. -->
+    <band
+      id="vhf"
+      name="VHF"
+      min_mhz="136"
+      max_mhz="174"
+      reference_watts="25"
+      max_watts="50"
+      base_range="220"
+      bandwidth_khz="25"
+      freq_exponent="0.45"
+      height_gain="0.004"
+    >
+      <channel number="6" mhz="156.300" tag="safety"/>
+      <channel number="9" mhz="156.450" tag="calling"/>
+      <channel number="12" mhz="156.600"/>
+      <channel number="13" mhz="156.650"/>
+      <channel number="16" mhz="156.800" tag="distress"/>
+      <channel number="67" mhz="156.375"/>
+      <channel number="68" mhz="156.425"/>
+      <channel number="72" mhz="156.625"/>
+      <channel number="77" mhz="156.875"/>
+      <channel number="144" mhz="146.520" tag="calling"/>
+    </band>
+
+    <!-- UHF CB (AU-style 80 ch, 12.5 kHz). Shorter range, 5 W handheld ref. -->
+    <band
+      id="uhf"
+      name="UHF"
+      min_mhz="476.425"
+      max_mhz="477.4125"
+      reference_watts="5"
+      max_watts="25"
+      base_range="55"
+      bandwidth_khz="12.5"
+      freq_exponent="0.55"
+      height_gain="0.003"
+    >
+      <channel_plan start_mhz="476.425" step_khz="12.5" count="80" start_channel="1"/>
+      <channel number="5" tag="emergency"/>
+      <channel number="11" tag="calling"/>
+      <channel number="22" tag="telemetry"/>
+      <channel number="23" tag="telemetry"/>
+      <channel number="35" tag="emergency"/>
+    </band>
+  </bands>
+</radio>

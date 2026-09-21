@@ -16,6 +16,7 @@
 
 ## List
 
+- [ ] **Radio system** Frequencies, range, TX/RX, streamed speech. `🟪 wip` (v1: `game/core/systems/radio.py` + `data/radio.xml` + `docs/radio.md`)
 - [ ] **Modding Framework** `🟧 lt`
 - [ ] **Proper 3D rendering** (Via Panda3D or maybe a Rust based renderer?) `🟧 lt`
 - [ ] **Forestry/Logging** Players can run a Logging bussiness. `🟩 lp` `🟥 ni`

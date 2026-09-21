@@ -75,4 +75,69 @@
     <description>One game-logic tick elapsed.</description>
     <field name="dt" type="float" required="true" />
   </event>
+
+  <!-- Radio (game/core/systems/radio.py). -->
+  <event topic="radio.created">
+    <description>A radio device was registered.</description>
+    <field name="radio_id" type="str" required="true" />
+    <field name="band" type="str" required="true" />
+  </event>
+
+  <event topic="radio.destroyed">
+    <description>A radio device was removed.</description>
+    <field name="radio_id" type="str" required="true" />
+  </event>
+
+  <event topic="radio.tuned">
+    <description>A radio changed band / channel / frequency.</description>
+    <field name="radio_id" type="str" required="true" />
+    <field name="band" type="str" required="true" />
+    <field name="freq_mhz" type="float" required="true" />
+    <field name="channel" type="int" required="false" />
+  </event>
+
+  <event topic="radio.power">
+    <description>A radio was powered on or off.</description>
+    <field name="radio_id" type="str" required="true" />
+    <field name="powered" type="bool" required="true" />
+  </event>
+
+  <event topic="radio.tx_start">
+    <description>A radio started transmitting a message.</description>
+    <field name="tx_id" type="int" required="true" />
+    <field name="radio_id" type="str" required="true" />
+    <field name="word_count" type="int" required="true" />
+    <field name="band" type="str" required="false" />
+    <field name="freq_mhz" type="float" required="false" />
+    <field name="channel" type="int" required="false" />
+  </event>
+
+  <event topic="radio.word">
+    <description>One word of a transmission arrived at a receiver.</description>
+    <field name="tx_id" type="int" required="true" />
+    <field name="from_radio" type="str" required="true" />
+    <field name="to_radio" type="str" required="true" />
+    <field name="word" type="str" required="true" />
+    <field name="index" type="int" required="true" />
+    <field name="quality" type="float" required="true" />
+  </event>
+
+  <event topic="radio.dropout">
+    <description>A receiver lost a transmission mid-message; remaining words are cut.</description>
+    <field name="tx_id" type="int" required="true" />
+    <field name="from_radio" type="str" required="true" />
+    <field name="to_radio" type="str" required="true" />
+    <field name="heard" type="str" required="true" />
+    <field name="reason" type="str" required="true" />
+  </event>
+
+  <event topic="radio.tx_end">
+    <description>A transmission finished or was cut.</description>
+    <field name="tx_id" type="int" required="true" />
+    <field name="radio_id" type="str" required="true" />
+    <field name="complete" type="bool" required="true" />
+    <field name="reason" type="str" required="true" />
+    <field name="words_sent" type="int" required="false" />
+    <field name="word_count" type="int" required="false" />
+  </event>
 </bus_events>
