@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Features - Milk Toast Taco</title>
+    <link rel="stylesheet" href="styles/main.css">
+    <style>
+        /* Feature tag colors (kept in the MTT orange family from main.css). */
+        .tag {
+            display: inline-block;
+            font-size: 0.8em;
+            font-weight: bold;
+            padding: 1px 8px;
+            border-radius: 999px;
+            border: 1px solid #FF5D00;
+            white-space: nowrap;
+        }
+        .tag-done {
+            background-color: #FF5D00;
+            color: white;
+        }
+        .tag-progress {
+            background-color: #FFF1E6;
+            color: #FF5D00;
+        }
+        .tag-idea {
+            background-color: white;
+            color: #FF5D00;
+            opacity: 0.75;
+        }
+        .filter-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            margin: 12px 0;
+        }
+        .filter-bar input[type="text"],
+        .filter-bar select {
+            font-family: merriweather;
+            padding: 4px 8px;
+        }
+        .filter-bar input[type="text"] {
+            flex: 1 1 200px;
+        }
+        .cat h2 .count {
+            font-size: 0.7em;
+            font-weight: normal;
+        }
+        .feat-list {
+            list-style: none;
+            padding-left: 0;
+        }
+        .feat-list li {
+            margin: 4px 0;
+        }
+        #no-results {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <h1 align="center"><a href="index.html" aria-label="Back to homepage"><img src="../assets/logos/woofworks_logo1.png" width="60" alt="Woofworks logo - click to go back to homepage"></a> Welcome to Milk Toast Taco!</h1>
+    <p align="center" class="silent">so many ideas, so little time :D</p>
+    <hr>
+    <br>
+    <main class="content">
+        <h1 align="center">Milk Toast Taco Features</h1>
+        <p>
+            This is the list of <strong>Feature Ideas</strong> for Milk Toast Taco,
+            grouped by area. Source of truth lives in
+            <strong>docs/feature_ideas.md</strong> (this page is generated from it).
+        </p>
+        <p>
+            Each feature has a status tag:
+            <span class="tag tag-done">Done</span> built and working,
+            <span class="tag tag-progress">In Progress</span> started but not finished,
+            <span class="tag tag-idea">Idea</span> planned for someday.
+        </p>
+        <div class="filter-bar">
+            <label for="feat-search">Search:</label>
+            <input type="text" id="feat-search" placeholder="e.g. tractor, fishing, mods..." autocomplete="off">
+            <label for="feat-status">Status:</label>
+            <select id="feat-status">
+                <option value="all">All</option>
+                <option value="done">Done</option>
+                <option value="progress">In Progress</option>
+                <option value="idea">Idea</option>
+            </select>
+        </div>
+        <p class="silent" id="feat-count" aria-live="polite"></p>
+        <hr>
+        <section class="cat" data-cat="Core / Engine">
+            <h2>Core / Engine <span class="count">(22)</span></h2>
+            <ul class="feat-list">
+                <li data-status="progress"><span class="tag tag-progress">In Progress</span> <span>Central Command Registry (CCR) system.</span></li>
+                <li data-status="done"><span class="tag tag-done">Done</span> <span>XML loader system for loading data from MTT .xml data files.</span></li>
+                <li data-status="done"><span class="tag tag-done">Done</span> <span>Game state management system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Save/load system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>World state persistence system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Entity/component management system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Event bus / game event system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Global tick/update system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Time and date system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Day/night cycle system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Weather system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Season system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Difficulty/settings system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Debug/developer command system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod loading system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod dependency system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod version compatibility system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Asset registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Resource management system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Game configuration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Feature flag system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Achievement/statistics system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Player">
+            <h2>Player <span class="count">(20)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player Manager system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Persistent player identity system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player ID system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Character customization system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player needs system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Hunger system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Thirst system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Stamina system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Health/injury system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Temperature system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player skill system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Experience/leveling system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Reputation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player statistics system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player permissions system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player inventory system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Equipment system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Property ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player death/respawn system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Animals">
+            <h2>Animals <span class="count">(20)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal species/type registry.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal needs system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal health system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal growth/age system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal reproduction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal genetics system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal feeding system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal disease system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal happiness/stress system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal behavior/AI system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal herd/flock system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal transport system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal production system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Livestock market system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Wildlife ecosystem system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fish population system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fishing species system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Finance system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Finance &amp; Economy">
+            <h2>Finance &amp; Economy <span class="count">(18)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Bank system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Cash/money system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Account system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Transaction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Loan system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Interest system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Tax system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Dynamic pricing system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Supply/demand system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Commodity market system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Shop system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Auction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Contract system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Job payment system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company finance system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Stock/share system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Insurance system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Vehicles">
+            <h2>Vehicles <span class="count">(22)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle spawning system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle maintenance system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fuel system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Battery/electrical system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle damage system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle repair system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle parts system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle upgrades system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle tuning system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle customization system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle physics configuration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Trailer system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Cargo system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle dealership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle registration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle insurance system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle inspection system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Traffic system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Parking system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vehicle recovery/towing system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Jobs">
+            <h2>Jobs <span class="count">(21)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Job system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Job registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Job generation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Job objectives system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Job rewards system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Job progression system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Contract system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Delivery system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Cargo delivery system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Courier system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Taxi system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Bus system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Trucking system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Construction job system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Farming job system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mining job system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Forestry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fishing job system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Emergency services system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Recovery/towing jobs system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Government/public works system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Farming">
+            <h2>Farming <span class="count">(18)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Farming system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Crop registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Crop growth system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Soil system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Soil fertility system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Planting system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Harvesting system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Irrigation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fertilizer system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Pesticide system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Farming equipment system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Field ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Field state persistence system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Greenhouse system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Orchard system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal husbandry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Farm production system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Farm storage system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="World &amp; Environment">
+            <h2>World &amp; Environment <span class="count">(22)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Region system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Territory system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Biome system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Procedural world generation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Terrain system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Terrain deformation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Construction terrain system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Water system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Rivers system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Lakes system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Ocean system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Weather simulation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Snow accumulation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Rain/wetness system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mud system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Flooding system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fire system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Bushfire system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Vegetation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Tree growth system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Destruction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>World event system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Buildings &amp; Property">
+            <h2>Buildings &amp; Property <span class="count">(16)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Building system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Interior system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Property registry.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Property ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>House system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Apartment system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Warehouse system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Garage system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Farm building system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Business premises system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Building construction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Furniture system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Decoration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Utility connection system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Electricity system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Water supply system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Items &amp; Crafting">
+            <h2>Items &amp; Crafting <span class="count">(29)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item registry.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item metadata system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item stack system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item durability system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item condition system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item weight system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item quality system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item crafting system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item consumption system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Item spoilage system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Container system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Storage system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Warehouse inventory system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Loot system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Pickup system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Dropped item persistence system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Crafting system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Recipe registry.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Recipe discovery system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Production system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Factory system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Processing system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Assembly system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Resource conversion system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Industrial machinery system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Production queue system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Production efficiency system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Factory maintenance system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Manufacturing contracts system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Mining / Resources">
+            <h2>Mining / Resources <span class="count">(12)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Resource registry.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Resource deposit system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mining system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Ore generation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Drilling system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Excavation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Quarry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Material processing system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Refinery system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Resource depletion system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Resource regeneration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Prospecting system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="NPCs / AI">
+            <h2>NPCs / AI <span class="count">(17)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC registry.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC spawning system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC lifecycle system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC needs system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC schedules system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC relationship system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC reputation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC dialogue system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC trading system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC employment system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC economy system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC navigation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC traffic system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC faction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC behavior system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Wildlife AI system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Crowd simulation system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Multiplayer">
+            <h2>Multiplayer <span class="count">(22)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Multiplayer networking system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Server registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player synchronization system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Entity synchronization system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Network ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Server authority system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Client prediction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Lag compensation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Interest management system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player session system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Lobby system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Server browser system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Multiplayer chat system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Voice communication system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Party/group system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company multiplayer system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Permission/role system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Ban system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Kick system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Admin moderation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Anti-cheat system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Server persistence system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Companies">
+            <h2>Companies <span class="count">(13)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company creation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company employee system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company roles/permissions system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company finances system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company vehicles system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company properties system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company inventory system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company contracts system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company reputation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company statistics system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company advertising system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Communications">
+            <h2>Communications <span class="count">(10)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Chat system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Proximity chat system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Radio system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Telephone system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Messaging system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mail system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Notification system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Emergency broadcast system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Dispatch system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Company communication system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Law / Government / Crime">
+            <h2>Law / Government / Crime <span class="count">(15)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Law enforcement system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Wanted system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Crime registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fine system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Arrest system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Jail system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Court system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Evidence system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>License system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Permit system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Government agency system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Government job system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Election system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Political faction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Civilian report system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Emergency Services">
+            <h2>Emergency Services <span class="count">(9)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Emergency dispatch system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Police system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fire department system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Ambulance/medical system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Rescue system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Roadside assistance system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Search-and-rescue system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Disaster response system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Emergency vehicle system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Construction">
+            <h2>Construction <span class="count">(10)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Construction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Construction material system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Building placement system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Road construction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Bridge construction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Infrastructure system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Demolition system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Construction equipment system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Construction contracts system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Project management system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Transportation">
+            <h2>Transportation <span class="count">(12)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Road network system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Railway system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Train system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Bus network system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Public transport system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Airport system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Aircraft system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Helicopter system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Boat system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Port system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Freight network system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Logistics system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Survival">
+            <h2>Survival <span class="count">(11)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Survival system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Shelter system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fire/campfire system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Cooking system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Food spoilage system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Temperature exposure system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Environmental hazards system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Wildlife danger system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Camping system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Hunting system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Foraging system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Shops / Services">
+            <h2>Shops / Services <span class="count">(14)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Shop registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Shop inventory system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Shop pricing system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Shop ownership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Restaurant system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Fuel station system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mechanic system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Hospital system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Hotel system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Dealership system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Hardware store system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Grocery system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Clothing store system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>General services system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="World Simulation">
+            <h2>World Simulation <span class="count">(14)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Population system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Economic simulation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Supply-chain simulation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Traffic simulation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Wildlife population simulation.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Animal migration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>NPC employment simulation.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Business simulation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Resource economy simulation.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Dynamic world events system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>News simulation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Regional development system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Infrastructure wear system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Power-grid simulation system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Modding">
+            <h2>Modding <span class="count">(19)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod API.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod registry.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod manifest system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod dependency resolver.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod loading/unloading system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod permissions system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod sandbox system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom item support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom vehicle support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom NPC support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom animal support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom jobs support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom buildings support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom maps support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Custom scripts support.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod configuration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod update system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod compatibility checker.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Mod editor.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="UI / UX">
+            <h2>UI / UX <span class="count">(17)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>UI registry system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Screen management system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Menu navigation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Controller input system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Keyboard/mouse input system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Keybind system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>UI theme system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Notification system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>HUD system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Map UI system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Minimap system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>GPS/navigation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Interaction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Context menu system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Tooltip system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Accessibility system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>UI scaling system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Data / Persistence">
+            <h2>Data / Persistence <span class="count">(13)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>XML schema validation system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>XML data inheritance system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>XML data override system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Data migration system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Save versioning system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Save corruption recovery system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Backup save system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Database abstraction system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Runtime cache system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Asset caching system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>World chunk persistence system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player data persistence system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Server database system.</span></li>
+            </ul>
+        </section>
+        <section class="cat" data-cat="Security / Administration">
+            <h2>Security / Administration <span class="count">(12)</span></h2>
+            <ul class="feat-list">
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Authentication system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Account system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Session/token system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Permission system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Role system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Admin system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Moderation log system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Audit log system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Player report system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Anti-exploit system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Server security system.</span></li>
+                <li data-status="idea"><span class="tag tag-idea">Idea</span> <span>Data validation system.</span></li>
+            </ul>
+        </section>
+        <p id="no-results" class="silent">No features match that filter... try a different search :D</p>
+        <br>
+        <hr>
+        <p align="center"><a href="index.html">Back to homepage</a></p>
+    </main>
+
+<script>
+    // Offline filter for the feature list (no dependencies, plain inline script).
+    const searchInput = document.getElementById('feat-search');
+    const statusSelect = document.getElementById('feat-status');
+    const countLine = document.getElementById('feat-count');
+    const noResults = document.getElementById('no-results');
+    const sections = Array.from(document.querySelectorAll('section.cat'));
+    const items = Array.from(document.querySelectorAll('.feat-list li'));
+
+    // Totals are computed from the page itself so regen stays accurate.
+    const totalDone = items.filter((li) => li.dataset.status === 'done').length;
+    const totalProgress = items.filter((li) => li.dataset.status === 'progress').length;
+
+    function applyFilter() {
+        const query = searchInput.value.trim().toLowerCase();
+        const status = statusSelect.value;
+        let shown = 0;
+        for (const li of items) {
+            const name = li.textContent.toLowerCase();
+            const okStatus = status === 'all' || li.dataset.status === status;
+            const okQuery = query === '' || name.includes(query);
+            const show = okStatus && okQuery;
+            li.style.display = show ? '' : 'none';
+            if (show) shown++;
+        }
+        // Hide whole categories with nothing visible.
+        for (const sec of sections) {
+            const visible = Array.from(sec.querySelectorAll('li')).some((li) => li.style.display !== 'none');
+            sec.style.display = visible ? '' : 'none';
+        }
+        noResults.style.display = shown === 0 ? 'block' : 'none';
+        countLine.textContent = 'Showing ' + shown + ' of ' + items.length +
+            ' features (' + totalDone + ' done, ' + totalProgress + ' in progress).';
+    }
+
+    searchInput.addEventListener('input', applyFilter);
+    statusSelect.addEventListener('change', applyFilter);
+    applyFilter();
+</script>
+</body>
+</html>

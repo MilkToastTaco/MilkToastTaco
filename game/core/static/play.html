@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Milk Toast Taco</title>
+    <link rel="stylesheet" href="styles/main.css">
+</head>
+<body>
+    <h1 align="center"><a href="index.html" aria-label="Back to homepage"><img src="../assets/logos/woofworks_logo1.png" width="60" alt="Woofworks logo - click to go back to homepage"></a> Welcome to Milk Toast Taco!</h1>
+    <p align="center" class="silent">click Mr. dino to go back to the homepage :D</p>
+    <hr>
+    <br>
+    <main class="content">
+        <p>
+            Configure your options below for advanced play, then hit <strong>Start Game</strong> :D
+        </p>
+        <hr>
+        <h2 align="center">Advanced Play:</h2>
+        <br>
+        <p>
+            Remember, Milk Toast Taco is still in very early development and.. basically everything is broken right now
+        </p>
+        <label for="render_mode">Renderer Mode:</label>
+        <select name="render_mode" id="render_mode">
+            <option value="webgpu">WebGPU</option>
+        </select>
+        <details>
+            <summary>Renderer Details</summary>
+            <p>
+                The Renderer is what is used to display Milk Toast Taco to you.
+                Currently only <a href="https://webgpu.org/">WebGPU</a> is supported. Canvas used to be supported but is deprecated now.
+            </p>
+        </details>
+
+        <br>
+        <label for="physics_mode">Physics Mode:</label>
+        <select name="physics_mode" id="physics_mode">
+            <option value="mtt1">MTT Physics 1</option>
+            <option value="mtt2-experimental">MTT Physics 2 (Experimental)</option>
+        </select>
+        <details>
+            <summary>Physics Details</summary>
+            <p>
+                The Physics engine handles movement, collisions, and tacos.
+                MTT Physics 2 is experimental and may be unstable, but it's faster and bouncier!
+            </p>
+        </details>
+
+        <br>
+        <fieldset>
+            <legend>Game Mode:</legend>
+            <input type="radio" id="mode-sandbox" name="game_mode" value="sandbox" checked>
+            <label for="mode-sandbox">Sandbox</label><br>
+            <input type="radio" id="mode-career" name="game_mode" value="career">
+            <label for="mode-career">Career</label><br>
+            <input type="radio" id="mode-multiplayer" name="game_mode" value="multiplayer">
+            <label for="mode-multiplayer">Multiplayer</label>
+        </fieldset>
+        <details>
+            <summary>Game Mode Details</summary>
+            <p>
+                Sandbox is chill free-play. Career is progression mode. Multiplayer lets you play with friends (very broken right now).
+            </p>
+        </details>
+
+        <br>
+        <br>
+        <fieldset>
+            <legend>Account (for Game Save/Sync and Achievements)</legend>
+            <p>
+                Log in to sync your game saves and unlock achievements.
+            </p>
+            <label for="account-username">Username:</label><br>
+            <input type="text" id="account-username" name="account_username" autocomplete="username" placeholder="username here"><br><br>
+            <label for="account-password">Password:</label><br>
+            <input type="password" id="account-password" name="account_password" autocomplete="current-password" placeholder="">
+        </fieldset>
+        <br>
+        <fieldset>
+            <legend>Cloud Saving</legend>
+            <input type="checkbox" id="cloud-save" name="cloud_save">
+            <label for="cloud-save">Enable Cloud Saving</label>
+            <p class="silent">Cloud Saving only works if you play logged in, otherwise it defaults to disabled anyway.</p>
+        </fieldset>
+        <br>
+        <br>
+        <fieldset>
+            <legend>Start Game</legend>
+            <button id="start-game">Start Game</button>
+            <button id="load-cloud-game">Load Cloud Game</button>
+            <button id="load-local-game">Load Local Game</button>
+            <p id="button-status" class="silent" role="status"></p>
+        </fieldset>
+        <hr>
+        <h2 align="center">Game Stage:</h2>
+        <div id="game-stage" align="center" hidden>
+            <p id="game-status" class="silent" role="status">Press Start Game to spin Mr. Dino :D</p>
+            <div id="game-view"></div>
+        </div>
+    </main>
+
+    <!-- PixiJS is vendored locally (vendor/pixi.min.js) so the game stays
+         fully offline and works straight from file:// — no CDNs. -->
+    <script src="vendor/pixi.min.js"></script>
+    <script src="game.js"></script>
+    <script>
+        (function () {
+            var stage = document.getElementById('game-stage');
+            var view = document.getElementById('game-view');
+            var status = document.getElementById('game-status');
+            var btnStatus = document.getElementById('button-status');
+
+            document.getElementById('start-game').addEventListener('click', function () {
+                // Unhide the stage, then let MttGame spin Mr. Dino (PixiJS,
+                // or canvas fallback if Pixi is unavailable for any reason).
+                stage.hidden = false;
+                try {
+                    window.MttGame.start(view, status, {});
+                } catch (err) {
+                    status.textContent = 'The game exploded... try again? :D';
+                }
+                stage.scrollIntoView();
+            });
+
+            document.getElementById('load-cloud-game').addEventListener('click', function () {
+                btnStatus.textContent = 'Cloud saves are not real yet lol... press Start Game instead :D';
+            });
+
+            document.getElementById('load-local-game').addEventListener('click', function () {
+                btnStatus.textContent = 'No local saves found (save system coming soon!) :D';
+            });
+        })();
+    </script>
+</body>
+</html>

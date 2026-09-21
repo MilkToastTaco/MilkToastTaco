@@ -1,0 +1,89 @@
+@font-face {
+    font-family: "merriweather";
+    src: url("../../assets/fonts/Merriweather-Italic.ttf") format("truetype");
+    font-style: italic;
+}
+
+h1 {
+    font-family: merriweather;
+    color: #FF5D00;
+    font-weight: bold;
+}
+
+hr {
+    color: grey;
+    width: 75%;
+}
+
+#content,
+.content {
+    width: 80%;
+    margin: 0 auto;
+    font-family: merriweather;
+}
+
+strong {
+    font-family: merriweather;
+    color: #FF5D00;
+}
+
+a {
+    color: #FF5D00;
+    font-weight: bolder;
+}
+
+#silent,
+.silent {
+    font-family: merriweather;
+    color: rgb(198, 198, 198);
+    opacity: 70%;
+}
+h2 {
+    font-family: merriweather;
+    color: #FF5D00;
+    font-weight: bold;
+}
+details {
+    font-family: merriweather;
+    width: 80%;
+    margin: 0 auto;
+}
+label {
+    font-family: merriweather;
+    width: 80%;
+    margin: 0 auto;
+}
+select {
+    font-family: merriweather;
+    width: 50px;
+    margin: 0 auto;
+    color:#000000;
+    background-color: #FF5D00;
+    padding: 3px;
+}
+#render_mode,
+#physics_mode {
+    font-family: merriweather;
+    width: 80%;
+    margin: 0 auto;
+}
+fieldset {
+    font-family: merriweather;
+}
+legend {
+    font-family: merriweather;
+    color: #FF5D00;
+    font-weight: bold;
+}
+input[type="text"],
+input[type="password"] {
+    font-family: merriweather;
+    padding: 4px 8px;
+}
+
+button {
+    background-color: #FF5D00;
+    padding: 8px;
+}
+
+
