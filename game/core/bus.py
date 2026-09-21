@@ -509,11 +509,64 @@ def listener_count(topic: Optional[str] = None) -> int:
         return sum(1 for s in _subscriptions if _match(s.pattern, key))
 
 
-def list_subscriptions() -> List[Dict[str, Any]]:
-    """Return [{pattern, priority}] for every subscription (no callbacks)."""
+def _callback_info(callback: Callable[..., Any]) -> Dict[str, Any]:
+    """Best-effort module/qualname for a subscriber (lambdas, wraps, methods)."""
+    fn: Any = callback
+    try:
+        while hasattr(fn, "__wrapped__"):
+            fn = fn.__wrapped__
+    except Exception:
+        fn = callback
+    mod = getattr(fn, "__module__", "") or ""
+    qual = getattr(fn, "__qualname__", None) or getattr(fn, "__name__", None)
+    owner = getattr(fn, "__self__", None)
+    if owner is not None and not isinstance(owner, type):
+        try:
+            mod = getattr(type(owner), "__module__", mod) or mod
+            qual = f"{type(owner).__name__}.{getattr(fn, '__name__', qual or '?')}"
+        except Exception:
+            pass
+    if not qual:
+        qual = type(fn).__name__
+    listener = f"{mod}.{qual}" if mod else str(qual)
+    internal = bool(getattr(callback, "_mtt_diag_tap", False) or getattr(fn, "_mtt_diag_tap", False))
+    return {"module": str(mod), "name": str(qual), "listener": listener, "internal": internal}
+
+
+def matches(pattern: str, topic: str) -> bool:
+    """True when a subscribe() pattern would receive ``topic``."""
+    return _match(_normalize_pattern(pattern), _normalize_topic(topic))
+
+
+def list_subscriptions(include_internal: bool = True) -> List[Dict[str, Any]]:
+    """Return subscription rows: pattern, priority, listener identity.
+
+    Extra keys (module/name/listener/internal/seq) are additive — older
+    callers that only read pattern/priority keep working.
+    """
     with _lock:
         subs = sorted(_subscriptions, key=lambda s: (-s.priority, s.seq))
-        return [{"pattern": s.pattern, "priority": s.priority} for s in subs]
+        rows = []
+        for s in subs:
+            info = _callback_info(s.callback)
+            if not include_internal and info.get("internal"):
+                continue
+            rows.append({
+                "pattern": s.pattern,
+                "priority": s.priority,
+                "seq": s.seq,
+                **info,
+            })
+        return rows
+
+
+def listeners_for(topic: str, include_internal: bool = False) -> List[Dict[str, Any]]:
+    """Subscriptions that would fire for ``topic`` (diagnostics / dashboards)."""
+    key = _normalize_topic(topic)
+    return [
+        row for row in list_subscriptions(include_internal=include_internal)
+        if _match(row["pattern"], key)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -950,6 +1003,8 @@ __all__ = [
     "clear_history",
     "listener_count",
     "list_subscriptions",
+    "listeners_for",
+    "matches",
     "load_event_defs",
     "get_event_def",
     "list_event_topics",
