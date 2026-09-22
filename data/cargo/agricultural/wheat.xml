@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Wheat — bulk solid. Light enough that volume binds before weight. -->
+<cargo id="wheat" name="Wheat" category="agricultural">
+    <description>Milling wheat, augered in.</description>
+    <bulk state="solid" density_kg_per_m3="770" />
+</cargo>

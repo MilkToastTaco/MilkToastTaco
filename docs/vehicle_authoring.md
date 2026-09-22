@@ -90,6 +90,18 @@ from the base; stated attributes/blocks override per-attribute. Chains
 allowed (`2024` extends `2020` extends `2012`); cycles and missing targets
 are validator errors. Parts support `extends=` the same way (specs merge).
 
+## Add cargo in 3 steps
+
+1. **Cargo type**: `data/cargo/<category>/<name>.xml`, root
+   `<cargo id name category>` with exactly one `<bulk state density>` (m3,
+   no dimensions) or `<unit weight length width height>` (counted).
+2. **Capacity on the vehicle**: `<cargo volume="tipper" capacity_m3="15"
+   max_kg="15000" bed_length_m="5.0" bed_width_m="2.4" />` — volume kind
+   from `definitions.xml` decides the allowed classes; weight and space
+   bind independently; units must fit the bed.
+3. **Validate + test-load**: `vehicle.validate`, then
+   `vehicle.load`/`vehicle.cargo` on a spawn. Full rules: `docs/cargo.md`.
+
 ## Common validator errors (and the fix)
 
 | error | meaning | fix |

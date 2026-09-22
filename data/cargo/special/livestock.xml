@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Cattle — discrete units counted per head, each with standing dimensions.
+    (Ventilation rules arrive with the livestock trailer volume; v1 treats
+    them as box/flatbed-compatible units.)
+-->
+<cargo id="cattle" name="Cattle" category="special">
+    <description>Beef cattle, loaded per head. Moo.</description>
+    <unit weight_kg="550" length_m="2.2" width_m="0.9" height_m="1.6" />
+</cargo>

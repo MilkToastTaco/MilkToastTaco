@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    definitions.xml — shared cargo definitions (NOT one cargo).
+
+    <cargo_volumes> lists the container kinds vehicles can carry. Each
+    volume whitelists cargo classes via allows="...":
+      unit         discrete items with dimensions (machinery, beams, cattle)
+      bulk_solid   loose solids by the cubic metre (gravel, wheat)
+      bulk_liquid  liquids by the cubic metre (diesel, milk)
+
+    Kinds: flatbed/box take units only; tipper takes loose solids only;
+    tanker takes liquids only. New kinds just add a line (e.g. a livestock
+    trailer with allows="unit" + ventilation note in the name).
+-->
+<cargo_definitions version="1">
+    <cargo_volumes>
+        <volume id="flatbed" name="Flatbed" allows="unit" />
+        <volume id="box" name="Box Trailer" allows="unit" />
+        <volume id="tipper" name="Tipper" allows="bulk_solid" />
+        <volume id="tanker" name="Tanker" allows="bulk_liquid" />
+    </cargo_volumes>
+</cargo_definitions>

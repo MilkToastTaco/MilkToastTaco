@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lumber packs — discrete units for flatbed/box volumes. -->
+<cargo id="lumber_pack" name="Lumber Pack" category="materials">
+    <description>4m sawn-timber pack, forklift loaded.</description>
+    <unit weight_kg="900" length_m="4.0" width_m="1.2" height_m="1.0" />
+</cargo>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Potatoes — bulk solid. Handle with care (validator doesn't grade bruising). -->
+<cargo id="potatoes" name="Potatoes" category="agricultural">
+    <description>Washed potatoes, belt loaded.</description>
+    <bulk state="solid" density_kg_per_m3="670" />
+</cargo>

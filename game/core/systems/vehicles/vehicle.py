@@ -54,6 +54,10 @@ class Vehicle:
     odometer_km: float = 0.0
     # Per-part damage 0..100 (see vehicle_damage.py for weights).
     damage: Dict[str, float] = field(default_factory=dict)
+    # Loaded cargo [{"cargo_id":..., "amount":...}] (m3 bulk, count units).
+    # Lives here (not the cargo module) so vehicle_sim saves carry it and
+    # the future delivery-job system reads one place. See cargo.py.
+    cargo: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         """Return a JSON-safe snapshot (used by save provider + commands)."""
@@ -76,6 +80,20 @@ class Vehicle:
         if isinstance(dmg, dict):
             for k, v in dmg.items():
                 clean_dmg[str(k)] = max(0.0, min(100.0, _f(v, 0.0)))
+        # Cargo rows: keep id + positive amount, drop junk (never fail load).
+        clean_cargo: List[Dict[str, Any]] = []
+        raw_cargo = data.get("cargo", [])
+        if isinstance(raw_cargo, list):
+            for row in raw_cargo:
+                if not isinstance(row, dict):
+                    continue
+                cid = str(row.get("cargo_id", "") or "")
+                try:
+                    amt = float(row.get("amount", 0))
+                except (TypeError, ValueError):
+                    continue
+                if cid and amt > 0:
+                    clean_cargo.append({"cargo_id": cid, "amount": amt})
         # Year is optional (old saves predate it): coerce plausible years,
         # fall back to None rather than failing the whole row.
         year: Optional[int] = None
@@ -101,6 +119,7 @@ class Vehicle:
             fuel_l=max(0.0, _f(data.get("fuel_l", 0.0))),
             odometer_km=max(0.0, _f(data.get("odometer_km", 0.0))),
             damage=clean_dmg,
+            cargo=clean_cargo,
         )
         # Steering is -1..1 (wider than _clamp01).
         try:

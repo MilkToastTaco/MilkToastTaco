@@ -201,6 +201,9 @@ def _parse_raw_vehicle_el(v: ET.Element, source: str, family: str = "") -> Optio
                         if desc_el is not None and (desc_el.text or "").strip()
                         else None),
         "blocks": {b: _parse_spec_block(v.find(b)) for b in _PART_BLOCKS},
+        # Cargo capacity is vehicle structure, not a swappable part (no
+        # part="..." resolution; bed-swap parts arrive with trailers).
+        "cargo": _parse_spec_block(v.find("cargo")),
         "damage_weights": _parse_spec_block(v.find("damage_weights")),
         "source": source,
     }
@@ -217,6 +220,7 @@ def _merged_raw(raw: Dict[str, Any], base: Optional[Dict[str, Any]]) -> Dict[str
     if base is None:
         out = dict(raw)
         out["blocks"] = {b: dict(raw["blocks"][b]) for b in _PART_BLOCKS}
+        out["cargo"] = dict(raw.get("cargo", {}))
         out["damage_weights"] = dict(raw["damage_weights"])
         return out
     blocks = {}
@@ -233,6 +237,8 @@ def _merged_raw(raw: Dict[str, Any], base: Optional[Dict[str, Any]]) -> Dict[str
         blocks[b] = merged
     damage = dict(base.get("damage_weights", {}))
     damage.update(raw.get("damage_weights", {}))
+    cargo_cap = dict(base.get("cargo", {}))
+    cargo_cap.update(raw.get("cargo", {}))
     return {
         "id": raw["id"],
         "extends": None,  # consumed
@@ -242,6 +248,7 @@ def _merged_raw(raw: Dict[str, Any], base: Optional[Dict[str, Any]]) -> Dict[str
         "family": raw["family"],
         "description": raw["description"] if raw["description"] is not None else base["description"],
         "blocks": blocks,
+        "cargo": cargo_cap,
         "damage_weights": damage,
         "source": raw["source"],
     }
@@ -280,6 +287,7 @@ def _def_from_merged(m: Dict[str, Any]) -> Dict[str, Any]:
         "year": _parse_year(m["year_raw"], source, vid),
         "family": m["family"],
         "description": m["description"] or "",
+        "cargo": dict(m.get("cargo", {})),
         "damage_weights": dict(m["damage_weights"]),
         "source": source,
     }
@@ -559,6 +567,9 @@ def list_defs(family: Optional[str] = None,
             "power_kw": power_kw,
             "engine_part": d.get("engine_part"),
             "turbo_part": d.get("turbo_part"),
+            "cargo_volume": (d.get("cargo") or {}).get("volume"),
+            "cargo_capacity_m3": (d.get("cargo") or {}).get("capacity_m3"),
+            "cargo_max_kg": (d.get("cargo") or {}).get("max_kg"),
         })
     # Newest model years read naturally; unyearly defs sort with year 0.
     return sorted(out, key=lambda x: (x["family"], x["year"] or 0, x["id"]))
@@ -682,6 +693,21 @@ def _vehicle_view(veh: Vehicle) -> Dict[str, Any]:
         data["power_kw"] = 0.0
         data["torque_nm"] = 0.0
         data["power_boost_pct"] = 0.0
+    try:
+        from game.core.systems.cargo import cargo_spec, loaded_totals
+        totals = loaded_totals(getattr(veh, "cargo", []))
+        data["cargo"] = [dict(r) for r in (getattr(veh, "cargo", []) or [])]
+        data["cargo_kg"] = round(totals["weight_kg"], 1)
+        data["cargo_m3"] = round(totals["volume_m3"], 2)
+        data["total_mass_kg"] = round(
+            physics_spec(d)["mass_kg"] + totals["weight_kg"], 1)
+        data["cargo_capacity"] = cargo_spec(d)
+    except Exception:
+        data["cargo"] = []
+        data["cargo_kg"] = 0.0
+        data["cargo_m3"] = 0.0
+        data["total_mass_kg"] = 0.0
+        data["cargo_capacity"] = {}
     data["condition"] = round(overall_condition(veh.damage, d), 2)
     data["fuel_pct"] = round(fuel_pct(veh.fuel_l, spec_fuel["capacity_l"]), 2)
     data["fuel_capacity_l"] = spec_fuel["capacity_l"]
@@ -840,9 +866,19 @@ def tick(dt: float = 1.0) -> Dict[str, Any]:
                     penalty = _tb_penalty(d) if running else 0.0
                 except Exception:
                     scale, penalty = 1.0, 0.0
+                # Cargo weight: heavier pulls and stops slower
+                # (mass_factor = curb / total, 1.0 = empty).
+                try:
+                    from game.core.systems.cargo import cargo_weight_kg as _cargo_kg
+                    curb = physics_spec(d)["mass_kg"]
+                    mass_factor = curb / max(curb, curb + _cargo_kg(
+                        d, getattr(veh, "cargo", [])))
+                except Exception:
+                    mass_factor = 1.0
                 new_speed, dist_m = step(
                     veh.speed_ms, veh.throttle if running else 0.0,
                     veh.brake, running, d, dt_f, power_scale=scale,
+                    mass_factor=mass_factor,
                 )
                 veh.speed_ms = new_speed
                 if dist_m > 0:
@@ -885,6 +921,11 @@ def _reset_for_tests() -> None:
     """Test isolation: runtime + reload XML so tests see the real data files."""
     from .vehicle_parts import _reset_for_tests as _reset_parts_for_tests
     _reset_parts_for_tests()
+    try:
+        from game.core.systems.cargo import _reset_for_tests as _reset_cargo
+        _reset_cargo()
+    except ImportError:
+        pass
     reset()
     load_vehicle_defs(force=True)
 

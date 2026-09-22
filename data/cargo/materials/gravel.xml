@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Gravel — bulk solid: loaded by CUBIC METRE, no dimensions. Tipper only.
+    Weight binds before volume here (15 m3 x 1600 kg = 24 t).
+-->
+<cargo id="gravel" name="Gravel" category="materials">
+    <description>20mm crushed aggregate, tipped loose.</description>
+    <bulk state="solid" density_kg_per_m3="1600" />
+</cargo>

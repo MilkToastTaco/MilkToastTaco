@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Milk — bulk liquid. Tanker only (food-grade, keep it cool). -->
+<cargo id="milk" name="Milk" category="liquids">
+    <description>Raw milk, farm pickup.</description>
+    <bulk state="liquid" density_kg_per_m3="1030" />
+</cargo>

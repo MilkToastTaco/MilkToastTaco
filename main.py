@@ -488,11 +488,14 @@ def run_onboarding(
         numpad if numpad in ("true", "false", "unknown") else "unknown"
     )
 
+    yes_choice = Choice("Yes", value="true")
+    no_choice = Choice("No", value="false")
+
     # Q2: mod support (Yes / No).
     mods = questionary.select(
         "Would you like to enable mod support for Milk Toast Taco?",
-        choices=[Choice("Yes", value="true"), Choice("No", value="false")],
-        default=Choice("No", value="false"),
+        choices=[yes_choice, no_choice],
+        default=no_choice,
         style=style,
     ).ask()
     config["mod_support_enabled"] = "true" if mods == "true" else "false"
@@ -500,8 +503,8 @@ def run_onboarding(
     # Q3: multiplayer (Yes / No). Yes -> pick a profile username.
     multiplayer = questionary.select(
         "Would you like to enable multiplayer support for Milk Toast Taco?",
-        choices=[Choice("Yes", value="true"), Choice("No", value="false")],
-        default=Choice("No", value="false"),
+        choices=[yes_choice, no_choice],
+        default=no_choice,
         style=style,
     ).ask()
     if multiplayer == "true":
@@ -548,8 +551,8 @@ def run_onboarding(
     crash = questionary.select(
         "Would you like to allow sending of anonymous game crash "
         "information to WoofWorks Studios?",
-        choices=[Choice("Yes", value="true"), Choice("No", value="false")],
-        default=Choice("No", value="false"),
+        choices=[yes_choice, no_choice],
+        default=no_choice,
         style=style,
     ).ask()
     config["send_crash_reports"] = "true" if crash == "true" else "false"

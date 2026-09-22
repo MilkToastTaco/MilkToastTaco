@@ -63,9 +63,13 @@ KNOWN_ATTRS: Dict[str, set] = {
     "electrical": {"battery_ah", "voltage", "part"},
     "turbo": {"kind", "power_boost_pct", "torque_boost_pct",
               "fuel_penalty_pct", "redline_shift_rpm", "mount", "part"},
+    "cargo": {"volume", "capacity_m3", "max_kg", "bed_length_m",
+              "bed_width_m", "bed_height_m"},
     "damage_weights": {"engine", "transmission", "fuel", "wheels",
                        "body", "electrical", "suspension"},
 }
+
+CARGO_CLASSES = ("unit", "bulk_solid", "bulk_liquid")
 
 VEHICLE_ATTRS = {"id", "name", "category", "year", "extends"}
 PART_ATTRS = {"id", "type", "manufacturer", "name", "aftermarket", "mount", "extends"}
@@ -180,6 +184,24 @@ def _validate_vehicle_el(v: ET.Element, source: str, family: str,
             issues.append(_issue("error", source, "value",
                                  f"<transmission> gears implausible "
                                  f"('{trans.get('gears')}')", vid))
+    cap = v.find("cargo")
+    if cap is not None:
+        from game.core.systems.cargo import get_volume
+        vol = (cap.get("volume") or "").strip()
+        if vol and get_volume(vol) is None:
+            issues.append(_issue("error", source, "cargo-volume",
+                                 f"<cargo> volume '{vol}' matches no "
+                                 f"cargo volume kind", vid))
+        for attr in ("capacity_m3", "max_kg"):
+            val = _num(cap, attr)
+            if val is not None and val <= 0:
+                issues.append(_issue("error", source, "value",
+                                     f"<cargo> {attr} must be > 0", vid))
+        for attr in ("bed_length_m", "bed_width_m", "bed_height_m"):
+            val = _num(cap, attr)
+            if val is not None and val < 0:
+                issues.append(_issue("error", source, "value",
+                                     f"<cargo> {attr} must be >= 0", vid))
     # Part refs: resolvable? right kind? compatible (else loader drops it)?
     # part="none" (also off/-/no) explicitly clears an inherited ref.
     for block in [b for b in KNOWN_ATTRS if b != "damage_weights"]:
@@ -353,20 +375,81 @@ def _validate_part_el(root: ET.Element, source: str, seen_keys: Dict[str, str],
             # learns their context (validator must not block new kinds).
 
 
+def _validate_cargo_el(c: ET.Element, source: str,
+                       seen_cargo: Dict[str, str],
+                       issues: List[Dict[str, str]]) -> None:
+    cid = (c.get("id") or "").strip()
+    if not cid:
+        issues.append(_issue("error", source, "cargo-id",
+                             "cargo missing id, skipped"))
+        return
+    key = cid.lower()
+    if key in seen_cargo:
+        issues.append(_issue("error", source, "duplicate-id",
+                             f"duplicate cargo id '{cid}' "
+                             f"(also in {seen_cargo[key]})", cid))
+    else:
+        seen_cargo[key] = source
+    for attr in (c.attrib or {}):
+        if attr not in ("id", "name", "category"):
+            issues.append(_issue("error", source, "cargo-attr",
+                                 f"unknown cargo attribute '{attr}'", cid))
+    bulk_el, unit_el = c.find("bulk"), c.find("unit")
+    if (bulk_el is not None) == (unit_el is not None):
+        issues.append(_issue("error", source, "cargo-form",
+                             "cargo needs exactly one of <bulk>/<unit>", cid))
+        return
+    for child in list(c):
+        tag = (child.tag or "").strip()
+        if tag in ("description", "bulk", "unit"):
+            continue
+        issues.append(_issue("error", source, "cargo-block",
+                             f"unknown block <{tag}>", cid))
+    if bulk_el is not None:
+        for attr in (bulk_el.attrib or {}):
+            if attr not in ("state", "density_kg_per_m3"):
+                issues.append(_issue("error", source, "attr",
+                                     f"<bulk> has unknown attribute '{attr}'",
+                                     cid))
+        state = (bulk_el.get("state") or "solid").strip().lower()
+        if state not in ("solid", "liquid"):
+            issues.append(_issue("error", source, "value",
+                                 f"<bulk> state must be solid|liquid", cid))
+        val = _num(bulk_el, "density_kg_per_m3")
+        if val is not None and val <= 0:
+            issues.append(_issue("error", source, "value",
+                                 "<bulk> density_kg_per_m3 must be > 0", cid))
+    else:
+        for attr in (unit_el.attrib or {}):
+            if attr not in ("weight_kg", "length_m", "width_m", "height_m"):
+                issues.append(_issue("error", source, "attr",
+                                     f"<unit> has unknown attribute '{attr}'",
+                                     cid))
+        for attr in ("weight_kg", "length_m", "width_m", "height_m"):
+            val = _num(unit_el, attr)
+            if val is not None and val <= 0:
+                issues.append(_issue("error", source, "value",
+                                     f"<unit> {attr} must be > 0", cid))
+
+
 def validate_all(vehicles_dir: Optional[str] = None,
-                 parts_dir: Optional[str] = None) -> Dict[str, Any]:
+                 parts_dir: Optional[str] = None,
+                 cargo_dir: Optional[str] = None) -> Dict[str, Any]:
     """Validate the whole data tree. Never raises; returns issues by severity.
 
     Loads the live registries first (refs resolve against real data), then
     re-scans every file structurally. ``{"clean": bool, "errors": [...],
-    "warnings": [...], "vehicles": n, "parts": n}``.
+    "warnings": [...], "vehicles": n, "parts": n, "cargos": n}``.
     """
     from .vehicle_parts import ensure_parts_loaded
     from . import vehicle_system as _vs
+    from game.core.systems.cargo import ensure_cargo_loaded
     ensure_parts_loaded()
+    ensure_cargo_loaded()
     _vs.load_vehicle_defs(force=True)
     veh_dir = Path(vehicles_dir) if vehicles_dir else _VEHICLES_DIR
     prt_dir = Path(parts_dir) if parts_dir else _PARTS_DIR
+    cargo_base = Path(cargo_dir) if cargo_dir else _PROJECT_ROOT / "data" / "cargo"
     issues: List[Dict[str, str]] = []
     seen_vehicles: Dict[str, str] = {}
     seen_parts: Dict[str, str] = {}
@@ -421,12 +504,66 @@ def validate_all(vehicles_dir: Optional[str] = None,
         _validate_part_el(root, source, seen_parts, families, all_part_keys,
                           part_extends, issues)
     _check_extends_cycles(part_extends, seen_parts, issues, "part")
+    seen_cargo: Dict[str, str] = {}
+    cargo_files: List[Path] = []
+    if cargo_base.is_dir():
+        defs = cargo_base / "definitions.xml"
+        if defs.exists():
+            try:
+                root = ET.parse(str(defs)).getroot()
+                vols_el = root.find("cargo_volumes")
+                seen_vols: set = set()
+                if vols_el is not None:
+                    for vol in vols_el.findall("volume"):
+                        vid = (vol.get("id") or "").strip()
+                        if not vid:
+                            issues.append(_issue("error", defs.name, "volume",
+                                                 "volume missing id"))
+                            continue
+                        if vid.lower() in seen_vols:
+                            issues.append(_issue("error", defs.name, "volume",
+                                                 f"duplicate volume '{vid}'"))
+                        else:
+                            seen_vols.add(vid.lower())
+                        allows = [a.strip().lower()
+                                  for a in str(vol.get("allows") or "").split()
+                                  if a.strip()]
+                        for a in allows:
+                            if a not in CARGO_CLASSES:
+                                issues.append(_issue("error", defs.name, "volume",
+                                                     f"volume '{vid}' allows "
+                                                     f"unknown class '{a}'"))
+                        if not allows:
+                            issues.append(_issue("warning", defs.name, "volume",
+                                                 f"volume '{vid}' allows "
+                                                 f"nothing"))
+            except Exception as e:
+                issues.append(_issue("error", defs.name, "xml",
+                                     f"could not parse: {e}"))
+        cargo_files = sorted(cargo_base.rglob("*.xml"))
+        for xml_file in cargo_files:
+            if xml_file.name.lower() == "definitions.xml":
+                continue
+            try:
+                root = ET.parse(str(xml_file)).getroot()
+            except Exception as e:
+                issues.append(_issue("error", xml_file.name, "xml",
+                                     f"could not parse: {e}"))
+                continue
+            rows = [root] if root.tag == "cargo" else root.findall("cargo")
+            if not rows:
+                issues.append(_issue("error", xml_file.name, "xml",
+                                     "no <cargo> found"))
+                continue
+            for row in rows:
+                _validate_cargo_el(row, xml_file.name, seen_cargo, issues)
     errors = [i for i in issues if i["severity"] == "error"]
     warnings = [i for i in issues if i["severity"] == "warning"]
     return {"clean": not errors and not warnings,
             "errors": errors, "warnings": warnings,
             "vehicles": len(seen_vehicles), "parts": len(seen_parts),
-            "files": len(vehicle_files) + len(part_files)}
+            "cargos": len(seen_cargo),
+            "files": len(vehicle_files) + len(part_files) + len(cargo_files)}
 
 
 @command("vehicle.validate", "Validate all vehicle + part data files", category="dev")

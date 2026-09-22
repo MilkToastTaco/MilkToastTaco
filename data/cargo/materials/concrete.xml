@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Concrete blocks — bulk solid for tipper volumes (pad under, tarp over). -->
+<cargo id="concrete_rubble" name="Concrete Rubble" category="materials">
+    <description>Recycled concrete aggregate, tipped loose.</description>
+    <bulk state="solid" density_kg_per_m3="2400" />
+</cargo>

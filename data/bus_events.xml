@@ -178,4 +178,25 @@
     <field name="instance_id" type="str" required="true" />
     <field name="part" type="str" required="true" />
   </event>
+
+  <!-- Cargo (game/core/systems/cargo.py). Job-ledger fields included. -->
+  <event topic="cargo.loaded">
+    <description>Cargo was loaded onto a vehicle.</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="def_id" type="str" required="false" />
+    <field name="cargo_id" type="str" required="true" />
+    <field name="amount" type="float" required="true" />
+    <field name="weight_kg" type="float" required="false" />
+    <field name="volume_m3" type="float" required="false" />
+  </event>
+
+  <event topic="cargo.unloaded">
+    <description>Cargo was unloaded from a vehicle.</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="def_id" type="str" required="false" />
+    <field name="cargo_id" type="str" required="true" />
+    <field name="amount" type="float" required="true" />
+    <field name="weight_kg" type="float" required="false" />
+    <field name="volume_m3" type="float" required="false" />
+  </event>
 </bus_events>

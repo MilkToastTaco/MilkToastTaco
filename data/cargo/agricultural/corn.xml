@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Corn — bulk solid, feed grade. -->
+<cargo id="corn" name="Corn" category="agricultural">
+    <description>Feed corn, augered in.</description>
+    <bulk state="solid" density_kg_per_m3="720" />
+</cargo>

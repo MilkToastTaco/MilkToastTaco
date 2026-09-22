@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Diesel — bulk liquid. Tanker only, no dimensions. -->
+<cargo id="diesel" name="Diesel" category="liquids">
+    <description>Road diesel, pumped.</description>
+    <bulk state="liquid" density_kg_per_m3="850" />
+</cargo>

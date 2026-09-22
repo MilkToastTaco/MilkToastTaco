@@ -3,6 +3,7 @@ logs/
 saves_world1/
 scan_reports/
 .mtt_prompt_history
+main_config.xml
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

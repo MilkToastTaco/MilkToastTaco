@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Steel beams — discrete units: loaded by COUNT, each with dimensions
+    that must fit the bed (length_m x width_m). Needs a long bed.
+-->
+<cargo id="steel_beams" name="Steel Beams" category="materials">
+    <description>6m structural beams, banded for crane loading.</description>
+    <unit weight_kg="800" length_m="6.0" width_m="0.4" height_m="0.4" />
+</cargo>

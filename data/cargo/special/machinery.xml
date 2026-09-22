@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Machinery — big discrete unit (3 x 2 m). Needs a proper flatbed;
+    it will NOT fit a pickup bed (used in tests to prove dimensions).
+-->
+<cargo id="machinery" name="Farm Machinery" category="special">
+    <description>Crated harvester attachment, crane loaded.</description>
+    <unit weight_kg="3500" length_m="3.0" width_m="2.0" height_m="2.2" />
+</cargo>
