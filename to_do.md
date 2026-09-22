@@ -26,3 +26,14 @@
 - [ ] Decide whether the root launcher/dashboard shims are actually needed and remove redundant ones
 - [x] Make sure generated scan_reports/ aren't accidentally tracked
 - [x] Make sure save directories are covered by .gitignore
+- [ ] Payload stored by reference — caller mutation corrupts history
+bus.py:288-297,331-341: payload=payload, no copy. (Central Command Bus System)
+- [ ] history(limit=N) returns oldest N, not newest N (Central Command Bus System)
+
+
+# Command Bus System Problems:
+- [ ] inventory.changed and game.tick are in bus_events.xml but have zero emitters. Next wiring: inventory_manager -> inventory.changed, gametime_manager -> game.tick.
+- [ ] list_subscriptions(include_internal=...) checks _mtt_diag_tap but nothing ever sets it — dead filter.
+- [ ] load_event_defs: empty registry isn't cached (if ... and _EVENT_DEFS), so missing file re-warns every emit. attach_world double-attach silently ignores new flags
+- [ ] Missing conveniences: once(pattern, cb), bus.clear_history command, sticky flag on bus.emit command (test even notes it: test_bus.py:394).
+- [ ] No per-topic rate limit / spam guard — ecs.tick + ** bridge to output will flood dashboards. Keep bridge default-narrow, e.g. enable_output_bridge("player.**")
