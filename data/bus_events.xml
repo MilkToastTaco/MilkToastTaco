@@ -140,4 +140,42 @@
     <field name="words_sent" type="int" required="false" />
     <field name="word_count" type="int" required="false" />
   </event>
+
+  <!-- Vehicle sim v1 (game/core/systems/vehicles/vehicle_system.py). -->
+  <event topic="vehicle.spawned">
+    <description>A vehicle was spawned into the sim.</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="def_id" type="str" required="true" />
+  </event>
+
+  <event topic="vehicle.despawned">
+    <description>A vehicle was removed from the sim.</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="def_id" type="str" required="false" />
+  </event>
+
+  <event topic="vehicle.fuel_empty">
+    <description>A vehicle's tank ran dry (engine cuts).</description>
+    <field name="instance_id" type="str" required="true" />
+  </event>
+
+  <event topic="vehicle.damaged">
+    <description>A vehicle took part damage.</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="part" type="str" required="true" />
+    <field name="condition" type="float" required="false" />
+    <field name="destroyed" type="bool" required="false" />
+  </event>
+
+  <event topic="vehicle.destroyed">
+    <description>A vehicle's condition hit 0 (wrecked).</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="def_id" type="str" required="false" />
+  </event>
+
+  <event topic="vehicle.repaired">
+    <description>A vehicle part (or all parts) was repaired.</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="part" type="str" required="true" />
+  </event>
 </bus_events>

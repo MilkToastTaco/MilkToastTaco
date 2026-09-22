@@ -1,0 +1,738 @@
+"""MTT Vehicle Sim v1 — core lifecycle (spawn/tick/damage/save).
+
+Standalone manager over the subsystem helpers in this package. Nothing here
+imports the shop/ownership/economy (standalone-first per v1 scope); a later
+pass can add ``spawn_owned()`` wiring without touching this logic.
+
+Data lives under data/vehicles/ — one folder per vehicle plus a shared
+definitions.xml (do not hardcode specs here). Adding a vehicle = add one
+folder (see data/vehicles/sim_sedan/sim_sedan.xml); no Python changes.
+
+Bus topics (warn-only validated, see data/bus_events.xml):
+  vehicle.spawned / vehicle.despawned / vehicle.fuel_empty /
+  vehicle.damaged / vehicle.destroyed / vehicle.repaired
+
+Commands (autodiscovered via @command):
+  vehicle.list_defs, vehicle.spawn, vehicle.despawn, vehicle.get,
+  vehicle.list, vehicle.input, vehicle.start, vehicle.stop, vehicle.tick,
+  vehicle.damage, vehicle.repair, vehicle.refuel, vehicle.reset
+
+Save provider key: "vehicle_sim" (per-vehicle grace on load).
+"""
+
+from __future__ import annotations
+
+import threading
+import uuid
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from game.core.command_registry import command
+
+try:
+    from game.core.systems.orchestrator import warning as _warn
+except ImportError:  # pragma: no cover - orchestrator always present in-repo
+    def _warn(msg):  # type: ignore[no-redef]
+        print(f"WARNING: {msg}")
+
+try:
+    from game.core.bus import emit as _bus_emit
+except ImportError:  # pragma: no cover
+    def _bus_emit(*a, **k):  # type: ignore[no-redef]
+        return None
+
+from .vehicle import Vehicle
+from .vehicle_controller import clamp_inputs, heading_after_steer
+from .vehicle_damage import apply_damage, blank_damage, damage_weights, is_destroyed, overall_condition
+from .vehicle_engine import fuel_rate_l_per_h
+from .vehicle_fuel import consume, fuel_pct, fuel_spec, is_starved, refuel
+from .vehicle_physics import move_pos, physics_spec, step
+
+# game/core/systems/vehicles/vehicle_system.py -> parents[4] -> repo root
+_PROJECT_ROOT = Path(__file__).resolve().parents[4]
+_DEFAULT_DIR = _PROJECT_ROOT / "data" / "vehicles"
+_DEFINITIONS_XML = _DEFAULT_DIR / "definitions.xml"
+# Legacy single-file layout (v1 early draft). Still readable as a fallback
+# so old checkouts keep working, but no longer written by us.
+_LEGACY_XML = _PROJECT_ROOT / "data" / "vehicle_defs.xml"
+
+_lock = threading.RLock()
+
+# def_id (lower) -> full def dict (spec blocks as nested dicts)
+_DEFS: Dict[str, Dict[str, Any]] = {}
+_DEFAULTS: Dict[str, float] = {"tick_wear_per_km": 0.05, "fuel_warning_pct": 15.0}
+_FUEL_TYPES: Dict[str, str] = {}
+_LOADED_PATH: Optional[str] = None
+
+# instance_id -> Vehicle (live sim state)
+_vehicles: Dict[str, Vehicle] = {}
+
+
+def _shout(topic: str, payload: Dict[str, Any]) -> None:
+    """Bus emit that can never break sim logic."""
+    try:
+        _bus_emit(topic, payload, source="vehicle_system")
+    except Exception:
+        pass
+
+
+def _ok(**kwargs) -> Dict[str, Any]:
+    return {"status": "success", **kwargs}
+
+
+def _err(message: str, **kwargs) -> Dict[str, Any]:
+    return {"status": "error", "message": message, **kwargs}
+
+
+def _f(text: Any, default: float) -> float:
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+# ---------------------------------------------------------------------------
+# XML loading (data-driven, graceful)
+# ---------------------------------------------------------------------------
+
+def _parse_spec_block(el: Optional[ET.Element]) -> Dict[str, Any]:
+    """Turn an XML element's attributes into a {key: number-or-str} dict."""
+    out: Dict[str, Any] = {}
+    if el is None:
+        return out
+    for k, v in (el.attrib or {}).items():
+        txt = (v or "").strip()
+        try:
+            out[k] = int(txt) if txt and "." not in txt else float(txt)
+        except (TypeError, ValueError):
+            out[k] = txt
+    # Also accept <key>value</key> children (same shape, future-proof).
+    for child in list(el):
+        tag = (child.tag or "").strip()
+        if not tag or tag == "description":
+            continue
+        txt = ((child.text or "").strip())
+        try:
+            out[tag] = int(txt) if txt and "." not in txt else float(txt)
+        except (TypeError, ValueError):
+            out[tag] = txt
+    return out
+
+
+def _parse_vehicle_el(v: ET.Element, source: str) -> Optional[tuple]:
+    """Parse one <vehicle> element into a (key, def_dict) pair (None = skip)."""
+    vid = (v.get("id") or "").strip()
+    if not vid:
+        _warn(f"{source}: vehicle missing id, skipped")
+        return None
+    desc_el = v.find("description")
+    def_dict = {
+        "id": vid,
+        "name": (v.get("name") or vid).strip(),
+        "category": (v.get("category") or "").strip(),
+        "description": ((desc_el.text or "").strip() if desc_el is not None else ""),
+        "physics": _parse_spec_block(v.find("physics")),
+        "engine": _parse_spec_block(v.find("engine")),
+        "fuel": _parse_spec_block(v.find("fuel")),
+        "transmission": _parse_spec_block(v.find("transmission")),
+        "drivetrain": _parse_spec_block(v.find("drivetrain")),
+        "differential": _parse_spec_block(v.find("differential")),
+        "wheels": _parse_spec_block(v.find("wheels")),
+        "tires": _parse_spec_block(v.find("tires")),
+        "suspension": _parse_spec_block(v.find("suspension")),
+        "steering": _parse_spec_block(v.find("steering")),
+        "brakes": _parse_spec_block(v.find("brakes")),
+        "electrical": _parse_spec_block(v.find("electrical")),
+        "damage_weights": _parse_spec_block(v.find("damage_weights")),
+        "source": source,
+    }
+    return (vid.lower(), def_dict)
+
+
+def _apply_shared_defs(root: ET.Element, source: str) -> None:
+    """Apply <defaults> + <fuel_types> from a definitions-style root."""
+    global _DEFAULTS, _FUEL_TYPES
+    defaults_el = root.find("defaults")
+    if defaults_el is not None:
+        _DEFAULTS = {
+            "tick_wear_per_km": max(0.0, _f(defaults_el.get("tick_wear_per_km", "0.05"), 0.05)),
+            "fuel_warning_pct": max(0.0, _f(defaults_el.get("fuel_warning_pct", "15"), 15.0)),
+        }
+    fuels_el = root.find("fuel_types")
+    if fuels_el is not None:
+        _FUEL_TYPES = {}
+        for f in fuels_el.findall("fuel"):
+            fid = (f.get("id") or "").strip().lower()
+            if fid:
+                _FUEL_TYPES[fid] = (f.get("label") or fid).strip()
+
+
+def _load_dir_layout(veh_dir: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
+    """Load data/vehicles/ layout: definitions.xml + one file per vehicle.
+
+    Returns True if at least one vehicle parsed. One corrupt file warns
+    and is skipped — it never kills the whole load.
+    """
+    ok = False
+    # Shared defs first (optional file; code fallbacks cover a missing one).
+    defs_file = veh_dir / "definitions.xml"
+    if defs_file.exists():
+        try:
+            _apply_shared_defs(ET.parse(str(defs_file)).getroot(), "definitions.xml")
+        except Exception as e:
+            _warn(f"vehicle_system: could not parse '{defs_file}': {e}")
+    # One vehicle per XML file: data/vehicles/<name>/<name>.xml.
+    # Sorted for deterministic load order; subfolders group future assets
+    # (models, sounds) next to the XML without extra config.
+    for xml_file in sorted(veh_dir.glob("*/*.xml")):
+        try:
+            root = ET.parse(str(xml_file)).getroot()
+        except Exception as e:
+            _warn(f"vehicle_system: could not parse '{xml_file}': {e}")
+            continue
+        # Vehicle files root at <vehicle>; tolerate a wrapper file holding
+        # several <vehicle> rows (same shape as the legacy single file).
+        rows = [root] if root.tag == "vehicle" else root.findall("vehicle")
+        if not rows:
+            _warn(f"vehicle_system: '{xml_file}' has no <vehicle>, skipped")
+            continue
+        for v in rows:
+            item = _parse_vehicle_el(v, xml_file.name)
+            if item is None:
+                continue
+            key, def_dict = item
+            if key in parsed:
+                _warn(f"vehicle_system: duplicate vehicle '{def_dict['id']}', overwriting")
+            parsed[key] = def_dict
+            ok = True
+    return ok
+
+
+def _load_legacy_file(xml_path: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
+    """Load the old single-file layout (data/vehicle_defs.xml). Fallback only."""
+    try:
+        root = ET.parse(str(xml_path)).getroot()
+    except Exception as e:
+        _warn(f"vehicle_system: could not parse '{xml_path}': {e}")
+        return False
+    _apply_shared_defs(root, xml_path.name)
+    ok = False
+    for v in root.findall("vehicle"):
+        item = _parse_vehicle_el(v, xml_path.name)
+        if item is None:
+            continue
+        key, def_dict = item
+        if key in parsed:
+            _warn(f"vehicle_system: duplicate vehicle '{def_dict['id']}', overwriting")
+        parsed[key] = def_dict
+        ok = True
+    return ok
+
+
+def load_vehicle_defs(path: Optional[str] = None, force: bool = False) -> Dict[str, Dict[str, Any]]:
+    """Load vehicle defs (directory layout first, legacy file as fallback).
+
+    ``path`` may be a directory (expects definitions.xml + */*.xml),
+    a single XML file, or None (defaults to data/vehicles/). Cached until
+    force=True or a new path.
+    """
+    global _LOADED_PATH
+    base = Path(path) if path else _DEFAULT_DIR
+    resolved = str(base.resolve()) if base.exists() else str(base)
+    if not force and _DEFS and _LOADED_PATH == resolved:
+        return dict(_DEFS)
+    parsed: Dict[str, Dict[str, Any]] = {}
+    loaded_from = ""
+    if base.is_dir():
+        if _load_dir_layout(base, parsed):
+            loaded_from = resolved
+        elif _LEGACY_XML.exists() and _load_legacy_file(_LEGACY_XML, parsed):
+            # New dir exists but holds no vehicles (e.g. partial checkout):
+            # fall back to the legacy file rather than running empty.
+            loaded_from = str(_LEGACY_XML)
+    elif base.is_file():
+        try:
+            root = ET.parse(str(base)).getroot()
+        except Exception as e:
+            _warn(f"vehicle_system: could not parse '{base}': {e}")
+            return dict(_DEFS)
+        if root.tag == "vehicle":
+            item = _parse_vehicle_el(root, base.name)
+            if item is not None:
+                parsed[item[0]] = item[1]
+                loaded_from = resolved
+        elif root.tag in ("vehicle_defs", "vehicle_definitions", "vehicles"):
+            _apply_shared_defs(root, base.name)
+            for v in root.findall("vehicle"):
+                item = _parse_vehicle_el(v, base.name)
+                if item is None:
+                    continue
+                parsed[item[0]] = item[1]
+            if parsed:
+                loaded_from = resolved
+        else:
+            # Maybe a definitions.xml was passed directly: apply shared defs,
+            # then scan the sibling vehicle folders.
+            _apply_shared_defs(root, base.name)
+            if _load_dir_layout(base.parent, parsed):
+                loaded_from = resolved
+    else:
+        _warn(f"vehicle_system: defs not found '{base}', keeping previous defs")
+        return dict(_DEFS)
+    if not parsed:
+        _warn(f"vehicle_system: no vehicles parsed from '{base}', keeping previous defs")
+        return dict(_DEFS)
+    _DEFS.clear()
+    _DEFS.update(parsed)
+    _LOADED_PATH = loaded_from or resolved
+    return dict(_DEFS)
+
+
+def _ensure_defs() -> None:
+    if not _DEFS:
+        load_vehicle_defs()
+
+
+def get_def(def_id: str) -> Optional[Dict[str, Any]]:
+    """Return one def dict (or None). Never raises on bad input."""
+    _ensure_defs()
+    if not isinstance(def_id, str) or not def_id.strip():
+        return None
+    return _DEFS.get(def_id.strip().lower())
+
+
+def list_defs() -> List[Dict[str, Any]]:
+    """Summaries for dashboards: id/name/category + key specs."""
+    _ensure_defs()
+    out = []
+    for d in _DEFS.values():
+        phys = physics_spec(d)
+        out.append({
+            "id": d["id"],
+            "name": d["name"],
+            "category": d["category"],
+            "description": d["description"],
+            "mass_kg": phys["mass_kg"],
+            "top_speed_kmh": round(phys["top_speed_ms"] * 3.6, 1),
+            "fuel_capacity_l": fuel_spec(d)["capacity_l"],
+            "fuel_type": fuel_spec(d)["type"],
+        })
+    return sorted(out, key=lambda x: x["id"])
+
+
+def get_defaults() -> Dict[str, float]:
+    _ensure_defs()
+    return dict(_DEFAULTS)
+
+
+# ---------------------------------------------------------------------------
+# Spawn / despawn / lookup
+# ---------------------------------------------------------------------------
+
+def _alloc_instance_id() -> str:
+    while True:
+        iid = "veh_" + uuid.uuid4().hex[:8]
+        if iid not in _vehicles:
+            return iid
+
+
+def _coerce_pos(pos: Any) -> List[float]:
+    if pos is None:
+        return [0.0, 0.0, 0.0]
+    try:
+        return [float(pos[0]), float(pos[1]), float(pos[2])]
+    except (TypeError, ValueError, IndexError):
+        raise ValueError("pos must be a sequence of 3 numbers")
+
+
+def spawn(def_id: str, pos: Any = None, heading_deg: float = 0.0) -> Dict[str, Any]:
+    """Spawn a vehicle from a def id. Full tank, engine off, undamaged."""
+    _ensure_defs()
+    if not isinstance(def_id, str) or not def_id.strip():
+        return _err("def_id required (see vehicle.list_defs)")
+    d = get_def(def_id)
+    if d is None:
+        return _err(f"unknown vehicle '{def_id}'")
+    try:
+        position = _coerce_pos(pos)
+        heading = float(heading_deg) % 360.0
+    except (TypeError, ValueError) as e:
+        return _err(str(e))
+    with _lock:
+        iid = _alloc_instance_id()
+        veh = Vehicle(
+            instance_id=iid,
+            def_id=d["id"],
+            name=d["name"],
+            pos=position,
+            heading_deg=heading,
+            fuel_l=fuel_spec(d)["capacity_l"],
+            damage=blank_damage(),
+        )
+        _vehicles[iid] = veh
+    _shout("vehicle.spawned", {"instance_id": iid, "def_id": d["id"]})
+    return _ok(vehicle=_vehicle_view(veh))
+
+
+def despawn(instance_id: str) -> Dict[str, Any]:
+    """Remove a vehicle from the sim."""
+    with _lock:
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        del _vehicles[veh.instance_id]
+    _shout("vehicle.despawned", {"instance_id": veh.instance_id, "def_id": veh.def_id})
+    return _ok(instance_id=veh.instance_id)
+
+
+def get_vehicle(instance_id: str) -> Optional[Dict[str, Any]]:
+    """Return one vehicle's full view dict (or None)."""
+    veh = _vehicles.get(str(instance_id))
+    return _vehicle_view(veh) if veh else None
+
+
+def list_vehicles() -> List[Dict[str, Any]]:
+    """Return full view dicts for all live vehicles."""
+    return [_vehicle_view(v) for v in _vehicles.values()]
+
+
+def _vehicle_view(veh: Vehicle) -> Dict[str, Any]:
+    """Enrich a Vehicle with computed fields (condition, fuel %, gear)."""
+    d = get_def(veh.def_id) or {}
+    spec_fuel = fuel_spec(d)
+    phys = physics_spec(d)
+    try:
+        from .vehicle_transmission import estimate_gear
+        gear = estimate_gear(veh.speed_ms, d, phys["top_speed_ms"])
+    except Exception:
+        gear = 1
+    data = veh.to_dict()
+    data["condition"] = round(overall_condition(veh.damage, d), 2)
+    data["fuel_pct"] = round(fuel_pct(veh.fuel_l, spec_fuel["capacity_l"]), 2)
+    data["fuel_capacity_l"] = spec_fuel["capacity_l"]
+    data["speed_kmh"] = round(veh.speed_ms * 3.6, 2)
+    data["gear"] = gear
+    data["destroyed"] = is_destroyed(veh.damage, d)
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Inputs / engine controls
+# ---------------------------------------------------------------------------
+
+def set_input(instance_id: str, throttle: Any = None, brake: Any = None,
+              steering: Any = None) -> Dict[str, Any]:
+    """Set driver inputs (None = leave unchanged). Values are clamped."""
+    with _lock:
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        if throttle is not None:
+            veh.throttle = clamp_inputs(throttle, 0, 0)["throttle"]
+        if brake is not None:
+            veh.brake = clamp_inputs(0, brake, 0)["brake"]
+        if steering is not None:
+            veh.steering = clamp_inputs(0, 0, steering)["steering"]
+        return _ok(vehicle=_vehicle_view(veh))
+
+
+def start_engine(instance_id: str) -> Dict[str, Any]:
+    """Crank the engine (fails when starved or destroyed)."""
+    with _lock:
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        d = get_def(veh.def_id) or {}
+        if is_destroyed(veh.damage, d):
+            return _err("vehicle is destroyed", instance_id=veh.instance_id)
+        if is_starved(veh.fuel_l):
+            return _err("tank is empty — refuel first", instance_id=veh.instance_id)
+        veh.engine_on = True
+        return _ok(vehicle=_vehicle_view(veh))
+
+
+def stop_engine(instance_id: str) -> Dict[str, Any]:
+    """Cut the engine (speed coasts down; inputs stay as-is)."""
+    with _lock:
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        veh.engine_on = False
+        veh.throttle = 0.0
+        return _ok(vehicle=_vehicle_view(veh))
+
+
+# ---------------------------------------------------------------------------
+# Damage / repair / refuel
+# ---------------------------------------------------------------------------
+
+def damage_vehicle(instance_id: str, part: str = "body", amount: float = 10.0) -> Dict[str, Any]:
+    """Apply part damage (0..100 clamped). Wrecks kill the engine."""
+    with _lock:
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        d = get_def(veh.def_id) or {}
+        try:
+            delta = float(amount)
+        except (TypeError, ValueError):
+            return _err("amount must be a number")
+        apply_damage(veh.damage, part or "body", delta)
+        condition = overall_condition(veh.damage, d)
+        destroyed = is_destroyed(veh.damage, d)
+        if destroyed and veh.engine_on:
+            veh.engine_on = False
+    _shout("vehicle.damaged", {
+        "instance_id": veh.instance_id, "part": str(part or "body"),
+        "condition": round(condition, 2), "destroyed": destroyed,
+    })
+    if destroyed:
+        _shout("vehicle.destroyed", {"instance_id": veh.instance_id, "def_id": veh.def_id})
+    return _ok(vehicle=_vehicle_view(veh))
+
+
+def repair_vehicle(instance_id: str, part: Optional[str] = None) -> Dict[str, Any]:
+    """Repair one part (or all when part is None/empty)."""
+    with _lock:
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        if part is None or not str(part).strip():
+            for p in list(veh.damage.keys()):
+                veh.damage[p] = 0.0
+            repaired = "all"
+        else:
+            veh.damage[str(part).strip().lower()] = 0.0
+            repaired = str(part).strip().lower()
+    _shout("vehicle.repaired", {"instance_id": veh.instance_id, "part": repaired})
+    return _ok(vehicle=_vehicle_view(veh), repaired=repaired)
+
+
+def refuel_vehicle(instance_id: str, amount_l: Optional[float] = None) -> Dict[str, Any]:
+    """Refuel (default = fill to full). Amounts clamp to capacity."""
+    with _lock:
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        d = get_def(veh.def_id) or {}
+        cap = fuel_spec(d)["capacity_l"]
+        try:
+            amount = cap - veh.fuel_l if amount_l is None else float(amount_l)
+        except (TypeError, ValueError):
+            return _err("amount_l must be a number")
+        veh.fuel_l = refuel(veh.fuel_l, amount, cap)
+        return _ok(vehicle=_vehicle_view(veh), added_l=round(max(0.0, amount), 2))
+
+
+# ---------------------------------------------------------------------------
+# Tick — advance the whole sim by dt seconds
+# ---------------------------------------------------------------------------
+
+def tick(dt: float = 1.0) -> Dict[str, Any]:
+    """Advance all vehicles by dt seconds (safe every game tick).
+
+    Per vehicle: physics step -> fuel burn -> odometer + wear -> starvation
+    and wreck handling. One bad vehicle warns and is skipped (never kills
+    the whole tick).
+    """
+    try:
+        dt_f = max(0.0, float(dt))
+    except (TypeError, ValueError):
+        return _err("dt must be a number")
+    moved = 0
+    distance_total_m = 0.0
+    with _lock:
+        for veh in list(_vehicles.values()):
+            try:
+                d = get_def(veh.def_id) or {}
+                if is_destroyed(veh.damage, d):
+                    veh.engine_on = False
+                    veh.throttle = 0.0
+                    continue
+                # Starvation check BEFORE burn: an empty tank kills the crank.
+                if veh.engine_on and is_starved(veh.fuel_l):
+                    veh.engine_on = False
+                    veh.throttle = 0.0
+                    _shout("vehicle.fuel_empty", {"instance_id": veh.instance_id})
+                    continue
+                running = veh.engine_on and not is_starved(veh.fuel_l)
+                new_speed, dist_m = step(
+                    veh.speed_ms, veh.throttle if running else 0.0,
+                    veh.brake, running, d, dt_f,
+                )
+                veh.speed_ms = new_speed
+                if dist_m > 0:
+                    veh.pos = list(move_pos(tuple(veh.pos), veh.heading_deg, dist_m))
+                    veh.odometer_km += dist_m / 1000.0
+                    distance_total_m += dist_m
+                    moved += 1
+                    # Light per-km wear across all tracked parts.
+                    wear = _DEFAULTS["tick_wear_per_km"] * (dist_m / 1000.0)
+                    if wear > 0:
+                        for p in list(veh.damage.keys()):
+                            veh.damage[p] = max(0.0, min(100.0, veh.damage[p] + wear))
+                # Steering needs speed (see controller helper).
+                veh.heading_deg = heading_after_steer(
+                    veh.heading_deg, veh.steering, veh.speed_ms, dt_f)
+                # Fuel burn AFTER movement (this tick's throttle).
+                if running:
+                    rate = fuel_rate_l_per_h(d, veh.throttle, True)
+                    veh.fuel_l = consume(veh.fuel_l, rate, dt_f)
+                    if is_starved(veh.fuel_l):
+                        veh.engine_on = False
+                        veh.throttle = 0.0
+                        _shout("vehicle.fuel_empty", {"instance_id": veh.instance_id})
+            except Exception as e:
+                _warn(f"vehicle_system tick failed for {veh.instance_id}: {e}")
+                continue
+    return _ok(moved=moved, distance_m=round(distance_total_m, 3),
+               live=len(_vehicles), dt=dt_f)
+
+
+def reset() -> None:
+    """Wipe live vehicles. Def XML cache stays loaded."""
+    with _lock:
+        _vehicles.clear()
+
+
+def _reset_for_tests() -> None:
+    """Test isolation: runtime + reload XML so tests see the real data file."""
+    reset()
+    load_vehicle_defs(force=True)
+
+
+# ---------------------------------------------------------------------------
+# Save / load (provider key "vehicle_sim"; live inputs persist as-is)
+# ---------------------------------------------------------------------------
+
+def _save_vehicle_sim() -> Dict[str, Any]:
+    with _lock:
+        return {"vehicles": [v.to_dict() for v in _vehicles.values()]}
+
+
+def _load_vehicle_sim(state: Any) -> None:
+    if not isinstance(state, dict):
+        _warn(f"vehicle_sim load: expected dict, got {type(state).__name__}")
+        return
+    _ensure_defs()
+    rows = state.get("vehicles", [])
+    if not isinstance(rows, list):
+        _warn("vehicle_sim load: vehicles is not a list, skipped")
+        return
+    reset()
+    for row in rows:
+        if not isinstance(row, dict):
+            _warn("vehicle_sim load: skipping corrupt vehicle row")
+            continue
+        try:
+            veh = Vehicle.from_dict(row)
+        except Exception as e:
+            _warn(f"vehicle_sim load: skipping corrupt vehicle: {e}")
+            continue
+        if not veh.instance_id:
+            _warn("vehicle_sim load: skipping vehicle with no instance_id")
+            continue
+        if veh.instance_id in _vehicles:
+            _warn(f"vehicle_sim load: duplicate instance '{veh.instance_id}', skipped")
+            continue
+        if get_def(veh.def_id) is None:
+            _warn(f"vehicle_sim load: unknown def '{veh.def_id}', kept anyway")
+        # Clamp fuel to the CURRENT def capacity (defs may have changed).
+        d = get_def(veh.def_id)
+        if d is not None:
+            veh.fuel_l = max(0.0, min(veh.fuel_l, fuel_spec(d)["capacity_l"]))
+        _vehicles[veh.instance_id] = veh
+
+
+try:
+    from game.core.systems.save_registry import register_save_provider as _reg
+    _reg("vehicle_sim", _save_vehicle_sim, _load_vehicle_sim)
+except Exception:
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Dashboard / REPL commands
+# ---------------------------------------------------------------------------
+
+@command("vehicle.list_defs", "List drivable vehicle defs (from vehicle_defs.xml)", category="player")
+def cmd_list_defs() -> Dict[str, Any]:
+    return _ok(defs=list_defs(), count=len(_DEFS))
+
+
+@command("vehicle.spawn", "Spawn a vehicle by def id (full tank, engine off)", category="player")
+def cmd_spawn(def_id: str, pos: Any = None, heading_deg: float = 0.0) -> Dict[str, Any]:
+    return spawn(def_id, pos=pos, heading_deg=heading_deg)
+
+
+@command("vehicle.despawn", "Remove a spawned vehicle", category="dev")
+def cmd_despawn(instance_id: str) -> Dict[str, Any]:
+    return despawn(instance_id)
+
+
+@command("vehicle.get", "Get one vehicle's state", category="player")
+def cmd_get(instance_id: str) -> Dict[str, Any]:
+    data = get_vehicle(instance_id)
+    if data is None:
+        return _err(f"unknown vehicle '{instance_id}'")
+    return _ok(vehicle=data)
+
+
+@command("vehicle.list", "List all live vehicles", category="player")
+def cmd_list() -> Dict[str, Any]:
+    vehicles = list_vehicles()
+    return _ok(vehicles=vehicles, count=len(vehicles))
+
+
+@command("vehicle.input", "Set throttle/brake/steering (clamped)", category="player")
+def cmd_input(instance_id: str, throttle: Any = None, brake: Any = None,
+              steering: Any = None) -> Dict[str, Any]:
+    return set_input(instance_id, throttle=throttle, brake=brake, steering=steering)
+
+
+@command("vehicle.start", "Start a vehicle's engine", category="player")
+def cmd_start(instance_id: str) -> Dict[str, Any]:
+    return start_engine(instance_id)
+
+
+@command("vehicle.stop", "Stop a vehicle's engine", category="player")
+def cmd_stop(instance_id: str) -> Dict[str, Any]:
+    return stop_engine(instance_id)
+
+
+@command("vehicle.tick", "Advance the vehicle sim by dt seconds", category="player")
+def cmd_tick(dt: float = 1.0) -> Dict[str, Any]:
+    return tick(dt)
+
+
+@command("vehicle.damage", "Damage a vehicle part (0..100)", category="player")
+def cmd_damage(instance_id: str, part: str = "body", amount: float = 10.0) -> Dict[str, Any]:
+    return damage_vehicle(instance_id, part=part, amount=amount)
+
+
+@command("vehicle.repair", "Repair one part (or all when omitted)", category="player")
+def cmd_repair(instance_id: str, part: str = "") -> Dict[str, Any]:
+    return repair_vehicle(instance_id, part=part or None)
+
+
+@command("vehicle.refuel", "Refuel (default fills to full)", category="player")
+def cmd_refuel(instance_id: str, amount_l: Any = None) -> Dict[str, Any]:
+    return refuel_vehicle(instance_id, amount_l=amount_l)
+
+
+@command("vehicle.reset", "Despawn all vehicles (dev)", category="dev")
+def cmd_reset() -> Dict[str, Any]:
+    reset()
+    return _ok()
+
+
+__all__ = [
+    "load_vehicle_defs", "get_def", "list_defs", "get_defaults",
+    "spawn", "despawn", "get_vehicle", "list_vehicles",
+    "set_input", "start_engine", "stop_engine",
+    "damage_vehicle", "repair_vehicle", "refuel_vehicle",
+    "tick", "reset",
+    "_save_vehicle_sim", "_load_vehicle_sim",
+    "_reset_for_tests",
+]

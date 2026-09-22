@@ -26,3 +26,4 @@
 - [ ] **Multiplayer Company System** A system for creating companies in multiplayer. `🟩 lp` [details](ideas/multiplayer-company-system.md)
 - [ ] **Central Command Bus** A central command bus (Systems can shout into the void, other systems can listen). `🟨 hp` `🟪 wip` (v1: `game/core/bus.py` + `data/bus_events.xml` + `docs/bus.md`, see `docs/release_notes/bus_v1_2026-09-21.md`)
 - [ ] **ECS system** A Entity Component System (ECS) for Milk Toast Taco! `🟨 hp` `🟪 wip` (v1: `game/core/ecs/` + `data/ecs_prefabs.xml` + `docs/ecs.md`, see `docs/release_notes/ecs_v1_2026-09-21.md`)
+- [ ] **Vehicle system** Drivable vehicles (spawn/tick/fuel/damage/save, arcade physics). `🟨 hp` `🟪 wip` (v1: `game/core/systems/vehicles/` + `data/vehicles/` per-vehicle folders + `definitions.xml` + `docs/vehicle_sim.md`, see `docs/release_notes/vehicle_sim_v1_2026-09-22.md`)

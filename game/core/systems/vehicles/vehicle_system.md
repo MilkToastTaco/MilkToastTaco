@@ -2,8 +2,10 @@
 
 ### Sub Systems:
 - `vehicle_controller.py` - Takes user input and controls the car (Throttle, Brake, Clutch, Steering, Gears, etc). Talks to other vehicle sub systems.
-- `vehicle_drivetrain.py` - Manages the vehicle drivetrain.
--  `vehicle.py` - Handles 
+- `vehicle_system.py` - The core system that updates all vehicle entities, coordinates sub-systems, and manages the vehicle lifecycle.
+- `vehicle.py` - Defines the base Vehicle entity and its core attributes (ID, owner, basic state).
+- `vehicle_physics.py` - Handles the rigid body physics of the vehicle (mass, inertia, aerodynamics, forces).
+- `vehicle_damage.py` - Tracks vehicle health, manages part damage accumulation, and calculates overall vehicle condition.
 - `vehicle_engine.py` - Manages the vehicle engine. Simulates Displacment, cylinders, configuration, aspiration, idle RPM, redline RPM, torque curve, engine braking, throttle response, turbo, temprature, oil pressure, coolant temp, fuel consumption, etc.
 - `vehicle_transmission.py` - Manages the vehicle transmission. Simulates type (Automatic/Manual/CVT/Sequential), gears, reverse, neutral, final drive, shift time, shift logic, clutch, torque converter, gear temprature, wear, etc.
 - `vehicle_drivetrain.py` - Manages the vehicle drivetrain. FWD, RWD, 4WD, AWD, 6x4, 6x6, 8x8, Electric, Hybrid, Mechanical, Hydraulic, etc.
@@ -22,3 +24,4 @@
 - vehicle system commuicates through the existing event bus.
 - each vehicle has a specific entity ID, so the system can support potentially hundreds of vehicles simulated at a time.
 - everything should be `data/` driven. Fuel types? XML. Vehicles? XML. Vehicle Parts? XML. Diffrent Engines, there displacement, torque, etc? XML. (Can also be CSV where it suits better :D)
+- Though parts should not be under there perents data? So instead of `data/vehicles/volvofh1/parts/volvofh1_engine.xml` it should be under its own `data/vehicle_parts/volvo/engines/volvofh1_engine.xml` or somthing. Then multible vehicles can share parts.

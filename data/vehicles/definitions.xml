@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    definitions.xml — shared vehicle sim definitions (NOT one vehicle).
+
+    Lives directly under data/vehicles/. Holds everything that is NOT
+    per-vehicle: global tick knobs (<defaults>) and the fuel type registry
+    (<fuel_types>). Per-vehicle specs live in their own folders, e.g.
+    data/vehicles/sim_sedan/sim_sedan.xml.
+
+    vehicle_system.py loads this file first, then scans data/vehicles/*/
+    for vehicle files. All blocks are optional — code has fallbacks.
+-->
+<vehicle_definitions version="1">
+
+    <!-- Global tick/fuel/damage knobs. -->
+    <defaults
+        tick_wear_per_km="0.05"
+        fuel_warning_pct="15"
+    />
+
+    <!-- Fuel types: id -> label. Vehicles reference these by id. -->
+    <fuel_types>
+        <fuel id="petrol" label="Petrol" />
+        <fuel id="diesel" label="Diesel" />
+        <fuel id="electric" label="Electric charge" />
+    </fuel_types>
+
+</vehicle_definitions>
