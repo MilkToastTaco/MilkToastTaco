@@ -23,12 +23,21 @@ class PartsCase(unittest.TestCase):
 
 class TestRegistry(PartsCase):
     def test_seed_parts_load(self):
+        # Superset checks: players add their own parts (austin/dodge already
+        # exist) without breaking the suite.
         keys = {p["key"] for p in vp.list_parts()}
         self.assertTrue({
             "volvo/d13b", "volvo/d17a", "volvo/d12a", "volvo/d16a_b",
-            "volvo/i-shift_at2612", "volvo/longhaul_315",
-            "torqueworks/tw9x",
+            "volvo/i-shift_at2612", "volvo/longhaul_315", "volvo/tb_k24",
+            "volvo/rs1228", "torqueworks/tw9x", "torqueworks/tw_stormx",
+            "torqueworks/tw_locker",
         } <= keys)
+
+    def test_subtier_sources(self):
+        by_key = {p["key"]: p for p in vp.list_parts()}
+        self.assertEqual(by_key["volvo/d13b"]["source"], "D13B.xml")
+        defs = vs._DEFS  # noqa: F841 (sanity: vehicles still load alongside)
+        self.assertIn("2012_volvo_fh", vs._DEFS)
 
     def test_engine_part_spec_fields(self):
         spec = vp.get_part_spec("volvo/D13B")  # case-insensitive ref
@@ -47,13 +56,19 @@ class TestRegistry(PartsCase):
         self.assertIsNone(vp.get_part(None))
 
     def test_manufacturers_listed(self):
-        self.assertEqual(vp.list_manufacturers(), ["torqueworks", "volvo"])
+        self.assertTrue({"torqueworks", "volvo"} <= set(vp.list_manufacturers()))
 
     def test_type_filter(self):
         engines = vp.list_parts(ptype="engine")
-        self.assertEqual({p["key"] for p in engines},
-                         {"volvo/d12a", "volvo/d13b", "volvo/d16a_b",
-                          "volvo/d17a", "torqueworks/tw9x"})
+        self.assertTrue({"volvo/d12a", "volvo/d13b", "volvo/d16a_b",
+                         "volvo/d17a", "torqueworks/tw9x"} <=
+                        {p["key"] for p in engines})
+        turbos = vp.list_parts(ptype="turbo")
+        self.assertTrue({"volvo/tb_k24", "torqueworks/tw_stormx"} <=
+                        {p["key"] for p in turbos})
+        diffs = vp.list_parts(ptype="differential")
+        self.assertTrue({"volvo/rs1228", "torqueworks/tw_locker"} <=
+                        {p["key"] for p in diffs})
 
 
 class TestAftermarket(PartsCase):
@@ -63,8 +78,9 @@ class TestAftermarket(PartsCase):
         self.assertFalse(vp.get_part("volvo/d13b")["aftermarket"])
 
     def test_aftermarket_filter(self):
-        am = vp.list_parts(aftermarket=True)
-        self.assertEqual([p["key"] for p in am], ["torqueworks/tw9x"])
+        am = {p["key"] for p in vp.list_parts(aftermarket=True)}
+        self.assertTrue({"torqueworks/tw9x", "torqueworks/tw_stormx",
+                         "torqueworks/tw_locker"} <= am)
 
     def test_no_stock_vehicle_uses_aftermarket(self):
         referenced = set()
@@ -159,13 +175,15 @@ class TestVehicleRefs(PartsCase):
 
 class TestPartCommands(PartsCase):
     def test_list_parts_command(self):
-        res = execute("vehicle.list_parts", ptype="engine")
+        res = execute("vehicle.list_parts", ptype="turbo")
         self.assertEqual(res["status"], "success")
-        self.assertEqual(res["count"], 5)
+        self.assertTrue({"volvo/tb_k24", "torqueworks/tw_stormx"} <=
+                        {p["key"] for p in res["parts"]})
 
     def test_list_parts_manufacturer_filter(self):
         res = execute("vehicle.list_parts", manufacturer="torqueworks")
-        self.assertEqual([p["key"] for p in res["parts"]], ["torqueworks/tw9x"])
+        self.assertTrue({"torqueworks/tw9x"} <= {p["key"] for p in res["parts"]})
+        self.assertTrue(all(p["manufacturer"] == "torqueworks" for p in res["parts"]))
 
     def test_part_info_command(self):
         res = execute("vehicle.part_info", part="volvo/D17A")
@@ -175,6 +193,123 @@ class TestPartCommands(PartsCase):
     def test_part_info_unknown_is_error(self):
         res = execute("vehicle.part_info", part="nope/missing")
         self.assertEqual(res["status"], "error")
+
+
+class TestTurbos(PartsCase):
+    def test_fh_fitted_parts_resolve(self):
+        d12 = vs.get_def("2012_volvo_fh")
+        self.assertEqual(d12["turbo_part"], "volvo/tb_k24")
+        self.assertEqual(d12["transmission_part"], "volvo/i-shift_at2612")
+        self.assertEqual(d12["differential_part"], "volvo/rs1228")
+        d20 = vs.get_def("2020_volvo_fh")
+        self.assertIsNone(d20["turbo_part"])  # NA flagship
+        self.assertEqual(d20["transmission_part"], "volvo/i-shift_at2612")
+
+    def test_effective_power_and_torque(self):
+        from game.core.systems.vehicles.vehicle_turbo import (
+            effective_power_kw, effective_torque_nm, has_turbo)
+        d12 = vs.get_def("2012_volvo_fh")
+        self.assertTrue(has_turbo(d12))
+        self.assertAlmostEqual(effective_power_kw(d12), 340 * 1.12, places=1)
+        self.assertAlmostEqual(effective_torque_nm(d12), 2500 * 1.15, places=1)
+        d20 = vs.get_def("2020_volvo_fh")
+        self.assertFalse(has_turbo(d20))
+        self.assertAlmostEqual(effective_power_kw(d20), 390, places=1)
+
+    def test_boost_scales_acceleration(self):
+        # Same truck, same throttle: boost must reach higher speed.
+        from game.core.systems.vehicles.vehicle_physics import step
+        d = vs.get_def("2012_volvo_fh")
+        boosted, _ = step(0.0, 1.0, 0.0, True, d, 10.0, power_scale=1.12)
+        na, _ = step(0.0, 1.0, 0.0, True, d, 10.0, power_scale=1.0)
+        self.assertGreater(boosted, na)
+        # ...and the live tick path applies it (truck actually moves).
+        iid = vs.spawn("2012_volvo_fh")["vehicle"]["instance_id"]
+        vs.start_engine(iid)
+        vs.set_input(iid, throttle=1.0)
+        vs.tick(10.0)
+        self.assertGreater(vs.get_vehicle(iid)["odometer_km"], 0.0)
+
+    def test_turbo_fuel_penalty(self):
+        iid = vs.spawn("2012_volvo_fh")["vehicle"]["instance_id"]
+        vs.start_engine(iid)
+        vs.set_input(iid, throttle=1.0)
+        before = vs.get_vehicle(iid)["fuel_l"]
+        vs.tick(3600.0)
+        after = vs.get_vehicle(iid)["fuel_l"]
+        # 36 L/h * 1.05 penalty, +/- wear-idle tolerance.
+        self.assertAlmostEqual(before - after, 36.0 * 1.05, delta=2.0)
+
+    def test_spawn_view_reports_boost(self):
+        v = vs.spawn("2012_volvo_fh")["vehicle"]
+        self.assertAlmostEqual(v["power_kw"], 380.8, places=1)
+        self.assertEqual(v["power_boost_pct"], 12)
+
+
+class TestCompatibility(PartsCase):
+    def test_turbo_fits_listed_engines(self):
+        self.assertTrue(vp.is_compatible("volvo/tb_k24",
+                                         {"engine": "volvo/d13b", "family": "volvo_fh"}))
+        self.assertTrue(vp.is_compatible("volvo/tb_k24",
+                                         {"engine": "volvo/d17a", "family": "volvo_fh"}))
+        self.assertFalse(vp.is_compatible("volvo/tb_k24",
+                                          {"engine": "volvo/d12a", "family": "volvo_fh"}))
+
+    def test_universal_turbo_fits_anything(self):
+        self.assertTrue(vp.is_compatible("torqueworks/tw_stormx",
+                                         {"engine": "volvo/d12a", "family": "sim_sedan"}))
+
+    def test_family_fitment(self):
+        self.assertTrue(vp.is_compatible("torqueworks/tw_locker",
+                                         {"engine": "volvo/d17a", "family": "volvo_fh"}))
+        self.assertFalse(vp.is_compatible("torqueworks/tw_locker",
+                                          {"engine": "volvo/d17a", "family": "sim_sedan"}))
+
+    def test_no_fits_fits_all(self):
+        self.assertTrue(vp.is_compatible("volvo/d13b", {"engine": "", "family": ""}))
+        self.assertFalse(vp.is_compatible("nope/missing", {"engine": "x", "family": "y"}))
+
+    def test_incompatible_turbo_dropped_at_load(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            vehs = Path(tmp)
+            fam = vehs / "demo"
+            fam.mkdir()
+            (fam / "demo.xml").write_text(
+                "<vehicle id=\"demo\" family-x=\"1\">"
+                "<engine part=\"volvo/D12A\" />"  # TB_K24 only fits D13B/D17A
+                "<turbo part=\"volvo/TB_K24\" />"
+                "<fuel capacity_l=\"50\" /></vehicle>", encoding="utf-8")
+            try:
+                defs = vs.load_vehicle_defs(str(vehs), force=True)
+                self.assertIsNone(defs["demo"]["turbo_part"])
+                self.assertEqual(defs["demo"]["turbo"], {})
+                # (The compatible 2012 FH surviving is covered by
+                # TestTurbos against the real data tree.)
+            finally:
+                vs._reset_for_tests()
+
+    def test_compatible_parts_query(self):
+        got = vp.compatible_parts("turbo", engine="volvo/d13b", family="volvo_fh")
+        self.assertTrue({"volvo/tb_k24", "torqueworks/tw_stormx"} <=
+                        {p["key"] for p in got})
+        # D12A + sedan: OEM turbo excluded, universal stays.
+        got2 = vp.compatible_parts("turbo", engine="volvo/d12a", family="sim_sedan")
+        keys2 = {p["key"] for p in got2}
+        self.assertIn("torqueworks/tw_stormx", keys2)
+        self.assertNotIn("volvo/tb_k24", keys2)
+
+    def test_compatible_parts_command(self):
+        res = execute("vehicle.compatible_parts", def_id="2012_volvo_fh")
+        self.assertEqual(res["status"], "success")
+        self.assertTrue({"volvo/tb_k24", "torqueworks/tw_stormx"} <=
+                        {p["key"] for p in res["parts"]})
+        res2 = execute("vehicle.compatible_parts", def_id="2012_volvo_fh",
+                       ptype="differential")
+        keys2 = {p["key"] for p in res2["parts"]}
+        self.assertIn("volvo/rs1228", keys2)  # universal
+        self.assertIn("torqueworks/tw_locker", keys2)  # fits volvo_fh
 
 
 if __name__ == "__main__":

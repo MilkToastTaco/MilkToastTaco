@@ -7,18 +7,25 @@ vehicles just reference parts, and the part file is the single source of truth.
 ## Layout (`data/vehicle_parts/`)
 
 One folder per manufacturer (OEM **or** aftermarket — the loader doesn't care),
-one file per part:
+sub-tier folders per category, one file per part (the scan is recursive, so
+depth never matters):
 
 ```
 data/vehicle_parts/
-  volvo/D13B.xml          # <part id="D13B" type="engine" manufacturer="volvo" ...>
-  volvo/D17A.xml
-  volvo/D12A.xml
-  volvo/D16A_B.xml        # NOTE: "D16A/B" can't be a Windows filename —
-                          # the slash became an underscore in file + id.
-  volvo/I-Shift_AT2612.xml
-  volvo/LongHaul_315.xml
-  torqueworks/TW9X.xml    # aftermarket="true" (see below)
+  volvo/engines/D13B.xml       # <part id="D13B" type="engine" ...>
+  volvo/engines/D17A.xml
+  volvo/engines/D12A.xml
+  volvo/engines/D16A_B.xml     # NOTE: "D16A/B" can't be a Windows filename —
+                               # the slash became an underscore in file + id.
+  volvo/transmissions/I-Shift_AT2612.xml
+  volvo/differentials/RS1228.xml
+  volvo/turbos/TB_K24.xml
+  volvo/tires/LongHaul_315.xml
+  torqueworks/engines/TW9X.xml        # aftermarket="true" (see below)
+  torqueworks/turbos/TW_StormX.xml    # aftermarket universal turbo
+  torqueworks/differentials/TW_Locker.xml  # aftermarket, fits some families
+  austin/engines/a_series_1275.xml    # player-added OEM parts just work
+  dodge/engines/cummins_6_7.xml
 ```
 
 Part file shape (spec child is named after the type; generic `<spec>` works too):
@@ -80,10 +87,51 @@ aftermarket files; TorqueWorks just happens to be aftermarket-only.
 | `compression_ratio` | 18.0 | dashboards |
 | `idle_rpm` / `redline_rpm` / `fuel_per_hour_full` | 550 / 2100 / 37.0 | sim |
 
+## Turbos / superchargers (`type="turbo"`, `vehicle_turbo.py`)
+
+One part kind covers both (`kind="turbo"|"supercharger"`). A fitted turbo
+is a booster on the engine's rated figures:
+
+```xml
+<part id="TB_K24" type="turbo" manufacturer="volvo" name="Volvo TB-K24 Turbo"
+      fits_engine="volvo/D13B volvo/D17A">
+    <turbo kind="turbo" power_boost_pct="12" torque_boost_pct="15"
+           fuel_penalty_pct="5" redline_shift_rpm="0" />
+</part>
+```
+
+- `power_boost_pct` scales acceleration (`physics.step(power_scale)`) and the
+  reported `power_kw`; `torque_boost_pct` scales reported torque.
+- `fuel_penalty_pct` scales the whole fuel-burn rate (boost is thirsty).
+- `redline_shift_rpm` is carried for dashboards; curves use it later.
+- v1 arcade mapping: top speed stays drag-limited. The 2012 FH (D13B + 12%
+  boost = 380.8 kW) vs the NA 2020 FH (390 kW) makes a nice demo pair.
+
+## Compatibility (`fits_*`, enforced at load)
+
+Any part kind can declare fitment — the system is generic, not turbo-only:
+
+- `fits_engine="volvo/D13B volvo/D17A"` — whitelist of engine part refs
+  (plural `fits_engines` alias accepted; bare ids resolve when unique).
+- `fits_family="volvo_fh sim_hauler"` — whitelist of vehicle families.
+- No `fits_*` = universal fit. All present constraints must pass (AND).
+  Unknown `fits_*` subjects are ignored so future context kinds never break
+  old parts — add `fits_axle="..."` tomorrow with zero loader changes.
+
+The vehicle loader enforces it: an incompatible part warns and is dropped
+(empty spec, code defaults), so a typo'd `part=` can never silently build a
+franken-truck. Query it any time:
+
+- `is_compatible("volvo/tb_k24", {"engine": "volvo/d13b", "family": "volvo_fh"})`
+- `compatible_parts("turbo", engine="volvo/d12a", family="sim_sedan")`
+  (the mod-shop query — TB_K24 excluded, universal StormX kept)
+- `vehicle.compatible_parts def_id="2012_volvo_fh"` (defaults to turbos)
+
 ## Commands
 
 - `vehicle.list_parts` (filters: `ptype=`/`type=`, `manufacturer=`, `aftermarket=`)
 - `vehicle.part_info part="volvo/D17A"`
+- `vehicle.compatible_parts def_id="2012_volvo_fh" ptype="turbo"`
 
 ```python
 from game.core.systems.vehicles import vehicle_parts as vp

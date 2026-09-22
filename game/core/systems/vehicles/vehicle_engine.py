@@ -50,8 +50,12 @@ def power_output_kw(def_dict: Dict[str, Any], throttle: float, engine_on: bool) 
     return engine_spec(def_dict)["power_kw"] * t
 
 
-def fuel_rate_l_per_h(def_dict: Dict[str, Any], throttle: float, engine_on: bool) -> float:
-    """Fuel burn in L/h: idle trickle + full-load rate * throttle."""
+def fuel_rate_l_per_h(def_dict: Dict[str, Any], throttle: float, engine_on: bool,
+                      fuel_penalty_pct: float = 0.0) -> float:
+    """Fuel burn in L/h: idle trickle + full-load rate * throttle.
+
+    fuel_penalty_pct (turbo thirst, 0 = NA) scales the whole rate.
+    """
     if not engine_on:
         return 0.0
     spec = engine_spec(def_dict)
@@ -59,8 +63,12 @@ def fuel_rate_l_per_h(def_dict: Dict[str, Any], throttle: float, engine_on: bool
         t = max(0.0, min(1.0, float(throttle)))
     except (TypeError, ValueError):
         t = 0.0
+    try:
+        penalty = max(0.0, float(fuel_penalty_pct))
+    except (TypeError, ValueError):
+        penalty = 0.0
     idle = spec["fuel_per_hour_full"] * 0.05  # idling sips ~5% of full load
-    return idle + spec["fuel_per_hour_full"] * t
+    return (idle + spec["fuel_per_hour_full"] * t) * (1.0 + penalty / 100.0)
 
 
 __all__ = ["engine_spec", "power_output_kw", "fuel_rate_l_per_h"]

@@ -85,6 +85,28 @@ Scope per agreement: core lifecycle + data, new XML, standalone-first.
   rate, commands). 234 suite pass, no regressions.
 - Docs: new `docs/vehicle_parts.md`; design-doc parts bullet marked implemented.
 
+## 22/09/2026 update — sub-tiers, turbos, diffs, fitment
+
+- `data/vehicle_parts/<manufacturer>/<category>/` sub-tiers (engines,
+  transmissions, differentials, turbos, tires); loader scans recursively
+  (flat files still load). Player-added `austin/` + `dodge/` engines kept
+  and moved into `engines/` untouched.
+- New `turbo` part kind + `vehicle_turbo.py`: power/torque_boost_pct scale
+  effective figures and tick acceleration, fuel_penalty_pct scales burn,
+  redline_shift_rpm carried. 2012 FH runs D13B + TB_K24 (380.8 kW);
+  2020 FH stays NA (390 kW). Both FHs now reference I-Shift + RS1228 too.
+- Generic `fits_*` compatibility: fits_engine/fits_engines whitelists,
+  fits_family whitelists, universal when absent, AND-combined, unknown
+  subjects ignored (future-proof). Enforced at vehicle load (incompatible
+  part warns + drops to defaults); queryable via compatible_parts() +
+  `vehicle.compatible_parts` command.
+- Seeds: volvo TB_K24 (fits D13B/D17A), TorqueWorks StormX (universal
+  aftermarket), volvo RS1228 (universal), TorqueWorks Locker (aftermarket,
+  fits volvo_fh/sim_hauler families).
+- Tests: 13 new (sub-tier sources, boost math, boosted tick, fuel penalty,
+  view fields, fitment matrix, load-time drop, queries, commands).
+  247 suite pass, no regressions. `docs/vehicle_parts.md` extended.
+
 ## Next (not in v1)
 
 - Reverse gear, per-wheel brakes/temps, gearbox shift logic, torque curves,

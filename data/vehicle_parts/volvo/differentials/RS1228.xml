@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Volvo RS1228 — OEM rear-drive diff. Catalog-only in v1. -->
+<part id="RS1228" type="differential" manufacturer="volvo" name="Volvo RS1228 Diff">
+    <description>OEM single-reduction rear diff, 3.08 cruising ratio.</description>
+    <differential type="open" ratio="3.08" />
+</part>

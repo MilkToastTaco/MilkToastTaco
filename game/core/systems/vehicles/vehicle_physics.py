@@ -37,12 +37,15 @@ def step(
     engine_on: bool,
     def_dict: Dict[str, Any],
     dt_s: float,
+    power_scale: float = 1.0,
 ) -> Tuple[float, float]:
     """Advance speed; returns (new_speed_ms, distance_m).
 
     - Throttle accelerates toward top speed (drag tapers near the top).
     - Brake decelerates hard; with no input the vehicle coasts down slowly.
     - Engine off (or starved): no throttle force, only coast/brake.
+    - power_scale (turbo boost, 1.0 = NA) multiplies the accel term only;
+      top speed stays drag-limited.
     """
     spec = physics_spec(def_dict)
     try:
@@ -56,10 +59,14 @@ def step(
     except (TypeError, ValueError):
         t, b = 0.0, 0.0
     top = spec["top_speed_ms"]
+    try:
+        scale = max(0.0, float(power_scale))
+    except (TypeError, ValueError):
+        scale = 1.0
     if engine_on and t > 0 and v < top:
         # Taper: full accel at standstill, ~10% left at top speed.
         taper = 1.0 - 0.9 * (max(0.0, v) / top if top > 0 else 1.0)
-        v += spec["accel_ms2"] * t * max(0.0, taper) * dt
+        v += spec["accel_ms2"] * t * max(0.0, taper) * scale * dt
         v = min(v, top)
     # Brakes always work (even engine-off — they're mechanical).
     v -= spec["brake_ms2"] * b * dt

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks StormX — AFTERMARKET universal turbo (no fits_* = fits all).
+
+    Big boost, big thirst. Not stock on anything; future mod-shop stock.
+-->
+<part id="TW_StormX" type="turbo" manufacturer="torqueworks" name="TorqueWorks StormX" aftermarket="true">
+    <description>Universal screamer. Gaskets sold separately.</description>
+    <turbo kind="turbo" power_boost_pct="30" torque_boost_pct="35"
+           fuel_penalty_pct="18" redline_shift_rpm="200" />
+</part>

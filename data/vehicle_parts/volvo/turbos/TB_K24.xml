@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo TB-K24 — OEM turbo for the D13B and D17A (fits_engine whitelist).
+
+    Turbo spec fields: kind turbo|supercharger, power/torque_boost_pct
+    (added to the engine's rated figures), fuel_penalty_pct (extra burn),
+    redline_shift_rpm (optional rev extension). See vehicle_turbo.py for
+    how the sim applies them.
+-->
+<part id="TB_K24" type="turbo" manufacturer="volvo" name="Volvo TB-K24 Turbo"
+      fits_engine="volvo/D13B volvo/D17A">
+    <description>OEM turbo for D13/D17 sixes. Polite whistle.</description>
+    <turbo kind="turbo" power_boost_pct="12" torque_boost_pct="15"
+           fuel_penalty_pct="5" redline_shift_rpm="0" />
+</part>

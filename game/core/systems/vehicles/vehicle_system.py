@@ -13,9 +13,10 @@ Bus topics (warn-only validated, see data/bus_events.xml):
   vehicle.damaged / vehicle.destroyed / vehicle.repaired
 
 Commands (autodiscovered via @command):
-  vehicle.list_defs, vehicle.list_families, vehicle.spawn, vehicle.despawn,
-  vehicle.get, vehicle.list, vehicle.input, vehicle.start, vehicle.stop,
-  vehicle.tick, vehicle.damage, vehicle.repair, vehicle.refuel, vehicle.reset
+  vehicle.list_defs, vehicle.list_families, vehicle.compatible_parts,
+  vehicle.spawn, vehicle.despawn, vehicle.get, vehicle.list, vehicle.input,
+  vehicle.start, vehicle.stop, vehicle.tick, vehicle.damage, vehicle.repair,
+  vehicle.refuel, vehicle.reset
 
 Save provider key: "vehicle_sim" (per-vehicle grace on load).
 """
@@ -43,7 +44,7 @@ except ImportError:  # pragma: no cover
         return None
 
 from .vehicle import Vehicle
-from .vehicle_parts import ensure_parts_loaded, get_part
+from .vehicle_parts import ensure_parts_loaded, get_part, is_compatible
 from .vehicle_controller import clamp_inputs, heading_after_steer
 from .vehicle_damage import apply_damage, blank_damage, damage_weights, is_destroyed, overall_condition
 from .vehicle_engine import fuel_rate_l_per_h
@@ -142,7 +143,7 @@ def _parse_year(raw: Any, source: str, vid: str) -> Optional[int]:
 _PART_BLOCKS = (
     "physics", "engine", "fuel", "transmission", "drivetrain",
     "differential", "wheels", "tires", "suspension", "steering",
-    "brakes", "electrical",
+    "brakes", "electrical", "turbo",
 )
 
 
@@ -202,7 +203,39 @@ def _parse_vehicle_el(v: ET.Element, source: str, family: str = "") -> Optional[
         spec, part_key = _resolve_part_block(v.find(block), block, source, vid)
         def_dict[block] = spec
         def_dict[block + "_part"] = part_key
+    _enforce_fitment(def_dict, source)
     return (vid.lower(), def_dict)
+
+
+def _enforce_fitment(def_dict: Dict[str, Any], source: str) -> None:
+    """Drop fitted parts whose fits_* whitelists reject this vehicle.
+
+    Generic across all part kinds (turbos today, tires/diffs/gearboxes
+    tomorrow): any resolved part carrying fits_* is checked against the
+    vehicle's engine part + family. Incompatible parts warn and are
+    replaced by an empty (inline-less) spec so the sim falls back to code
+    defaults. Never raises.
+    """
+    vid = def_dict.get("id", "?")
+    context = {
+        "engine": def_dict.get("engine_part") or "",
+        "family": def_dict.get("family") or "",
+    }
+    for block in _PART_BLOCKS:
+        part_key = def_dict.get(block + "_part")
+        if not part_key:
+            continue
+        try:
+            ok = is_compatible(part_key, context)
+        except Exception as e:
+            _warn(f"{source}: vehicle '{vid}' fitment check failed: {e}")
+            continue
+        if not ok:
+            _warn(f"{source}: vehicle '{vid}' drops {block} part '{part_key}' "
+                  f"(does not fit engine '{context['engine']}' / "
+                  f"family '{context['family']}')")
+            def_dict[block] = {}
+            def_dict[block + "_part"] = None
 
 
 def _apply_shared_defs(root: ET.Element, source: str) -> None:
@@ -380,6 +413,11 @@ def list_defs(family: Optional[str] = None,
             if str(d.get("category", "")).lower() != str(category).strip().lower():
                 continue
         phys = physics_spec(d)
+        try:
+            from .vehicle_turbo import effective_power_kw
+            power_kw = round(effective_power_kw(d), 1)
+        except Exception:
+            power_kw = 0.0
         out.append({
             "id": d["id"],
             "name": d["name"],
@@ -391,6 +429,9 @@ def list_defs(family: Optional[str] = None,
             "top_speed_kmh": round(phys["top_speed_ms"] * 3.6, 1),
             "fuel_capacity_l": fuel_spec(d)["capacity_l"],
             "fuel_type": fuel_spec(d)["type"],
+            "power_kw": power_kw,
+            "engine_part": d.get("engine_part"),
+            "turbo_part": d.get("turbo_part"),
         })
     # Newest model years read naturally; unyearly defs sort with year 0.
     return sorted(out, key=lambda x: (x["family"], x["year"] or 0, x["id"]))
@@ -505,6 +546,15 @@ def _vehicle_view(veh: Vehicle) -> Dict[str, Any]:
         data["year"] = d["year"]
     if not data.get("family") and d.get("family"):
         data["family"] = d["family"]
+    try:
+        from .vehicle_turbo import effective_power_kw, effective_torque_nm, turbo_spec
+        data["power_kw"] = round(effective_power_kw(d), 1)
+        data["torque_nm"] = round(effective_torque_nm(d), 1)
+        data["power_boost_pct"] = turbo_spec(d)["power_boost_pct"]
+    except Exception:
+        data["power_kw"] = 0.0
+        data["torque_nm"] = 0.0
+        data["power_boost_pct"] = 0.0
     data["condition"] = round(overall_condition(veh.damage, d), 2)
     data["fuel_pct"] = round(fuel_pct(veh.fuel_l, spec_fuel["capacity_l"]), 2)
     data["fuel_capacity_l"] = spec_fuel["capacity_l"]
@@ -654,9 +704,18 @@ def tick(dt: float = 1.0) -> Dict[str, Any]:
                     _shout("vehicle.fuel_empty", {"instance_id": veh.instance_id})
                     continue
                 running = veh.engine_on and not is_starved(veh.fuel_l)
+                # Turbo boost: scales accel (1.0 = NA). Computed per tick
+                # from the def so a part swap applies on the next tick.
+                from .vehicle_turbo import fuel_penalty_pct as _tb_penalty
+                from .vehicle_turbo import power_scale as _tb_scale
+                try:
+                    scale = _tb_scale(d) if running else 1.0
+                    penalty = _tb_penalty(d) if running else 0.0
+                except Exception:
+                    scale, penalty = 1.0, 0.0
                 new_speed, dist_m = step(
                     veh.speed_ms, veh.throttle if running else 0.0,
-                    veh.brake, running, d, dt_f,
+                    veh.brake, running, d, dt_f, power_scale=scale,
                 )
                 veh.speed_ms = new_speed
                 if dist_m > 0:
@@ -672,9 +731,11 @@ def tick(dt: float = 1.0) -> Dict[str, Any]:
                 # Steering needs speed (see controller helper).
                 veh.heading_deg = heading_after_steer(
                     veh.heading_deg, veh.steering, veh.speed_ms, dt_f)
-                # Fuel burn AFTER movement (this tick's throttle).
+                # Fuel burn AFTER movement (this tick's throttle, plus
+                # turbo thirst).
                 if running:
-                    rate = fuel_rate_l_per_h(d, veh.throttle, True)
+                    rate = fuel_rate_l_per_h(d, veh.throttle, True,
+                                             fuel_penalty_pct=penalty)
                     veh.fuel_l = consume(veh.fuel_l, rate, dt_f)
                     if is_starved(veh.fuel_l):
                         veh.engine_on = False
@@ -765,6 +826,31 @@ def cmd_list_defs(family: str = "", category: str = "") -> Dict[str, Any]:
 def cmd_list_families() -> Dict[str, Any]:
     families = list_families()
     return _ok(families=families, count=len(families))
+
+
+@command("vehicle.compatible_parts", "List parts of a kind fitting a vehicle (mod-shop query)", category="player")
+def cmd_compatible_parts(def_id: str = "", instance_id: str = "",
+                         ptype: str = "turbo", type: str = "") -> Dict[str, Any]:
+    """What fits? Resolves the def via instance_id or def_id, then filters
+    the catalog by the generic fits_* system (engine part + family context)."""
+    d: Optional[Dict[str, Any]] = None
+    if instance_id and str(instance_id).strip():
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        d = get_def(veh.def_id)
+    elif def_id and str(def_id).strip():
+        d = get_def(str(def_id))
+    if d is None:
+        return _err("provide def_id or instance_id (see vehicle.list_defs)")
+    kind = (ptype or type or "turbo").strip().lower() or "turbo"
+    try:
+        from .vehicle_parts import compatible_parts as _compat
+        parts = _compat(kind, engine=d.get("engine_part") or "",
+                        family=d.get("family") or "")
+    except Exception as e:
+        return _err(f"compatibility query failed: {e}")
+    return _ok(def_id=d["id"], ptype=kind, parts=parts, count=len(parts))
 
 
 @command("vehicle.spawn", "Spawn a vehicle by def id (full tank, engine off)", category="player")

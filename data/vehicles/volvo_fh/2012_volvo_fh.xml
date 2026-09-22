@@ -10,10 +10,12 @@
 <vehicle id="2012_volvo_fh" name="Volvo FH 2012" category="trucks" year="2012">
     <description>Early-2010s FH tractor unit. Solid all-rounder.</description>
     <physics mass_kg="8000" top_speed_kmh="120" accel_ms2="2.6" brake_ms2="7.0" drag="0.6" />
-    <!-- Engine stats live in data/vehicle_parts/volvo/D13B.xml -->
+    <!-- Engine/gearbox/turbo/diff stats live in data/vehicle_parts/ -->
     <engine part="volvo/D13B" />
     <fuel capacity_l="400" type="diesel" usage_l_per_100km="27.0" />
-    <transmission type="automatic" gears="12" />
+    <transmission part="volvo/I-Shift_AT2612" />
+    <turbo part="volvo/TB_K24" />
+    <differential part="volvo/RS1228" />
     <drivetrain layout="6x4" efficiency="0.85" />
     <wheels count="6" radius_m="0.5" />
     <tires kind="road" grip="0.95" />

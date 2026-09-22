@@ -90,6 +90,9 @@ Starter defs: `sim_sedan` (1998), `sim_pickup` (2008), `sim_tractor`
 
 - Throttle accelerates toward top speed (drag tapers near the top);
   brake decelerates; no input coasts down. v1 has no reverse.
+- A fitted turbo scales acceleration (`power_scale = 1 + boost/100`) and
+  fuel burn (`fuel_penalty_pct`); top speed stays drag-limited. See
+  `docs/vehicle_parts.md`.
 - Steering turns the heading (~45°/s at full lock, scaled by speed).
 - Fuel burn = idle trickle + full-load rate × throttle; empty tank cuts
   the engine and shouts `vehicle.fuel_empty`.

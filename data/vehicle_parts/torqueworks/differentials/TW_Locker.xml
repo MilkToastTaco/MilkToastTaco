@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks Locker — AFTERMARKET locking diff. fits_family whitelist:
+    bolts onto volvo_fh and sim_hauler axle lines only. Demonstrates
+    family-scoped fitment (vs the turbo's engine-scoped fitment).
+-->
+<part id="TW_Locker" type="differential" manufacturer="torqueworks" name="TorqueWorks Locker"
+      fits_family="volvo_fh sim_hauler" aftermarket="true">
+    <description>Full locker for FH and hauler axles. Clunks with pride.</description>
+    <differential type="locking" ratio="3.36" />
+</part>
