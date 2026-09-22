@@ -10,6 +10,15 @@ crate-type = ["cdylib"]
 
 [dependencies]
 pyo3 = { version = "0.22", features = ["extension-module"] }
+# Cube demo renderer (standalone window, no Python needed).
+wgpu = "0.20"
+winit = "0.29"
+pollster = "0.3"
+bytemuck = { version = "1", features = ["derive"] }
+
+[[bin]]
+name = "mtt_cube"
+path = "src/bin/mtt_cube.rs"
 
 [profile.release]
 lto = true
