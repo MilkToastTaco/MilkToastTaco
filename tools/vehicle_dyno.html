@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<!-- MTT Vehicle Dyno — pywebview + HTML frontend for the vehicle system. -->
+<!-- Location: tools/vehicle_dyno.html (served by tools/vehicle_dyno.py). -->
+<!-- Backend: tools/vehicle_dyno.py:VehicleDynoAPI (call_command bridge). -->
+<!-- Single file, no CDN (offline-safe). System font stack, XMB-ish theme. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MTT Vehicle Dyno</title>
+<style>
+  :root {
+    --bg-dark: #121316; --bg-to: #1A1C23;
+    --panel-bg: #1A1C23; --panel-border: #2E323D;
+    --text-main: #E2E8F0; --text-muted: #94A3B8;
+    --accent: #F97316; --accent-hover: #EA580C;
+    --accent-subtle: rgba(249,115,22,0.12);
+    --green: #22C55E; --red: #EF4444; --blue: #38BDF8; --yellow: #EAB308;
+    --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --mono: Consolas, Monaco, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: linear-gradient(135deg, var(--bg-dark), var(--bg-to));
+    color: var(--text-main); font-family: var(--font);
+    height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    font-size: 14px;
+  }
+  header {
+    height: 52px; background: var(--panel-bg); border-bottom: 1px solid var(--panel-border);
+    display: flex; align-items: center; gap: 1rem; padding: 0 1rem; flex-shrink: 0;
+  }
+  .brand { font-weight: 700; letter-spacing: .05em; text-transform: uppercase; font-size: .85rem;
+    display: flex; align-items: center; gap: .5rem; }
+  .brand-dot { width: 12px; height: 12px; background: var(--accent); border-radius: 2px;
+    box-shadow: 0 0 8px var(--accent); }
+  .pill { font-size: .75rem; padding: .2rem .6rem; border-radius: 999px;
+    border: 1px solid var(--panel-border); color: var(--text-muted); white-space: nowrap; }
+  .pill.ok { color: var(--green); border-color: var(--green); }
+  .pill.bad { color: var(--red); border-color: var(--red); }
+  .pill.on { color: var(--green); border-color: var(--green); }
+  .pill.off { color: var(--text-muted); }
+  header .spacer { flex: 1; }
+  button {
+    background: var(--accent-subtle); color: var(--text-main);
+    border: 1px solid var(--panel-border); border-radius: 6px;
+    padding: .35rem .7rem; font-size: .8rem; cursor: pointer; font-family: var(--font);
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 700; }
+  button.primary:hover { background: var(--accent-hover); }
+  button:disabled { opacity: .4; cursor: default; }
+  #no-bridge {
+    display: none; background: #3a1d1d; color: #fca5a5; padding: .5rem 1rem;
+    font-size: .85rem; border-bottom: 1px solid var(--red); flex-shrink: 0;
+  }
+  main {
+    flex: 1; display: grid; grid-template-columns: 300px minmax(0,1fr) 360px;
+    gap: .6rem; padding: .6rem; min-height: 0;
+  }
+  .col { display: flex; flex-direction: column; gap: .6rem; min-height: 0; overflow-y: auto; }
+  .card {
+    background: var(--panel-bg); border: 1px solid var(--panel-border);
+    border-radius: 8px; padding: .7rem; flex-shrink: 0;
+  }
+  .card h2 { font-size: .75rem; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--text-muted); margin-bottom: .5rem; }
+  .card h2 .count { color: var(--accent); }
+  input[type="text"], select {
+    width: 100%; background: #0f1114; color: var(--text-main);
+    border: 1px solid var(--panel-border); border-radius: 6px;
+    padding: .35rem .5rem; font-size: .85rem; font-family: var(--font);
+  }
+  .row { display: flex; gap: .4rem; align-items: center; }
+  .defs-list { display: flex; flex-direction: column; gap: .3rem; margin-top: .5rem; }
+  .def-row {
+    border: 1px solid var(--panel-border); border-radius: 6px; padding: .4rem .5rem;
+    cursor: pointer; font-size: .82rem;
+  }
+  .def-row:hover { border-color: var(--accent); }
+  .def-row.active { border-color: var(--accent); background: var(--accent-subtle); }
+  .def-row .id { font-weight: 700; }
+  .def-row .meta { color: var(--text-muted); font-size: .75rem; font-family: var(--mono); }
+  /* Dyno cell */
+  #mule-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .4rem; flex-wrap: wrap; }
+  #mule-name { font-size: 1.05rem; font-weight: 700; }
+  #mule-sub { color: var(--text-muted); font-size: .78rem; font-family: var(--mono); }
+  #tach-wrap { display: flex; gap: 1rem; align-items: center; }
+  #tach { width: 230px; height: 135px; flex-shrink: 0; }
+  #tach-readout { font-family: var(--mono); }
+  #rpm-big { font-size: 2rem; font-weight: 700; }
+  #rpm-sub { color: var(--text-muted); font-size: .8rem; }
+  .tqkw { display: flex; gap: 1.2rem; margin-top: .4rem; font-family: var(--mono); font-size: .9rem; }
+  .tqkw b { color: var(--accent); }
+  #thr-row { display: flex; align-items: center; gap: .6rem; margin: .6rem 0; }
+  #thr { flex: 1; accent-color: var(--accent); height: 28px; }
+  #thr-val { font-family: var(--mono); min-width: 3.2em; text-align: right; }
+  .btn-row { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: .5rem; }
+  .bar-block { margin: .35rem 0; }
+  .bar-top { display: flex; justify-content: space-between; font-size: .78rem; margin-bottom: .15rem; }
+  .bar-top .v { font-family: var(--mono); }
+  .bar { height: 12px; background: #0f1114; border: 1px solid var(--panel-border); border-radius: 6px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0%; border-radius: 5px; transition: width .18s linear; }
+  .fill-thr { background: var(--blue); } .fill-boost { background: var(--accent); }
+  .fill-tq { background: var(--yellow); } .fill-kw { background: var(--green); }
+  .fill-spd { background: #A78BFA; } .fill-fuel { background: var(--green); }
+  .fill-fuel.low { background: var(--red); }
+  #spec-line, #state-line { font-size: .78rem; color: var(--text-muted); font-family: var(--mono); margin-top: .5rem; }
+  /* Side cards */
+  .live-row { border-bottom: 1px solid var(--panel-border); padding: .3rem 0; font-size: .8rem;
+    font-family: var(--mono); cursor: pointer; }
+  .live-row:hover { color: var(--accent); }
+  .live-row.mule { color: var(--accent); }
+  #bus-feed { font-family: var(--mono); font-size: .75rem; max-height: 220px; overflow-y: auto; }
+  #bus-feed .ev { border-bottom: 1px solid var(--panel-border); padding: .25rem 0; }
+  #bus-feed .t { color: var(--green); font-weight: 700; }
+  #bus-feed .ts { color: var(--text-muted); }
+  .issue { font-size: .76rem; font-family: var(--mono); border-bottom: 1px solid var(--panel-border);
+    padding: .25rem 0; }
+  .issue.err { color: #fca5a5; } .issue.warn { color: #fcd34d; }
+  /* Console strip */
+  #console-card {
+    margin: 0 .6rem .6rem .6rem; background: var(--panel-bg);
+    border: 1px solid var(--panel-border); border-radius: 8px; padding: .6rem; flex-shrink: 0;
+  }
+  #console-row { display: flex; gap: .4rem; }
+  #cmd-name { max-width: 260px; flex-shrink: 0; }
+  #cmd-out { margin-top: .4rem; max-height: 110px; overflow-y: auto; background: #0f1114;
+    border: 1px solid var(--panel-border); border-radius: 6px; padding: .4rem .5rem;
+    font-family: var(--mono); font-size: .76rem; white-space: pre-wrap; }
+  .muted { color: var(--text-muted); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="brand-dot"></span>MTT Vehicle Dyno</div>
+  <span id="bus-pill" class="pill">bus: …</span>
+  <span id="defs-pill" class="pill">defs: …</span>
+  <div class="spacer"></div>
+  <button id="btn-refresh" title="Reload defs + live list">Refresh</button>
+  <button id="btn-validate" title="Run vehicle.validate">Validate</button>
+  <button id="btn-quit" title="Close the dyno window">Quit</button>
+</header>
+<div id="no-bridge">No pywebview bridge found — open this page via <b>python tools/vehicle_dyno.py</b>, not directly in a browser.</div>
+<main>
+  <!-- Garage: def browser -->
+  <div class="col">
+    <div class="card">
+      <h2>Garage — defs <span class="count" id="defs-count"></span></h2>
+      <div class="row">
+        <input type="text" id="defs-search" placeholder="Search id / family…">
+      </div>
+      <div class="row" style="margin-top:.4rem">
+        <select id="family-filter"><option value="">All families</option></select>
+      </div>
+      <div class="defs-list" id="defs-list"></div>
+    </div>
+  </div>
+  <!-- Dyno cell -->
+  <div class="col">
+    <div class="card">
+      <h2>Dyno cell</h2>
+      <div id="mule-head">
+        <span id="mule-name" class="muted">No mule on the rollers</span>
+        <span id="eng-pill" class="pill off">engine —</span>
+        <span id="mule-sub"></span>
+      </div>
+      <div id="tach-wrap">
+        <svg id="tach" viewBox="0 0 200 125"></svg>
+        <div id="tach-readout">
+          <div id="rpm-big">0</div>
+          <div id="rpm-sub">RPM (est) / redline —</div>
+          <div class="tqkw"><span>Torque <b id="tq-out">0 Nm</b></span><span>Power <b id="kw-out">0 kW</b></span></div>
+          <div class="tqkw muted"><span id="tq-rated"></span><span id="kw-rated"></span></div>
+        </div>
+      </div>
+      <div id="thr-row">
+        <label for="thr" class="muted">Throttle</label>
+        <input type="range" id="thr" min="0" max="100" value="0" step="1">
+        <span id="thr-val">0%</span>
+      </div>
+      <div class="btn-row">
+        <button id="btn-engine" class="primary">Start engine</button>
+        <button id="btn-brake">Brake tap</button>
+        <button id="btn-refuel">Refuel</button>
+        <button id="btn-repair">Repair</button>
+        <button id="btn-despawn">Despawn</button>
+        <label class="muted" style="margin-left:auto"><input type="checkbox" id="auto-tick" checked> auto-tick 4Hz</label>
+      </div>
+      <div class="bar-block"><div class="bar-top"><span>Boost</span><span class="v" id="boost-val">—</span></div>
+        <div class="bar"><div class="fill-boost" id="bar-boost"></div></div></div>
+      <div class="bar-block"><div class="bar-top"><span>Speed</span><span class="v" id="spd-val">—</span></div>
+        <div class="bar"><div class="fill-spd" id="bar-spd"></div></div></div>
+      <div class="bar-block"><div class="bar-top"><span>Fuel</span><span class="v" id="fuel-val">—</span></div>
+        <div class="bar"><div class="fill-fuel" id="bar-fuel"></div></div></div>
+      <div id="spec-line"></div>
+      <div id="state-line"></div>
+    </div>
+    <div class="card">
+      <h2>Parts on the mule</h2>
+      <div id="parts-box" class="muted">Spawn a mule to inspect its fitted engine / turbo.</div>
+    </div>
+  </div>
+  <!-- Right column -->
+  <div class="col">
+    <div class="card">
+      <h2>Live vehicles <span class="count" id="live-count"></span></h2>
+      <div id="live-list" class="muted">—</div>
+    </div>
+    <div class="card">
+      <h2>Bus — vehicle.* <span class="count" id="bus-count"></span></h2>
+      <div id="bus-feed" class="muted">Waiting for events… (spawn / run the mule)</div>
+    </div>
+    <div class="card">
+      <h2>Validator</h2>
+      <div id="validate-box" class="muted">Not run yet — header → Validate.</div>
+    </div>
+  </div>
+</main>
+<div id="console-card">
+  <div id="console-row">
+    <input type="text" id="cmd-name" value="vehicle.list_defs" placeholder="command, e.g. vehicle.get">
+    <input type="text" id="cmd-args" value="{}" placeholder='args as JSON, e.g. {"instance_id": "..."}'>
+    <button id="btn-run">Run</button>
+  </div>
+  <div id="cmd-out" class="muted">Raw command console — every call goes through the same call_command bridge as the panels above.</div>
+</div>
+
+<script>
+"use strict";
+// -- bridge ---------------------------------------------------------------
+async function waitBridge() {
+  for (let i = 0; i < 100; i++) {
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.call_command) return true;
+    await new Promise(r => setTimeout(r, 100));
+  }
+  return false;
+}
+async function api(name, args) {
+  const res = await window.pywebview.api.call_command(name, args || {});
+  if (res && res.status === "error") throw new Error(res.message || JSON.stringify(res));
+  if (res && res.result !== undefined) return res.result;  // e.g. bus.history
+  return res;  // vehicle.* commands return their payload directly
+}
+// -- state ----------------------------------------------------------------
+const S = {
+  defs: [], families: [], dynoId: null, dynoDef: "", engSpec: null,
+  engNote: "", throttle: 0, running: false, busy: false,
+  busSince: 0, busTotal: 0, topSpeed: 0,
+};
+const el = id => document.getElementById(id);
+const num = (v, d) => { const n = parseFloat(v); return isFinite(n) ? n : (d || 0); };
+// -- dyno math (mirrors dyno_numbers() in tools/vehicle_dyno.py) -----------
+function dynoNumbers(view, spec) {
+  spec = spec || {};
+  const thr = Math.min(1, Math.max(0, num(view.throttle, 0)));
+  const running = !!view.engine_on;
+  const idle = num(spec.idle_rpm, 800) || 800;
+  let red = num(spec.redline_rpm, 6000); if (red < idle + 100) red = idle + 100;
+  const ratedTq = num(view.torque_nm, 0), ratedKw = num(view.power_kw, 0);
+  return {
+    rpm: running ? idle + thr * (red - idle) : 0, idle, red,
+    tqOut: running ? ratedTq * thr : 0, ratedTq,
+    kwOut: running ? ratedKw * thr : 0, ratedKw,
+    boost: Math.max(0, num(view.power_boost_pct, 0)), thr,
+    speed: num(view.speed_kmh, 0), fuelPct: num(view.fuel_pct, 0), fuelL: num(view.fuel_l, 0),
+    gear: num(view.gear, 1), cond: num(view.condition, 100), brake: num(view.brake, 0),
+    running,
+  };
+}
+// -- tachometer (SVG semicircle) -------------------------------------------
+const NS = "http://www.w3.org/2000/svg";
+function polar(cx, cy, r, deg) { const a = deg * Math.PI / 180; return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; }
+function arcPath(cx, cy, r, a0, a1) {
+  const [x0, y0] = polar(cx, cy, r, a0), [x1, y1] = polar(cx, cy, r, a1);
+  return `M ${x0.toFixed(1)} ${y0.toFixed(1)} A ${r} ${r} 0 ${(a1 - a0) > 180 ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+}
+function renderTach(rpm, idle, red) {
+  const svg = el("tach"); svg.innerHTML = "";
+  const cx = 100, cy = 105, r = 82;
+  const frac = v => Math.min(1, Math.max(0, v / red));
+  const ang = f => 180 - f * 180;  // 180° (left) .. 0° (right)
+  const mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.appendChild(n); return n; };
+  mk("path", { d: arcPath(cx, cy, r, 0, 180), stroke: "#2E323D", "stroke-width": 10, fill: "none", "stroke-linecap": "round" });
+  mk("path", { d: arcPath(cx, cy, r, ang(frac(red * 0.85)), 180 - 0.001), stroke: "#EF4444", "stroke-width": 10, fill: "none", opacity: 0.45 });
+  const f = frac(rpm);
+  if (f > 0.005) mk("path", { d: arcPath(cx, cy, r, ang(f), 180 - 0.001), stroke: "#F97316", "stroke-width": 10, fill: "none", "stroke-linecap": "round" });
+  for (let i = 0; i <= 10; i++) {
+    const a = ang(i / 10), [x0, y0] = polar(cx, cy, r - 12, a), [x1, y1] = polar(cx, cy, r - 18, a);
+    mk("line", { x1: x0, y1: y0, x2: x1, y2: y1, stroke: "#94A3B8", "stroke-width": i % 5 === 0 ? 2 : 1 });
+    if (i % 5 === 0) { const [tx, ty] = polar(cx, cy, r - 28, a);
+      const t = mk("text", { x: tx, y: ty + 3, fill: "#94A3B8", "font-size": 9, "text-anchor": "middle", "font-family": "monospace" });
+      t.textContent = Math.round(red * i / 10 / 100) / 10 + "k"; }
+  }
+  const [nx, ny] = polar(cx, cy, r - 8, ang(f));
+  mk("line", { x1: cx, y1: cy, x2: nx.toFixed(1), y2: ny.toFixed(1), stroke: "#E2E8F0", "stroke-width": 2.5 });
+  mk("circle", { cx, cy, r: 5, fill: "#F97316" });
+}
+// -- renderers --------------------------------------------------------------
+function setBar(id, frac, txt) {
+  el(id).style.width = (Math.min(1, Math.max(0, frac)) * 100).toFixed(1) + "%";
+  if (txt !== undefined) el(id.replace("bar-", "") + "-val").textContent = txt;
+}
+function renderDyno(view) {
+  const n = dynoNumbers(view, S.engSpec);
+  S.running = n.running;
+  el("eng-pill").textContent = n.running ? "engine ON" : "engine OFF";
+  el("eng-pill").className = "pill " + (n.running ? "on" : "off");
+  el("btn-engine").textContent = n.running ? "Stop engine" : "Start engine";
+  renderTach(n.rpm, n.idle, n.red);
+  el("rpm-big").textContent = Math.round(n.rpm).toLocaleString();
+  el("rpm-sub").textContent = `RPM (est) / redline ${Math.round(n.red).toLocaleString()}`;
+  el("tq-out").textContent = `${Math.round(n.tqOut).toLocaleString()} Nm`;
+  el("kw-out").textContent = `${n.kwOut.toFixed(1)} kW`;
+  el("tq-rated").textContent = `rated ${Math.round(n.ratedTq).toLocaleString()} Nm`;
+  el("kw-rated").textContent = `rated ${n.ratedKw.toFixed(1)} kW`;
+  setBar("bar-boost", n.boost / 50, `${n.boost.toFixed(0)}%`);
+  setBar("bar-spd", n.speed / Math.max(S.topSpeed, 1), `${n.speed.toFixed(1)} km/h · gear ${n.gear.toFixed(0)}`);
+  const fuelBar = el("bar-fuel");
+  fuelBar.classList.toggle("low", n.fuelPct < 15);
+  setBar("bar-fuel", n.fuelPct / 100, `${n.fuelL.toFixed(1)} L (${n.fuelPct.toFixed(0)}%)`);
+  el("state-line").textContent =
+    `throttle ${n.thr.toFixed(2)} · brake ${n.brake.toFixed(2)} · cond ${n.cond.toFixed(0)} · odo ${num(view.odometer_km, 0).toFixed(2)} km · fuel ${num(view.fuel_l, 0).toFixed(1)} L`;
+}
+function renderMuleHead() {
+  if (!S.dynoId) {
+    el("mule-name").textContent = "No mule on the rollers";
+    el("mule-name").className = "muted"; el("mule-sub").textContent = "";
+    el("eng-pill").textContent = "engine —"; el("eng-pill").className = "pill off";
+    return;
+  }
+  el("mule-name").textContent = S.dynoDef; el("mule-name").className = "";
+  el("mule-sub").textContent = S.dynoId + (S.engNote ? " · " + S.engNote : "");
+}
+function renderDefs() {
+  const q = el("defs-search").value.trim().toLowerCase();
+  const fam = el("family-filter").value;
+  const box = el("defs-list"); box.innerHTML = "";
+  let shown = 0;
+  for (const d of S.defs) {
+    if (fam && String(d.family || "") !== fam) continue;
+    if (q && !(String(d.id).toLowerCase().includes(q) || String(d.family || "").toLowerCase().includes(q))) continue;
+    shown++;
+    const row = document.createElement("div");
+    row.className = "def-row" + (d.id === S.dynoDef && S.dynoId ? " active" : "");
+    row.innerHTML = `<div class="id"></div><div class="meta"></div>`;
+    row.querySelector(".id").textContent = `${d.year || "—"} · ${d.id}`;
+    row.querySelector(".meta").textContent =
+      `${d.family || "—"} · ${num(d.power_kw).toFixed(0)} kW · ${num(d.top_speed_kmh).toFixed(0)} km/h · ${d.fuel_capacity_l ?? "?"} L`;
+    row.title = "Click to put this vehicle on the dyno";
+    row.onclick = () => spawnDyno(d.id);
+    box.appendChild(row);
+  }
+  el("defs-count").textContent = `(${shown}/${S.defs.length})`;
+  el("defs-pill").textContent = `defs: ${S.defs.length}`;
+}
+function renderLive(vehicles) {
+  el("live-count").textContent = `(${vehicles.length})`;
+  const box = el("live-list"); box.innerHTML = "";
+  if (!vehicles.length) { box.innerHTML = '<span class="muted">none alive</span>'; return; }
+  for (const v of vehicles) {
+    const row = document.createElement("div");
+    const isMule = v.instance_id === S.dynoId;
+    row.className = "live-row" + (isMule ? " mule" : "");
+    row.textContent = `${isMule ? ">> " : ""}${v.def_id} · thr ${num(v.throttle).toFixed(2)} · ${num(v.speed_kmh).toFixed(0)} km/h · fuel ${num(v.fuel_pct).toFixed(0)}% · cond ${num(v.condition).toFixed(0)}`;
+    row.title = v.instance_id + " — click to inspect";
+    row.onclick = async () => {
+      try { const r = await api("vehicle.get", { instance_id: v.instance_id });
+        log(`get ${v.instance_id}:\n` + JSON.stringify(r.vehicle || r, null, 1)); }
+      catch (e) { log("get failed: " + e.message); }
+    };
+    box.appendChild(row);
+  }
+}
+function pushBus(events) {
+  const feed = el("bus-feed");
+  if (feed.querySelector(".muted")) feed.innerHTML = "";
+  let maxId = S.busSince;
+  for (const e of events) {
+    maxId = Math.max(maxId, num(e.id, 0));
+    const div = document.createElement("div");
+    div.className = "ev";
+    const ts = String(e.timestamp || "").slice(-12);
+    div.innerHTML = `<span class="ts"></span> <span class="t"></span> <span class="p"></span>`;
+    div.querySelector(".ts").textContent = `[${ts}]`;
+    div.querySelector(".t").textContent = e.topic;
+    let p = JSON.stringify(e.payload);
+    if (p.length > 140) p = p.slice(0, 137) + "…";
+    div.querySelector(".p").textContent = p;
+    feed.appendChild(div);
+  }
+  while (feed.children.length > 80) feed.removeChild(feed.firstChild);
+  feed.scrollTop = feed.scrollHeight;
+  S.busSince = maxId; S.busTotal += events.length;
+  el("bus-count").textContent = `(${S.busTotal} seen)`;
+}
+function log(text) {
+  const out = el("cmd-out"); out.classList.remove("muted");
+  out.textContent = String(text).slice(0, 4000);
+}
+// -- actions (all through call_command = the command bus) -------------------
+async function refreshAll() {
+  const defs = await api("vehicle.list_defs", {});
+  S.defs = defs.defs || [];
+  const fams = await api("vehicle.list_families", {});
+  S.families = fams.families || [];
+  const sel = el("family-filter"), cur = sel.value;
+  sel.innerHTML = '<option value="">All families</option>';
+  for (const f of S.families) {
+    const o = document.createElement("option");
+    o.value = f.family; o.textContent = `${f.family} (${f.count})`;
+    sel.appendChild(o);
+  }
+  sel.value = cur;
+  renderDefs();
+  el("bus-pill").textContent = "bus: OK"; el("bus-pill").className = "pill ok";
+  await refreshLive();
+}
+async function refreshLive() {
+  try {
+    const r = await api("vehicle.list", {});
+    renderLive(r.vehicles || []);
+  } catch (e) { /* bus hiccup — next poll retries */ }
+}
+async function spawnDyno(defId) {
+  if (S.dynoId) { try { await api("vehicle.despawn", { instance_id: S.dynoId }); } catch (e) {} S.dynoId = null; }
+  const r = await api("vehicle.spawn", { def_id: defId });
+  S.dynoId = r.vehicle.instance_id; S.dynoDef = defId; S.throttle = 0;
+  el("thr").value = 0; el("thr-val").textContent = "0%";
+  const row = S.defs.find(d => d.id === defId) || {};
+  S.topSpeed = num(row.top_speed_kmh, 0);
+  S.engSpec = null; S.engNote = "";
+  if (row.engine_part) {
+    try {
+      const p = await api("vehicle.part_info", { part: row.engine_part });
+      S.engSpec = (p.part && p.part.spec) || p.spec || null;
+      S.engNote = "engine " + row.engine_part;
+    } catch (e) { S.engNote = "engine part lookup failed"; }
+  } else { S.engNote = "inline engine (no part)"; }
+  el("spec-line").textContent =
+    `engine ${row.engine_part || "inline"} · turbo ${row.turbo_part || "none"} · fuel ${row.fuel_capacity_l ?? "?"} L ${row.fuel_type || ""} · cargo ${row.cargo_max_kg ?? "—"} kg`;
+  await renderParts(defId);
+  try { await api("vehicle.start", { instance_id: S.dynoId }); }
+  catch (e) { log(`start failed: ${e.message}`); }
+  renderMuleHead(); renderDefs();
+  log(`dyno mule: ${defId} → ${S.dynoId} (engine started, drag the throttle)`);
+}
+async function renderParts(defId) {
+  const box = el("parts-box");
+  const row = S.defs.find(d => d.id === defId) || {};
+  let html = "";
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  try {
+    if (row.engine_part) {
+      const p = await api("vehicle.part_info", { part: row.engine_part });
+      const s = (p.part && p.part.spec) || {};
+      html += `<div class="issue">ENG <b>${esc(row.engine_part)}</b> · ${num(s.displacement_cc).toFixed(0)}cc · ${num(s.cylinders).toFixed(0)}cyl · idle ${num(s.idle_rpm).toFixed(0)} / red ${num(s.redline_rpm).toFixed(0)} rpm</div>`;
+    } else html += `<div class="issue">ENG inline (no part ref)</div>`;
+    if (row.turbo_part) {
+      const p = await api("vehicle.part_info", { part: row.turbo_part });
+      const s = (p.part && p.part.spec) || {};
+      html += `<div class="issue">TRB <b>${esc(row.turbo_part)}</b> · +${num(s.power_boost_pct).toFixed(0)}% power / +${num(s.torque_boost_pct).toFixed(0)}% torque · fuel +${num(s.fuel_penalty_pct).toFixed(0)}%</div>`;
+    } else html += `<div class="issue">TRB none fitted (naturally aspirated)</div>`;
+    const c = await api("vehicle.compatible_parts", { def_id: defId, ptype: "turbo" });
+    const names = (c.parts || []).map(p => p.key || p.id).join(", ") || "—";
+    html += `<div class="issue">fits this vehicle: ${c.count || 0} turbo(s) — ${esc(names)}</div>`;
+  } catch (e) { html += `<div class="issue err">parts lookup failed: ${esc(e.message)}</div>`; }
+  box.innerHTML = html;
+}
+async function runValidator() {
+  const box = el("validate-box");
+  try {
+    const r = await api("vehicle.validate", {});
+    let html = `<div class="issue ${r.clean ? "" : "err"}">clean=${r.clean} · errors=${r.error_count} warnings=${r.warning_count} · ${r.vehicles}v/${r.parts}p/${r.files}f</div>`;
+    for (const [file, vid, check, msg] of (r.issues || []).slice(0, 12))
+      html += `<div class="issue ${String(check).includes("missing") ? "warn" : "err"}">${file} ${vid} [${check}] ${msg}</div>`;
+    box.innerHTML = html;
+    log(`validate: clean=${r.clean} errors=${r.error_count} warnings=${r.warning_count}`);
+  } catch (e) { box.innerHTML = `<div class="issue err">validate failed: ${e.message}</div>`; }
+}
+// -- polling: the rolling road (tick) + live re-reads, all via bus --------
+async function fastLoop() {
+  if (S.busy || !S.dynoId) return;
+  S.busy = true;
+  try {
+    if (el("auto-tick").checked && S.running)
+      await api("vehicle.tick", { dt: 0.25 });
+    const r = await api("vehicle.get", { instance_id: S.dynoId });
+    renderDyno(r.vehicle || r);
+  } catch (e) {
+    S.dynoId = null; renderMuleHead();  // mule went away (despawn/reset)
+    log("dyno mule vanished: " + e.message);
+  }
+  S.busy = false;
+}
+async function busLoop() {
+  try {
+    const evs = await api("bus.history", { pattern: "vehicle.**", limit: 30, since_id: S.busSince });
+    if (Array.isArray(evs) && evs.length) pushBus(evs);
+  } catch (e) { /* retry next round */ }
+}
+// -- boot -------------------------------------------------------------------
+window.addEventListener("DOMContentLoaded", async () => {
+  renderTach(0, 800, 6000);
+  if (!(await waitBridge())) { el("no-bridge").style.display = "block"; return; }
+  el("bus-pill").textContent = "bus: OK"; el("bus-pill").className = "pill ok";
+  try { await refreshAll(); }
+  catch (e) {
+    el("bus-pill").textContent = "bus: FAIL"; el("bus-pill").className = "pill bad";
+    log("startup failed (defs not loading?): " + e.message);
+  }
+  setInterval(fastLoop, 250);
+  setInterval(refreshLive, 2000);
+  setInterval(busLoop, 1000);
+  // controls
+  el("defs-search").oninput = renderDefs;
+  el("family-filter").onchange = renderDefs;
+  el("thr").oninput = () => { el("thr-val").textContent = el("thr").value + "%"; };
+  el("thr").onchange = async () => {
+    if (!S.dynoId) return;
+    S.throttle = el("thr").value / 100;
+    try { const r = await api("vehicle.input", { instance_id: S.dynoId, throttle: S.throttle });
+      renderDyno(r.vehicle || r); } catch (e) { log("input failed: " + e.message); }
+  };
+  el("btn-engine").onclick = async () => {
+    if (!S.dynoId) return;
+    const cmd = S.running ? "vehicle.stop" : "vehicle.start";
+    try { const r = await api(cmd, { instance_id: S.dynoId });
+      if (r.vehicle) renderDyno(r.vehicle); } catch (e) { log(cmd + " failed: " + e.message); }
+  };
+  el("btn-brake").onclick = async () => {
+    if (!S.dynoId) return;
+    try {
+      await api("vehicle.input", { instance_id: S.dynoId, brake: 1.0 });
+      await api("vehicle.tick", { dt: 0.5 });
+      await api("vehicle.input", { instance_id: S.dynoId, brake: 0.0 });
+      log("brake tap: 1.0 for 0.5s");
+    } catch (e) { log("brake failed: " + e.message); }
+  };
+  el("btn-refuel").onclick = async () => {
+    if (!S.dynoId) return;
+    try { const r = await api("vehicle.refuel", { instance_id: S.dynoId });
+      if (r.vehicle) renderDyno(r.vehicle); log(`refuel ok (+${r.added_l ?? "?"} L)`); }
+    catch (e) { log("refuel failed: " + e.message); }
+  };
+  el("btn-repair").onclick = async () => {
+    if (!S.dynoId) return;
+    try { const r = await api("vehicle.repair", { instance_id: S.dynoId });
+      if (r.vehicle) renderDyno(r.vehicle); log("repair ok (" + (r.repaired || "all") + ")"); }
+    catch (e) { log("repair failed: " + e.message); }
+  };
+  el("btn-despawn").onclick = async () => {
+    if (!S.dynoId) return;
+    try { await api("vehicle.despawn", { instance_id: S.dynoId }); } catch (e) {}
+    log("despawned " + S.dynoId);
+    S.dynoId = null; renderMuleHead(); renderDefs(); refreshLive();
+  };
+  el("btn-refresh").onclick = async () => { try { await refreshAll(); log("refreshed defs + live"); } catch (e) { log("refresh failed: " + e.message); } };
+  el("btn-validate").onclick = runValidator;
+  el("btn-quit").onclick = async () => { try { await window.pywebview.api.quit_dashboard(); } catch (e) {} };
+  el("btn-run").onclick = async () => {
+    const name = el("cmd-name").value.trim();
+    let args = {};
+    try { args = JSON.parse(el("cmd-args").value || "{}"); }
+    catch (e) { log("args must be JSON: " + e.message); return; }
+    if (!name) return;
+    try { log(name + " " + JSON.stringify(args) + ":\n" + JSON.stringify(await api(name, args), null, 1)); }
+    catch (e) { log(name + " FAILED: " + e.message); }
+  };
+});
+</script>
+</body>
+</html>
