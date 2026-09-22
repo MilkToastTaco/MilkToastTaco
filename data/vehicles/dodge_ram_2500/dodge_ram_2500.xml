@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle id="dodge_ram_2500" name="Dodge Ram 2500" category="trucks" year="2018">
+    <description>Heavy-duty pickup truck. Great for towing and hauling.</description>
+    <physics mass_kg="3200" top_speed_kmh="160" accel_ms2="4.0" brake_ms2="8.0" drag="0.45" />
+    <engine part="dodge/cummins_6_7" />
+    <fuel capacity_l="120" type="diesel" usage_l_per_100km="15.0" />
+    <transmission type="automatic" gears="6" />
+    <drivetrain layout="4x4" efficiency="0.85" />
+    <wheels count="4" radius_m="0.4" />
+    <tires kind="all_terrain" grip="0.9" />
+    <damage_weights engine="30" transmission="20" fuel="10" wheels="10" body="15" electrical="5" suspension="10" />
+</vehicle>

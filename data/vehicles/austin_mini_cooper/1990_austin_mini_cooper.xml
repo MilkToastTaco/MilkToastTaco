@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle id="1990_austin_mini_cooper" name="Austin Mini Cooper 1990" category="cars" year="1990">
+    <description>Classic compact city car. Small, nimble, and iconic.</description>
+    <physics mass_kg="700" top_speed_kmh="140" accel_ms2="3.5" brake_ms2="9.0" drag="0.4" />
+    <engine part="austin/a_series_1275" />
+    <fuel capacity_l="34" type="petrol" usage_l_per_100km="7.0" />
+    <transmission type="manual" gears="4" />
+    <drivetrain layout="fwd" efficiency="0.95" />
+    <wheels count="4" radius_m="0.25" />
+    <tires kind="road" grip="0.8" />
+    <damage_weights engine="25" transmission="20" fuel="10" wheels="10" body="15" electrical="10" suspension="10" />
+</vehicle>
