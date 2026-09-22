@@ -1,7 +1,11 @@
 """Vehicle engine helper — pure functions over the <engine> spec block.
 
-v1 keeps it simple: rated power + linear throttle response + fuel rate.
-Torque curves / turbo / temperature come later without changing these names.
+The spec usually arrives via a part reference (``<engine part="volvo/D13B" />``
+resolved by the vehicle loader against data/vehicle_parts/); inline attrs
+work the same and override the part. Power + linear throttle response drive
+the sim; displacement/compression/torque/HP are carried for dashboards and
+the future mod shop. Torque curves / turbo / temperature come later without
+changing these names.
 """
 
 from __future__ import annotations
@@ -21,8 +25,14 @@ def engine_spec(def_dict: Dict[str, Any]) -> Dict[str, float]:
     eng = def_dict.get("engine", {}) if isinstance(def_dict, dict) else {}
     if not isinstance(eng, dict):
         eng = {}
+    power_kw = max(0.0, _f(eng.get("power_kw", 80.0), 80.0))
     return {
-        "power_kw": max(0.0, _f(eng.get("power_kw", 80.0), 80.0)),
+        "power_kw": power_kw,
+        "power_hp": power_kw * 1.35962,  # metric horsepower, derived
+        "torque_nm": max(0.0, _f(eng.get("torque_nm", 0.0), 0.0)),
+        "displacement_cc": max(0.0, _f(eng.get("displacement_cc", 0.0), 0.0)),
+        "cylinders": max(0, int(_f(eng.get("cylinders", 0), 0))),
+        "compression_ratio": max(0.0, _f(eng.get("compression_ratio", 0.0), 0.0)),
         "idle_rpm": max(0.0, _f(eng.get("idle_rpm", 800.0), 800.0)),
         "redline_rpm": max(1000.0, _f(eng.get("redline_rpm", 6000.0), 6000.0)),
         "fuel_per_hour_full": max(0.0, _f(eng.get("fuel_per_hour_full", 10.0), 10.0)),

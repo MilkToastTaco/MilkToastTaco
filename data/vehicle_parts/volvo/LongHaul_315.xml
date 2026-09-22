@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Volvo LongHaul 315 — OEM highway tire. Catalog-only in v1. -->
+<part id="LongHaul_315" type="tires" manufacturer="volvo" name="Volvo LongHaul 315">
+    <description>OEM highway rubber for FH tractor units.</description>
+    <tires kind="road" grip="0.97" />
+</part>

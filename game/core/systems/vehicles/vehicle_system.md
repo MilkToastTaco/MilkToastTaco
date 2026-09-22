@@ -25,3 +25,4 @@
 - each vehicle has a specific entity ID, so the system can support potentially hundreds of vehicles simulated at a time.
 - everything should be `data/` driven. Fuel types? XML. Vehicles? XML. Vehicle Parts? XML. Diffrent Engines, there displacement, torque, etc? XML. (Can also be CSV where it suits better :D)
 - Though parts should not be under there perents data? So instead of `data/vehicles/volvofh1/parts/volvofh1_engine.xml` it should be under its own `data/vehicle_parts/volvo/engines/volvofh1_engine.xml` or somthing. Then multible vehicles can share parts.
+- IMPLEMENTED (v1 parts): `data/vehicle_parts/<manufacturer>/<Part>.xml` (e.g. `volvo/D13B.xml`, aftermarket `torqueworks/TW9X.xml`), one `<part>` per file, any of the 11 subsystem types; vehicles reference via `part="manufacturer/id"` with inline-override support (see `docs/vehicle_parts.md`). Flat per-manufacturer folders in v1 (no `engines/` sub-tier yet — add it when the catalog grows).

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo D13B — 12.8L straight-6 diesel. Stock on the 2012 FH, which
+    references it as <engine part="volvo/D13B" /> (see
+    data/vehicles/volvo_fh/2012_volvo_fh.xml). Numbers here are the single
+    source of truth — the truck file holds no engine stats of its own.
+-->
+<part id="D13B" type="engine" manufacturer="volvo" name="Volvo D13B">
+    <description>12.8L straight-6, the 2012 FH workhorse.</description>
+    <engine displacement_cc="12800" cylinders="6" compression_ratio="17.5"
+            power_kw="340" torque_nm="2500" idle_rpm="600"
+            redline_rpm="2100" fuel_per_hour_full="36.0" fuel_type="diesel" />
+</part>

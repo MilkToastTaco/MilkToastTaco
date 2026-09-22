@@ -49,6 +49,42 @@ Scope per agreement: core lifecycle + data, new XML, standalone-first.
   <vehicle>/<vehicle>.xml` per request; old file removed (loader fallback kept).
 - `docs/vehicle_sim.md` Data section rewritten for the new layout.
 
+## 22/09/2026 update — model years + multi-model families
+
+- `<vehicle year="...">` (optional, 1886–2100; invalid loads as `None`).
+- One family folder holds several model files, e.g.
+  `data/vehicles/volvo_fh/2012_volvo_fh.xml` + `2020_volvo_fh.xml`; loader
+  groups by folder (`family`), `list_defs` gains `family=`/`category=` filters
+  and `year`/`family` fields, new `vehicle.list_families` + `list_families()`.
+- `Vehicle` snapshots `year` + `family` at spawn (persisted in saves; pre-year
+  saves load fine and backfill from the def).
+- Data: years added to the 4 sim defs (1998/2008/2015/2019) + new `volvo_fh`
+  example family (2012 vs 2020 specs).
+- Tests: 6 new year/family tests (29 vehicle tests pass, 215 suite pass).
+
+## 22/09/2026 update — vehicle parts system
+
+- New `game/core/systems/vehicles/vehicle_parts.py`: parts registry over
+  `data/vehicle_parts/<manufacturer>/<Part>.xml` (one `<part>` per file, any
+  of the 11 subsystem types, `aftermarket="true"` flag, per-file corrupt
+  grace, bare-id lookup when unique). Commands `vehicle.list_parts`
+  (type/manufacturer/aftermarket filters) + `vehicle.part_info`.
+- Vehicles reference parts via `part="manufacturer/id"` on any subsystem
+  block (part spec = base, inline attrs override); missing parts warn +
+  fall back to inline; fully-inline vehicles untouched. Resolved keys stored
+  as `engine_part` etc. on the def.
+- `engine_spec()` gains part-driven fields: displacement_cc, cylinders,
+  compression_ratio, torque_nm, power_hp (derived).
+- Data: volvo D12A/D13B/D17A/D16A_B engines (slash impossible in Windows
+  filenames, so `D16A_B.xml`), I-Shift AT2612 transmission, LongHaul_315
+  tires, aftermarket TorqueWorks TW9X (referenced by nothing stock, ready
+  for the mod shop). Both FH models now carry zero inline engine stats
+  (`<engine part="volvo/D13B"/>` / `"volvo/D17A"`, same numbers as before).
+- Tests: `test_vehicle_parts.py`, 19 tests (registry, aftermarket, ref
+  resolution, inline override, missing-part fallback, FH fuel burn from part
+  rate, commands). 234 suite pass, no regressions.
+- Docs: new `docs/vehicle_parts.md`; design-doc parts bullet marked implemented.
+
 ## Next (not in v1)
 
 - Reverse gear, per-wheel brakes/temps, gearbox shift logic, torque curves,

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Volvo I-Shift AT2612 — 12-speed automated box. Catalog-only in v1. -->
+<part id="I-Shift_AT2612" type="transmission" manufacturer="volvo" name="Volvo I-Shift AT2612">
+    <description>12-speed automated manual for heavy FH work.</description>
+    <transmission type="automatic" gears="12" />
+</part>

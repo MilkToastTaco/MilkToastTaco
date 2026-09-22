@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Sim Tractor definition. See ../sim_sedan/sim_sedan.xml for the format. -->
-<vehicle id="sim_tractor" name="Sim Tractor" category="tractors">
+<vehicle id="sim_tractor" name="Sim Tractor" category="tractors" year="2015">
     <description>Slow field tractor; good for low-speed tick checks.</description>
     <physics mass_kg="4800" top_speed_kmh="42" accel_ms2="2.0" brake_ms2="6.0" drag="0.8" />
     <engine power_kw="90" idle_rpm="600" redline_rpm="2400" fuel_per_hour_full="14.0" />

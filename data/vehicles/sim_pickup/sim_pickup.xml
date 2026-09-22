@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Sim Pickup definition. See ../sim_sedan/sim_sedan.xml for the format. -->
-<vehicle id="sim_pickup" name="Sim Pickup" category="trucks">
+<vehicle id="sim_pickup" name="Sim Pickup" category="trucks" year="2008">
     <description>Workhorse pickup for haul testing.</description>
     <physics mass_kg="2100" top_speed_kmh="175" accel_ms2="4.5" brake_ms2="10.0" drag="0.45" />
     <engine power_kw="190" idle_rpm="700" redline_rpm="4500" fuel_per_hour_full="16.0" />

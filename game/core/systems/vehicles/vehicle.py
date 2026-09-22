@@ -2,14 +2,16 @@
 
 A Vehicle is a plain dataclass (NOT an ECS entity yet — ECS migration is
 planned later). It holds live state: position, speed, inputs, fuel, damage.
-Static specs (mass, power, tank size) live in data/vehicle_defs.xml and are
-snapshotted into ``spec`` so a def edit never mutates live vehicles.
+Static specs (mass, power, tank size) live under data/vehicles/ (one folder
+per family, one XML per model year) and are looked up by def_id; the model
+year + family are snapshotted onto the instance so a def edit or rename
+never mutates live vehicles.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def _f(value: Any, default: float = 0.0) -> float:
@@ -34,8 +36,10 @@ class Vehicle:
     """One simulated vehicle instance."""
 
     instance_id: str  # unique per spawn, e.g. "veh_ab12cd34"
-    def_id: str  # catalog id in vehicle_defs.xml, e.g. "sim_sedan"
+    def_id: str  # model id from data/vehicles/, e.g. "2020_volvo_fh"
     name: str = ""
+    year: Optional[int] = None  # model year snapshot (None = unyearly/unknown)
+    family: str = ""  # vehicle line/folder, e.g. "volvo_fh"
     # Kinematics (world units, same as player_manager positions).
     pos: List[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
     heading_deg: float = 0.0  # 0 = +x, turns toward +y
@@ -72,10 +76,22 @@ class Vehicle:
         if isinstance(dmg, dict):
             for k, v in dmg.items():
                 clean_dmg[str(k)] = max(0.0, min(100.0, _f(v, 0.0)))
+        # Year is optional (old saves predate it): coerce plausible years,
+        # fall back to None rather than failing the whole row.
+        year: Optional[int] = None
+        raw_year = data.get("year", None)
+        if raw_year is not None and str(raw_year).strip() != "":
+            try:
+                y = int(float(str(raw_year).strip()))
+                year = y if 1886 <= y <= 2100 else None
+            except (TypeError, ValueError):
+                year = None
         veh = cls(
             instance_id=str(data.get("instance_id", "")),
             def_id=str(data.get("def_id", "")),
             name=str(data.get("name", "")),
+            year=year,
+            family=str(data.get("family", "") or ""),
             pos=pos,
             heading_deg=_f(data.get("heading_deg", 0.0)),
             speed_ms=_f(data.get("speed_ms", 0.0)),

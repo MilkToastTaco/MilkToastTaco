@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks TW9X — AFTERMARKET crate engine (not stock on anything).
+
+    aftermarket="true" means no stock vehicle references it; it lives in
+    the catalog for the future mod shop, where players will buy it and
+    swap it into their trucks. Any manufacturer folder can hold these —
+    TorqueWorks just happens to only make aftermarket parts.
+-->
+<part id="TW9X" type="engine" manufacturer="torqueworks" name="TorqueWorks TW9X" aftermarket="true">
+    <description>15L aftermarket monster. Warranty voider.</description>
+    <engine displacement_cc="15000" cylinders="6" compression_ratio="16.5"
+            power_kw="450" torque_nm="3200" idle_rpm="650"
+            redline_rpm="2300" fuel_per_hour_full="42.0" fuel_type="diesel" />
+</part>

@@ -13,9 +13,9 @@ Bus topics (warn-only validated, see data/bus_events.xml):
   vehicle.damaged / vehicle.destroyed / vehicle.repaired
 
 Commands (autodiscovered via @command):
-  vehicle.list_defs, vehicle.spawn, vehicle.despawn, vehicle.get,
-  vehicle.list, vehicle.input, vehicle.start, vehicle.stop, vehicle.tick,
-  vehicle.damage, vehicle.repair, vehicle.refuel, vehicle.reset
+  vehicle.list_defs, vehicle.list_families, vehicle.spawn, vehicle.despawn,
+  vehicle.get, vehicle.list, vehicle.input, vehicle.start, vehicle.stop,
+  vehicle.tick, vehicle.damage, vehicle.repair, vehicle.refuel, vehicle.reset
 
 Save provider key: "vehicle_sim" (per-vehicle grace on load).
 """
@@ -43,6 +43,7 @@ except ImportError:  # pragma: no cover
         return None
 
 from .vehicle import Vehicle
+from .vehicle_parts import ensure_parts_loaded, get_part
 from .vehicle_controller import clamp_inputs, heading_after_steer
 from .vehicle_damage import apply_damage, blank_damage, damage_weights, is_destroyed, overall_condition
 from .vehicle_engine import fuel_rate_l_per_h
@@ -120,33 +121,87 @@ def _parse_spec_block(el: Optional[ET.Element]) -> Dict[str, Any]:
     return out
 
 
-def _parse_vehicle_el(v: ET.Element, source: str) -> Optional[tuple]:
-    """Parse one <vehicle> element into a (key, def_dict) pair (None = skip)."""
+def _parse_year(raw: Any, source: str, vid: str) -> Optional[int]:
+    """Coerce a year attribute; None when missing, warn + None when invalid."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        year = int(float(str(raw).strip()))
+    except (TypeError, ValueError):
+        _warn(f"{source}: vehicle '{vid}' has invalid year '{raw}', ignored")
+        return None
+    if not 1886 <= year <= 2100:
+        _warn(f"{source}: vehicle '{vid}' has implausible year '{raw}', ignored")
+        return None
+    return year
+
+
+# Subsystem blocks that may carry part="manufacturer/id" (resolved against
+# the vehicle_parts registry; see vehicle_parts.py). damage_weights never
+# resolves (it is pure vehicle tuning, not a swappable part).
+_PART_BLOCKS = (
+    "physics", "engine", "fuel", "transmission", "drivetrain",
+    "differential", "wheels", "tires", "suspension", "steering",
+    "brakes", "electrical",
+)
+
+
+def _resolve_part_block(el: Optional[ET.Element], block: str,
+                        source: str, vid: str) -> tuple:
+    """Parse one subsystem block, resolving part="mfr/id" when present.
+
+    Returns (merged_spec, part_key_or_None). The part's spec is the base;
+    inline attributes on the block override it (de-tune without forking).
+    A missing part warns and falls back to inline attrs + code defaults.
+    """
+    inline = _parse_spec_block(el)
+    ref = inline.pop("part", None)
+    if ref is None or str(ref).strip() == "":
+        return (inline, None)
+    part = get_part(ref)
+    if part is None:
+        _warn(f"{source}: vehicle '{vid}' references unknown part '{ref}', "
+              f"using inline {block} stats")
+        return (inline, None)
+    if part["type"] != block:
+        _warn(f"{source}: vehicle '{vid}' puts part '{ref}' (a {part['type']}) "
+              f"in <{block}>, kept anyway")
+    merged = dict(part["spec"])
+    merged.update(inline)
+    return (merged, part["key"])
+
+
+def _parse_vehicle_el(v: ET.Element, source: str, family: str = "") -> Optional[tuple]:
+    """Parse one <vehicle> element into a (key, def_dict) pair (None = skip).
+
+    ``family`` is the vehicle line (folder name when loaded from the
+    directory layout); one family folder may hold several model-year files,
+    e.g. data/vehicles/volvo_fh/2012_volvo_fh.xml + 2020_volvo_fh.xml.
+
+    Subsystem blocks may reference shared parts (``part="volvo/D13B"``);
+    the part registry is ensured loaded first so resolution never fails
+    for ordering reasons.
+    """
     vid = (v.get("id") or "").strip()
     if not vid:
         _warn(f"{source}: vehicle missing id, skipped")
         return None
+    ensure_parts_loaded()
     desc_el = v.find("description")
-    def_dict = {
+    def_dict: Dict[str, Any] = {
         "id": vid,
         "name": (v.get("name") or vid).strip(),
         "category": (v.get("category") or "").strip(),
+        "year": _parse_year(v.get("year"), source, vid),
+        "family": str(family or "").strip(),
         "description": ((desc_el.text or "").strip() if desc_el is not None else ""),
-        "physics": _parse_spec_block(v.find("physics")),
-        "engine": _parse_spec_block(v.find("engine")),
-        "fuel": _parse_spec_block(v.find("fuel")),
-        "transmission": _parse_spec_block(v.find("transmission")),
-        "drivetrain": _parse_spec_block(v.find("drivetrain")),
-        "differential": _parse_spec_block(v.find("differential")),
-        "wheels": _parse_spec_block(v.find("wheels")),
-        "tires": _parse_spec_block(v.find("tires")),
-        "suspension": _parse_spec_block(v.find("suspension")),
-        "steering": _parse_spec_block(v.find("steering")),
-        "brakes": _parse_spec_block(v.find("brakes")),
-        "electrical": _parse_spec_block(v.find("electrical")),
         "damage_weights": _parse_spec_block(v.find("damage_weights")),
         "source": source,
     }
+    for block in _PART_BLOCKS:
+        spec, part_key = _resolve_part_block(v.find(block), block, source, vid)
+        def_dict[block] = spec
+        def_dict[block + "_part"] = part_key
     return (vid.lower(), def_dict)
 
 
@@ -182,7 +237,9 @@ def _load_dir_layout(veh_dir: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
             _apply_shared_defs(ET.parse(str(defs_file)).getroot(), "definitions.xml")
         except Exception as e:
             _warn(f"vehicle_system: could not parse '{defs_file}': {e}")
-    # One vehicle per XML file: data/vehicles/<name>/<name>.xml.
+    # One family folder, one or more model files:
+    # data/vehicles/<family>/<model>.xml, e.g.
+    # data/vehicles/volvo_fh/2012_volvo_fh.xml + 2020_volvo_fh.xml.
     # Sorted for deterministic load order; subfolders group future assets
     # (models, sounds) next to the XML without extra config.
     for xml_file in sorted(veh_dir.glob("*/*.xml")):
@@ -197,8 +254,9 @@ def _load_dir_layout(veh_dir: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
         if not rows:
             _warn(f"vehicle_system: '{xml_file}' has no <vehicle>, skipped")
             continue
+        family = xml_file.parent.name  # folder = vehicle line, not the id
         for v in rows:
-            item = _parse_vehicle_el(v, xml_file.name)
+            item = _parse_vehicle_el(v, xml_file.name, family=family)
             if item is None:
                 continue
             key, def_dict = item
@@ -258,7 +316,10 @@ def load_vehicle_defs(path: Optional[str] = None, force: bool = False) -> Dict[s
             _warn(f"vehicle_system: could not parse '{base}': {e}")
             return dict(_DEFS)
         if root.tag == "vehicle":
-            item = _parse_vehicle_el(root, base.name)
+            # Single model file: family = its folder (unless it's the
+            # shared folder itself, which holds no families).
+            family = base.parent.name if base.parent.name != "vehicles" else ""
+            item = _parse_vehicle_el(root, base.name, family=family)
             if item is not None:
                 parsed[item[0]] = item[1]
                 loaded_from = resolved
@@ -302,23 +363,52 @@ def get_def(def_id: str) -> Optional[Dict[str, Any]]:
     return _DEFS.get(def_id.strip().lower())
 
 
-def list_defs() -> List[Dict[str, Any]]:
-    """Summaries for dashboards: id/name/category + key specs."""
+def list_defs(family: Optional[str] = None,
+              category: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Summaries for dashboards: id/name/category/year/family + key specs.
+
+    Optional filters: ``family="volvo_fh"`` lists one line's model years,
+    ``category="trucks"`` lists one class. Both combine with AND.
+    """
     _ensure_defs()
     out = []
     for d in _DEFS.values():
+        if family is not None and str(family).strip() != "":
+            if str(d.get("family", "")).lower() != str(family).strip().lower():
+                continue
+        if category is not None and str(category).strip() != "":
+            if str(d.get("category", "")).lower() != str(category).strip().lower():
+                continue
         phys = physics_spec(d)
         out.append({
             "id": d["id"],
             "name": d["name"],
             "category": d["category"],
+            "year": d.get("year"),
+            "family": d.get("family", ""),
             "description": d["description"],
             "mass_kg": phys["mass_kg"],
             "top_speed_kmh": round(phys["top_speed_ms"] * 3.6, 1),
             "fuel_capacity_l": fuel_spec(d)["capacity_l"],
             "fuel_type": fuel_spec(d)["type"],
         })
-    return sorted(out, key=lambda x: x["id"])
+    # Newest model years read naturally; unyearly defs sort with year 0.
+    return sorted(out, key=lambda x: (x["family"], x["year"] or 0, x["id"]))
+
+
+def list_families() -> List[Dict[str, Any]]:
+    """One row per vehicle line: family + its model-year def ids."""
+    _ensure_defs()
+    groups: Dict[str, List[Dict[str, Any]]] = {}
+    for d in _DEFS.values():
+        fam = str(d.get("family", "") or "")
+        groups.setdefault(fam, []).append(d)
+    out = []
+    for fam, members in groups.items():
+        ids = sorted(m["id"] for m in members)
+        years = sorted(m["year"] for m in members if m.get("year") is not None)
+        out.append({"family": fam, "models": ids, "count": len(ids), "years": years})
+    return sorted(out, key=lambda x: x["family"])
 
 
 def get_defaults() -> Dict[str, float]:
@@ -365,6 +455,8 @@ def spawn(def_id: str, pos: Any = None, heading_deg: float = 0.0) -> Dict[str, A
             instance_id=iid,
             def_id=d["id"],
             name=d["name"],
+            year=d.get("year"),
+            family=str(d.get("family", "") or ""),
             pos=position,
             heading_deg=heading,
             fuel_l=fuel_spec(d)["capacity_l"],
@@ -408,6 +500,11 @@ def _vehicle_view(veh: Vehicle) -> Dict[str, Any]:
     except Exception:
         gear = 1
     data = veh.to_dict()
+    # Backfill from the def so pre-year saves still report correctly.
+    if data.get("year") is None and d.get("year") is not None:
+        data["year"] = d["year"]
+    if not data.get("family") and d.get("family"):
+        data["family"] = d["family"]
     data["condition"] = round(overall_condition(veh.damage, d), 2)
     data["fuel_pct"] = round(fuel_pct(veh.fuel_l, spec_fuel["capacity_l"]), 2)
     data["fuel_capacity_l"] = spec_fuel["capacity_l"]
@@ -597,7 +694,9 @@ def reset() -> None:
 
 
 def _reset_for_tests() -> None:
-    """Test isolation: runtime + reload XML so tests see the real data file."""
+    """Test isolation: runtime + reload XML so tests see the real data files."""
+    from .vehicle_parts import _reset_for_tests as _reset_parts_for_tests
+    _reset_parts_for_tests()
     reset()
     load_vehicle_defs(force=True)
 
@@ -656,9 +755,16 @@ except Exception:
 # Dashboard / REPL commands
 # ---------------------------------------------------------------------------
 
-@command("vehicle.list_defs", "List drivable vehicle defs (from vehicle_defs.xml)", category="player")
-def cmd_list_defs() -> Dict[str, Any]:
-    return _ok(defs=list_defs(), count=len(_DEFS))
+@command("vehicle.list_defs", "List drivable vehicle defs (data/vehicles/, filter by family/category)", category="player")
+def cmd_list_defs(family: str = "", category: str = "") -> Dict[str, Any]:
+    defs = list_defs(family=family or None, category=category or None)
+    return _ok(defs=defs, count=len(defs))
+
+
+@command("vehicle.list_families", "List vehicle lines and their model years", category="player")
+def cmd_list_families() -> Dict[str, Any]:
+    families = list_families()
+    return _ok(families=families, count=len(families))
 
 
 @command("vehicle.spawn", "Spawn a vehicle by def id (full tank, engine off)", category="player")
@@ -728,7 +834,7 @@ def cmd_reset() -> Dict[str, Any]:
 
 
 __all__ = [
-    "load_vehicle_defs", "get_def", "list_defs", "get_defaults",
+    "load_vehicle_defs", "get_def", "list_defs", "list_families", "get_defaults",
     "spawn", "despawn", "get_vehicle", "list_vehicles",
     "set_input", "start_engine", "stop_engine",
     "damage_vehicle", "repair_vehicle", "refuel_vehicle",

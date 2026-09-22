@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Sim Hauler 6x4 definition. See ../sim_sedan/sim_sedan.xml for the format. -->
-<vehicle id="sim_hauler" name="Sim Hauler 6x4" category="trucks">
+<vehicle id="sim_hauler" name="Sim Hauler 6x4" category="trucks" year="2019">
     <description>Heavy hauler for mass/physics edge cases.</description>
     <physics mass_kg="8200" top_speed_kmh="120" accel_ms2="2.5" brake_ms2="7.0" drag="0.6" />
     <engine power_kw="350" idle_rpm="600" redline_rpm="2200" fuel_per_hour_full="38.0" />

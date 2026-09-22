@@ -31,14 +31,71 @@ class VehicleSimCase(unittest.TestCase):
 
 
 class TestDefs(VehicleSimCase):
-    def test_loads_four_starter_defs(self):
+    def test_loads_starter_defs(self):
         defs = vs.list_defs()
-        self.assertEqual({d["id"] for d in defs},
-                         {"sim_sedan", "sim_pickup", "sim_tractor", "sim_hauler"})
+        self.assertTrue(
+            {"sim_sedan", "sim_pickup", "sim_tractor", "sim_hauler",
+             "2012_volvo_fh", "2020_volvo_fh"} <= {d["id"] for d in defs})
 
     def test_unknown_def_is_error_not_raise(self):
         res = vs.spawn("nope_not_a_vehicle")
         self.assertEqual(res["status"], "error")
+
+
+class TestYears(VehicleSimCase):
+    """Model years: one family folder, several year-stamped models."""
+
+    def test_defs_carry_years(self):
+        by_id = {d["id"]: d for d in vs.list_defs()}
+        self.assertEqual(by_id["sim_sedan"]["year"], 1998)
+        self.assertEqual(by_id["2012_volvo_fh"]["year"], 2012)
+        self.assertEqual(by_id["2020_volvo_fh"]["year"], 2020)
+
+    def test_family_groups_model_years(self):
+        fams = {f["family"]: f for f in vs.list_families()}
+        self.assertEqual(fams["volvo_fh"]["models"],
+                         ["2012_volvo_fh", "2020_volvo_fh"])
+        self.assertEqual(fams["volvo_fh"]["years"], [2012, 2020])
+
+    def test_list_defs_family_filter(self):
+        only = vs.list_defs(family="volvo_fh")
+        self.assertEqual([d["id"] for d in only],
+                         ["2012_volvo_fh", "2020_volvo_fh"])
+
+    def test_spawn_snapshots_year_and_family(self):
+        v = vs.spawn("2020_volvo_fh")["vehicle"]
+        self.assertEqual(v["year"], 2020)
+        self.assertEqual(v["family"], "volvo_fh")
+
+    def test_invalid_year_loads_as_none(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            fam = tmpdir / "weird"
+            fam.mkdir()
+            (fam / "weird.xml").write_text(
+                "<vehicle id=\"weird\" year=\"not-a-year\" />", encoding="utf-8")
+            (fam / "future.xml").write_text(
+                "<vehicle id=\"future\" year=\"9999\" />", encoding="utf-8")
+            try:
+                defs = vs.load_vehicle_defs(str(tmpdir), force=True)
+                self.assertIsNone(defs["weird"]["year"])
+                self.assertIsNone(defs["future"]["year"])
+            finally:
+                vs._reset_for_tests()
+
+    def test_old_save_without_year_still_loads(self):
+        from game.core.systems.vehicles.vehicle import Vehicle
+        v = Vehicle.from_dict({"instance_id": "veh_old", "def_id": "sim_sedan"})
+        self.assertIsNone(v.year)
+        self.assertEqual(v.family, "")
+        # ...and the live view backfills from the def.
+        vs._vehicles["veh_old"] = v
+        try:
+            self.assertEqual(vs.get_vehicle("veh_old")["year"], 1998)
+        finally:
+            del vs._vehicles["veh_old"]
 
 
 class TestSpawn(VehicleSimCase):
@@ -221,10 +278,11 @@ class TestDirectoryLayout(VehicleSimCase):
         for vid in ("sim_sedan", "sim_pickup", "sim_tractor", "sim_hauler"):
             self.assertTrue((root / vid / f"{vid}.xml").exists(), vid)
 
-    def test_reload_from_dir_keeps_four_defs(self):
+    def test_reload_from_dir_keeps_defs(self):
         defs = vs.load_vehicle_defs(str(vs._DEFAULT_DIR), force=True)
-        self.assertEqual(len(defs), 4)
+        self.assertTrue(len(defs) >= 6)
         self.assertIn("sim_sedan", defs)
+        self.assertIn("2020_volvo_fh", defs)
 
     def test_single_vehicle_file_loads_just_it(self):
         from pathlib import Path

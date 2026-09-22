@@ -7,7 +7,7 @@
     module (engine -> vehicle_engine.py, fuel -> vehicle_fuel.py, ...).
     Missing blocks fall back to code defaults; unknown tags are ignored.
 -->
-<vehicle id="sim_sedan" name="Sim Sedan" category="cars">
+<vehicle id="sim_sedan" name="Sim Sedan" category="cars" year="1998">
     <description>Light runabout used for sim v1 testing.</description>
     <physics mass_kg="1320" top_speed_kmh="185" accel_ms2="6.0" brake_ms2="12.0" drag="0.35" />
     <engine power_kw="110" idle_rpm="800" redline_rpm="6500" fuel_per_hour_full="9.5" />

@@ -45,30 +45,46 @@ is a file, the sim data is a folder):
 
 ```
 data/vehicles/
-  definitions.xml          # shared: <defaults> + <fuel_types> only
-  sim_sedan/sim_sedan.xml  # root is a single <vehicle id="sim_sedan" ...>
+  definitions.xml                  # shared: <defaults> + <fuel_types> only
+  sim_sedan/sim_sedan.xml          # root is a single <vehicle id="..." ...>
   sim_pickup/sim_pickup.xml
   sim_tractor/sim_tractor.xml
   sim_hauler/sim_hauler.xml
+  volvo_fh/2012_volvo_fh.xml       # family folder, one file per model year
+  volvo_fh/2020_volvo_fh.xml
 ```
 
-Adding a vehicle = add one folder, e.g. `data/vehicles/volvo_fh5/volvo_fh5.xml`
-(vehicle id defaults to the `id` attribute, not the folder name, so renames
-stay explicit). The folder also reserves room for future assets (models,
-sounds) next to the XML with no extra config.
+A folder is a vehicle **family/line**; each file inside is one **model**
+with its own `id` + `year` (e.g. `data/vehicles/volvo_fh/2012_volvo_fh.xml`
+and `2020_volvo_fh.xml`). The id comes from the `id` attribute, not the
+folder or file name, so renames stay explicit. The folder also reserves
+room for future assets (models, sounds) next to the XML with no extra
+config. `vehicle.list_defs family="volvo_fh"` lists one line's years;
+`vehicle.list_families` lists every line with its model ids + years.
 
 Each `<vehicle>` carries one child block per subsystem (`physics`, `engine`,
 `fuel`, `transmission`, `drivetrain`, `wheels`, `tires`,
-`damage_weights`, ...). Missing blocks fall back to code defaults; unknown
-tags are ignored. Fuel types live in `definitions.xml` (`<fuel_types>`);
-global knobs in `<defaults>` (`tick_wear_per_km`, `fuel_warning_pct`).
+`damage_weights`, ...). Blocks may be inline stats **or** a reference into
+the parts catalog (see `docs/vehicle_parts.md`), e.g.
+`<engine part="volvo/D13B" />` — the part file is the single source of
+truth, inline attributes override it. Missing blocks fall back to code
+defaults; unknown tags are ignored. Fuel types live in `definitions.xml`
+(`<fuel_types>`); global knobs in `<defaults>` (`tick_wear_per_km`,
+`fuel_warning_pct`).
 
 The loader (`load_vehicle_defs`) reads the directory layout first; the old
 single-file `data/vehicle_defs.xml` is still accepted as a fallback for old
 checkouts but is no longer canonical. One corrupt file warns + skips while
 the rest still load.
 
-Starter defs: `sim_sedan`, `sim_pickup`, `sim_tractor`, `sim_hauler`.
+Year is an optional `year="2012"` attribute (1886–2100; missing/invalid
+loads as `None`, never fails the file). Spawned instances snapshot
+`year` + `family`, and saves persist both — pre-year saves still load and
+backfill from the def for display.
+
+Starter defs: `sim_sedan` (1998), `sim_pickup` (2008), `sim_tractor`
+(2015), `sim_hauler` (2019), plus the two-model `volvo_fh` family
+(`2012_volvo_fh`, `2020_volvo_fh`).
 
 ## Tick model
 

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo D16A/B — 16.1L straight-6 covering the A and B revisions.
+    NOTE: a slash can't be a Windows filename, so the file (and id) use
+    an underscore: file D16A_B.xml, id "D16A_B", ref "volvo/D16A_B".
+    Catalog-only in v1 (no stock vehicle).
+-->
+<part id="D16A_B" type="engine" manufacturer="volvo" name="Volvo D16A/B">
+    <description>16.1L big-bore six (covers A + B revisions).</description>
+    <engine displacement_cc="16100" cylinders="6" compression_ratio="17.8"
+            power_kw="410" torque_nm="2800" idle_rpm="600"
+            redline_rpm="2000" fuel_per_hour_full="39.0" fuel_type="diesel" />
+</part>
