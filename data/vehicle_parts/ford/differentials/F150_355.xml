@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ford F-150 3.55 open rear — OEM cruising axle. -->
+<part id="F150_355" type="differential" manufacturer="ford" name="Ford F-150 3.55 Axle"
+      fits_family="ford_f150">
+    <description>OEM 3.55 open rear for F-150.</description>
+    <differential type="open" ratio="3.55" />
+</part>

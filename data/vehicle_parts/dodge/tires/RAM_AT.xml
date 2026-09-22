@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ram all-terrain — OEM light-duty rubber. -->
+<part id="RAM_AT" type="tires" manufacturer="dodge" name="Ram All-Terrain"
+      fits_family="dodge_ram_1500">
+    <description>OEM all-terrain rubber for Ram 1500.</description>
+    <tires kind="all_terrain" grip="0.92" />
+</part>

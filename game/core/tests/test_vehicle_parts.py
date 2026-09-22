@@ -161,6 +161,18 @@ class TestVehicleRefs(PartsCase):
         self.assertEqual(d20["engine"]["displacement_cc"], 17000)
         self.assertEqual(d20["engine"]["torque_nm"], 3000)
 
+    def test_light_pickups_resolve_from_parts(self):
+        f150 = vs.get_def("2018_ford_f150")
+        ram = vs.get_def("2018_dodge_ram_1500")
+        self.assertEqual(f150["family"], "ford_f150")
+        self.assertEqual(f150["engine_part"], "ford/coyote_5_0")
+        self.assertEqual(f150["transmission_part"], "ford/10r80")
+        self.assertEqual(f150["engine"]["power_kw"], 295)
+        self.assertEqual(ram["family"], "dodge_ram_1500")
+        self.assertEqual(ram["engine_part"], "dodge/hemi_5_7")
+        self.assertEqual(ram["transmission_part"], "dodge/8hp70")
+        self.assertEqual(ram["engine"]["torque_nm"], 556)
+
     def test_engine_spec_carries_part_stats(self):
         spec = engine_spec(vs.get_def("2020_volvo_fh"))
         self.assertEqual(spec["power_kw"], 390)

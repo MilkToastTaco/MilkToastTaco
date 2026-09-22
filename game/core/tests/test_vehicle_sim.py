@@ -35,7 +35,8 @@ class TestDefs(VehicleSimCase):
         defs = vs.list_defs()
         self.assertTrue(
             {"sim_sedan", "sim_pickup", "sim_tractor", "sim_hauler",
-             "2012_volvo_fh", "2020_volvo_fh"} <= {d["id"] for d in defs})
+             "2012_volvo_fh", "2020_volvo_fh",
+             "2018_ford_f150", "2018_dodge_ram_1500"} <= {d["id"] for d in defs})
 
     def test_unknown_def_is_error_not_raise(self):
         res = vs.spawn("nope_not_a_vehicle")

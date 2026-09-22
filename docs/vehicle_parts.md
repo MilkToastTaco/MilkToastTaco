@@ -25,7 +25,18 @@ data/vehicle_parts/
   torqueworks/turbos/TW_StormX.xml    # aftermarket universal turbo
   torqueworks/differentials/TW_Locker.xml  # aftermarket, fits some families
   austin/engines/a_series_1275.xml    # player-added OEM parts just work
-  dodge/engines/cummins_6_7.xml
+  dodge/engines/cummins_6_7.xml       # Ram 2500 HD diesel
+  dodge/engines/hemi_5_7.xml          # Ram 1500 stock V8
+  dodge/engines/pentastar_3_6.xml     # Ram 1500 catalog V6
+  dodge/transmissions/8HP70.xml
+  dodge/differentials/RAM1500_321.xml
+  dodge/tires/RAM_AT.xml
+  ford/engines/coyote_5_0.xml         # F-150 stock V8
+  ford/engines/ecoboost_3_5.xml       # F-150 catalog twin-turbo V6
+  ford/turbos/EB35_TT.xml             # mount F150_EB35
+  ford/transmissions/10R80.xml
+  ford/differentials/F150_355.xml
+  ford/tires/F150_AT.xml
 ```
 
 Part file shape (spec child is named after the type; generic `<spec>` works too):

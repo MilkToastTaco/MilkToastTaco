@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Ford 3.5 EcoBoost — twin-turbo V6 catalog mill for the F-150 family.
+    Base figures are unboosted; pair with ford/EB35_TT (mount F150_EB35).
+-->
+<part id="ecoboost_3_5" type="engine" manufacturer="ford" name="Ford 3.5 EcoBoost">
+    <description>3.5L twin-turbo V6. Boost lives on the turbo part.</description>
+    <engine displacement_cc="3496" cylinders="6" compression_ratio="10.0"
+            power_kw="220" torque_nm="470" idle_rpm="650"
+            redline_rpm="6000" fuel_per_hour_full="18.0" fuel_type="petrol"
+            mount="F150_EB35" />
+</part>

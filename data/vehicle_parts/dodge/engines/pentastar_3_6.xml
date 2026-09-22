@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Dodge Pentastar 3.6 — catalog V6 for the Ram 1500 family. -->
+<part id="pentastar_3_6" type="engine" manufacturer="dodge" name="Dodge Pentastar 3.6">
+    <description>3.6L V6 base mill for light Rams.</description>
+    <engine displacement_cc="3604" cylinders="6" compression_ratio="10.2"
+            power_kw="227" torque_nm="365" idle_rpm="650"
+            redline_rpm="6400" fuel_per_hour_full="17.0" fuel_type="petrol"
+            mount="RAM1500_V6" />
+</part>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ford 10R80 — 10-speed automatic. Family-locked to ford_f150. -->
+<part id="10R80" type="transmission" manufacturer="ford" name="Ford 10R80"
+      fits_family="ford_f150">
+    <description>10-speed automatic for light Ford pickups.</description>
+    <transmission type="automatic" gears="10" />
+</part>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ram 1500 3.21 open rear — OEM highway axle. -->
+<part id="RAM1500_321" type="differential" manufacturer="dodge" name="Ram 1500 3.21 Axle"
+      fits_family="dodge_ram_1500">
+    <description>OEM 3.21 open rear for Ram 1500.</description>
+    <differential type="open" ratio="3.21" />
+</part>

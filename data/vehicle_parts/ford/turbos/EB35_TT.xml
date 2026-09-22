@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ford EB35 twin-turbo — OEM pair for the 3.5 EcoBoost (mount F150_EB35). -->
+<part id="EB35_TT" type="turbo" manufacturer="ford" name="Ford EcoBoost Twin-Turbo"
+      mount="F150_EB35" fits_engine="ford/ecoboost_3_5">
+    <description>OEM twin-turbo for the 3.5 EcoBoost. Quick spool.</description>
+    <turbo kind="turbo" power_boost_pct="27" torque_boost_pct="35"
+           fuel_penalty_pct="12" redline_shift_rpm="0" />
+</part>

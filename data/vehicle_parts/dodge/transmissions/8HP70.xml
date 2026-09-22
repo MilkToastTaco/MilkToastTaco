@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Chrysler 8HP70 — 8-speed automatic. Family-locked to dodge_ram_1500. -->
+<part id="8HP70" type="transmission" manufacturer="dodge" name="Chrysler 8HP70"
+      fits_family="dodge_ram_1500">
+    <description>8-speed automatic for light Rams.</description>
+    <transmission type="automatic" gears="8" />
+</part>

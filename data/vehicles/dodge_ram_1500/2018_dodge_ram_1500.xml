@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    2018 Dodge Ram 1500 — light-duty petrol Ram, separate family from
+    dodge_ram_2500 (HD diesel). Parts under data/vehicle_parts/dodge/.
+-->
+<vehicle id="2018_dodge_ram_1500" name="Dodge Ram 1500 2018" category="trucks" year="2018">
+    <description>Half-ton petrol Ram. Hemi V8, 8-speed, coil-sprung rear.</description>
+    <physics mass_kg="2350" top_speed_kmh="175" accel_ms2="5.5" brake_ms2="10.0" drag="0.43" />
+    <engine part="dodge/hemi_5_7" />
+    <fuel capacity_l="98" type="petrol" usage_l_per_100km="13.2" />
+    <transmission part="dodge/8HP70" />
+    <differential part="dodge/RAM1500_321" />
+    <drivetrain layout="4x4" efficiency="0.87" />
+    <wheels count="4" radius_m="0.39" />
+    <tires part="dodge/RAM_AT" />
+    <suspension type="coil" />
+    <brakes abs="true" bias_front="0.60" />
+    <!-- 6'4" box: units only, machinery will not fit. -->
+    <cargo volume="flatbed" capacity_m3="3.5" max_kg="900" bed_length_m="1.94" bed_width_m="1.68" />
+    <damage_weights engine="32" transmission="16" fuel="12" wheels="10" body="14" electrical="8" suspension="8" />
+</vehicle>

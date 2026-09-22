@@ -52,6 +52,8 @@ data/vehicles/
   sim_hauler/sim_hauler.xml
   volvo_fh/2012_volvo_fh.xml       # family folder, one file per model year
   volvo_fh/2020_volvo_fh.xml
+  ford_f150/2018_ford_f150.xml
+  dodge_ram_1500/2018_dodge_ram_1500.xml
 ```
 
 A folder is a vehicle **family/line**; each file inside is one **model**
@@ -84,7 +86,9 @@ backfill from the def for display.
 
 Starter defs: `sim_sedan` (1998), `sim_pickup` (2008), `sim_tractor`
 (2015), `sim_hauler` (2019), plus the two-model `volvo_fh` family
-(`2012_volvo_fh`, `2020_volvo_fh`).
+(`2012_volvo_fh`, `2020_volvo_fh`), `ford_f150` (`2018_ford_f150`),
+and `dodge_ram_1500` (`2018_dodge_ram_1500`). Light-duty Ram 1500 is a
+separate family from the existing HD `dodge_ram_2500`.
 
 ## Tick model
 

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ford F-150 all-terrain — OEM light-truck rubber. -->
+<part id="F150_AT" type="tires" manufacturer="ford" name="Ford F-150 All-Terrain"
+      fits_family="ford_f150">
+    <description>OEM all-terrain rubber for the F-150.</description>
+    <tires kind="all_terrain" grip="0.93" />
+</part>
