@@ -18,15 +18,19 @@ BASE_DIR = Path(__file__).resolve().parent
 REQUIREMENTS_FILE = BASE_DIR / "requirements.txt"
 
 # Used only if requirements.txt is missing (e.g. partial download).
+# Kept in sync with requirements.txt (pinned lockfile); abstract floors live
+# in pyproject.toml [project.optional-dependencies].
 _FALLBACK_REQUIREMENTS = [
     "questionary==2.1.1",
     "rich==15.0.0",
     "pygame==2.6.1",
     "pywebview==6.2.1",
     "PyQt6==6.11.0",
+    "pyqt6_sip==13.12.0",
     "panda3d==1.10.16",
     "dearpygui==2.3.1",
     "noise==1.2.2",
+    "textual==8.2.8",
 ]
 
 

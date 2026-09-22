@@ -3,7 +3,6 @@ MTT Dashboard V5 — Textual command-prompt hub over the command registry.
 
 Run:
     python -m game.core.renderer.dashboard_v5.dashboardv5
-    python dashboard_v5.py
 
 Prompt syntax (key=value + positional, per V5 spec):
     <command> [positional...] [key=value...]

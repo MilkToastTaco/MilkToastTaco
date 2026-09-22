@@ -232,8 +232,6 @@ saves/*
 !saves/.gitkeep
 # XMB settings (local UI prefs - fullscreen, theme) - separate from game saves
 xmbsettings.xml
-# Launcher local config (selected dashboard)
-Launcher/launcher_config.json
 
 # Local dev / test scratch
 .scratch/

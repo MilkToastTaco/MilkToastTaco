@@ -8,7 +8,7 @@
 - [x] Fix transfer_funds() so missing/invalid payment credentials can't create money
 - [x] Add rollback to ECS prefab creation if component creation fails
 - [x] Fix offense_severity() so unknown offences have an explicit result/error
-- [ ] Fix orchestrator abort/cancel/cancle result handling so callers can distinguish the outcomes
+- [x] Fix orchestrator abort/cancel/cancle result handling so callers can distinguish the outcomes (InputCancelled(reason) + allow_cancel flag; bool no longer coerces cancel-words to True; financepurchase returns None on cancel)
 - [x] Make corrupted individual XML fields/cards/items fail gracefully instead of destroying the whole save
 - [x] Remove duplicate save providers (gametime/time, bank/bank_cards, wallet/economy) or define one clear source of truth
 - [x] Stop world.to_dict() silently dropping components with a bare except
@@ -16,14 +16,14 @@
 - [x] Clean up stale .xml.tmp files when appropriate
 - [x] Standardise save-directory handling (saves vs saves_world1)
 - [x] Remove the old Launcher/launcher.py
-- [ ] Fix recursive new_update() behaviour
-- [ ] Remove duplicate dependency definitions where possible
+- [x] Fix recursive new_update() behaviour (resolved: recursive Launcher/launcher.py removed; no new_update remains in the tree; empty Launcher/ dir + stale gitignore entry cleaned up)
+- [x] Remove duplicate dependency definitions where possible (torsion_full now reuses milk-toast-taco[torsion]; _FALLBACK_REQUIREMENTS synced with requirements.txt; files cross-reference each other)
 - [x] Stop automatically running pip install during normal main.py import/startup
 - [ ] Make subprocess calls used by the launcher fail gracefully instead of unexpectedly killing the TUI
 - [ ] Fix file:// URL construction with Path.as_uri()
 - [ ] Standardise project paths around Path instead of mixing os.path and Path.cwd()
 - [ ] Replace important bare except: pass blocks with proper exception handling/logging
-- [ ] Decide whether the root launcher/dashboard shims are actually needed and remove redundant ones
+- [x] Decide whether the root launcher/dashboard shims are actually needed and remove redundant ones (removed dashboard.py dashboard_v2/v3/v4/v5.py output.py — all pure re-exports; canonical modules have run()+__main__. Kept xmb.py: sole desktop entry with unique run()/create_window logic. Kept main.py: real launcher)
 - [x] Make sure generated scan_reports/ aren't accidentally tracked
 - [x] Make sure save directories are covered by .gitignore
 - [ ] Payload stored by reference — caller mutation corrupts history

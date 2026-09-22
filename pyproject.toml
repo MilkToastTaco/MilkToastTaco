@@ -34,7 +34,7 @@ dashboard_v4 = ["PyQt6>=6.5"]
 dashboard_v5 = ["textual>=8"]
 # Torsion3D engine — Panda3D rendering + DearPyGui debug overlay.
 torsion = ["panda3d>=1.10", "dearpygui>=1.10"]
-torsion_full = ["panda3d>=1.10", "dearpygui>=1.10", "gltf>=1.0"]
+torsion_full = ["milk-toast-taco[torsion]", "gltf>=1.0"]
 # Development tooling: building distributions.
 dev = ["build>=1.2"]
 

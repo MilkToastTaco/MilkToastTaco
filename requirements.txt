@@ -1,3 +1,6 @@
+# Pinned lockfile used by `python main.py` bootstrap. Abstract version floors
+# live in pyproject.toml [project.optional-dependencies]; keep both in sync
+# (main.py _FALLBACK_REQUIREMENTS mirrors this file for partial downloads).
 dearpygui==2.3.1
 noise==1.2.2
 panda3d==1.10.16

@@ -11,7 +11,6 @@ Lives in its own folder: game/core/renderer/dashboard_v3/ with its own static/
 Run:
     python -m game.core.renderer.dashboard_v3.dashboard_v3
     python -m game.core.renderer.dashboard_v3.dashboard_v3 --debug
-    python dashboard_v3.py
 """
 
 from __future__ import annotations

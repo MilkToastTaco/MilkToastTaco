@@ -1586,7 +1586,7 @@
                             return;
                         }
                     } catch(e){ console.error(e); }
-                    showPopup('Failed to launch Dashboard V4 — check console/py logs.<br><span style="opacity:0.7">You can also run <code>python -m game.core.renderer.dashboard_v4.dashboard_v4</code> or <code>python dashboard_v4.py</code></span>');
+                    showPopup('Failed to launch Dashboard V4 — check console/py logs.<br><span style="opacity:0.7">You can also run <code>python -m game.core.renderer.dashboard_v4.dashboard_v4</code></span>');
                 } else {
                     showPopup('Dashboard V4 launch needs the desktop app (pywebview).<br>Preview: run <code style="background:rgba(255,255,255,0.08); padding:2px 6px; border-radius:4px;">python -m game.core.renderer.dashboard_v4.dashboard_v4</code> in your terminal. <span class="mtt-icon" aria-hidden="true" style="color:#34d399"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" width="24" height="24" fill="currentColor"><path d="M480-160v-80h320v80H480ZM220-320l-56-56 183-184-183-184 56-56 240 240-240 240Z"/></svg></span><br><span style="opacity:0.7">Requires <code>pip install -e .[dashboard_v4]</code> (imgui + pygame + PyOpenGL)</span>');
                 }

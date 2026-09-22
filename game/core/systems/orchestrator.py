@@ -11,6 +11,22 @@ current_bank_member = (
 bank_names = ["bank1"]
 
 
+class InputCancelled(Exception):
+    """Raised when the player types abort/cancel/cancle and `allow_cancel` is set.
+
+    Carries the normalized word in `reason` ("abort", "cancel", or "cancle")
+    so callers can distinguish confirmation (True/False) from cancellation.
+    """
+
+    def __init__(self, reason: str = "cancel"):
+        super().__init__(f"Input cancelled ({reason})")
+        self.reason = reason
+
+
+# Words that count as cancellation when `allow_cancel=True`.
+_CANCEL_WORDS = {"abort", "cancel", "cancle"}
+
+
 def request_player_input(
     text: str,
     input_type: str = "string",
@@ -21,6 +37,7 @@ def request_player_input(
     allowed_values: list | None = None,
     case_sensitive: bool = False,
     allow_empty: bool = False,
+    allow_cancel: bool = False,
 ):
     """
     Request and validate player input with caller-defined limits.
@@ -36,9 +53,17 @@ def request_player_input(
                         Compared case-insensitively unless case_sensitive=True.
         case_sensitive: Whether allowed_values comparison is case-sensitive.
         allow_empty: If False, empty/whitespace-only input is rejected.
+        allow_cancel: If True, typing abort/cancel/cancle raises InputCancelled
+            (with .reason set) instead of being treated as a normal value.
+            If False (default), those words are NOT valid bool input and the
+            player is re-prompted — they never silently coerce to True.
 
     Returns:
         Validated value coerced to the requested type (str/int/float/bool).
+
+    Raises:
+        InputCancelled: If allow_cancel is True and the player types
+            abort/cancel/cancle.
     """
     valid_types = {"string", "str", "int", "integer", "float", "bool", "boolean"}
     normalized_type = input_type.lower().strip()
@@ -72,9 +97,17 @@ def request_player_input(
             inform_player("Input cannot be empty. Please try again.")
             continue
 
+        # Cancellation words are always distinguishable from real values.
+        lowered_raw = raw.strip().lower()
+        if lowered_raw in _CANCEL_WORDS:
+            if allow_cancel:
+                raise InputCancelled(lowered_raw)
+            # Without allow_cancel, fall through to normal validation below
+            # (bool rejects them explicitly; other types fail their own checks).
+
         # --- Bool handling ---
         if normalized_type == "bool":
-            lowered = raw.strip().lower()
+            lowered = lowered_raw
             bool_map = {
                 "true": True,
                 "false": False,
@@ -84,9 +117,6 @@ def request_player_input(
                 "n": False,
                 "1": True,
                 "0": False,
-                "abort": True,
-                "cancel": True,  # for bank membership prompt compatibility
-                "cancle": True,  # common typo tolerance
             }
             if lowered in bool_map:
                 value = bool_map[lowered]
