@@ -93,6 +93,64 @@ class TestAftermarket(PartsCase):
             self.assertNotIn(p["key"], referenced)
 
 
+class TestPartExtends(PartsCase):
+    """extends="..." on parts: spec deltas without full restats."""
+
+    def _write_parts(self, tmpdir, files):
+        from pathlib import Path
+        base = Path(tmpdir)
+        for rel, text in files.items():
+            p = base / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        return str(base)
+
+    def test_child_inherits_spec(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_parts(tmp, {
+                "acme/Base.xml": (
+                    "<part id=\"Base\" type=\"engine\" manufacturer=\"acme\">"
+                    "<engine power_kw=\"200\" torque_nm=\"1000\" idle_rpm=\"700\" />"
+                    "</part>"),
+                "acme/Hot.xml": (
+                    "<part id=\"Hot\" type=\"engine\" manufacturer=\"acme\" extends=\"Base\">"
+                    "<engine power_kw=\"250\" /></part>"),
+            })
+            try:
+                parts = vp.load_vehicle_parts(path, force=True)
+                hot = parts["acme/hot"]
+                self.assertEqual(hot["spec"]["power_kw"], 250)
+                self.assertEqual(hot["spec"]["torque_nm"], 1000)
+                self.assertEqual(hot["spec"]["idle_rpm"], 700)
+            finally:
+                vp._reset_for_tests()
+                vs._reset_for_tests()
+
+    def test_missing_base_and_cycle_standalone(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_parts(tmp, {
+                "acme/Orphan.xml": (
+                    "<part id=\"Orphan\" type=\"engine\" manufacturer=\"acme\" extends=\"Ghost\">"
+                    "<engine power_kw=\"11\" /></part>"),
+                "acme/X.xml": (
+                    "<part id=\"X\" type=\"engine\" manufacturer=\"acme\" extends=\"acme/Y\">"
+                    "<engine power_kw=\"1\" /></part>"),
+                "acme/Y.xml": (
+                    "<part id=\"Y\" type=\"engine\" manufacturer=\"acme\" extends=\"acme/X\">"
+                    "<engine power_kw=\"2\" /></part>"),
+            })
+            try:
+                parts = vp.load_vehicle_parts(path, force=True)  # must terminate
+                self.assertEqual(parts["acme/orphan"]["spec"]["power_kw"], 11)
+                self.assertIn("acme/x", parts)
+                self.assertIn("acme/y", parts)
+            finally:
+                vp._reset_for_tests()
+                vs._reset_for_tests()
+
+
 class TestVehicleRefs(PartsCase):
     def test_fh_engines_resolve_from_parts(self):
         d12 = vs.get_def("2012_volvo_fh")
@@ -194,6 +252,17 @@ class TestPartCommands(PartsCase):
         res = execute("vehicle.part_info", part="nope/missing")
         self.assertEqual(res["status"], "error")
 
+    def test_compatible_parts_command(self):
+        res = execute("vehicle.compatible_parts", def_id="2012_volvo_fh")
+        self.assertEqual(res["status"], "success")
+        self.assertTrue({"volvo/tb_k24", "torqueworks/tw_stormx"} <=
+                        {p["key"] for p in res["parts"]})
+        res2 = execute("vehicle.compatible_parts", def_id="2012_volvo_fh",
+                       ptype="differential")
+        keys2 = {p["key"] for p in res2["parts"]}
+        self.assertIn("volvo/rs1228", keys2)  # universal
+        self.assertIn("torqueworks/tw_locker", keys2)  # fits volvo_fh
+
 
 class TestTurbos(PartsCase):
     def test_fh_fitted_parts_resolve(self):
@@ -266,7 +335,8 @@ class TestCompatibility(PartsCase):
                                           {"engine": "volvo/d17a", "family": "sim_sedan"}))
 
     def test_no_fits_fits_all(self):
-        self.assertTrue(vp.is_compatible("volvo/d13b", {"engine": "", "family": ""}))
+        # RS1228 declares neither fits nor mounts: universal.
+        self.assertTrue(vp.is_compatible("volvo/rs1228", {"engine": "", "family": ""}))
         self.assertFalse(vp.is_compatible("nope/missing", {"engine": "x", "family": "y"}))
 
     def test_incompatible_turbo_dropped_at_load(self):
@@ -300,16 +370,79 @@ class TestCompatibility(PartsCase):
         self.assertIn("torqueworks/tw_stormx", keys2)
         self.assertNotIn("volvo/tb_k24", keys2)
 
-    def test_compatible_parts_command(self):
-        res = execute("vehicle.compatible_parts", def_id="2012_volvo_fh")
-        self.assertEqual(res["status"], "success")
-        self.assertTrue({"volvo/tb_k24", "torqueworks/tw_stormx"} <=
-                        {p["key"] for p in res["parts"]})
-        res2 = execute("vehicle.compatible_parts", def_id="2012_volvo_fh",
-                       ptype="differential")
-        keys2 = {p["key"] for p in res2["parts"]}
-        self.assertIn("volvo/rs1228", keys2)  # universal
-        self.assertIn("torqueworks/tw_locker", keys2)  # fits volvo_fh
+class TestMounts(PartsCase):
+    def test_mounts_parsed_from_spec_and_part_attr(self):
+        # Engines carry mount on the spec child, TB_K24 on the <part> attr.
+        self.assertEqual(vp.mounts_of("volvo/d13b"), ["fh_t4"])
+        self.assertEqual(vp.mounts_of("volvo/tb_k24"), ["fh_t4"])
+        self.assertEqual(vp.mounts_of("torqueworks/tw_stormx"), [])
+
+    def test_new_engine_fits_old_turbo_with_zero_turbo_edits(self):
+        # THE futureproof case: engine #200 declares the standard and the
+        # 3-week-old turbo just fits. No fits_* list touched.
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp_p, tempfile.TemporaryDirectory() as tmp_v:
+            parts = Path(tmp_p)
+            (parts / "acme" / "engines").mkdir(parents=True)
+            (parts / "acme" / "engines" / "FutureSix.xml").write_text(
+                "<part id=\"FutureSix\" type=\"engine\" manufacturer=\"acme\">"
+                "<engine power_kw=\"500\" mount=\"FH_T4\" /></part>",
+                encoding="utf-8")
+            (parts / "acme" / "engines" / "Oddball.xml").write_text(
+                "<part id=\"Oddball\" type=\"engine\" manufacturer=\"acme\">"
+                "<engine power_kw=\"500\" mount=\"OTHER\" /></part>",
+                encoding="utf-8")
+            vehs = Path(tmp_v)
+            (vehs / "demo").mkdir()
+            (vehs / "demo" / "demo.xml").write_text(
+                "<vehicle id=\"demo\"><engine part=\"acme/FutureSix\" />"
+                "<turbo part=\"volvo/TB_K24\" /><fuel capacity_l=\"50\" />"
+                "</vehicle>", encoding="utf-8")
+            (vehs / "demo" / "demo2.xml").write_text(
+                "<vehicle id=\"demo2\"><engine part=\"acme/Oddball\" />"
+                "<turbo part=\"volvo/TB_K24\" /><fuel capacity_l=\"50\" />"
+                "</vehicle>", encoding="utf-8")
+            # Point the registry at the temp tree PLUS real turbos: copy the
+            # real TB_K24 file in so the vehicle ref resolves.
+            import shutil
+            real_tb = (Path(vp._DEFAULT_DIR) / "volvo" / "turbos" / "TB_K24.xml")
+            (parts / "volvo" / "turbos").mkdir(parents=True)
+            shutil.copy(str(real_tb), str(parts / "volvo" / "turbos" / "TB_K24.xml"))
+            try:
+                vp.load_vehicle_parts(str(parts), force=True)
+                defs = vs.load_vehicle_defs(str(vehs), force=True)
+                # FH_T4 engine + FH_T4 turbo: kept (fits_* whitelist would
+                # ALSO have rejected it — mounts carry the match).
+                self.assertEqual(defs["demo"]["turbo_part"], "volvo/tb_k24")
+                # OTHER mount: dropped despite the turbo file being untouched.
+                self.assertIsNone(defs["demo2"]["turbo_part"])
+            finally:
+                vp._reset_for_tests()
+                vs._reset_for_tests()
+
+    def test_mount_mismatch_drops_at_load(self):
+        self.assertFalse(vp.is_compatible(
+            "volvo/tb_k24", {"engine": "volvo/d12a", "family": "volvo_fh",
+                             "mounts": []}))
+        self.assertTrue(vp.is_compatible(
+            "volvo/tb_k24", {"engine": "volvo/d13b", "family": "volvo_fh",
+                             "mounts": ["fh_t4"]}))
+
+    def test_mountless_old_data_unaffected(self):
+        # D12A declares no mounts: TB_K24 fails on fits_engine (not mounts),
+        # StormX passes everything — same verdicts as before mounts existed.
+        self.assertFalse(vp.is_compatible("volvo/tb_k24",
+                                          {"engine": "volvo/d12a",
+                                           "family": "volvo_fh", "mounts": []}))
+        self.assertTrue(vp.is_compatible("torqueworks/tw_stormx",
+                                         {"engine": "volvo/d12a",
+                                          "family": "x", "mounts": []}))
+
+    def test_list_parts_shows_mounts(self):
+        by_key = {p["key"]: p for p in vp.list_parts(ptype="turbo")}
+        self.assertEqual(by_key["volvo/tb_k24"]["mounts"], ["fh_t4"])
+        self.assertEqual(by_key["torqueworks/tw_stormx"]["mounts"], [])
 
 
 if __name__ == "__main__":

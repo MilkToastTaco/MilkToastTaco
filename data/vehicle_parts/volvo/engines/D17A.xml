@@ -4,5 +4,6 @@
     <description>17L straight-6 flagship, pulls houses.</description>
     <engine displacement_cc="17000" cylinders="6" compression_ratio="18.0"
             power_kw="390" torque_nm="3000" idle_rpm="550"
-            redline_rpm="2100" fuel_per_hour_full="37.0" fuel_type="diesel" />
+            redline_rpm="2100" fuel_per_hour_full="37.0" fuel_type="diesel"
+            mount="FH_T4" />
 </part>

@@ -147,17 +147,24 @@ _PART_BLOCKS = (
 )
 
 
-def _resolve_part_block(el: Optional[ET.Element], block: str,
-                        source: str, vid: str) -> tuple:
-    """Parse one subsystem block, resolving part="mfr/id" when present.
+# Values that explicitly clear an inherited part="..." ref (e.g. an NA
+# variant extending a boosted base): <engine part="none" .../>.
+_CLEAR_PART_REFS = ("none", "off", "-", "no")
+
+
+def _resolve_part_dict(inline: Dict[str, Any], block: str,
+                       source: str, vid: str) -> tuple:
+    """Resolve part="mfr/id" inside an already-parsed block dict.
 
     Returns (merged_spec, part_key_or_None). The part's spec is the base;
-    inline attributes on the block override it (de-tune without forking).
-    A missing part warns and falls back to inline attrs + code defaults.
+    inline attributes override it (de-tune without forking). A missing part
+    warns and falls back to inline attrs + code defaults.
     """
-    inline = _parse_spec_block(el)
+    inline = dict(inline)
     ref = inline.pop("part", None)
     if ref is None or str(ref).strip() == "":
+        return (inline, None)
+    if str(ref).strip().lower() in _CLEAR_PART_REFS:
         return (inline, None)
     part = get_part(ref)
     if part is None:
@@ -172,39 +179,149 @@ def _resolve_part_block(el: Optional[ET.Element], block: str,
     return (merged, part["key"])
 
 
-def _parse_vehicle_el(v: ET.Element, source: str, family: str = "") -> Optional[tuple]:
-    """Parse one <vehicle> element into a (key, def_dict) pair (None = skip).
+def _parse_raw_vehicle_el(v: ET.Element, source: str, family: str = "") -> Optional[tuple]:
+    """Phase 1: parse one <vehicle> into raw inline dicts (no part resolution).
 
-    ``family`` is the vehicle line (folder name when loaded from the
-    directory layout); one family folder may hold several model-year files,
-    e.g. data/vehicles/volvo_fh/2012_volvo_fh.xml + 2020_volvo_fh.xml.
-
-    Subsystem blocks may reference shared parts (``part="volvo/D13B"``);
-    the part registry is ensured loaded first so resolution never fails
-    for ordering reasons.
+    ``extends="other_id"`` names a base model; merging happens in phase 2
+    (_finalize_raws) once every file is parsed, so order never matters.
     """
     vid = (v.get("id") or "").strip()
     if not vid:
         _warn(f"{source}: vehicle missing id, skipped")
         return None
-    ensure_parts_loaded()
     desc_el = v.find("description")
-    def_dict: Dict[str, Any] = {
+    raw = {
         "id": vid,
-        "name": (v.get("name") or vid).strip(),
-        "category": (v.get("category") or "").strip(),
-        "year": _parse_year(v.get("year"), source, vid),
+        "extends": (v.get("extends") or "").strip() or None,
+        "name": (v.get("name") or "").strip() or None,
+        "category": (v.get("category") or "").strip() or None,
+        "year_raw": (v.get("year") or "").strip() or None,
         "family": str(family or "").strip(),
-        "description": ((desc_el.text or "").strip() if desc_el is not None else ""),
+        "description": ((desc_el.text or "").strip()
+                        if desc_el is not None and (desc_el.text or "").strip()
+                        else None),
+        "blocks": {b: _parse_spec_block(v.find(b)) for b in _PART_BLOCKS},
         "damage_weights": _parse_spec_block(v.find("damage_weights")),
         "source": source,
     }
+    return (vid.lower(), raw)
+
+
+def _merged_raw(raw: Dict[str, Any], base: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Overlay a raw vehicle onto its merged base (child-stated wins).
+
+    Scalars (name/category/year/description) inherit when unstated; blocks
+    and damage weights merge per-attribute so a child tweaks one number
+    while keeping the base's part refs and everything else.
+    """
+    if base is None:
+        out = dict(raw)
+        out["blocks"] = {b: dict(raw["blocks"][b]) for b in _PART_BLOCKS}
+        out["damage_weights"] = dict(raw["damage_weights"])
+        return out
+    blocks = {}
+    for b in _PART_BLOCKS:
+        child_block = raw["blocks"].get(b, {})
+        if str(child_block.get("part", "")).strip().lower() in _CLEAR_PART_REFS:
+            # Opting out of an inherited fitted part: the base block is
+            # ignored entirely, only the child's own stated attrs survive
+            # (usually none -> {}). (base is never None here.)
+            merged = {k: v for k, v in child_block.items() if k != "part"}
+        else:
+            merged = dict(base["blocks"].get(b, {}))
+            merged.update(child_block)
+        blocks[b] = merged
+    damage = dict(base.get("damage_weights", {}))
+    damage.update(raw.get("damage_weights", {}))
+    return {
+        "id": raw["id"],
+        "extends": None,  # consumed
+        "name": raw["name"] if raw["name"] is not None else base["name"],
+        "category": raw["category"] if raw["category"] is not None else base["category"],
+        "year_raw": raw["year_raw"] if raw["year_raw"] is not None else base["year_raw"],
+        "family": raw["family"],
+        "description": raw["description"] if raw["description"] is not None else base["description"],
+        "blocks": blocks,
+        "damage_weights": damage,
+        "source": raw["source"],
+    }
+
+
+def _resolve_raw_chain(key: str, raws: Dict[str, Dict[str, Any]],
+                       stack: List[str], warned: set) -> Dict[str, Any]:
+    """Recursively merge a raw vehicle over its extends chain (cycle-safe)."""
+    raw = raws[key]
+    base_id = (raw["extends"] or "").strip().lower() if raw["extends"] else ""
+    if not base_id:
+        return _merged_raw(raw, None)
+    if base_id not in raws:
+        if key not in warned:
+            warned.add(key)
+            _warn(f"{raw['source']}: vehicle '{raw['id']}' extends unknown "
+                  f"'{raw['extends']}', loading standalone")
+        return _merged_raw(raw, None)
+    if base_id in stack:
+        if key not in warned:
+            warned.add(key)
+            _warn(f"{raw['source']}: vehicle '{raw['id']}' extends cycle, "
+                  f"loading standalone")
+        return _merged_raw(raw, None)
+    base_merged = _resolve_raw_chain(base_id, raws, stack + [key], warned)
+    return _merged_raw(raw, base_merged)
+
+
+def _def_from_merged(m: Dict[str, Any]) -> Dict[str, Any]:
+    """Phase 2b: merged raw -> final def (part resolution + fitment)."""
+    vid, source = m["id"], m["source"]
+    def_dict: Dict[str, Any] = {
+        "id": vid,
+        "name": m["name"] or vid,
+        "category": m["category"] or "",
+        "year": _parse_year(m["year_raw"], source, vid),
+        "family": m["family"],
+        "description": m["description"] or "",
+        "damage_weights": dict(m["damage_weights"]),
+        "source": source,
+    }
+    if m.get("extends_base"):
+        def_dict["extends_base"] = m["extends_base"]
     for block in _PART_BLOCKS:
-        spec, part_key = _resolve_part_block(v.find(block), block, source, vid)
+        spec, part_key = _resolve_part_dict(m["blocks"].get(block, {}),
+                                            block, source, vid)
         def_dict[block] = spec
         def_dict[block + "_part"] = part_key
     _enforce_fitment(def_dict, source)
-    return (vid.lower(), def_dict)
+    return def_dict
+
+
+def _finalize_raws(raws: Dict[str, Dict[str, Any]],
+                   parsed: Dict[str, Dict[str, Any]]) -> bool:
+    """Phase 2: merge extends chains, resolve parts, enforce fitment."""
+    if not raws:
+        return False
+    ensure_parts_loaded()
+    warned: set = set()
+    ok = False
+    for key in raws:
+        merged = _resolve_raw_chain(key, raws, [], warned)
+        # Remember the chain for dashboards (list_defs omits it; kept here).
+        chain: List[str] = []
+        cursor: Optional[str] = key
+        seen_chain = {key}
+        while cursor and raws[cursor].get("extends"):
+            parent = (raws[cursor]["extends"] or "").strip().lower()
+            if not parent or parent not in raws or parent in seen_chain:
+                break
+            chain.append(raws[parent]["id"])
+            seen_chain.add(parent)
+            cursor = parent
+        merged["extends_base"] = chain[0] if chain else None
+        def_dict = _def_from_merged(merged)
+        if key in parsed:
+            _warn(f"vehicle_system: duplicate vehicle '{def_dict['id']}', overwriting")
+        parsed[key] = def_dict
+        ok = True
+    return ok
 
 
 def _enforce_fitment(def_dict: Dict[str, Any], source: str) -> None:
@@ -217,9 +334,15 @@ def _enforce_fitment(def_dict: Dict[str, Any], source: str) -> None:
     defaults. Never raises.
     """
     vid = def_dict.get("id", "?")
+    try:
+        from .vehicle_parts import mounts_of as _mounts_of
+        engine_mounts = _mounts_of(def_dict.get("engine_part") or "")
+    except Exception:
+        engine_mounts = []
     context = {
         "engine": def_dict.get("engine_part") or "",
         "family": def_dict.get("family") or "",
+        "mounts": engine_mounts,
     }
     for block in _PART_BLOCKS:
         part_key = def_dict.get(block + "_part")
@@ -262,7 +385,6 @@ def _load_dir_layout(veh_dir: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
     Returns True if at least one vehicle parsed. One corrupt file warns
     and is skipped — it never kills the whole load.
     """
-    ok = False
     # Shared defs first (optional file; code fallbacks cover a missing one).
     defs_file = veh_dir / "definitions.xml"
     if defs_file.exists():
@@ -270,6 +392,9 @@ def _load_dir_layout(veh_dir: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
             _apply_shared_defs(ET.parse(str(defs_file)).getroot(), "definitions.xml")
         except Exception as e:
             _warn(f"vehicle_system: could not parse '{defs_file}': {e}")
+    # Phase 1: parse every file raw (extends targets may live in any file).
+    # Phase 2 (_finalize_raws): merge extends chains, resolve parts.
+    raws: Dict[str, Dict[str, Any]] = {}
     # One family folder, one or more model files:
     # data/vehicles/<family>/<model>.xml, e.g.
     # data/vehicles/volvo_fh/2012_volvo_fh.xml + 2020_volvo_fh.xml.
@@ -289,15 +414,14 @@ def _load_dir_layout(veh_dir: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
             continue
         family = xml_file.parent.name  # folder = vehicle line, not the id
         for v in rows:
-            item = _parse_vehicle_el(v, xml_file.name, family=family)
+            item = _parse_raw_vehicle_el(v, xml_file.name, family=family)
             if item is None:
                 continue
-            key, def_dict = item
-            if key in parsed:
-                _warn(f"vehicle_system: duplicate vehicle '{def_dict['id']}', overwriting")
-            parsed[key] = def_dict
-            ok = True
-    return ok
+            key, raw = item
+            if key in raws:
+                _warn(f"vehicle_system: duplicate vehicle '{raw['id']}', overwriting")
+            raws[key] = raw
+    return _finalize_raws(raws, parsed)
 
 
 def _load_legacy_file(xml_path: Path, parsed: Dict[str, Dict[str, Any]]) -> bool:
@@ -308,17 +432,16 @@ def _load_legacy_file(xml_path: Path, parsed: Dict[str, Dict[str, Any]]) -> bool
         _warn(f"vehicle_system: could not parse '{xml_path}': {e}")
         return False
     _apply_shared_defs(root, xml_path.name)
-    ok = False
+    raws: Dict[str, Dict[str, Any]] = {}
     for v in root.findall("vehicle"):
-        item = _parse_vehicle_el(v, xml_path.name)
+        item = _parse_raw_vehicle_el(v, xml_path.name)
         if item is None:
             continue
-        key, def_dict = item
-        if key in parsed:
-            _warn(f"vehicle_system: duplicate vehicle '{def_dict['id']}', overwriting")
-        parsed[key] = def_dict
-        ok = True
-    return ok
+        key, raw = item
+        if key in raws:
+            _warn(f"vehicle_system: duplicate vehicle '{raw['id']}', overwriting")
+        raws[key] = raw
+    return _finalize_raws(raws, parsed)
 
 
 def load_vehicle_defs(path: Optional[str] = None, force: bool = False) -> Dict[str, Dict[str, Any]]:
@@ -350,20 +473,24 @@ def load_vehicle_defs(path: Optional[str] = None, force: bool = False) -> Dict[s
             return dict(_DEFS)
         if root.tag == "vehicle":
             # Single model file: family = its folder (unless it's the
-            # shared folder itself, which holds no families).
+            # shared folder itself, which holds no families). Note: an
+            # extends="..." here can only resolve within this file.
             family = base.parent.name if base.parent.name != "vehicles" else ""
-            item = _parse_vehicle_el(root, base.name, family=family)
+            item = _parse_raw_vehicle_el(root, base.name, family=family)
             if item is not None:
-                parsed[item[0]] = item[1]
-                loaded_from = resolved
+                if _finalize_raws({item[0]: item[1]}, parsed):
+                    loaded_from = resolved
         elif root.tag in ("vehicle_defs", "vehicle_definitions", "vehicles"):
             _apply_shared_defs(root, base.name)
+            raws: Dict[str, Dict[str, Any]] = {}
             for v in root.findall("vehicle"):
-                item = _parse_vehicle_el(v, base.name)
+                item = _parse_raw_vehicle_el(v, base.name)
                 if item is None:
                     continue
-                parsed[item[0]] = item[1]
-            if parsed:
+                if item[0] in raws:
+                    _warn(f"vehicle_system: duplicate vehicle '{item[1]['id']}', overwriting")
+                raws[item[0]] = item[1]
+            if _finalize_raws(raws, parsed):
                 loaded_from = resolved
         else:
             # Maybe a definitions.xml was passed directly: apply shared defs,

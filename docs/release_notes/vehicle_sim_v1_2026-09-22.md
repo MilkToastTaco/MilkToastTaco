@@ -107,6 +107,27 @@ Scope per agreement: core lifecycle + data, new XML, standalone-first.
   view fields, fitment matrix, load-time drop, queries, commands).
   247 suite pass, no regressions. `docs/vehicle_parts.md` extended.
 
+## 22/09/2026 update — futureproofing (validator, extends, mounts)
+
+- **Validator**: new `vehicle_validate.py` (unknown attrs/blocks per schema,
+  bad/ambiguous part refs, duplicate ids, implausible values, missing-block
+  warnings, stock-aftermarket refs, load-dropping fitment as errors) +
+  `vehicle.validate` command + `test_vehicle_data.py` auto-test: every file
+  added from now on is validated with zero errors/warnings enforced.
+- **Inheritance**: `<vehicle extends="...">` / `<part extends="...">`
+  (chains, per-attribute merge, `part="none"` block opt-out, cycle/missing
+  safe standalone loads). 2020 FH is now a pure delta on the 2012.
+- **Mount standards**: `mount="FH_T4"` tags on engines + turbos; either
+  credential (fits whitelist OR shared mount) grants fit, so new engines
+  fit old turbos with zero turbo edits. `mounts_of()` API, mounts in
+  `list_parts`, enforced at load + validated.
+- **Docs**: new `docs/vehicle_authoring.md` (5-step vehicle, 3-step part,
+  conventions, inheritance, fitment, error table).
+- Tests: 14 new (extends matrix, part extends, validator flags, mounts
+  matrix incl. the zero-turbo-edit case). 264 suite pass. (Also fixed a
+  real find en route: a duplicated test class name silently dropping 4
+  tests — names must stay unique.)
+
 ## Next (not in v1)
 
 - Reverse gear, per-wheel brakes/temps, gearbox shift logic, torque curves,

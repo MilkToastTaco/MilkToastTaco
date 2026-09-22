@@ -155,8 +155,24 @@ def _parse_fits(root: ET.Element) -> Dict[str, List[str]]:
     return fits
 
 
+def _parse_mounts(root: ET.Element, spec: Dict[str, Any]) -> List[str]:
+    """Mount-standard tags: union of the <part mount="..."> attribute and a
+    mount="..." attribute on the spec child. Lowercased, sorted, deduped."""
+    tags: set = set()
+    for raw in (root.get("mount"), spec.get("mount")):
+        for token in str(raw or "").split():
+            token = token.strip().lower()
+            if token:
+                tags.add(token)
+    return sorted(tags)
+
+
 def _parse_part_file(xml_file: Path) -> Optional[tuple]:
-    """Parse one part file into a (key, part_dict) pair (None = skip)."""
+    """Parse one part file into a (key, RAW part_dict) pair (None = skip).
+
+    Raw: extends unresolved, spec/fits as parsed. _finalize_part_raws merges
+    extends chains once every file is parsed (order never matters).
+    """
     try:
         root = ET.parse(str(xml_file)).getroot()
     except Exception as e:
@@ -177,21 +193,111 @@ def _parse_part_file(xml_file: Path) -> Optional[tuple]:
     if ptype not in PART_TYPES:
         _warn(f"vehicle_parts: part '{part_id}' has unknown type '{ptype}', kept anyway")
     desc_el = root.find("description")
+    desc_text = ((desc_el.text or "").strip() if desc_el is not None else "")
     # Spec child: prefer <type>, accept generic <spec> (never the description).
     spec_el = root.find(ptype) if root.find(ptype) is not None else root.find("spec")
+    spec = _parse_spec_block(spec_el)
     part = {
         "id": part_id,
         "key": f"{manufacturer}/{part_id}".lower() if manufacturer else part_id.lower(),
+        "extends": (root.get("extends") or "").strip() or None,
         "type": ptype,
         "manufacturer": manufacturer,
-        "name": (root.get("name") or part_id).strip(),
+        "name": (root.get("name") or "").strip() or None,
         "aftermarket": _parse_bool(root.get("aftermarket")),
-        "description": ((desc_el.text or "").strip() if desc_el is not None else ""),
-        "spec": _parse_spec_block(spec_el),
+        "description": desc_text or None,
+        "spec": spec,
+        "mounts": _parse_mounts(root, spec),
         "fits": _parse_fits(root),
         "source": xml_file.name,
     }
     return (part["key"], part)
+
+
+def _find_part_base(ref: str, raws: Dict[str, Dict[str, Any]]) -> Optional[str]:
+    """Resolve an extends="..." ref to a raw key (exact or unique bare id)."""
+    norm = ref.strip().lower()
+    if "/" in norm:
+        return norm if norm in raws else None
+    matches = [k for k in raws if k.split("/")[-1] == norm]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _merge_part_raw(raw: Dict[str, Any],
+                    base: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Overlay a raw part onto its merged base (child-stated wins)."""
+    if base is None:
+        out = dict(raw)
+        out["spec"] = dict(raw["spec"])
+        out["fits"] = {s: list(e) for s, e in raw["fits"].items()}
+        return out
+    spec = dict(base["spec"])
+    spec.update(raw["spec"])
+    return {
+        "id": raw["id"],
+        "key": raw["key"],
+        "extends": None,
+        "type": raw["type"],
+        "manufacturer": raw["manufacturer"],
+        "name": raw["name"] if raw["name"] is not None else base["name"],
+        "aftermarket": raw["aftermarket"] or base["aftermarket"],
+        "description": raw["description"] if raw["description"] is not None else base["description"],
+        "spec": spec,
+        "mounts": sorted(set(base.get("mounts", [])) | set(raw.get("mounts", []))),
+        "fits": dict(raw["fits"]) if raw["fits"] else {s: list(e) for s, e in base["fits"].items()},
+        "source": raw["source"],
+        "extends_base": base["key"],
+    }
+
+
+def _resolve_part_chain(key: str, raws: Dict[str, Dict[str, Any]],
+                        stack: List[str], warned: set) -> Dict[str, Any]:
+    """Recursively merge a raw part over its extends chain (cycle-safe)."""
+    raw = raws[key]
+    ref = raw["extends"]
+    if not ref:
+        merged = _merge_part_raw(raw, None)
+        merged["extends_base"] = None
+        return merged
+    base_key = _find_part_base(ref, raws)
+    if base_key is None:
+        if key not in warned:
+            warned.add(key)
+            _warn(f"vehicle_parts: part '{raw['id']}' extends unknown "
+                  f"'{ref}', loading standalone")
+        merged = _merge_part_raw(raw, None)
+        merged["extends_base"] = None
+        return merged
+    if base_key in stack:
+        if key not in warned:
+            warned.add(key)
+            _warn(f"vehicle_parts: part '{raw['id']}' extends cycle, "
+                  f"loading standalone")
+        merged = _merge_part_raw(raw, None)
+        merged["extends_base"] = None
+        return merged
+    base_merged = _resolve_part_chain(base_key, raws, stack + [key], warned)
+    return _merge_part_raw(raw, base_merged)
+
+
+def _finalize_part_raws(raws: Dict[str, Dict[str, Any]],
+                        parsed: Dict[str, Dict[str, Any]]) -> bool:
+    """Merge extends chains into final part dicts (names/descriptions filled)."""
+    if not raws:
+        return False
+    warned: set = set()
+    ok = False
+    for key in raws:
+        merged = _resolve_part_chain(key, raws, [], warned)
+        if merged["name"] is None:
+            merged["name"] = merged["id"]
+        if merged["description"] is None:
+            merged["description"] = ""
+        if merged["extends_base"] is None:
+            merged.pop("extends_base", None)
+        parsed[key] = merged
+        ok = True
+    return ok
 
 
 def load_vehicle_parts(path: Optional[str] = None, force: bool = False) -> Dict[str, Dict[str, Any]]:
@@ -205,7 +311,7 @@ def load_vehicle_parts(path: Optional[str] = None, force: bool = False) -> Dict[
     resolved = str(base.resolve()) if base.exists() else str(base)
     if not force and _PARTS and _LOADED_PATH == resolved:
         return dict(_PARTS)
-    parsed: Dict[str, Dict[str, Any]] = {}
+    raws: Dict[str, Dict[str, Any]] = {}
     if base.is_dir():
         # Recursive: manufacturer/sub-tier depth never matters
         # (volvo/engines/D13B.xml and volvo/D13B.xml both load).
@@ -216,18 +322,18 @@ def load_vehicle_parts(path: Optional[str] = None, force: bool = False) -> Dict[
             item = _parse_part_file(xml_file)
             if item is None:
                 continue
-            key, part = item
-            if key in parsed:
-                _warn(f"vehicle_parts: duplicate part '{key}', overwriting")
-            parsed[key] = part
+            if item[0] in raws:
+                _warn(f"vehicle_parts: duplicate part '{item[0]}', overwriting")
+            raws[item[0]] = item[1]
     elif base.is_file():
         item = _parse_part_file(base)
         if item is not None:
-            parsed[item[0]] = item[1]
+            raws[item[0]] = item[1]
     else:
         _warn(f"vehicle_parts: path not found '{base}', keeping previous parts")
         return dict(_PARTS)
-    if not parsed:
+    parsed: Dict[str, Dict[str, Any]] = {}
+    if not _finalize_part_raws(raws, parsed):
         _warn(f"vehicle_parts: no parts parsed from '{base}', keeping previous parts")
         return dict(_PARTS)
     with _lock:
@@ -293,6 +399,7 @@ def list_parts(ptype: Optional[str] = None, manufacturer: Optional[str] = None,
             "name": p["name"],
             "aftermarket": p["aftermarket"],
             "description": p["description"],
+            "mounts": mounts_of(p),
             "source": p["source"],
         })
     return sorted(out, key=lambda x: x["key"])
@@ -324,30 +431,62 @@ def _fits_entry_matches(entry: str, subject: str, context: Dict[str, str]) -> bo
     return candidate is not None and candidate["key"] == have
 
 
+def mounts_of(part_or_ref: Any) -> List[str]:
+    """Mount-standard tags of a part (empty = declares none). Never raises."""
+    part = part_or_ref if isinstance(part_or_ref, dict) else get_part(part_or_ref)
+    if not isinstance(part, dict):
+        return []
+    mounts = part.get("mounts", [])
+    return sorted({str(m).strip().lower() for m in mounts if str(m).strip()})
+
+
 def is_compatible(part_or_ref: Any, context: Dict[str, Any]) -> bool:
     """True when a part fits a context like {"engine": "volvo/d13b", "family": "volvo_fh"}.
 
-    Parts with no fits_* fit everything. Every present fits_* constraint
-    must match (AND); unknown subjects are ignored so future context kinds
-    never break old parts. Never raises (bad input = incompatible).
+    Two independent credentials; EITHER one granting fit is enough:
+    - fits_* whitelists: every present constraint must match (unknown
+      subjects are ignored so future context kinds never break old parts).
+    - mount tags: the part's mounts must share at least one tag with the
+      context's "mounts" (the counterpart's tags, e.g. the engine's).
+    A part declaring neither fits everything (universal). This is what
+    makes mounts scale: a new engine declaring ``FH_T4`` fits the old
+    ``fits_engine``-listed turbo via mounts alone — no whitelist edits.
+    Never raises (bad input = incompatible).
     """
     part = part_or_ref if isinstance(part_or_ref, dict) else get_part(part_or_ref)
     if not isinstance(part, dict):
         return False
+    ctx = {str(k).strip().lower(): context[k]
+           for k in (context or {}) if isinstance(context, dict)}
+    str_ctx = {k: (str(v).strip() if v is not None else "")
+               for k, v in ctx.items() if not isinstance(v, list)}
     fits = part.get("fits", {})
-    if not isinstance(fits, dict) or not fits:
+    has_fits = isinstance(fits, dict) and any(
+        isinstance(e, list) and e for e in fits.values())
+    fits_pass = True
+    if has_fits:
+        for subject, entries in fits.items():
+            subject = str(subject).strip().lower()
+            if not isinstance(entries, list) or not entries:
+                continue
+            if subject not in str_ctx:
+                continue  # future subject we know nothing about: ignore
+            if not any(_fits_entry_matches(str(e), subject, str_ctx) for e in entries):
+                fits_pass = False
+                break
+    part_mounts = set(mounts_of(part))
+    has_mounts = bool(part_mounts)
+    mounts_pass = False
+    if has_mounts:
+        other = set()
+        for m in ctx.get("mounts", []) or []:
+            m = str(m).strip().lower()
+            if m:
+                other.add(m)
+        mounts_pass = bool(part_mounts & other)
+    if not has_fits and not has_mounts:
         return True
-    ctx = {str(k).strip().lower(): (str(v).strip() if v is not None else "")
-           for k, v in (context or {}).items() if isinstance(context, dict)}
-    for subject, entries in fits.items():
-        subject = str(subject).strip().lower()
-        if not isinstance(entries, list) or not entries:
-            continue
-        if subject not in ctx:
-            continue  # future subject we know nothing about: ignore
-        if not any(_fits_entry_matches(str(e), subject, ctx) for e in entries):
-            return False
-    return True
+    return (has_fits and fits_pass) or (has_mounts and mounts_pass)
 
 
 def compatible_parts(ptype: Optional[str] = None, engine: Optional[str] = None,
@@ -356,10 +495,11 @@ def compatible_parts(ptype: Optional[str] = None, engine: Optional[str] = None,
                      aftermarket: Optional[bool] = None) -> List[Dict[str, Any]]:
     """Parts of a kind that fit an engine/family context (the mod-shop query).
 
-    Fitment filters combine with the catalog filters (AND). Parts with no
-    fits_* always pass the fitment check (universal).
+    Fitment filters combine with the catalog filters (AND). The engine's own
+    mount tags feed the mount half of the check automatically.
     """
-    ctx = {"engine": engine or "", "family": family or ""}
+    ctx = {"engine": engine or "", "family": family or "",
+           "mounts": mounts_of(engine) if engine else []}
     out = []
     for summary in list_parts(ptype=ptype, manufacturer=manufacturer,
                               aftermarket=aftermarket):
@@ -419,6 +559,6 @@ __all__ = [
     "PART_TYPES",
     "load_vehicle_parts", "ensure_parts_loaded",
     "get_part", "get_part_spec", "list_parts", "list_manufacturers",
-    "is_compatible", "compatible_parts",
+    "mounts_of", "is_compatible", "compatible_parts",
     "reset", "_reset_for_tests",
 ]

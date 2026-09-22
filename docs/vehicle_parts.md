@@ -127,6 +127,40 @@ franken-truck. Query it any time:
   (the mod-shop query — TB_K24 excluded, universal StormX kept)
 - `vehicle.compatible_parts def_id="2012_volvo_fh"` (defaults to turbos)
 
+### Mount standards (scales past whitelists)
+
+`fits_engine` whitelists don't scale: engine #200 would force an edit to
+every turbo file. Mount tags fix that — either credential grants fit:
+
+```xml
+<!-- on the engine's <engine> spec child and/or the <part> attribute -->
+<engine ... mount="FH_T4" />
+<part id="TB_K24" type="turbo" ... mount="FH_T4" fits_engine="volvo/D13B volvo/D17A">
+```
+
+- A part declaring mounts fits when the counterpart (e.g. the engine)
+  shares at least one tag; a part declaring neither fits nor mounts is
+  universal. Either credential suffices, so a new `mount="FH_T4"` engine
+  fits the old turbo with zero turbo edits.
+- Mounts merge (union) across `extends=` chains.
+- Full rules + authoring steps: `docs/vehicle_authoring.md`.
+
+## Inheritance (`extends=`)
+
+Parts merge like vehicles: `<part id="D13C" extends="volvo/D13B">` inherits
+spec, fits and description, overriding per-attribute:
+
+```xml
+<part id="D13C" type="engine" manufacturer="volvo" name="Volvo D13C" extends="volvo/D13B">
+    <engine power_kw="405" torque_nm="2800" />
+</part>
+```
+
+`type` stays required; `manufacturer` defaults to the file's folder (not
+inherited); `aftermarket` inherits when set on the base. Chains and
+`part="none"` semantics mirror vehicles (see `docs/vehicle_authoring.md`).
+Missing targets and cycles load standalone (warn) and fail validation.
+
 ## Commands
 
 - `vehicle.list_parts` (filters: `ptype=`/`type=`, `manufacturer=`, `aftermarket=`)

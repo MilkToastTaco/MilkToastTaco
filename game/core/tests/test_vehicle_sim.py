@@ -268,6 +268,142 @@ class TestCommands(VehicleSimCase):
             execute("vehicle.despawn", instance_id=iid)["status"], "success")
 
 
+class TestExtends(VehicleSimCase):
+    """extends="...": model years state only the delta."""
+
+    def _write_tree(self, tmpdir, files):
+        from pathlib import Path
+        base = Path(tmpdir)
+        for rel, text in files.items():
+            p = base / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        return str(base)
+
+    def test_child_inherits_and_overrides(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_tree(tmp, {
+                "fam/base.xml": (
+                    "<vehicle id=\"base\" name=\"Base\" category=\"trucks\">"
+                    "<physics mass_kg=\"8000\" top_speed_kmh=\"100\" />"
+                    "<engine power_kw=\"300\" torque_nm=\"2000\" />"
+                    "<fuel capacity_l=\"400\" /></vehicle>"),
+                "fam/child.xml": (
+                    "<vehicle id=\"child\" extends=\"base\" name=\"Child\" year=\"2020\">"
+                    "<engine power_kw=\"350\" /></vehicle>"),
+            })
+            try:
+                defs = vs.load_vehicle_defs(path, force=True)
+                child = defs["child"]
+                self.assertEqual(child["engine"]["power_kw"], 350)  # stated wins
+                self.assertEqual(child["engine"]["torque_nm"], 2000)  # inherited
+                self.assertEqual(child["physics"]["mass_kg"], 8000)  # whole block
+                self.assertEqual(child["category"], "trucks")  # scalar inherit
+                self.assertEqual(child["year"], 2020)
+                self.assertEqual(child["name"], "Child")
+            finally:
+                vs._reset_for_tests()
+
+    def test_chain_three_levels(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_tree(tmp, {
+                "fam/a.xml": "<vehicle id=\"a\"><engine power_kw=\"100\" torque_nm=\"500\" /><fuel capacity_l=\"50\" /></vehicle>",
+                "fam/b.xml": "<vehicle id=\"b\" extends=\"a\"><engine power_kw=\"200\" /></vehicle>",
+                "fam/c.xml": "<vehicle id=\"c\" extends=\"b\"><engine torque_nm=\"900\" /></vehicle>",
+            })
+            try:
+                defs = vs.load_vehicle_defs(path, force=True)
+                self.assertEqual(defs["c"]["engine"]["power_kw"], 200)
+                self.assertEqual(defs["c"]["engine"]["torque_nm"], 900)
+            finally:
+                vs._reset_for_tests()
+
+    def test_missing_base_loads_standalone(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_tree(tmp, {
+                "fam/orphan.xml": "<vehicle id=\"orphan\" extends=\"ghost\"><engine power_kw=\"111\" /><fuel capacity_l=\"50\" /></vehicle>",
+            })
+            try:
+                defs = vs.load_vehicle_defs(path, force=True)
+                self.assertEqual(defs["orphan"]["engine"]["power_kw"], 111)
+            finally:
+                vs._reset_for_tests()
+
+    def test_cycle_loads_without_hanging(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_tree(tmp, {
+                "fam/x.xml": "<vehicle id=\"x\" extends=\"y\"><engine power_kw=\"10\" /><fuel capacity_l=\"10\" /></vehicle>",
+                "fam/y.xml": "<vehicle id=\"y\" extends=\"x\"><engine power_kw=\"20\" /><fuel capacity_l=\"10\" /></vehicle>",
+            })
+            try:
+                defs = vs.load_vehicle_defs(path, force=True)  # must terminate
+                self.assertIn("x", defs)
+                self.assertIn("y", defs)
+            finally:
+                vs._reset_for_tests()
+
+    def test_part_none_clears_inherited_ref(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_tree(tmp, {
+                "fam/base.xml": (
+                    "<vehicle id=\"base\"><engine power_kw=\"300\" />"
+                    "<turbo power_boost_pct=\"10\" /><fuel capacity_l=\"50\" /></vehicle>"),
+                "fam/na.xml": (
+                    "<vehicle id=\"na\" extends=\"base\"><turbo part=\"none\" /></vehicle>"),
+            })
+            try:
+                defs = vs.load_vehicle_defs(path, force=True)
+                self.assertEqual(defs["na"]["turbo"], {})
+            finally:
+                vs._reset_for_tests()
+
+    def test_real_2020_extends_2012(self):
+        d = vs.get_def("2020_volvo_fh")
+        self.assertEqual(d.get("extends_base"), "2012_volvo_fh")
+        self.assertEqual(d.get("transmission_part"), "volvo/i-shift_at2612")
+        self.assertIsNone(d.get("turbo_part"))
+        self.assertEqual(d["engine"]["power_kw"], 390)
+        self.assertEqual(d["fuel"]["capacity_l"], 500)
+
+
+class TestValidateExtends(VehicleSimCase):
+    def test_validator_flags_unknown_extends_and_cycles(self):
+        import tempfile
+        from pathlib import Path
+        from game.core.systems.vehicles.vehicle_validate import validate_all
+        with tempfile.TemporaryDirectory() as tmp_v, tempfile.TemporaryDirectory() as tmp_p:
+            vehs = Path(tmp_v)
+            fam = vehs / "fam"
+            fam.mkdir()
+            (fam / "ok.xml").write_text(
+                "<vehicle id=\"ok\"><physics mass_kg=\"1000\" top_speed_kmh=\"100\" />"
+                "<fuel capacity_l=\"50\" /></vehicle>", encoding="utf-8")
+            (fam / "ghost.xml").write_text(
+                "<vehicle id=\"ghost\" extends=\"missing\"><physics mass_kg=\"1000\" top_speed_kmh=\"100\" />"
+                "<fuel capacity_l=\"50\" /></vehicle>", encoding="utf-8")
+            (fam / "c1.xml").write_text(
+                "<vehicle id=\"c1\" extends=\"c2\"><physics mass_kg=\"1000\" top_speed_kmh=\"100\" />"
+                "<fuel capacity_l=\"50\" /></vehicle>", encoding="utf-8")
+            (fam / "c2.xml").write_text(
+                "<vehicle id=\"c2\" extends=\"c1\"><physics mass_kg=\"1000\" top_speed_kmh=\"100\" />"
+                "<fuel capacity_l=\"50\" /></vehicle>", encoding="utf-8")
+            parts = Path(tmp_p)  # empty parts dir (isolated from real tree)
+            try:
+                report = validate_all(str(vehs), str(parts))
+                checks = {(e["id"], e["check"]) for e in report["errors"]}
+                self.assertIn(("ghost", "extends"), checks)
+                self.assertTrue(any(c == "extends" and "cycle" in e["message"]
+                                    for e in report["errors"]
+                                    for c in [e["check"]]))
+            finally:
+                vs._reset_for_tests()
+
+
 class TestDirectoryLayout(VehicleSimCase):
     """data/vehicles/ layout: definitions.xml + one folder per vehicle."""
 

@@ -1,15 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- 2020 Volvo FH — facelift model. See 2012_volvo_fh.xml for the format. -->
-<vehicle id="2020_volvo_fh" name="Volvo FH 2020" category="trucks" year="2020">
+<!--
+    2020 Volvo FH — facelift model via extends="2012_volvo_fh".
+
+    Only the delta is stated here (new engine, bigger tank, tweaked
+    physics/aero, grippier tires); gearbox, diff, wheels, damage weights
+    and everything else inherit from the 2012. Blocks merge per-attribute,
+    so the 2012's turbo would be inherited too — part="none" opts out and
+    keeps this one naturally aspirated.
+-->
+<vehicle id="2020_volvo_fh" extends="2012_volvo_fh" name="Volvo FH 2020" category="trucks" year="2020">
     <description>Facelift FH: more power, cleaner burn, bigger tank.</description>
     <physics mass_kg="8200" top_speed_kmh="120" accel_ms2="2.8" brake_ms2="7.5" drag="0.58" />
     <!-- Engine/gearbox/diff stats live in data/vehicle_parts/ (NA: no turbo) -->
     <engine part="volvo/D17A" />
     <fuel capacity_l="500" type="diesel" usage_l_per_100km="26.0" />
-    <transmission part="volvo/I-Shift_AT2612" />
-    <differential part="volvo/RS1228" />
+    <turbo part="none" />
     <drivetrain layout="6x4" efficiency="0.87" />
-    <wheels count="6" radius_m="0.5" />
     <tires kind="road" grip="0.97" />
-    <damage_weights engine="35" transmission="15" fuel="15" wheels="10" body="10" electrical="8" suspension="7" />
 </vehicle>

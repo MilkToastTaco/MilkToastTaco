@@ -9,5 +9,6 @@
     <description>12.8L straight-6, the 2012 FH workhorse.</description>
     <engine displacement_cc="12800" cylinders="6" compression_ratio="17.5"
             power_kw="340" torque_nm="2500" idle_rpm="600"
-            redline_rpm="2100" fuel_per_hour_full="36.0" fuel_type="diesel" />
+            redline_rpm="2100" fuel_per_hour_full="36.0" fuel_type="diesel"
+            mount="FH_T4" />
 </part>
