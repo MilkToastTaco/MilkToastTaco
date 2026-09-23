@@ -205,4 +205,46 @@
     <field name="weight_kg" type="float" required="false" />
     <field name="volume_m3" type="float" required="false" />
   </event>
+  <!-- Save system (game/core/systems/save_manager.py). -->
+  <event topic="save.profile_created">
+    <description>A new save profile folder was created.</description>
+    <field name="profile" type="str" required="true" />
+    <field name="name" type="str" required="false" />
+    <field name="timestamp" type="str" required="false" />
+  </event>
+
+  <event topic="save.profile_deleted">
+    <description>A save profile folder was deleted.</description>
+    <field name="profile" type="str" required="true" />
+  </event>
+
+  <event topic="save.profile_switched">
+    <description>The active save profile pointer changed.</description>
+    <field name="old_profile" type="str" required="false" />
+    <field name="new_profile" type="str" required="true" />
+  </event>
+
+  <event topic="save.game_saved">
+    <description>A game save file was written (profile+mode or legacy).</description>
+    <field name="profile" type="str" required="false" />
+    <field name="mode" type="str" required="true" />
+    <field name="path" type="str" required="true" />
+    <field name="timestamp" type="str" required="false" />
+  </event>
+
+  <event topic="save.game_loaded">
+    <description>A game save file was loaded (success flag says if it worked).</description>
+    <field name="profile" type="str" required="false" />
+    <field name="mode" type="str" required="true" />
+    <field name="success" type="bool" required="true" />
+  </event>
+
+  <event topic="save.auto_save">
+    <description>A per-profile auto-save slot was written.</description>
+    <field name="profile" type="str" required="true" />
+    <field name="mode" type="str" required="true" />
+    <field name="slot" type="str" required="true" />
+    <field name="path" type="str" required="false" />
+    <field name="timestamp" type="str" required="false" />
+  </event>
 </bus_events>
