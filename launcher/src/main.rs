@@ -3,8 +3,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const MAX_PROFILES: usize = 20;
-const PROFILES_REL_PATH: &str = "saves/configuration/launcher_profiles.xml";
 const MAX_PROFILE_NAME_LEN: usize = 32;
+// Per-profile folders: saves/profile_1/ ... saves/profile_20/, each with profile.xml.
+// Active selection lives outside those folders so future game saves can use them freely.
+const LEGACY_PROFILES_REL_PATH: &str = "saves/configuration/launcher_profiles.xml";
+const ACTIVE_PROFILE_REL_PATH: &str = "saves/active_profile.xml";
+const PROFILE_FILE_NAME: &str = "profile.xml";
 
 fn main() -> eframe::Result<()> {
     // Fixed-size, non-resizable / non-maximizable window.
@@ -42,6 +46,8 @@ enum ActiveView {
 struct LauncherProfile {
     id: u8, // 1..=20
     name: String,
+    /// Seconds since Unix epoch at creation (0 = unknown, e.g. migrated).
+    created_unix: u64,
 }
 
 struct LauncherApp {
@@ -133,9 +139,17 @@ impl LauncherApp {
         None
     }
 
-    fn persist_profiles(&mut self) {
-        if let Err(e) = save_launcher_profiles(&self.profiles, self.active_profile_id) {
-            self.profile_error = format!("Failed to save profiles: {}", e);
+    fn persist_new_profile(&mut self, profile: &LauncherProfile) {
+        if let Err(e) = save_profile_file(profile) {
+            self.profile_error = format!("Failed to save profile #{}: {}", profile.id, e);
+            return;
+        }
+        self.persist_active();
+    }
+
+    fn persist_active(&mut self) {
+        if let Err(e) = save_active_profile(self.active_profile_id) {
+            self.profile_error = format!("Failed to save active profile: {}", e);
         }
     }
 
@@ -175,7 +189,12 @@ impl LauncherApp {
             );
             return;
         };
-        self.profiles.push(LauncherProfile { id, name });
+        let profile = LauncherProfile {
+            id,
+            name,
+            created_unix: now_unix_secs(),
+        };
+        self.profiles.push(profile.clone());
         self.profiles.sort_by_key(|p| p.id);
         // Auto-select the first profile ever created.
         if self.active_profile_id.is_none() {
@@ -186,38 +205,52 @@ impl LauncherApp {
             "Profile #{} created (no gameplay effect yet).",
             id
         );
-        self.persist_profiles();
+        self.persist_new_profile(&profile);
     }
 
     fn select_profile(&mut self, id: u8) {
         self.active_profile_id = Some(id);
         self.profile_error.clear();
-        self.persist_profiles();
+        self.persist_active();
     }
 
     fn delete_profile(&mut self, id: u8) {
+        if let Err(e) = delete_profile_dir(id) {
+            self.profile_error = format!("Failed to delete profile #{}: {}", id, e);
+            return;
+        }
         self.profiles.retain(|p| p.id != id);
         if self.active_profile_id == Some(id) {
             self.active_profile_id = self.profiles.first().map(|p| p.id);
         }
         self.profile_error.clear();
-        self.persist_profiles();
+        self.persist_active();
     }
 }
 
 // ---------------------------------------------------------------------------
-// Profiles persistence: saves/configuration/launcher_profiles.xml
-// Format:
+// Profiles persistence: per-profile folders + active pointer.
+//   saves/profile_1/profile.xml ... saves/profile_20/profile.xml
+//   saves/active_profile.xml  (which profile the launcher has selected)
+//
+// profile.xml format:
 // <?xml version="1.0" encoding="UTF-8"?>
-// <launcher_profiles active_id="1">
-//     <profile id="1" name="Player1" />
-//     ...
-// </launcher_profiles>
+// <profile id="1" name="Player1" created="1234567890" />
+// Future game saves for a profile live inside its own saves/profile_N/ folder.
 // ---------------------------------------------------------------------------
 
-fn profiles_save_path() -> PathBuf {
+/// Folder for one profile: <game_root>/saves/profile_<id>/
+fn profile_dir(id: u8) -> PathBuf {
     // Always the root-level saves/ folder (repo root), never launcher/saves/.
-    game_root().join(PROFILES_REL_PATH)
+    game_root().join(format!("saves/profile_{}", id))
+}
+
+fn profile_file(id: u8) -> PathBuf {
+    profile_dir(id).join(PROFILE_FILE_NAME)
+}
+
+fn active_profile_path() -> PathBuf {
+    game_root().join(ACTIVE_PROFILE_REL_PATH)
 }
 
 /// Locate the game root (the dir containing main_config.xml + saves/ + launcher/).
@@ -260,77 +293,216 @@ fn find_game_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
-fn profiles_load_candidates() -> Vec<PathBuf> {
-    let mut out = vec![profiles_save_path()];
-    // Legacy / fallback locations (e.g. files created when cwd was
-    // launcher/ -> launcher/saves/...). First existing file wins, so
-    // old profiles are still found and then re-saved to the root path.
-    out.push(PathBuf::from(PROFILES_REL_PATH));
-    out.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILES_REL_PATH));
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            out.push(dir.join(PROFILES_REL_PATH));
-            let mut cur = dir.to_path_buf();
-            for _ in 0..5 {
-                out.push(cur.join(PROFILES_REL_PATH));
-                if !cur.pop() {
-                    break;
-                }
+fn load_launcher_profiles() -> (Vec<LauncherProfile>, Option<u8>) {
+    // Migrate the old single-file layout on first run after the switch.
+    // Only migrates when no per-profile folders exist yet, so we never
+    // overwrite the new layout with stale legacy data.
+    if !any_profile_dir_exists() {
+        migrate_legacy_single_file();
+    }
+
+    let mut profiles = Vec::new();
+    for id in 1..=MAX_PROFILES as u8 {
+        let path = profile_file(id);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some(profile) = parse_profile_xml(&text, id) {
+            profiles.push(profile);
+        }
+    }
+    profiles.sort_by_key(|p| p.id);
+    profiles.truncate(MAX_PROFILES);
+
+    let mut active_id = load_active_profile();
+    // Drop an active id that doesn't point at a real profile.
+    if let Some(id) = active_id {
+        if !profiles.iter().any(|p| p.id == id) {
+            active_id = None;
+        }
+    }
+    // Fall back to the first profile so there is always a selection.
+    if active_id.is_none() {
+        active_id = profiles.first().map(|p| p.id);
+    }
+    (profiles, active_id)
+}
+
+/// Write (or overwrite) saves/profile_<id>/profile.xml for one profile.
+/// The folder is created on demand; it is also where future game saves go.
+fn save_profile_file(profile: &LauncherProfile) -> std::io::Result<()> {
+    let dir = profile_dir(profile.id);
+    std::fs::create_dir_all(&dir)?;
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str(&format!(
+        "<!-- Milk Toast Taco profile #{} — future game saves live in this folder too. -->\n",
+        profile.id
+    ));
+    xml.push_str(&format!(
+        "<profile id=\"{}\" name=\"{}\" created=\"{}\" />\n",
+        profile.id,
+        xml_escape(&profile.name),
+        profile.created_unix
+    ));
+    std::fs::write(profile_file(profile.id), xml)
+}
+
+/// Persist which profile is selected. Removing the file means "none".
+fn save_active_profile(active_id: Option<u8>) -> std::io::Result<()> {
+    let path = active_profile_path();
+    match active_id {
+        Some(id) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let xml = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                 <!-- Milk Toast Taco launcher state: selected profile 1-20. -->\n\
+                 <active_profile id=\"{}\" />\n",
+                id
+            );
+            std::fs::write(&path, xml)
+        }
+        None => {
+            if path.exists() {
+                std::fs::remove_file(&path)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Delete a whole profile folder (profile.xml + any future saves in it).
+fn delete_profile_dir(id: u8) -> std::io::Result<()> {
+    let dir = profile_dir(id);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
+fn load_active_profile() -> Option<u8> {
+    let text = std::fs::read_to_string(active_profile_path()).ok()?;
+    parse_active_profile_xml(&text)
+}
+
+/// Parse saves/profile_N/profile.xml. The folder number is canonical:
+/// a mismatched id attribute inside the file is ignored in favour of it.
+fn parse_profile_xml(text: &str, folder_id: u8) -> Option<LauncherProfile> {
+    if !(1..=MAX_PROFILES as u8).contains(&folder_id) {
+        return None;
+    }
+    let start = text.find("<profile")?;
+    let tag = &text[start..];
+    let end = tag.find('>')?;
+    let tag_text = &tag[..=end];
+    let raw_name = parse_attr_str(tag_text, "name")?;
+    let name = xml_unescape(&raw_name).trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let created_unix = parse_attr_str(tag_text, "created")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    Some(LauncherProfile {
+        id: folder_id,
+        name,
+        created_unix,
+    })
+}
+
+fn parse_active_profile_xml(text: &str) -> Option<u8> {
+    let start = text.find("<active_profile")?;
+    let tag = &text[start..];
+    let end = tag.find('>')?;
+    let id = parse_attr_u8(&tag[..=end], "id")?;
+    if (1..=MAX_PROFILES as u8).contains(&id) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+fn any_profile_dir_exists() -> bool {
+    (1..=MAX_PROFILES as u8).any(|id| profile_dir(id).is_dir())
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// --- Legacy migration: saves/configuration/launcher_profiles.xml ---------
+
+/// One-time migration from the old single-file layout to per-profile folders.
+/// Best effort: failures are ignored so a read-only disk never breaks launch.
+fn migrate_legacy_single_file() {
+    let Some(text) = read_legacy_single_file() else {
+        return;
+    };
+    let (profiles, active_id) = parse_legacy_single_file(&text);
+    if profiles.is_empty() {
+        return;
+    }
+    let now = now_unix_secs();
+    let first_id = profiles.first().map(|p| p.id);
+    for mut p in profiles {
+        if p.created_unix == 0 {
+            p.created_unix = now;
+        }
+        let _ = save_profile_file(&p);
+    }
+    let _ = save_active_profile(active_id.or(first_id));
+    // Remove the old file so the two layouts can't drift apart.
+    for old in legacy_single_file_candidates() {
+        if old.is_file() {
+            let _ = std::fs::remove_file(&old);
+        }
+    }
+    // Clean up the now-empty legacy dir (best effort, ignored if reused).
+    let legacy_dir = game_root().join("saves/configuration");
+    if legacy_dir.is_dir() {
+        if let Ok(mut entries) = std::fs::read_dir(&legacy_dir) {
+            if entries.next().is_none() {
+                let _ = std::fs::remove_dir(&legacy_dir);
             }
         }
     }
-    // De-duplicate while preserving order.
+}
+
+fn read_legacy_single_file() -> Option<String> {
+    for candidate in legacy_single_file_candidates() {
+        if candidate.is_file() {
+            if let Ok(text) = std::fs::read_to_string(&candidate) {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn legacy_single_file_candidates() -> Vec<PathBuf> {
+    let mut out = vec![game_root().join(LEGACY_PROFILES_REL_PATH)];
+    // Older dev builds also wrote these when cwd was launcher/.
+    out.push(PathBuf::from(LEGACY_PROFILES_REL_PATH));
+    out.push(Path::new(env!("CARGO_MANIFEST_DIR")).join(LEGACY_PROFILES_REL_PATH));
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            out.push(dir.join(LEGACY_PROFILES_REL_PATH));
+        }
+    }
     let mut seen = std::collections::HashSet::new();
     out.into_iter()
         .filter(|p| seen.insert(p.clone()))
         .collect()
 }
 
-fn load_launcher_profiles() -> (Vec<LauncherProfile>, Option<u8>) {
-    for candidate in profiles_load_candidates() {
-        if candidate.exists() {
-            match std::fs::read_to_string(&candidate) {
-                Ok(text) => return parse_launcher_profiles(&text),
-                Err(_) => continue,
-            }
-        }
-    }
-    (Vec::new(), None)
-}
-
-fn save_launcher_profiles(
-    profiles: &[LauncherProfile],
-    active_id: Option<u8>,
-) -> std::io::Result<()> {
-    let path = profiles_save_path();
-    if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-    let mut xml = String::new();
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str("<!-- Milk Toast Taco launcher profiles. IDs 1-20, max 20 profiles. -->\n");
-    match active_id {
-        Some(id) => xml.push_str(&format!("<launcher_profiles active_id=\"{}\">\n", id)),
-        None => xml.push_str("<launcher_profiles>\n"),
-    }
-    let mut sorted: Vec<&LauncherProfile> = profiles.iter().collect();
-    sorted.sort_by_key(|p| p.id);
-    for p in sorted {
-        xml.push_str(&format!(
-            "    <profile id=\"{}\" name=\"{}\" />\n",
-            p.id,
-            xml_escape(&p.name)
-        ));
-    }
-    xml.push_str("</launcher_profiles>\n");
-    std::fs::write(&path, xml)
-}
-
-fn parse_launcher_profiles(text: &str) -> (Vec<LauncherProfile>, Option<u8>) {
+fn parse_legacy_single_file(text: &str) -> (Vec<LauncherProfile>, Option<u8>) {
     let mut profiles = Vec::new();
-    let active_id = parse_root_active_id(text);
+    let active_id = parse_legacy_active_id(text);
     // Find each <profile ... /> (or <profile ...>) tag.
     let mut rest = text;
     while let Some(start) = rest.find("<profile") {
@@ -340,6 +512,13 @@ fn parse_launcher_profiles(text: &str) -> (Vec<LauncherProfile>, Option<u8>) {
             None => break,
         };
         let tag_text = &tag[..=end];
+        // Skip the <launcher_profiles ...> / <profiles ...> root tag itself.
+        if tag_text.starts_with("<profiles")
+            || tag_text.starts_with("<launcher_profiles")
+        {
+            rest = &tag[end + 1..];
+            continue;
+        }
         if let Some(id) = parse_attr_u8(tag_text, "id") {
             if (1..=MAX_PROFILES as u8).contains(&id) {
                 if let Some(raw_name) = parse_attr_str(tag_text, "name") {
@@ -349,7 +528,11 @@ fn parse_launcher_profiles(text: &str) -> (Vec<LauncherProfile>, Option<u8>) {
                         && !profiles.iter().any(|p: &LauncherProfile| p.id == id)
                         && profiles.len() < MAX_PROFILES
                     {
-                        profiles.push(LauncherProfile { id, name });
+                        profiles.push(LauncherProfile {
+                            id,
+                            name,
+                            created_unix: 0,
+                        });
                     }
                 }
             }
@@ -362,11 +545,20 @@ fn parse_launcher_profiles(text: &str) -> (Vec<LauncherProfile>, Option<u8>) {
     (profiles, active_id)
 }
 
-fn parse_root_active_id(text: &str) -> Option<u8> {
-    let start = text.find("<launcher_profiles")?;
-    let tag = &text[start..];
-    let end = tag.find('>')?;
-    parse_attr_u8(&tag[..=end], "active_id")
+fn parse_legacy_active_id(text: &str) -> Option<u8> {
+    for root in ["<launcher_profiles", "<profiles"] {
+        if let Some(start) = text.find(root) {
+            let tag = &text[start..];
+            if let Some(end) = tag.find('>') {
+                if let Some(id) = parse_attr_u8(&tag[..=end], "active_id") {
+                    if (1..=MAX_PROFILES as u8).contains(&id) {
+                        return Some(id);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Parse `key="value"` (double or single quotes) from a small XML tag slice.
@@ -409,11 +601,6 @@ fn xml_unescape(s: &str) -> String {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&")
-}
-
-#[allow(dead_code)]
-fn profiles_config_dir() -> PathBuf {
-    game_root().join("saves/configuration")
 }
 
 /// Load the embedded MilkToastTaco logo PNG into an egui texture.
@@ -754,5 +941,58 @@ impl eframe::App for LauncherApp {
                 });
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn parses_profile_xml_with_created() {
+        let p = parse_profile_xml(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<profile id=\"3\" name=\"Tester\" created=\"123\" />\n",
+            3,
+        )
+        .expect("should parse");
+        assert_eq!(p.id, 3);
+        assert_eq!(p.name, "Tester");
+        assert_eq!(p.created_unix, 123);
+    }
+
+    #[test]
+    fn folder_id_wins_over_mismatched_attr() {
+        let p = parse_profile_xml("<profile id=\"9\" name=\"Hi\" />", 2).expect("should parse");
+        assert_eq!(p.id, 2);
+    }
+
+    #[test]
+    fn rejects_empty_name_and_bad_folder() {
+        assert!(parse_profile_xml("<profile id=\"1\" name=\"   \" />", 1).is_none());
+        assert!(parse_profile_xml("<profile id=\"1\" name=\"Hi\" />", 21).is_none());
+    }
+
+    #[test]
+    fn parses_active_pointer() {
+        assert_eq!(
+            parse_active_profile_xml("<active_profile id=\"7\" />"),
+            Some(7)
+        );
+        assert_eq!(parse_active_profile_xml("<active_profile />"), None);
+        assert_eq!(parse_active_profile_xml("<active_profile id=\"99\" />"), None);
+    }
+
+    #[test]
+    fn parses_legacy_single_file_without_confusing_root_tag() {
+        let text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+            <launcher_profiles active_id=\"2\">\n\
+            <profile id=\"1\" name=\"A\" />\n\
+            <profile id=\"2\" name=\"B\" />\n\
+            </launcher_profiles>\n";
+        let (profiles, active) = parse_legacy_single_file(text);
+        assert_eq!(profiles.len(), 2);
+        assert_eq!(profiles[0].id, 1);
+        assert_eq!(profiles[1].name, "B");
+        assert_eq!(active, Some(2));
     }
 }
