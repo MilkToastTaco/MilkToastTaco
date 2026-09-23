@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<part id="cfmoto_580cc" type="engine" manufacturer="cfmoto" name="CFMOTO 580cc">
+    <description>580cc single-cylinder liquid-cooled engine.</description>
+    <engine displacement_cc="580" cylinders="1" compression_ratio="10.3"
+            power_kw="31" torque_nm="46" idle_rpm="1300"
+            redline_rpm="8000" fuel_per_hour_full="9.0" fuel_type="petrol" />
+</part>

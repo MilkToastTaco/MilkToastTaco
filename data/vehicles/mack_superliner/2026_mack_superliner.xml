@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle id="2026_mack_superliner" name="Mack Super-Liner 2026" category="trucks" year="2026">
+    <description>Heavy-duty prime mover designed for demanding applications.</description>
+    <physics mass_kg="9000" top_speed_kmh="120" accel_ms2="1.5" brake_ms2="6.0" drag="0.6" />
+    <engine part="mack/mack_mp11" />
+    <fuel capacity_l="1000" type="diesel" usage_l_per_100km="45.0" />
+    <drivetrain layout="6x4" efficiency="0.85" />
+    <wheels count="10" radius_m="0.5" />
+    <suspension type="leaf" />
+    <brakes abs="true" bias_front="0.4" />
+</vehicle>

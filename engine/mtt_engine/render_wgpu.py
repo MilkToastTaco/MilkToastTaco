@@ -1,16 +1,19 @@
-"""MTT Engine wgpu renderer — Python side (thin launcher + status).
+"""MTT Engine wgpu renderer — Python side (scene handoff + launcher).
 
 The real renderer is the Rust binary `mtt_cube` (engine/native/src/bin/).
-This module only locates/launches it so dashboards and the engine can treat
-"wgpu cube" like any other backend later. Stdlib only, import-safe, never
-spawns anything on import. Long-term this grows into a RendererProvider that
-receives scene diffs; for now it proves the binary exists and runs.
+Handoff is file-based: Python writes a scene snapshot to JSON, the binary
+watches it (`mtt_cube --scene file.json`, ~2Hz reload) and draws one cube
+per entity. Same polling spirit as the vehicle dyno's 4Hz loop — simple,
+debuggable, no FFI. Stdlib only, import-safe, never spawns on import.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any, Dict
 
@@ -91,7 +94,7 @@ def launch_cube() -> Dict[str, Any]:
 
 
 def run() -> Dict[str, Any]:
-    """Entry point: print status, then launch the cube window. Returns launch result."""
+    """Entry point: print status, then launch the demo cube. Returns launch result."""
     info = how_to_run()
     print(f"mtt_cube built: {info['built']} ({info['run_binary']})")
     if not info["built"]:
@@ -103,7 +106,133 @@ def run() -> Dict[str, Any]:
     return result
 
 
-__all__ = ["cube_binary", "how_to_run", "launch_cube", "run"]
+def default_scene_path() -> str:
+    """Temp-dir scene file shared by writer + watcher (no repo pollution)."""
+    return str(Path(tempfile.gettempdir()) / "mtt_scene.json")
+
+
+def write_scene_file(world: Any = None, path: str | None = None) -> Dict[str, Any]:
+    """Snapshot the ECS world to a scene JSON file the Rust watcher reads.
+
+    Args:
+        world: ECS World (None = shared default world).
+        path: destination file (None = temp-dir mtt_scene.json).
+
+    Returns:
+        {"status": "success", "path": ..., "entities": N} (never raises).
+    """
+    from engine.mtt_engine.scene import build_snapshot
+
+    dest = str(path or default_scene_path())
+    try:
+        snap = build_snapshot(world)
+        entities = snap.get("entities", []) if isinstance(snap, dict) else []
+        with open(dest, "w", encoding="utf-8") as handle:
+            json.dump({"entities": entities}, handle)
+        return {"status": "success", "path": dest, "entities": len(entities)}
+    except Exception as exc:
+        _warn(f"render_wgpu: scene write failed ({exc})")
+        return {"status": "error", "message": str(exc), "path": dest, "entities": 0}
+
+
+def launch_scene(world: Any = None, path: str | None = None) -> Dict[str, Any]:
+    """Write the current scene, then spawn the watcher window (non-blocking).
+
+    Returns {"status": "success", "pid": N, "path": ...} or error dict.
+    """
+    written = write_scene_file(world, path)
+    if written.get("status") != "success":
+        return written
+    binary = cube_binary()
+    if binary is None:
+        return {
+            "status": "error",
+            "message": "mtt_cube not built yet. Run: cargo run --manifest-path engine/native --bin mtt_cube",
+            **how_to_run(),
+        }
+    try:
+        # Detached stdio: launcher returns at once, window lives on its own.
+        proc = subprocess.Popen(
+            [binary, "--scene", written["path"]],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return {"status": "success", "pid": proc.pid, "binary": binary,
+                "path": written["path"], "entities": written["entities"]}
+    except Exception as exc:
+        _warn(f"render_wgpu: scene launch failed ({exc})")
+        return {"status": "error", "message": str(exc), "binary": binary}
+
+
+def follow_scene(engine: Any = None, ticks: int = 120, hz: float = 4.0,
+                 path: str | None = None) -> Dict[str, Any]:
+    """Drive the watcher live: tick the engine, rewrite the scene file each step.
+
+    Blocking helper for demos/tests — open `launch_scene()` first (or pass a
+    path the watcher already follows), then this keeps it fresh at `hz`.
+    Returns {"status": "success", "ticks": done, "path": ...}.
+    """
+    from engine.mtt_engine.loop import get_engine
+
+    eng = engine or get_engine()
+    try:
+        total = max(1, int(ticks))
+    except (TypeError, ValueError):
+        total = 120
+    try:
+        rate = min(30.0, max(0.5, float(hz)))
+    except (TypeError, ValueError):
+        rate = 4.0
+    dest = str(path or default_scene_path())
+    world = getattr(eng, "world", None)
+    done = 0
+    try:
+        step = 1.0 / rate
+    except ZeroDivisionError:
+        step = 0.25
+    for _ in range(total):
+        try:
+            eng.tick()
+        except Exception as exc:
+            _warn(f"render_wgpu: follow tick failed ({exc})")
+        write_scene_file(world, dest)
+        done += 1
+        try:
+            time.sleep(step)
+        except Exception:
+            break
+    return {"status": "success", "ticks": done, "path": dest}
+
+
+def check_scene(path: str | None = None) -> Dict[str, Any]:
+    """Headless-validate a scene file via the binary (`--check`, no window).
+
+    Returns {"status": "success", "output": ...} or error dict. Never raises.
+    """
+    dest = str(path or default_scene_path())
+    if not Path(dest).is_file():
+        return {"status": "error", "message": f"scene file not found: {dest}", "path": dest}
+    binary = cube_binary()
+    if binary is None:
+        return {"status": "error", "message": "mtt_cube not built yet", "path": dest}
+    try:
+        proc = subprocess.run(
+            [binary, "--check", dest],
+            capture_output=True, text=True, timeout=15,
+        )
+        output = (proc.stdout or proc.stderr or "").strip()
+        if proc.returncode == 0:
+            return {"status": "success", "output": output, "path": dest}
+        return {"status": "error", "message": output or f"exit {proc.returncode}", "path": dest}
+    except Exception as exc:
+        _warn(f"render_wgpu: check failed ({exc})")
+        return {"status": "error", "message": str(exc), "path": dest}
+
+
+__all__ = ["cube_binary", "how_to_run", "launch_cube", "run",
+           "default_scene_path", "write_scene_file", "launch_scene",
+           "follow_scene", "check_scene"]
 
 
 if __name__ == "__main__":

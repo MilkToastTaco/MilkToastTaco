@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle id="2026_cfmoto_uforce_u6_ev" name="CFMOTO UFORCE U6 EV 2026" category="utv" year="2026">
+    <description>Pure-electric utility terrain vehicle.</description>
+    <physics mass_kg="800" top_speed_kmh="80" accel_ms2="4.0" brake_ms2="9.0" drag="0.45" />
+    <engine part="cfmoto/cfmoto_pmsm_35kw" />
+    <fuel capacity_l="15" type="electric" usage_l_per_100km="13.5" />
+    <drivetrain layout="4x4" efficiency="0.9" />
+    <wheels count="4" radius_m="0.32" />
+    <suspension type="independent" />
+    <brakes abs="false" bias_front="0.6" />
+    <cargo volume="flatbed" capacity_m3="0.5" max_kg="250" bed_length_m="1.0" bed_width_m="1.3" />
+</vehicle>

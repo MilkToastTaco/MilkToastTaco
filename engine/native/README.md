@@ -22,3 +22,22 @@
 # Verified 22/09/2026: cargo check + cargo build clean, binary launches and
 # renders continuously (20s soak, no errors). Needs a desktop + GPU drivers —
 # headless CI can't open the window, so this stays a manual check.
+
+# Scene view (renderer milestone 2 — ECS entities as instanced cubes)
+#
+#   mtt_cube --scene scene.json     # one cube per entity, file watched ~2Hz
+#   mtt_cube --check scene.json     # headless validation, exit 0/1 (no window)
+#   mtt_cube --help
+#
+# Format: {"entities": [{"id": 1, "pos": [x, y, z]}]} (z-up meters, matches
+# engine/mtt_engine/scene.py snapshots). Rows decode leniently — one bad row
+# is skipped, never kills the reload. Positions are centred + fit to ~2 view
+# units, colours cycle an 8-palette by id, title shows the live count.
+# From Python:
+#
+#   from engine.mtt_engine.render_wgpu import launch_scene, follow_scene
+#   launch_scene()          # snapshot default world + open watcher (detached)
+#   follow_scene(ticks=120) # tick engine, rewrite file at 4Hz (blocking)
+#
+# Verified 23/09/2026: --check on mixed good/bad file skips bad rows with
+# bbox summary; live watcher survived 3->6 entity rewrite; 298 pytest pass.

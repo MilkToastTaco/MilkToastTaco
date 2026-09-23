@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle id="2026_kubota_rtv_xg850_sidekick" name="Kubota RTV-XG850 Sidekick 2026" category="utv" year="2026">
+    <description>Utility vehicle designed for performance and off-road versatility.</description>
+    <physics mass_kg="799" top_speed_kmh="64" accel_ms2="3.5" brake_ms2="8.0" drag="0.5" />
+    <engine part="kubota/kubota_851cc" />
+    <fuel capacity_l="32" type="petrol" usage_l_per_100km="8.5" />
+    <drivetrain layout="4x4" efficiency="0.85" />
+    <wheels count="4" radius_m="0.32" />
+    <suspension type="independent" />
+    <brakes abs="false" bias_front="0.6" />
+    <cargo volume="flatbed" capacity_m3="0.5" max_kg="453" bed_length_m="1.0" bed_width_m="1.4" />
+</vehicle>

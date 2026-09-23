@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle id="2026_cfmoto_uforce_600_eps" name="CFMOTO UFORCE 600 EPS 2026" category="utv" year="2026">
+    <description>Utility side-by-side vehicle designed for performance and versatility.</description>
+    <physics mass_kg="750" top_speed_kmh="80" accel_ms2="3.8" brake_ms2="8.5" drag="0.48" />
+    <engine part="cfmoto/cfmoto_580cc" />
+    <fuel capacity_l="35" type="petrol" usage_l_per_100km="10.0" />
+    <drivetrain layout="4x4" efficiency="0.85" />
+    <wheels count="4" radius_m="0.32" />
+    <suspension type="independent" />
+    <brakes abs="false" bias_front="0.6" />
+    <cargo volume="flatbed" capacity_m3="0.5" max_kg="280" bed_length_m="1.0" bed_width_m="1.3" />
+</vehicle>

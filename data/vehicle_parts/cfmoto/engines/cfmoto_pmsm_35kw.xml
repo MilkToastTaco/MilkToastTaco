@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<part id="cfmoto_pmsm_35kw" type="engine" manufacturer="cfmoto" name="CFMOTO PMSM 35kW">
+    <description>Permanent Magnet Synchronous Motor.</description>
+    <engine displacement_cc="0" cylinders="0" compression_ratio="0"
+            power_kw="35" torque_nm="74" idle_rpm="0"
+            redline_rpm="12000" fuel_per_hour_full="15.0" fuel_type="electric" />
+</part>
