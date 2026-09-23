@@ -7,6 +7,70 @@ import time
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
+# Base directory - needed for launcher selection
+# ---------------------------------------------------------------------------
+BASE_DIR = Path(__file__).resolve().parent
+
+# ---------------------------------------------------------------------------
+# Launcher selection: check for --old flag to use old Python launcher,
+# otherwise launch the new rust-based launcher by default.
+# ---------------------------------------------------------------------------
+
+def _should_use_old_launcher() -> bool:
+    """Check if --old flag is present to use the old Python launcher."""
+    return "--old" in sys.argv
+
+def _launch_rust_launcher() -> None:
+    """Launch the new rust-based launcher from launcher/ directory."""
+    launcher_dir = BASE_DIR / "launcher"
+    
+    # Try to find the built executable
+    # Check debug build first (most common during development)
+    debug_exe = launcher_dir / "target" / "debug" / "mtt_launcher.exe"
+    release_exe = launcher_dir / "target" / "release" / "mtt_launcher.exe"
+    
+    launcher_exe = None
+    if debug_exe.exists():
+        launcher_exe = debug_exe
+    elif release_exe.exists():
+        launcher_exe = release_exe
+    
+    if launcher_exe is None:
+        print("[MTT] Rust launcher not built yet.")
+        print("[MTT] Building rust launcher...")
+        try:
+            subprocess.run(["cargo", "build", "--manifest-path", str(launcher_dir / "Cargo.toml")], check=True)
+            debug_exe = launcher_dir / "target" / "debug" / "mtt_launcher.exe"
+            if debug_exe.exists():
+                launcher_exe = debug_exe
+            else:
+                print("[MTT] ERROR: Failed to build rust launcher")
+                sys.exit(1)
+        except subprocess.CalledProcessError:
+            print("[MTT] ERROR: Failed to build rust launcher")
+            print("[MTT] Make sure Rust/Cargo is installed")
+            sys.exit(1)
+        except FileNotFoundError:
+            print("[MTT] ERROR: Cargo not found. Install Rust from https://rustup.rs")
+            sys.exit(1)
+    
+    print("[MTT] Launching rust-based launcher...")
+    try:
+        # Use CREATE_NEW_PROCESS_GROUP on Windows to avoid Ctrl+C propagation
+        if os.name == "nt":
+            subprocess.Popen([str(launcher_exe)], creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            subprocess.Popen([str(launcher_exe)])
+        sys.exit(0)
+    except Exception as exc:
+        print(f"[MTT] ERROR: Failed to launch rust launcher: {exc}")
+        sys.exit(1)
+
+# Check for --old flag and launch appropriate launcher
+if not _should_use_old_launcher():
+    _launch_rust_launcher()
+
+# ---------------------------------------------------------------------------
 # Self-bootstrap: make sure a fresh checkout with only Python installed can
 # still run `python main.py` by auto-installing requirements.txt first.
 #
@@ -14,7 +78,6 @@ from pathlib import Path
 # those third-party packages are exactly what we may need to install.
 # ---------------------------------------------------------------------------
 
-BASE_DIR = Path(__file__).resolve().parent
 REQUIREMENTS_FILE = BASE_DIR / "requirements.txt"
 
 # Used only if requirements.txt is missing (e.g. partial download).
