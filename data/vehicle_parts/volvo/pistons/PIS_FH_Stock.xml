@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo FH stock pistons — neutral baseline (no thermal bonus, no
+    compression change, no extra friction). The mod shop upgrades from here.
+-->
+<part id="PIS_FH_Stock" type="pistons" manufacturer="volvo" name="Volvo FH Stock Pistons"
+      fits_engine="volvo/D13B volvo/D17A" mount="FH_T4">
+    <description>Stock FH pistons. Round, aluminium, employed.</description>
+    <pistons compression_delta="0.0" thermal_bonus_pct="0.0" friction_pct="0.0" mount="FH_T4" />
+</part>

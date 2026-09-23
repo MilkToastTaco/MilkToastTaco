@@ -94,12 +94,22 @@ separate family from the existing HD `dodge_ram_2500`.
 
 - Throttle accelerates toward top speed (drag tapers near the top);
   brake decelerates; no input coasts down. v1 has no reverse.
-- A fitted turbo scales acceleration (`power_scale = 1 + boost/100`) and
-  fuel burn (`fuel_penalty_pct`); top speed stays drag-limited. See
-  `docs/vehicle_parts.md`.
+- Power/torque/fuel figures come from the engine simulator
+  (`docs/engine_sim.md`) — displacement, compression, boost and the
+  fitted internals (crankshaft/pistons/injectors) decide them, not
+  hardcoded ratings. A fitted turbo scales acceleration
+  (`power_scale = 1 + boost/100`) and fuel burn (`fuel_penalty_pct`);
+  top speed stays drag-limited.
+- Starting needs a capable starter: an undersized fitted starter refuses
+  to crank (`vehicle.start` errors). No starter block = stock built-in.
+- Coolant integrates every tick (waste heat vs radiator rejection,
+  thermostat at ~88 °C). Sustained equilibrium past 118 °C cooks the
+  block (~9 damage/min) and shouts `vehicle.overheated`. `vehicle.get`
+  reports `rpm`, `coolant_temp_c` + `coolant_state` (ok/warm/hot/overheat).
 - Steering turns the heading (~45°/s at full lock, scaled by speed).
-- Fuel burn = idle trickle + full-load rate × throttle; empty tank cuts
-  the engine and shouts `vehicle.fuel_empty`.
+- Fuel burn = idle trickle + BSFC-derived full-load rate × throttle
+  (honest numbers — roughly 2x the old arcade rates, plan fuel stops);
+  empty tank cuts the engine and shouts `vehicle.fuel_empty`.
 - Every km adds `tick_wear_per_km` damage to all tracked parts.
 - Destroyed (condition 0) forces the engine off and blocks restart.
 - One bad vehicle warns and is skipped — the tick never dies.

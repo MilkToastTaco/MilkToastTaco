@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo FH stock injectors — adequate flow for stock power, no
+    efficiency tricks. Omits flow_cc_min (stock delivery assumed
+    adequate); upgraded injectors state both flow and efficiency.
+-->
+<part id="INJ_FH_Stock" type="injectors" manufacturer="volvo" name="Volvo FH Stock Injectors"
+      fits_engine="volvo/D13B volvo/D17A" mount="FH_T4">
+    <description>Stock FH injectors. Adequate, honest, boring.</description>
+    <injectors efficiency_bonus_pct="0.0" mount="FH_T4" />
+</part>

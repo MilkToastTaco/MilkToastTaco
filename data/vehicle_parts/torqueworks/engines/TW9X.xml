@@ -9,7 +9,8 @@
 -->
 <part id="TW9X" type="engine" manufacturer="torqueworks" name="TorqueWorks TW9X" aftermarket="true">
     <description>15L aftermarket monster. Warranty voider.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Explicit redline: the
+         crate's valvetrain is rated past its piston-speed limit. -->
     <engine displacement_cc="15000" cylinders="6" compression_ratio="16.5"
-            power_kw="450" torque_nm="3200" idle_rpm="650"
-            redline_rpm="2300" fuel_per_hour_full="42.0" fuel_type="diesel" />
+            fuel_type="diesel" boost_ratio="2.8" redline_rpm="2300" />
 </part>

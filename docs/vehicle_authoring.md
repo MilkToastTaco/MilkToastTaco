@@ -13,7 +13,8 @@ one vehicle doc, make it this one.
 3. **Fill subsystem blocks** (all optional, all override-able):
    `physics`, `engine`, `fuel`, `transmission`, `drivetrain`, `differential`,
    `wheels`, `tires`, `suspension`, `steering`, `brakes`, `electrical`,
-   `turbo`, `damage_weights`. Copy the closest sibling model and change
+   `turbo`, `starter`, `crankshaft`, `injectors`, `pistons`, `radiator`,
+   `damage_weights`. Copy the closest sibling model and change
    what differs (or use `extends=` — see below).
 4. **Reference parts, don't paste stats**: `<engine part="volvo/D13B" />`
    instead of inline numbers. Inline attributes still work and override the
@@ -38,11 +39,18 @@ one vehicle doc, make it this one.
 ```xml
 <part id="D13B" type="engine" manufacturer="volvo" name="Volvo D13B">
     <description>12.8L straight-6, the 2012 FH workhorse.</description>
+    <!-- Ratings are COMPUTED (see docs/engine_sim.md): physics in, figures out. -->
     <engine displacement_cc="12800" cylinders="6" compression_ratio="17.5"
-            power_kw="340" torque_nm="2500" idle_rpm="600"
-            redline_rpm="2100" fuel_per_hour_full="36.0" fuel_type="diesel" />
+            fuel_type="diesel" boost_ratio="2.7" />
 </part>
 ```
+
+Engines also take `volumetric_efficiency`, `bore_mm`/`stroke_mm`, and
+explicit `idle_rpm`/`redline_rpm` overrides (valvetrain-limited mills).
+Engine internals are their own parts (`starter`, `crankshaft`,
+`injectors`, `pistons`, `radiator` — same 3 steps, spec child named
+after the type) fitted as vehicle blocks; missing blocks mean stock
+built-in. `vehicle.engine_info` shows the computed result.
 
 ## Fitment in depth (`fits_*` + mounts)
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks FlowMax injectors — AFTERMARKET. +4% atomization and
+    delivery headroom to 255 L/h: uncaps heavily-boosted builds that
+    would otherwise run injector-limited (see fuel_limited in
+    vehicle.engine_info).
+-->
+<part id="TW_FlowMax" type="injectors" manufacturer="torqueworks" name="TorqueWorks FlowMax Injectors" aftermarket="true">
+    <description>Aftermarket high-flow injectors. Never the bottleneck again.</description>
+    <injectors efficiency_bonus_pct="4.0" flow_cc_min="5000" />
+</part>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo FH stock crankshaft — forged, standard rev limit.
+    Neutral vs the simulator's code defaults (10 m/s piston speed), so a
+    stock FH simulates identically with or without this fitted; it exists
+    so the 2012 FH shows a full engine assembly and the mod shop has a
+    baseline to upgrade from. Fits D13B/D17A (whitelist) on the FH_T4
+    mount standard.
+-->
+<part id="CR_FH_Stock" type="crankshaft" manufacturer="volvo" name="Volvo FH Stock Crank"
+      fits_engine="volvo/D13B volvo/D17A" mount="FH_T4">
+    <description>Stock forged FH crank. Does its job, nothing more.</description>
+    <crankshaft max_piston_speed_mps="10.0" friction_pct="0.0" weight_kg="92" mount="FH_T4" />
+</part>

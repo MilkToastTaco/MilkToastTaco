@@ -44,14 +44,14 @@ Part file shape (spec child is named after the type; generic `<spec>` works too)
 ```xml
 <part id="D13B" type="engine" manufacturer="volvo" name="Volvo D13B">
     <description>12.8L straight-6, the 2012 FH workhorse.</description>
+    <!-- Ratings are COMPUTED (see docs/engine_sim.md): physics in, figures out. -->
     <engine displacement_cc="12800" cylinders="6" compression_ratio="17.5"
-            power_kw="340" torque_nm="2500" idle_rpm="600"
-            redline_rpm="2100" fuel_per_hour_full="36.0" fuel_type="diesel" />
+            fuel_type="diesel" boost_ratio="2.7" mount="FH_T4" />
 </part>
 ```
 
 Rules: `id` required (falls back to file stem); `type` should be one of the
-11 subsystem blocks (unknown types warn but still load); `manufacturer`
+16 subsystem blocks (unknown types warn but still load); `manufacturer`
 defaults to the folder name; numbers parse as numbers, rest stays strings.
 One corrupt file warns + skips, the rest still load.
 
@@ -87,16 +87,54 @@ aftermarket files; TorqueWorks just happens to be aftermarket-only.
 
 ## Engine stats
 
-`engine_spec()` now carries the part-driven fields alongside the sim ones:
+`engine_spec()` reports simulator-derived figures (same keys as always,
+so dashboards keep working):
 
-| field | example (D17A) | used by |
+| field | example (2020 FH, R-Sport) | used by |
 |---|---|---|
-| `power_kw` / `power_hp` (derived) | 390 / 530 | sim + dashboards |
-| `torque_nm` | 3000 | dashboards, future curves |
-| `displacement_cc` | 17000 | dashboards, mod shop |
-| `cylinders` | 6 | dashboards |
-| `compression_ratio` | 18.0 | dashboards |
-| `idle_rpm` / `redline_rpm` / `fuel_per_hour_full` | 550 / 2100 / 37.0 | sim |
+| `power_kw` / `power_hp` (derived) | 464 / 631 | sim + dashboards |
+| `torque_nm` (peak) | 3072 | dashboards, dyno |
+| `displacement_cc` / `cylinders` / `compression_ratio` | 17000 / 6 / 18.3 | sim inputs |
+| `idle_rpm` / `redline_rpm` (derived unless overridden) | 564 / 2054 | sim, dyno tach |
+| `fuel_per_hour_full` (BSFC-derived) | 101.6 | sim burn |
+| extras: `bsfc_gpkwh` / `bmep_bar` / `bte` / `rated_rpm` / `engine_source` | 186 / 23.4 / 0.45 / sim | dyno, mod shop |
+
+Full model (Otto efficiency, torque curve, thermal, starter gate):
+`docs/engine_sim.md`.
+
+## Engine internals (`starter`, `crankshaft`, `injectors`, `pistons`) + `radiator`
+
+One engine, many builds. These five part kinds slot into their own
+vehicle blocks and feed the simulator — the same engine part makes
+different power, revs, economy and coolant load depending on what's
+bolted to it:
+
+```xml
+<!-- 2012 FH: full stock assembly (neutral vs sim defaults) -->
+<engine part="volvo/D13B" />
+<starter part="volvo/ST_FH_Stock" />
+<crankshaft part="volvo/CR_FH_Stock" />
+<injectors part="volvo/INJ_FH_Stock" />
+<pistons part="volvo/PIS_FH_Stock" />
+<radiator part="volvo/RAD_FH_Stock" />
+```
+
+- `crankshaft`: `stroke_mm` (override), `max_piston_speed_mps`
+  (redline), `friction_pct` (loss, negative = coatings).
+- `pistons`: `compression_delta`, `thermal_bonus_pct`, `friction_pct`.
+- `injectors`: `efficiency_bonus_pct` (BTE), `flow_cc_min` (delivery
+  ceiling — undersized injectors cap power, reported as `fuel_limited`).
+- `starter`: `cranking_kw` (~0.45 kW per diesel litre; weak starters
+  refuse to crank at `vehicle.start`).
+- `radiator`: `rejection_kw` (omit = auto-sized stock, never overheats),
+  `coolant_l` (thermal inertia).
+
+Fitment is the generic system: `fits_engine` whitelists and/or `mount`
+standards (e.g. `FH_T4`), universal when absent. The 2020 FH wears OEM
+R-Sport internals (D17A-whitelist-only, no mount tag — can't leak onto a
+D13B); TorqueWorks sells universal aftermarket upgrades (mod-shop stock:
+`vehicle.compatible_parts def_id="..." ptype="injectors"`). Missing
+blocks mean stock built-in, so old vehicles simulate untouched.
 
 ## Turbos / superchargers (`type="turbo"`, `vehicle_turbo.py`)
 
@@ -115,8 +153,9 @@ is a booster on the engine's rated figures:
   reported `power_kw`; `torque_boost_pct` scales reported torque.
 - `fuel_penalty_pct` scales the whole fuel-burn rate (boost is thirsty).
 - `redline_shift_rpm` is carried for dashboards; curves use it later.
-- v1 arcade mapping: top speed stays drag-limited. The 2012 FH (D13B + 12%
-  boost = 380.8 kW) vs the NA 2020 FH (390 kW) makes a nice demo pair.
+- v1 arcade mapping: top speed stays drag-limited. The boosted 2012 FH
+  (sim 376.5 kW + 12% = 421.7 kW) vs the NA 2020 flagship (sim 464 kW
+  with R-Sport internals) makes a nice demo pair.
 
 ## Compatibility (`fits_*`, enforced at load)
 
@@ -177,6 +216,10 @@ Missing targets and cycles load standalone (warn) and fail validation.
 - `vehicle.list_parts` (filters: `ptype=`/`type=`, `manufacturer=`, `aftermarket=`)
 - `vehicle.part_info part="volvo/D17A"`
 - `vehicle.compatible_parts def_id="2012_volvo_fh" ptype="turbo"`
+- `vehicle.compatible_parts def_id="2012_volvo_fh" ptype="injectors"`
+  (mod-shop query works for every part kind, internals included)
+- `vehicle.engine_info def_id="2012_volvo_fh"` (sim report: ratings,
+  torque curve, cooling, starter, fitted sub-parts)
 
 ```python
 from game.core.systems.vehicles import vehicle_parts as vp

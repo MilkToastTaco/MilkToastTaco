@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <part id="kubota_851cc" type="engine" manufacturer="kubota" name="Kubota 851cc">
     <description>851cc water-cooled gasoline engine.</description>
+    <!-- Simulator physics: ratings are COMPUTED (idle/redline derive). -->
     <engine displacement_cc="851" cylinders="2" compression_ratio="9.5"
-            power_kw="36" torque_nm="65" idle_rpm="1100"
-            redline_rpm="7500" fuel_per_hour_full="10.0" fuel_type="petrol" />
+            fuel_type="petrol" boost_ratio="1.0" />
 </part>

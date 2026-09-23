@@ -44,8 +44,11 @@ class TestRegistry(PartsCase):
         self.assertEqual(spec["displacement_cc"], 12800)
         self.assertEqual(spec["cylinders"], 6)
         self.assertEqual(spec["compression_ratio"], 17.5)
-        self.assertEqual(spec["power_kw"], 340)
-        self.assertEqual(spec["torque_nm"], 2500)
+        self.assertEqual(spec["boost_ratio"], 2.7)
+        self.assertEqual(spec["fuel_type"], "diesel")
+        # Ratings are computed by the simulator, never stored on the part.
+        self.assertNotIn("power_kw", spec)
+        self.assertNotIn("torque_nm", spec)
 
     def test_bare_id_lookup_when_unique(self):
         self.assertEqual(vp.get_part("d13b")["key"], "volvo/d13b")
@@ -157,9 +160,14 @@ class TestVehicleRefs(PartsCase):
         d20 = vs.get_def("2020_volvo_fh")
         self.assertEqual(d12["engine_part"], "volvo/d13b")
         self.assertEqual(d20["engine_part"], "volvo/d17a")
-        self.assertEqual(d12["engine"]["power_kw"], 340)
+        self.assertEqual(d12["engine"]["displacement_cc"], 12800)
         self.assertEqual(d20["engine"]["displacement_cc"], 17000)
-        self.assertEqual(d20["engine"]["torque_nm"], 3000)
+        # No stored ratings anymore — the simulator computes them.
+        self.assertNotIn("power_kw", d12["engine"])
+        self.assertNotIn("torque_nm", d20["engine"])
+        # ...and the computed figures land near the old ratings.
+        self.assertAlmostEqual(engine_spec(d12)["power_kw"], 376.5, delta=3.0)
+        self.assertAlmostEqual(engine_spec(d20)["power_kw"], 464.0, delta=5.0)
 
     def test_light_pickups_resolve_from_parts(self):
         f150 = vs.get_def("2018_ford_f150")
@@ -167,25 +175,31 @@ class TestVehicleRefs(PartsCase):
         self.assertEqual(f150["family"], "ford_f150")
         self.assertEqual(f150["engine_part"], "ford/coyote_5_0")
         self.assertEqual(f150["transmission_part"], "ford/10r80")
-        self.assertEqual(f150["engine"]["power_kw"], 295)
+        self.assertEqual(f150["engine"]["displacement_cc"], 4951)
+        self.assertAlmostEqual(engine_spec(f150)["power_kw"], 269.8, delta=3.0)
         self.assertEqual(ram["family"], "dodge_ram_1500")
         self.assertEqual(ram["engine_part"], "dodge/hemi_5_7")
         self.assertEqual(ram["transmission_part"], "dodge/8hp70")
-        self.assertEqual(ram["engine"]["torque_nm"], 556)
+        self.assertAlmostEqual(engine_spec(ram)["torque_nm"], 556.3, delta=3.0)
 
-    def test_engine_spec_carries_part_stats(self):
+    def test_engine_spec_computed_by_simulator(self):
         spec = engine_spec(vs.get_def("2020_volvo_fh"))
-        self.assertEqual(spec["power_kw"], 390)
-        self.assertAlmostEqual(spec["power_hp"], 390 * 1.35962, places=2)
-        self.assertEqual(spec["torque_nm"], 3000)
+        # R-Sport pistons add 0.3 compression; everything derives.
+        self.assertEqual(spec["compression_ratio"], 18.3)
+        self.assertAlmostEqual(spec["power_kw"], 464.0, delta=5.0)
+        self.assertAlmostEqual(spec["power_hp"], 464.0 * 1.35962, delta=8.0)
+        self.assertAlmostEqual(spec["torque_nm"], 3071.5, delta=12.0)
         self.assertEqual(spec["displacement_cc"], 17000)
         self.assertEqual(spec["cylinders"], 6)
-        self.assertEqual(spec["compression_ratio"], 18.0)
+        self.assertEqual(spec["engine_source"], "sim")
+        # The sport crank lets it rev past the stock piston-speed limit.
+        self.assertGreater(spec["redline_rpm"], 2000.0)
 
     def test_inline_blocks_still_work_without_parts(self):
         d = vs.get_def("sim_sedan")  # no part refs at all
         self.assertIsNone(d["engine_part"])
-        self.assertEqual(d["engine"]["power_kw"], 110)
+        self.assertEqual(d["engine"]["displacement_cc"], 2000)
+        self.assertAlmostEqual(engine_spec(d)["power_kw"], 100.0, delta=2.0)
 
     def test_inline_attrs_override_part(self):
         import tempfile
@@ -234,13 +248,14 @@ class TestVehicleRefs(PartsCase):
     def test_spawned_fh_reports_part_engine(self):
         v = vs.spawn("2020_volvo_fh")["vehicle"]
         self.assertEqual(v["year"], 2020)
-        # Sim still burns the part's fuel rate (37 L/h full load).
+        # Sim burns the simulator's BSFC-derived rate (~101.6 L/h full
+        # load + 5% idle trickle, no turbo on the 2020).
         vs.start_engine(v["instance_id"])
         vs.set_input(v["instance_id"], throttle=1.0)
         before = vs.get_vehicle(v["instance_id"])["fuel_l"]
         vs.tick(3600.0)  # one sim-hour at full chat
         after = vs.get_vehicle(v["instance_id"])["fuel_l"]
-        self.assertAlmostEqual(before - after, 37.0, delta=2.0)
+        self.assertAlmostEqual(before - after, 101.6 * 1.05, delta=4.0)
 
 
 class TestPartCommands(PartsCase):
@@ -291,11 +306,13 @@ class TestTurbos(PartsCase):
             effective_power_kw, effective_torque_nm, has_turbo)
         d12 = vs.get_def("2012_volvo_fh")
         self.assertTrue(has_turbo(d12))
-        self.assertAlmostEqual(effective_power_kw(d12), 340 * 1.12, places=1)
-        self.assertAlmostEqual(effective_torque_nm(d12), 2500 * 1.15, places=1)
+        # Simulator NA figures (376.5 kW / 2380.8 Nm) with the 12/15%
+        # turbo post-scale.
+        self.assertAlmostEqual(effective_power_kw(d12), 376.5 * 1.12, delta=3.0)
+        self.assertAlmostEqual(effective_torque_nm(d12), 2380.8 * 1.15, delta=8.0)
         d20 = vs.get_def("2020_volvo_fh")
         self.assertFalse(has_turbo(d20))
-        self.assertAlmostEqual(effective_power_kw(d20), 390, places=1)
+        self.assertAlmostEqual(effective_power_kw(d20), 464.0, delta=5.0)
 
     def test_boost_scales_acceleration(self):
         # Same truck, same throttle: boost must reach higher speed.
@@ -318,12 +335,13 @@ class TestTurbos(PartsCase):
         before = vs.get_vehicle(iid)["fuel_l"]
         vs.tick(3600.0)
         after = vs.get_vehicle(iid)["fuel_l"]
-        # 36 L/h * 1.05 penalty, +/- wear-idle tolerance.
-        self.assertAlmostEqual(before - after, 36.0 * 1.05, delta=2.0)
+        # Simulator full-load burn (~86.6 L/h incl. idle trickle) with the
+        # 5% turbo thirst on top.
+        self.assertAlmostEqual(before - after, 86.6 * 1.05 * 1.05, delta=4.0)
 
     def test_spawn_view_reports_boost(self):
         v = vs.spawn("2012_volvo_fh")["vehicle"]
-        self.assertAlmostEqual(v["power_kw"], 380.8, places=1)
+        self.assertAlmostEqual(v["power_kw"], 421.7, delta=2.0)
         self.assertEqual(v["power_boost_pct"], 12)
 
 

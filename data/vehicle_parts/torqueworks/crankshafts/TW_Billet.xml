@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks Billet crank — AFTERMARKET. Billet steel revs to a
+    14 m/s piston speed with diamond-like low-friction coating.
+    Universal fit (no fits_*): the mod shop can bolt it anywhere, but
+    check the block can take the revs first.
+-->
+<part id="TW_Billet" type="crankshaft" manufacturer="torqueworks" name="TorqueWorks Billet Crank" aftermarket="true">
+    <description>Aftermarket billet crank. Revs to the moon, warranty to the bin.</description>
+    <crankshaft max_piston_speed_mps="14.0" friction_pct="-2.0" weight_kg="78" />
+</part>

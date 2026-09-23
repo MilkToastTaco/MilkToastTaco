@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo R-Sport crank — OEM performance line (NOT aftermarket, so stock
+    flagships can wear it). Higher piston-speed limit lets the D17A rev
+    ~100 rpm further; low-friction coating trims losses. Whitelist-only
+    fitment (no mount tag): fits the D17A and nothing else, so it can
+    never leak onto a D13B via the FH_T4 mount.
+-->
+<part id="CR_RSport" type="crankshaft" manufacturer="volvo" name="Volvo R-Sport Crank"
+      fits_engine="volvo/D17A">
+    <description>OEM sport crank for the D17A. Revs a little further.</description>
+    <crankshaft max_piston_speed_mps="10.5" friction_pct="-1.0" weight_kg="88" />
+</part>

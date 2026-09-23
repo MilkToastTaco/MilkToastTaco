@@ -52,6 +52,9 @@ class Vehicle:
     engine_on: bool = False
     fuel_l: float = 0.0
     odometer_km: float = 0.0
+    # Coolant temperature in C (engine simulator thermal model; spawns at
+    # ambient and integrates toward equilibrium in tick()). Save-persisted.
+    coolant_temp_c: float = 15.0
     # Per-part damage 0..100 (see vehicle_damage.py for weights).
     damage: Dict[str, float] = field(default_factory=dict)
     # Loaded cargo [{"cargo_id":..., "amount":...}] (m3 bulk, count units).
@@ -118,6 +121,7 @@ class Vehicle:
             engine_on=bool(data.get("engine_on", False)),
             fuel_l=max(0.0, _f(data.get("fuel_l", 0.0))),
             odometer_km=max(0.0, _f(data.get("odometer_km", 0.0))),
+            coolant_temp_c=_f(data.get("coolant_temp_c", 15.0), 15.0),
             damage=clean_dmg,
             cargo=clean_cargo,
         )

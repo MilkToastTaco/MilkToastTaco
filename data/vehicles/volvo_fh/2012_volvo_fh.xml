@@ -12,6 +12,12 @@
     <physics mass_kg="8000" top_speed_kmh="120" accel_ms2="2.6" brake_ms2="7.0" drag="0.6" />
     <!-- Engine/gearbox/turbo/diff stats live in data/vehicle_parts/ -->
     <engine part="volvo/D13B" />
+    <!-- Full engine assembly: stock internals (neutral vs sim defaults) -->
+    <starter part="volvo/ST_FH_Stock" />
+    <crankshaft part="volvo/CR_FH_Stock" />
+    <injectors part="volvo/INJ_FH_Stock" />
+    <pistons part="volvo/PIS_FH_Stock" />
+    <radiator part="volvo/RAD_FH_Stock" />
     <fuel capacity_l="400" type="diesel" usage_l_per_100km="27.0" />
     <transmission part="volvo/I-Shift_AT2612" />
     <turbo part="volvo/TB_K24" />

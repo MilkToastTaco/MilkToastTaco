@@ -5,8 +5,9 @@
 -->
 <part id="coyote_5_0" type="engine" manufacturer="ford" name="Ford Coyote 5.0">
     <description>5.0L V8, the F-150 petrol workhorse.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Redline derives from
+         crank stroke (no explicit rpm attrs needed). -->
     <engine displacement_cc="4951" cylinders="8" compression_ratio="12.0"
-            power_kw="295" torque_nm="542" idle_rpm="650"
-            redline_rpm="6500" fuel_per_hour_full="22.0" fuel_type="petrol"
+            fuel_type="petrol" boost_ratio="1.0"
             mount="F150_V8" />
 </part>

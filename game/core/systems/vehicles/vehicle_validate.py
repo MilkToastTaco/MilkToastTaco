@@ -50,7 +50,10 @@ KNOWN_ATTRS: Dict[str, set] = {
     "physics": {"mass_kg", "top_speed_kmh", "accel_ms2", "brake_ms2", "drag", "part"},
     "engine": {"power_kw", "torque_nm", "displacement_cc", "cylinders",
                "compression_ratio", "idle_rpm", "redline_rpm",
-               "fuel_per_hour_full", "fuel_type", "mount", "part"},
+               "fuel_per_hour_full", "fuel_type", "mount", "part",
+               # Engine simulator physics inputs (see vehicle_engine_sim.py).
+               "bore_mm", "stroke_mm", "boost_ratio",
+               "volumetric_efficiency"},
     "fuel": {"capacity_l", "type", "usage_l_per_100km", "part"},
     "transmission": {"type", "gears", "part"},
     "drivetrain": {"layout", "efficiency", "part"},
@@ -63,6 +66,14 @@ KNOWN_ATTRS: Dict[str, set] = {
     "electrical": {"battery_ah", "voltage", "part"},
     "turbo": {"kind", "power_boost_pct", "torque_boost_pct",
               "fuel_penalty_pct", "redline_shift_rpm", "mount", "part"},
+    # Engine sub-component parts (see vehicle_engine_sim.py for schemas).
+    "starter": {"cranking_kw", "weight_kg", "mount", "part"},
+    "crankshaft": {"stroke_mm", "max_piston_speed_mps", "friction_pct",
+                   "weight_kg", "mount", "part"},
+    "injectors": {"flow_cc_min", "efficiency_bonus_pct", "mount", "part"},
+    "pistons": {"compression_delta", "thermal_bonus_pct", "friction_pct",
+                "mount", "part"},
+    "radiator": {"rejection_kw", "coolant_l", "weight_kg", "mount", "part"},
     "cargo": {"volume", "capacity_m3", "max_kg", "bed_length_m",
               "bed_width_m", "bed_height_m"},
     "damage_weights": {"engine", "transmission", "fuel", "wheels",
@@ -177,6 +188,25 @@ def _validate_vehicle_el(v: ET.Element, source: str, family: str,
             issues.append(_issue("error", source, "value",
                                  f"<engine> cylinders implausible "
                                  f"('{eng.get('cylinders')}')", vid))
+        for attr in ("boost_ratio", "volumetric_efficiency"):
+            val = _num(eng, attr)
+            if val is not None and val <= 0:
+                issues.append(_issue("error", source, "value",
+                                     f"<engine> {attr} must be > 0", vid))
+        # Legacy hardcoded ratings without physics inputs: the simulator
+        # falls back to them, but the engine should be retuned (see
+        # docs/engine_sim.md). A part ref counts as physics (the part
+        # file carries the inputs and is checked separately).
+        _eng_ref = (eng.get("part") or "").strip().lower()
+        _has_ref = bool(_eng_ref) and _eng_ref not in ("none", "off", "-", "no")
+        _has_legacy = any((eng.get(a) or "").strip() != ""
+                          for a in ("power_kw", "torque_nm", "fuel_per_hour_full"))
+        _has_physics = (eng.get("displacement_cc") or "").strip() != ""
+        if _has_legacy and not _has_physics and not _has_ref:
+            issues.append(_issue("warning", source, "legacy-engine",
+                                 "<engine> uses hardcoded power/torque "
+                                 "without displacement_cc (simulator "
+                                 "fallback — add physics inputs)", vid))
     trans = v.find("transmission")
     if trans is not None:
         val = _num(trans, "gears")
@@ -343,6 +373,16 @@ def _validate_part_el(root: ET.Element, source: str, seen_keys: Dict[str, str],
                 issues.append(_issue("error", source, "attr",
                                      f"<{ptype}> has unknown attribute "
                                      f"'{attr}' (typo?)", pid))
+        if ptype == "engine":
+            _has_legacy = any((spec_el.get(a) or "").strip() != ""
+                              for a in ("power_kw", "torque_nm",
+                                        "fuel_per_hour_full"))
+            _has_physics = (spec_el.get("displacement_cc") or "").strip() != ""
+            if _has_legacy and not _has_physics:
+                issues.append(_issue("warning", source, "legacy-engine",
+                                     "<engine> uses hardcoded power/torque "
+                                     "without displacement_cc (simulator "
+                                     "fallback — add physics inputs)", pid))
     # fits_* entries must point at real things.
     for attr, raw in (root.attrib or {}).items():
         low = attr.strip().lower()

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks aluminium radiator — AFTERMARKET. 380 kW rejection cools
+    tuned builds the stock rad can't; 40 L loop adds thermal inertia.
+    Universal fit for the mod shop.
+-->
+<part id="TW_AluRad" type="radiator" manufacturer="torqueworks" name="TorqueWorks Alu Radiator" aftermarket="true">
+    <description>Aftermarket alloy radiator. Cools silly power.</description>
+    <radiator rejection_kw="380" coolant_l="40" weight_kg="19" />
+</part>

@@ -368,8 +368,11 @@ class TestExtends(VehicleSimCase):
         self.assertEqual(d.get("extends_base"), "2012_volvo_fh")
         self.assertEqual(d.get("transmission_part"), "volvo/i-shift_at2612")
         self.assertIsNone(d.get("turbo_part"))
-        self.assertEqual(d["engine"]["power_kw"], 390)
+        self.assertEqual(d["engine_part"], "volvo/d17a")
         self.assertEqual(d["fuel"]["capacity_l"], 500)
+        # Ratings come from the simulator (R-Sport internals fitted).
+        from game.core.systems.vehicles.vehicle_engine import engine_spec
+        self.assertAlmostEqual(engine_spec(d)["power_kw"], 464.0, delta=5.0)
 
 
 class TestValidateExtends(VehicleSimCase):

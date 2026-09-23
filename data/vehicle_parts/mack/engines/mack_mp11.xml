@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <part id="mack_mp11" type="engine" manufacturer="mack" name="Mack MP11">
     <description>17L 6-cylinder in-line diesel engine.</description>
+    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md). -->
     <engine displacement_cc="17000" cylinders="6" compression_ratio="16.0"
-            power_kw="582" torque_nm="3800" idle_rpm="600"
-            redline_rpm="2100" fuel_per_hour_full="40.0" fuel_type="diesel" />
+            fuel_type="diesel" boost_ratio="2.9" />
 </part>

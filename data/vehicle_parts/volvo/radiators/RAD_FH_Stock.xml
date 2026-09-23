@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo FH stock radiator — omits rejection_kw so the simulator
+    auto-sizes it (1.35x the engine's own coolant load): stock never
+    overheats, but a swapped-in monster on this rad can. Explicit
+    32 L coolant loop.
+-->
+<part id="RAD_FH_Stock" type="radiator" manufacturer="volvo" name="Volvo FH Stock Radiator"
+      fits_engine="volvo/D13B volvo/D17A" mount="FH_T4">
+    <description>Stock FH radiator. Keeps stock power cool forever.</description>
+    <radiator coolant_l="32" weight_kg="28" mount="FH_T4" />
+</part>

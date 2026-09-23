@@ -76,11 +76,15 @@ _DEFAULT_DIR = _PROJECT_ROOT / "data" / "vehicle_parts"
 # Part kinds the vehicle loader resolves on matching <vehicle> blocks.
 # (Deliberately the same names as the vehicle subsystem blocks; "turbo"
 # covers turbos and superchargers — see vehicle_turbo.py and the part's
-# kind="turbo"|"supercharger" attribute.)
+# kind="turbo"|"supercharger" attribute. The engine internals — starter,
+# crankshaft, injectors, pistons — and the radiator feed the engine
+# simulator (see vehicle_engine_sim.py); they fit engines via the same
+# generic fits_engine/fits_family/mount system as every other part.)
 PART_TYPES = (
     "engine", "transmission", "drivetrain", "differential", "wheels",
     "tires", "suspension", "steering", "brakes", "electrical", "fuel",
     "turbo",
+    "starter", "crankshaft", "injectors", "pistons", "radiator",
 )
 
 _lock = threading.RLock()

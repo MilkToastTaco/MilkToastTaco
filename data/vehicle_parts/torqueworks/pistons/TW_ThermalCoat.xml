@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks ThermalCoat pistons — AFTERMARKET. Ceramic crowns (+3%
+    thermal efficiency) with half a point of extra compression.
+-->
+<part id="TW_ThermalCoat" type="pistons" manufacturer="torqueworks" name="TorqueWorks ThermalCoat Pistons" aftermarket="true">
+    <description>Aftermarket coated pistons. Keeps the fire where it pays.</description>
+    <pistons compression_delta="0.5" thermal_bonus_pct="3.0" friction_pct="0.0" />
+</part>

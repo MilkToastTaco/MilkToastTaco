@@ -179,6 +179,12 @@
     <field name="part" type="str" required="true" />
   </event>
 
+  <event topic="vehicle.overheated">
+    <description>A vehicle's coolant crossed the overheat threshold (engine taking damage).</description>
+    <field name="instance_id" type="str" required="true" />
+    <field name="coolant_temp_c" type="float" required="false" />
+  </event>
+
   <!-- Cargo (game/core/systems/cargo.py). Job-ledger fields included. -->
   <event topic="cargo.loaded">
     <description>Cargo was loaded onto a vehicle.</description>

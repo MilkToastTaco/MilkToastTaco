@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo FH stock starter — 8 kW cranks the 12.8L D13B (needs ~5.8 kW)
+    and the 17L D17A (needs ~7.7 kW). An undersized starter refuses to
+    turn the engine over (see vehicle_engine_sim.starter_spec).
+-->
+<part id="ST_FH_Stock" type="starter" manufacturer="volvo" name="Volvo FH Stock Starter"
+      fits_engine="volvo/D13B volvo/D17A" mount="FH_T4">
+    <description>Stock 8 kW FH starter. Turns big sixes every morning.</description>
+    <starter cranking_kw="8.0" weight_kg="14" mount="FH_T4" />
+</part>

@@ -6,8 +6,11 @@
 -->
 <part id="hemi_5_7" type="engine" manufacturer="dodge" name="Dodge Hemi 5.7">
     <description>5.7L V8, the Ram 1500 petrol mill.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Explicit redline: the
+         pushrod valvetrain is rated below its piston-speed limit.
+         volumetric_efficiency 1.05 = active intake tuning. -->
     <engine displacement_cc="5654" cylinders="8" compression_ratio="10.5"
-            power_kw="295" torque_nm="556" idle_rpm="650"
-            redline_rpm="5800" fuel_per_hour_full="23.0" fuel_type="petrol"
+            fuel_type="petrol" boost_ratio="1.0" volumetric_efficiency="1.05"
+            redline_rpm="5800"
             mount="RAM1500_V8" />
 </part>

@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <part id="a_series_1275" type="engine" manufacturer="austin" name="A-Series 1.3L">
     <description>1.3L inline-4 engine.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Explicit rpm: the old
+         pushrod valvetrain is rated below its piston-speed limit and
+         idles lumpy. -->
     <engine displacement_cc="1275" cylinders="4" compression_ratio="9.75"
-            power_kw="45" torque_nm="95" idle_rpm="850"
-            redline_rpm="6000" fuel_per_hour_full="10.0" fuel_type="petrol" />
+            fuel_type="petrol" boost_ratio="1.0"
+            idle_rpm="850" redline_rpm="6000" />
 </part>

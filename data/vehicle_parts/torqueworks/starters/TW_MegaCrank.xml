@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    TorqueWorks MegaCrank starter — AFTERMARKET. 9.5 kW turns anything up
+    to ~21 L of diesel. Universal fit for engine swaps that outgrew the
+    stock starter.
+-->
+<part id="TW_MegaCrank" type="starter" manufacturer="torqueworks" name="TorqueWorks MegaCrank Starter" aftermarket="true">
+    <description>Aftermarket 9.5 kW starter. Cranks what stock can't.</description>
+    <starter cranking_kw="9.5" weight_kg="16" />
+</part>

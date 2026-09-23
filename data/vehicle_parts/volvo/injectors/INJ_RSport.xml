@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo R-Sport injectors — OEM performance line. Better atomization
+    (+2% combustion efficiency) and headroom to 178 L/h delivery, so a
+    tuned D17A never runs injector-limited.
+-->
+<part id="INJ_RSport" type="injectors" manufacturer="volvo" name="Volvo R-Sport Injectors"
+      fits_engine="volvo/D17A">
+    <description>OEM sport injectors for the D17A. Finer spray, more headroom.</description>
+    <injectors efficiency_bonus_pct="2.0" flow_cc_min="3500" />
+</part>

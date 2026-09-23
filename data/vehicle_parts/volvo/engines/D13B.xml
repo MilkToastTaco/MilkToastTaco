@@ -7,8 +7,10 @@
 -->
 <part id="D13B" type="engine" manufacturer="volvo" name="Volvo D13B">
     <description>12.8L straight-6, the 2012 FH workhorse.</description>
+    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md).
+         boost_ratio = stock turbo integration; idle/redline derive from
+         fuel type + crank stroke (no explicit rpm attrs needed). -->
     <engine displacement_cc="12800" cylinders="6" compression_ratio="17.5"
-            power_kw="340" torque_nm="2500" idle_rpm="600"
-            redline_rpm="2100" fuel_per_hour_full="36.0" fuel_type="diesel"
+            fuel_type="diesel" boost_ratio="2.7"
             mount="FH_T4" />
 </part>

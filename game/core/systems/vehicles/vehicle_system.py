@@ -10,13 +10,14 @@ folder (see data/vehicles/sim_sedan/sim_sedan.xml); no Python changes.
 
 Bus topics (warn-only validated, see data/bus_events.xml):
   vehicle.spawned / vehicle.despawned / vehicle.fuel_empty /
-  vehicle.damaged / vehicle.destroyed / vehicle.repaired
+  vehicle.damaged / vehicle.destroyed / vehicle.repaired /
+  vehicle.overheated
 
 Commands (autodiscovered via @command):
   vehicle.list_defs, vehicle.list_families, vehicle.compatible_parts,
-  vehicle.spawn, vehicle.despawn, vehicle.get, vehicle.list, vehicle.input,
-  vehicle.start, vehicle.stop, vehicle.tick, vehicle.damage, vehicle.repair,
-  vehicle.refuel, vehicle.reset
+  vehicle.engine_info, vehicle.spawn, vehicle.despawn, vehicle.get,
+  vehicle.list, vehicle.input, vehicle.start, vehicle.stop, vehicle.tick,
+  vehicle.damage, vehicle.repair, vehicle.refuel, vehicle.reset
 
 Save provider key: "vehicle_sim" (per-vehicle grace on load).
 """
@@ -48,6 +49,13 @@ from .vehicle_parts import ensure_parts_loaded, get_part, is_compatible
 from .vehicle_controller import clamp_inputs, heading_after_steer
 from .vehicle_damage import apply_damage, blank_damage, damage_weights, is_destroyed, overall_condition
 from .vehicle_engine import fuel_rate_l_per_h
+from .vehicle_engine_sim import (
+    AMBIENT_C as _AMBIENT_C,
+    COOLANT_SHARE as _COOLANT_SHARE,
+    OVERHEAT_C as _OVERHEAT_C,
+    coolant_step as _coolant_step,
+    fuel_props as _fuel_props,
+)
 from .vehicle_fuel import consume, fuel_pct, fuel_spec, is_starved, refuel
 from .vehicle_physics import move_pos, physics_spec, step
 
@@ -139,11 +147,14 @@ def _parse_year(raw: Any, source: str, vid: str) -> Optional[int]:
 
 # Subsystem blocks that may carry part="manufacturer/id" (resolved against
 # the vehicle_parts registry; see vehicle_parts.py). damage_weights never
-# resolves (it is pure vehicle tuning, not a swappable part).
+# resolves (it is pure vehicle tuning, not a swappable part). The engine
+# internals (starter/crankshaft/injectors/pistons) and radiator feed the
+# engine simulator (see vehicle_engine_sim.py) — same ref mechanics.
 _PART_BLOCKS = (
     "physics", "engine", "fuel", "transmission", "drivetrain",
     "differential", "wheels", "tires", "suspension", "steering",
     "brakes", "electrical", "turbo",
+    "starter", "crankshaft", "injectors", "pistons", "radiator",
 )
 
 
@@ -693,6 +704,38 @@ def _vehicle_view(veh: Vehicle) -> Dict[str, Any]:
         data["power_kw"] = 0.0
         data["torque_nm"] = 0.0
         data["power_boost_pct"] = 0.0
+    # Engine simulator live state: throttle-based rpm estimate + coolant.
+    try:
+        from .vehicle_engine import engine_spec as _eng_spec
+        _espec = _eng_spec(d)
+        if veh.engine_on:
+            data["rpm"] = round(_espec["idle_rpm"] + (_espec["redline_rpm"] -
+                              _espec["idle_rpm"]) * max(0.0, min(1.0, veh.throttle)), 0)
+        else:
+            data["rpm"] = 0.0
+        data["idle_rpm"] = _espec["idle_rpm"]
+        data["redline_rpm"] = _espec["redline_rpm"]
+        data["engine_source"] = _espec.get("engine_source", "sim")
+        data["bsfc_gpkwh"] = round(_espec.get("bsfc_gpkwh", 0.0), 1)
+    except Exception:
+        data["rpm"] = 0.0
+        data["idle_rpm"] = 0.0
+        data["redline_rpm"] = 0.0
+        data["engine_source"] = "unknown"
+        data["bsfc_gpkwh"] = 0.0
+    try:
+        _temp = float(getattr(veh, "coolant_temp_c", _AMBIENT_C))
+    except (TypeError, ValueError):
+        _temp = _AMBIENT_C
+    data["coolant_temp_c"] = round(_temp, 1)
+    if _temp >= _OVERHEAT_C:
+        data["coolant_state"] = "overheat"
+    elif _temp >= 110.0:
+        data["coolant_state"] = "hot"
+    elif _temp >= 95.0:
+        data["coolant_state"] = "warm"
+    else:
+        data["coolant_state"] = "ok"
     try:
         from game.core.systems.cargo import cargo_spec, loaded_totals
         totals = loaded_totals(getattr(veh, "cargo", []))
@@ -738,7 +781,13 @@ def set_input(instance_id: str, throttle: Any = None, brake: Any = None,
 
 
 def start_engine(instance_id: str) -> Dict[str, Any]:
-    """Crank the engine (fails when starved or destroyed)."""
+    """Crank the engine (fails when starved, destroyed, or under-started).
+
+    An undersized fitted starter (cranking_kw below what the
+    displacement needs — see vehicle_engine_sim.starter_spec) refuses to
+    turn the engine over. No starter block means the stock built-in,
+    which always cranks.
+    """
     with _lock:
         veh = _vehicles.get(str(instance_id))
         if veh is None:
@@ -748,6 +797,14 @@ def start_engine(instance_id: str) -> Dict[str, Any]:
             return _err("vehicle is destroyed", instance_id=veh.instance_id)
         if is_starved(veh.fuel_l):
             return _err("tank is empty — refuel first", instance_id=veh.instance_id)
+        try:
+            from .vehicle_engine_sim import starter_spec as _starter_spec
+            crank = _starter_spec(d)
+        except Exception:
+            crank = {"ok": True}
+        if not crank.get("ok", True):
+            return _err(f"starter motor too weak ({crank.get('reason', 'undersized')})",
+                         instance_id=veh.instance_id)
         veh.engine_on = True
         return _ok(vehicle=_vehicle_view(veh))
 
@@ -904,6 +961,49 @@ def tick(dt: float = 1.0) -> Dict[str, Any]:
                         veh.engine_on = False
                         veh.throttle = 0.0
                         _shout("vehicle.fuel_empty", {"instance_id": veh.instance_id})
+                # Coolant thermal integration (engine simulator model):
+                # waste heat = fuel thermal - brake power, ~32% to
+                # coolant; the radiator rejects it (see cooling_spec).
+                # Sustained overheat cooks the engine block.
+                try:
+                    from .vehicle_turbo import effective_power_kw as _eff_kw
+                    _rated_kw = _eff_kw(d)
+                except Exception:
+                    _rated_kw = 0.0
+                try:
+                    _eng = d.get("engine", {}) if isinstance(d, dict) else {}
+                    _fuel = _fuel_props((_eng.get("fuel_type", "petrol")
+                                         if isinstance(_eng, dict) else "petrol"))
+                    _burn_rate = fuel_rate_l_per_h(
+                        d, veh.throttle if running else 0.0, running,
+                        fuel_penalty_pct=penalty if running else 0.0)
+                    _thermal_kw = (_burn_rate / 3600.0 * _fuel["rho_kg_L"] *
+                                   _fuel["lhv_J_kg"] / 1000.0)
+                    _brake_kw = _rated_kw * (veh.throttle if running else 0.0)
+                    _heat_kw = _COOLANT_SHARE * max(0.0, _thermal_kw - _brake_kw)
+                    _prev_temp = veh.coolant_temp_c
+                    veh.coolant_temp_c = _coolant_step(
+                        veh.coolant_temp_c, _heat_kw, d, dt_f,
+                        engine_damage=veh.damage.get("engine", 0.0))
+                    if veh.coolant_temp_c >= _OVERHEAT_C:
+                        if _prev_temp < _OVERHEAT_C:
+                            _shout("vehicle.overheated", {
+                                "instance_id": veh.instance_id,
+                                "coolant_temp_c": round(veh.coolant_temp_c, 1),
+                            })
+                        # ~9 damage points per minute of sustained overheat.
+                        veh.damage["engine"] = max(
+                            0.0, min(100.0, veh.damage.get("engine", 0.0) +
+                                     0.15 * dt_f))
+                        if is_destroyed(veh.damage, d) and veh.engine_on:
+                            veh.engine_on = False
+                            veh.throttle = 0.0
+                            _shout("vehicle.destroyed", {
+                                "instance_id": veh.instance_id,
+                                "def_id": veh.def_id})
+                except Exception as e:
+                    _warn(f"vehicle_system thermal step failed for "
+                          f"{veh.instance_id}: {e}")
             except Exception as e:
                 _warn(f"vehicle_system tick failed for {veh.instance_id}: {e}")
                 continue
@@ -1024,6 +1124,52 @@ def cmd_compatible_parts(def_id: str = "", instance_id: str = "",
 @command("vehicle.spawn", "Spawn a vehicle by def id (full tank, engine off)", category="player")
 def cmd_spawn(def_id: str, pos: Any = None, heading_deg: float = 0.0) -> Dict[str, Any]:
     return spawn(def_id, pos=pos, heading_deg=heading_deg)
+
+
+SUB_PART_BLOCKS = ("starter", "crankshaft", "injectors", "pistons", "radiator")
+
+
+@command("vehicle.engine_info", "Full engine simulator report + fitted sub-parts", category="player")
+def cmd_engine_info(def_id: str = "", instance_id: str = "") -> Dict[str, Any]:
+    """Simulator report for a def (or a live instance): ratings, RPM and
+    fuel figures, torque curve, coolant/starter state, and which
+    sub-component parts are fitted (the mod-shop view of one engine)."""
+    from .vehicle_engine import engine_sim_report
+    from .vehicle_turbo import effective_power_kw, effective_torque_nm
+    d: Optional[Dict[str, Any]] = None
+    live: Optional[Dict[str, Any]] = None
+    if instance_id and str(instance_id).strip():
+        veh = _vehicles.get(str(instance_id))
+        if veh is None:
+            return _err(f"unknown vehicle '{instance_id}'")
+        d = get_def(veh.def_id)
+        live = _vehicle_view(veh)
+    elif def_id and str(def_id).strip():
+        d = get_def(str(def_id))
+    if d is None:
+        return _err("provide def_id or instance_id (see vehicle.list_defs)")
+    try:
+        report = engine_sim_report(d)
+    except Exception as e:
+        return _err(f"engine sim failed: {e}")
+    try:
+        report["effective_power_kw"] = round(effective_power_kw(d), 1)
+        report["effective_torque_nm"] = round(effective_torque_nm(d), 1)
+    except Exception:
+        report["effective_power_kw"] = report.get("power_kw", 0.0)
+        report["effective_torque_nm"] = report.get("torque_nm", 0.0)
+    fitted = {}
+    for block in SUB_PART_BLOCKS:
+        fitted[block] = d.get(block + "_part")
+    report["fitted_sub_parts"] = fitted
+    report["def_id"] = d["id"]
+    if live is not None:
+        report["live"] = {"instance_id": live["instance_id"],
+                          "rpm": live.get("rpm", 0.0),
+                          "coolant_temp_c": live.get("coolant_temp_c", 0.0),
+                          "coolant_state": live.get("coolant_state", "ok"),
+                          "engine_on": live.get("engine_on", False)}
+    return _ok(engine=report)
 
 
 @command("vehicle.despawn", "Remove a spawned vehicle", category="dev")

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <part id="cummins_6_7" type="engine" manufacturer="dodge" name="Cummins 6.7L">
     <description>6.7L inline-6 turbo diesel.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Explicit redline: light-
+         duty valvetrain revs past the truck piston-speed limit. -->
     <engine displacement_cc="6700" cylinders="6" compression_ratio="16.2"
-            power_kw="276" torque_nm="1152" idle_rpm="700"
-            redline_rpm="3200" fuel_per_hour_full="25.0" fuel_type="diesel" />
+            fuel_type="diesel" boost_ratio="2.7" redline_rpm="3200" idle_rpm="700" />
 </part>

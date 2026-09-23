@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Volvo R-Sport pistons — OEM performance line. Thermal coating keeps
+    more heat in the gas (+2% efficiency) and the crown adds half a point
+    of compression.
+-->
+<part id="PIS_RSport" type="pistons" manufacturer="volvo" name="Volvo R-Sport Pistons"
+      fits_engine="volvo/D17A">
+    <description>OEM sport pistons for the D17A. Coated, slightly domed.</description>
+    <pistons compression_delta="0.3" thermal_bonus_pct="2.0" friction_pct="0.0" />
+</part>

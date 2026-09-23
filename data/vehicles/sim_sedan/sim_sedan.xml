@@ -10,7 +10,10 @@
 <vehicle id="sim_sedan" name="Sim Sedan" category="cars" year="1998">
     <description>Light runabout used for sim v1 testing.</description>
     <physics mass_kg="1320" top_speed_kmh="185" accel_ms2="6.0" brake_ms2="12.0" drag="0.35" />
-    <engine power_kw="110" idle_rpm="800" redline_rpm="6500" fuel_per_hour_full="9.5" />
+    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md).
+         Explicit redline: family sedan valvetrain, not piston-speed. -->
+    <engine displacement_cc="2000" cylinders="4" compression_ratio="10.5"
+            fuel_type="petrol" boost_ratio="1.0" redline_rpm="6500" />
     <fuel capacity_l="55" type="petrol" usage_l_per_100km="7.2" />
     <transmission type="automatic" gears="6" />
     <drivetrain layout="fwd" efficiency="0.92" />
