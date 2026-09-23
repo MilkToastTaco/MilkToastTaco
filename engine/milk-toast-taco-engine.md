@@ -1,3 +1,6 @@
+⚠️⚠️⚠️ **CURRENTLY SOFT DEPRECATED** No further development as of now. May be revisted in future ⚠️⚠️⚠️
+
+
 # THE MILK TOAST TACO ENGINE! (V0.3 design doc - Bevy + PyBevy)
 
 > V0.1 (below) proposed: Rust + PyO3, Python owns windowing/input, Rust owns
