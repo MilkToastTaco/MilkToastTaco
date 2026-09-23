@@ -2,10 +2,17 @@ use eframe::egui;
 use std::process::Command;
 
 fn main() -> eframe::Result<()> {
+    // Fixed-size, non-resizable / non-maximizable window.
+    // Width slimmed ~15%: 720 -> 612. Height unchanged.
+    let window_size = [612.0, 580.0];
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([720.0, 520.0])
+            .with_inner_size(window_size)
+            .with_min_inner_size(window_size)
+            .with_max_inner_size(window_size)
             .with_resizable(false)
+            .with_maximize_button(false)
+            .with_maximized(false)
             .with_title("Milk Toast Taco - Launcher"),
         ..Default::default()
     };
@@ -13,7 +20,7 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Milk Toast Taco",
         options,
-        Box::new(|_cc| Box::new(LauncherApp::default())),
+        Box::new(|cc| Box::new(LauncherApp::new(cc))),
     )
 }
 
@@ -31,6 +38,7 @@ struct LauncherApp {
     status_message: String,
     graphics_quality: String,
     fullscreen: bool,
+    logo_texture: Option<egui::TextureHandle>,
 }
 
 impl Default for LauncherApp {
@@ -40,11 +48,18 @@ impl Default for LauncherApp {
             status_message: "Ready to launch!".to_string(),
             graphics_quality: "High".to_string(),
             fullscreen: true,
+            logo_texture: None,
         }
     }
 }
 
 impl LauncherApp {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut app = Self::default();
+        app.logo_texture = load_logo_texture(&cc.egui_ctx);
+        app
+    }
+
     fn launch_game(&mut self, mode_arg: &str) {
         self.status_message = format!("Launching Milk Toast Taco ({})...", mode_arg);
 
@@ -63,6 +78,22 @@ impl LauncherApp {
     }
 }
 
+/// Load the embedded MilkToastTaco logo PNG into an egui texture.
+///
+/// Embedded at compile time so the launcher works regardless of working dir.
+fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let bytes = include_bytes!("../../game/assets/logos/MilkToastTacoLogo2.png");
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color_image =
+        egui::ColorImage::from_rgba_unmultiplied(size, img.as_flat_samples().as_slice());
+    Some(ctx.load_texture(
+        "mtt-logo",
+        color_image,
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.set_visuals(egui::Visuals::dark());
@@ -71,12 +102,21 @@ impl eframe::App for LauncherApp {
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.add_space(8.0);
             ui.vertical_centered(|ui| {
-                ui.heading(
-                    egui::RichText::new("WELCOME TO MILK TOAST TACO")
-                        .size(22.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(255, 180, 50)),
-                );
+                if let Some(logo) = &self.logo_texture {
+                    let tex_size = logo.size_vec2();
+                    let max_width = 360.0;
+                    let scale = max_width / tex_size.x;
+                    let display_size = egui::Vec2::new(max_width, tex_size.y * scale);
+                    ui.image((logo.id(), display_size));
+                } else {
+                    // Fallback if logo failed to load
+                    ui.heading(
+                        egui::RichText::new("WELCOME TO MILK TOAST TACO")
+                            .size(22.0)
+                            .strong()
+                            .color(egui::Color32::from_rgb(255, 180, 50)),
+                    );
+                }
                 ui.label(
                     egui::RichText::new("The Premier Simulation Experience")
                         .italics()
