@@ -286,6 +286,26 @@ complexity (not raw math) dominates, and the FFI round-trip would cost more
 than it saves at MTT's entity counts. We move authority to Rust in one clean
 cut later, if/when thousands of bodies or real collisions demand it.
 
+### 2.10 Direction (23/09/2026): Rust 3D client is the way forward
+
+Decided: the Rust 3D engine is MTT's future frontend. Python dashboards
+(ASCII/pygame, V2 pywebview, V5 prompt, XMB, dyno) are **reference, not
+roadmap** — kept working and green in CI for context, but no new features.
+
+- **Rust "game client" owns:** window (winit, already), input (camera-grade
+  today, gameplay intents next), in-game UI/HUD, render, camera. The thing a
+  *player* runs. Next UI step: **egui** overlay in `mtt_cube` (fps, entity
+  count, selected entity, later a command console).
+- **Python owns:** sim systems, XML data, saves, and the protocol
+  (`command_registry` / `bus` / `output` / scene snapshots) — plus the dev
+  dashboards as maintained reference tools.
+- **Between them (two-way protocol):** scene snapshots flow Rust-ward
+  (JSON file now, mmap binary later — same helper API), commands/intents
+  flow Python-ward (to build: an input queue the Rust client writes,
+  e.g. `vehicle.input`-style intents, alongside the scene file).
+- **Launcher:** `main.py` has a "Launch 3D engine (Rust)" entry (demo cube
+  + scene view with sample data on first run; auto `cargo run` fallback).
+
 ---
 ---
 

@@ -739,6 +739,153 @@ def launch_dashboard_v5():
     )
 
 
+# Sample scene so the 3D scene view never opens empty on first run. Only
+# written when no scene file exists yet — never overwrites live sim data.
+_SAMPLE_SCENE = {
+    "entities": [
+        {"id": 1, "pos": [0, 0, 0], "label": "origin"},
+        {"id": 2, "pos": [6, 0, 2], "label": "sample"},
+        {"id": 3, "pos": [-5, 2, 4], "label": "sample"},
+        {"id": 4, "pos": [2, -4, 8], "label": "sample"},
+        {"id": 5, "pos": [-7, -3, 1], "label": "sample"},
+        {"id": 6, "pos": [10, 4, 5], "label": "sample"},
+    ]
+}
+
+
+def launch_engine_3d():
+    """Launch the Rust 3D engine example (mtt_cube): demo cube or scene view.
+
+    Prefers the prebuilt binary (non-blocking spawn, menu stays usable).
+    Falls back to `cargo run` (builds on first run — slow) or a clear error
+    when neither exists. Opening the window never kills the launcher. Never
+    raises.
+    """
+    import json as _json
+    import shutil as _shutil
+    from pathlib import Path as _Path
+
+    show_header(compact=True)
+    try:
+        from engine.mtt_engine import render_wgpu as _rw
+    except Exception as exc:
+        console.print(f"[red]Could not load 3D engine helpers: {exc}[/red]")
+        console.print()
+        Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
+        return
+
+    style = questionary.Style(
+        [
+            ("qmark", "fg:cyan bold"),
+            ("question", "bold white"),
+            ("answer", "fg:green bold"),
+            ("pointer", "fg:magenta bold"),
+            ("highlighted", "fg:cyan bold"),
+            ("selected", "fg:green bold"),
+        ]
+    )
+    demo_label = "Demo cube (spinning cube)"
+    scene_label = "Scene view (ECS entities from scene file)"
+    back_label = "Back to main menu"
+    pick = questionary.select(
+        "3D engine (Rust) — what would you like to open?",
+        choices=[
+            Choice(demo_label, value="demo"),
+            Choice(scene_label, value="scene"),
+            Choice(back_label, value="__back__"),
+        ],
+        style=style,
+    ).ask()
+    # Some questionary versions hand back the display label, not the value.
+    if pick is None or pick == "__back__" or pick == back_label:
+        return
+    want_scene = pick == "scene" or pick == scene_label
+
+    scene_path = None
+    if want_scene:
+        scene_path = _rw.default_scene_path()
+        try:
+            if not _Path(scene_path).is_file():
+                _Path(scene_path).write_text(_json.dumps(_SAMPLE_SCENE), encoding="utf-8")
+        except Exception as exc:
+            console.print(f"[yellow]Could not prepare scene file: {exc}[/yellow]")
+
+    info = _rw.how_to_run()
+    if info.get("built"):
+        if want_scene:
+            result = _rw.launch_scene_file(scene_path)
+        else:
+            result = _rw.launch_cube()
+        if result.get("status") == "success":
+            console.print(
+                Panel(
+                    f"[bold green]3D engine launched (pid {result.get('pid')}).[/bold green]\n"
+                    "[dim]Drag to orbit, wheel to zoom, WASD to pan, Space for auto-rotate, Esc to quit.[/dim]",
+                    title="[bold white]MTT 3D engine[/bold white]",
+                    border_style="green",
+                )
+            )
+        else:
+            console.print(
+                Panel(
+                    f"[red]Launch failed: {result.get('message')}[/red]",
+                    title="[bold white]MTT 3D engine[/bold white]",
+                    border_style="red",
+                )
+            )
+        console.print()
+        Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
+        return
+
+    # No binary: offer a cargo build+run, or a clear pointer to Rust setup.
+    if _shutil.which("cargo") is None:
+        console.print(
+            Panel(
+                "[red]No built mtt_cube and no cargo found.[/red]\n"
+                "[dim]Install Rust from https://rustup.rs, then re-run this entry\n"
+                "(it will build the engine automatically on first launch).[/dim]",
+                title="[bold white]MTT 3D engine[/bold white]",
+                border_style="red",
+            )
+        )
+        console.print()
+        Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
+        return
+
+    build = questionary.select(
+        "Binary not built yet — build and launch with cargo? (first build takes a few minutes)",
+        choices=[
+            Choice("Yes, build and launch", value="yes"),
+            Choice("No, back to main menu", value="no"),
+        ],
+        style=style,
+    ).ask()
+    if build != "yes" and build != "Yes, build and launch":
+        return
+    console.print(
+        Panel(
+            "[bold green]Building and launching (first build downloads crates, grab a drink)...[/bold green]",
+            border_style="green",
+        )
+    )
+    try:
+        cmd = ["cargo", "run", "--manifest-path", str(info.get("manifest", "engine/native/Cargo.toml")),
+               "--bin", "mtt_cube"]
+        if want_scene and scene_path:
+            cmd += ["--scene", scene_path]
+        finished = subprocess.run(cmd)
+        if finished.returncode == 0:
+            console.print("[green]3D engine closed cleanly.[/green]")
+        else:
+            console.print(f"[yellow]3D engine exited with code {finished.returncode}.[/yellow]")
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Build/launch interrupted by user.[/yellow]")
+    except Exception as exc:
+        console.print(f"[red]Build/launch failed: {exc}[/red]")
+    console.print()
+    Prompt.ask("[dim]Press Enter to return to main menu[/dim]", default="")
+
+
 def show_tips():
     show_header(compact=True)
 
@@ -978,6 +1125,7 @@ def main():
             "What would you like to do?",
             choices=[
                 Choice("Launch ASCII renderer", value="ascii"),
+                Choice("Launch 3D engine (Rust)", value="engine3d"),
                 Choice("Launch Dashboard V2 (Soft Deprecated)", value="dashboard_v2"),
                 Choice("Launch Dashboard V5 (Command Prompt)", value="dashboard_v5"),
                 Choice("Release Notes", value="release_notes"),
@@ -999,6 +1147,8 @@ def main():
 
         if choice == "ascii":
             launch_ascii_renderer()
+        elif choice == "engine3d":
+            launch_engine_3d()
         elif choice == "dashboard_v2":
             launch_dashboard_v2()
         elif choice == "dashboard_v5":

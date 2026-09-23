@@ -230,9 +230,44 @@ def check_scene(path: str | None = None) -> Dict[str, Any]:
         return {"status": "error", "message": str(exc), "path": dest}
 
 
+def launch_scene_file(path: str | None = None) -> Dict[str, Any]:
+    """Spawn the watcher on an existing scene file (no rewrite, non-blocking).
+
+    Unlike launch_scene() this never touches the file — for callers like the
+    launcher where no sim is running and overwriting would blank the view.
+    Returns {"status": "success", "pid": N, "path": ...} or error dict.
+    """
+    dest = str(path or default_scene_path())
+    if not Path(dest).is_file():
+        return {
+            "status": "error",
+            "message": f"scene file not found: {dest} (write one via write_scene_file first)",
+            "path": dest,
+        }
+    binary = cube_binary()
+    if binary is None:
+        return {
+            "status": "error",
+            "message": "mtt_cube not built yet. Run: cargo run --manifest-path engine/native --bin mtt_cube",
+            **how_to_run(),
+        }
+    try:
+        # Detached stdio: launcher returns at once, window lives on its own.
+        proc = subprocess.Popen(
+            [binary, "--scene", dest],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return {"status": "success", "pid": proc.pid, "binary": binary, "path": dest}
+    except Exception as exc:
+        _warn(f"render_wgpu: scene-file launch failed ({exc})")
+        return {"status": "error", "message": str(exc), "binary": binary, "path": dest}
+
+
 __all__ = ["cube_binary", "how_to_run", "launch_cube", "run",
            "default_scene_path", "write_scene_file", "launch_scene",
-           "follow_scene", "check_scene"]
+           "launch_scene_file", "follow_scene", "check_scene"]
 
 
 if __name__ == "__main__":

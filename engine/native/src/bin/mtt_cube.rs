@@ -2,15 +2,20 @@
 ///
 /// Modes (no Python needed):
 ///   mtt_cube                       demo: one spinning cube (wgpu sanity check)
-///   mtt_cube --scene scene.json    scene: one cube per entity, file reloaded ~2Hz
+///   mtt_cube --scene scene.json    scene: one cube per entity (file watched, ~2Hz)
 ///   mtt_cube --check scene.json    headless: validate a scene file and exit
 ///   mtt_cube --help                usage
+///
+/// Camera (both modes — printed on startup too):
+///   left-drag orbit | wheel zoom | WASD/arrows pan | R/F up/down
+///   Space auto-rotate on/off | C reset view | Esc quit
 ///
 /// Scene format matches engine/mtt_engine/scene.py snapshots:
 ///   {"entities": [{"id": 1, "pos": [x, y, z], "vel": [...], "label": "..."}]}
 /// MTT coords are z-up (see vehicle_physics.move_pos), so view maps
 /// (x, y, z) -> (x, z, y). Positions are fit into a ~2-unit view volume.
 /// Python side: engine/mtt_engine/render_wgpu.py (write/launch/follow/check).
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +23,7 @@ use std::time::{Instant, SystemTime};
 
 use wgpu::util::DeviceExt;
 use winit::{
-    dpi::PhysicalSize,
+    dpi::{PhysicalPosition, PhysicalSize},
     event::*,
     event_loop::{ControlFlow, EventLoop},
     keyboard::{KeyCode, PhysicalKey},
@@ -128,16 +133,22 @@ const PALETTE: [[f32; 3]; 8] = [
     [1.0, 1.0, 1.0],
 ];
 
-// Shader: fixed X tilt + Y spin from uniform.x, simple perspective divide.
-// Uniform vec4: x = spin angle (rad), y = aspect (w/h), z = demo tint
-// (1 = vertex colours, 0 = instance colours).
+// Shader: full view-projection from the uniform (camera lives on the CPU,
+// no matrix library needed — the few helpers are below).
+// Uniform = view_proj mat4 (64B) + info vec4 (16B: x = tint, 1 = vertex
+// colours for the demo cube, 0 = instance colours for the scene).
 const CUBE_SHADER: &str = r#"
+struct Uniforms {
+    vp : mat4x4<f32>,
+    info : vec4<f32>,
+};
+
 struct VsOut {
     @builtin(position) clip : vec4<f32>,
     @location(0) color : vec3<f32>,
 };
 
-@group(0) @binding(0) var<uniform> u : vec4<f32>;
+@group(0) @binding(0) var<uniform> u : Uniforms;
 
 @vertex
 fn vs_main(
@@ -147,19 +158,9 @@ fn vs_main(
     @location(3) colsize: vec4<f32>,
 ) -> VsOut {
     let world = pos * colsize.a + off;
-    let a = u.x;
-    let c = cos(a);
-    let s = sin(a);
-    let t = 0.35; // fixed tilt so the spin reads in 3D
-    let ct = cos(t);
-    let st = sin(t);
-    let p1 = vec3<f32>(world.x, ct * world.y - st * world.z, st * world.y + ct * world.z);
-    let p2 = vec3<f32>(c * p1.x + s * p1.z, p1.y, -s * p1.x + c * p1.z);
-    let z = p2.z + 3.5; // camera distance (view volume is ~2 units)
-    let f = 1.5 / max(z, 0.1); // cheap perspective
     var out : VsOut;
-    out.clip = vec4<f32>(p2.x * f / max(u.y, 0.01), p2.y * f, (z - 1.0) * 0.2, 1.0);
-    out.color = mix(colsize.rgb, vcolor, u.z);
+    out.clip = u.vp * vec4<f32>(world, 1.0);
+    out.color = mix(colsize.rgb, vcolor, u.info.x);
     return out;
 }
 
@@ -168,6 +169,116 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color, 1.0);
 }
 "#;
+
+// --- tiny column-major mat4 math (view units are y-up meters) ------------
+type Mat4 = [[f32; 4]; 4]; // m[col][row], matches WGSL mat4x4<f32>
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm(v: [f32; 3]) -> [f32; 3] {
+    let len = dot(v, v).sqrt().max(1e-9);
+    [v[0] / len, v[1] / len, v[2] / len]
+}
+
+// Camera look-at (column-major view matrix).
+fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
+    let z = norm(sub(eye, target));
+    let x = norm(cross(up, z));
+    let y = cross(z, x);
+    [
+        [x[0], y[0], z[0], 0.0],
+        [x[1], y[1], z[1], 0.0],
+        [x[2], y[2], z[2], 0.0],
+        [-dot(x, eye), -dot(y, eye), -dot(z, eye), 1.0],
+    ]
+}
+
+// Perspective for WebGPU depth range 0..1 (right-handed, camera looks -Z).
+// Signs matter: view-space points have NEGATIVE z, and clip.w must stay
+// positive (w = -z). A flipped sign here blanks the whole screen — see the
+// regression test at the bottom of this file.
+fn perspective(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let f = 1.0 / (fov_y / 2.0).tan();
+    [
+        [f / aspect, 0.0, 0.0, 0.0],
+        [0.0, f, 0.0, 0.0],
+        [0.0, 0.0, -far / (far - near), -1.0],
+        [0.0, 0.0, -far * near / (far - near), 0.0],
+    ]
+}
+
+// Column-major multiply: out = a * b.
+fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut c = [[0.0f32; 4]; 4];
+    for col in 0..4 {
+        for row in 0..4 {
+            c[col][row] =
+                a[0][row] * b[col][0] + a[1][row] * b[col][1] + a[2][row] * b[col][2] + a[3][row] * b[col][3];
+        }
+    }
+    c
+}
+
+// Orbit camera: target point + yaw/pitch/dist (pitch clamped, dist clamped).
+#[derive(Clone, Copy)]
+struct Camera {
+    target: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    dist: f32,
+    auto: bool,
+}
+
+impl Camera {
+    // Default framing for the ~2-unit normalized view volume.
+    fn default(auto: bool) -> Self {
+        Self { target: [0.0, 0.0, 0.0], yaw: 0.6, pitch: 0.45, dist: 4.5, auto }
+    }
+
+    // Eye position from the orbit angles (y-up view space).
+    fn eye(&self) -> [f32; 3] {
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        [
+            self.target[0] + self.dist * cp * sy,
+            self.target[1] + self.dist * sp,
+            self.target[2] + self.dist * cp * cy,
+        ]
+    }
+
+    // Dolly in/out (factor < 1 zooms in), clamped so you can't enter the cube.
+    fn zoom_by(&mut self, factor: f32) {
+        if factor.is_finite() && factor > 0.0 {
+            self.dist = (self.dist * factor).clamp(1.0, 60.0);
+        }
+    }
+
+    // Ground-plane pan in camera space, scaled by distance (feels constant).
+    // right = fwd x up (right-handed): facing -z, right is +x. The previous
+    // sign here was up x fwd (mirrored strafe — A/D came out swapped).
+    fn pan(&mut self, eye: [f32; 3], right_amount: f32, fwd_amount: f32) {
+        let fwd = norm([self.target[0] - eye[0], 0.0, self.target[2] - eye[2]]);
+        let right = [-fwd[2], 0.0, fwd[0]];
+        let s = self.dist;
+        for i in 0..3 {
+            self.target[i] += (right[i] * right_amount + [fwd[0], 0.0, fwd[2]][i] * fwd_amount) * s;
+        }
+    }
+}
 
 // Scene file shape (matches scene.py snapshots; entities decoded leniently
 // one by one so a single bad row can't kill the whole reload).
@@ -278,11 +389,15 @@ struct State {
     uniform_group: wgpu::BindGroup,
     depth_view: wgpu::TextureView,
     mode: Mode,
-    demo_tint: f32, // uniform.z: 1 = vertex colours (demo), 0 = instance colours
+    camera: Camera,
+    demo_tint: f32, // uniform info.x: 1 = vertex colours (demo), 0 = instance colours
+    auto_speed: f32, // auto-rotate rad/s (0 when toggled off)
+    held: HashSet<KeyCode>, // smooth-pan keys currently down
+    dragging: Option<MouseButton>,
+    last_cursor: Option<PhysicalPosition<f64>>,
     last_check: Instant,
     last_mtime: Option<SystemTime>,
     titled_count: Option<usize>,
-    angle: f32,
     last_frame: Instant,
 }
 
@@ -326,10 +441,10 @@ impl State {
             label: Some("mtt cube shader"),
             source: wgpu::ShaderSource::Wgsl(CUBE_SHADER.into()),
         });
-        // 16-byte uniform (angle, aspect, demo_tint, pad).
+        // 80-byte uniform: view_proj mat4 (64B) + info vec4 (16B).
         let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mtt uniform"),
-            contents: bytemuck::cast_slice(&[0.0f32, 1.0, 1.0, 0.0]),
+            contents: bytemuck::cast_slice(&[0.0f32; 20]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -416,13 +531,17 @@ impl State {
             mapped_at_creation: false,
         });
         let depth_view = Self::make_depth(&device, config.width, config.height);
-        let demo_tint = if matches!(mode, Mode::Demo) { 1.0 } else { 0.0 };
+        let demo = matches!(mode, Mode::Demo);
         let mut state = Self {
             window, surface, device, queue, config, size,
             pipeline, vertex_buf, index_buf, instance_buf, instance_count: 0,
-            uniform_buf, uniform_group, depth_view, mode, demo_tint,
+            uniform_buf, uniform_group, depth_view, mode,
+            camera: Camera::default(true),
+            demo_tint: if demo { 1.0 } else { 0.0 },
+            auto_speed: if demo { 0.9 } else { 0.25 },
+            held: HashSet::new(), dragging: None, last_cursor: None,
             last_check: Instant::now(), last_mtime: None, titled_count: None,
-            angle: 0.0, last_frame: Instant::now(),
+            last_frame: Instant::now(),
         };
         // First fill: demo cube, or the scene file if it's already there.
         match &state.mode {
@@ -508,19 +627,58 @@ impl State {
         }
     }
 
-    // Advance spin by real elapsed time, push angle+aspect+tint, poll the
-    // scene file mtime in watch mode (~2 Hz).
+    // Reset to the default framing (C key).
+    fn reset_view(&mut self) {
+        self.camera = Camera::default(self.camera.auto);
+        println!("view reset");
+    }
+
+    // Per-frame: auto-rotate, smooth pan from held keys, upload view-proj,
+    // poll the scene file mtime in watch mode (~2 Hz).
     fn update(&mut self) {
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32();
+        let dt = (now - self.last_frame).as_secs_f32().min(0.25); // clamp tab-out jumps
         self.last_frame = now;
-        self.angle = (self.angle + dt * 0.9) % (std::f32::consts::TAU);
+        if self.camera.auto {
+            self.camera.yaw += dt * self.auto_speed;
+        }
+        // Smooth pan (camera-relative, ground plane + vertical).
+        let mut right = 0.0f32;
+        let mut fwd = 0.0f32;
+        let mut up = 0.0f32;
+        for key in &self.held {
+            match key {
+                KeyCode::KeyA | KeyCode::ArrowLeft => right -= 1.0,
+                KeyCode::KeyD | KeyCode::ArrowRight => right += 1.0,
+                KeyCode::KeyW | KeyCode::ArrowUp => fwd += 1.0,
+                KeyCode::KeyS | KeyCode::ArrowDown => fwd -= 1.0,
+                KeyCode::KeyR => up += 1.0,
+                KeyCode::KeyF => up -= 1.0,
+                _ => {}
+            }
+        }
+        if right != 0.0 || fwd != 0.0 || up != 0.0 {
+            let eye = self.camera.eye();
+            let step = self.camera.dist * dt * 1.2;
+            self.camera.pan(eye, right * step, fwd * step);
+            self.camera.target[1] += up * step;
+        }
+        // Upload view_proj mat4 (16 floats) + info vec4 (tint).
+        let eye = self.camera.eye();
         let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
-        self.queue.write_buffer(
-            &self.uniform_buf,
-            0,
-            bytemuck::cast_slice(&[self.angle, aspect, self.demo_tint, 0.0]),
+        let vp = mul(
+            &perspective(45.0f32.to_radians(), aspect, 0.1, 200.0),
+            &look_at(eye, self.camera.target, [0.0, 1.0, 0.0]),
         );
+        let mut u = [0.0f32; 20];
+        for col in 0..4 {
+            for row in 0..4 {
+                u[col * 4 + row] = vp[col][row];
+            }
+        }
+        u[16] = self.demo_tint;
+        self.queue.write_buffer(&self.uniform_buf, 0, bytemuck::cast_slice(&u));
+        // Scene file watch (~2 Hz, mtime compare so idle costs nothing).
         if matches!(self.mode, Mode::Scene { .. })
             && now.duration_since(self.last_check).as_secs_f32() >= RELOAD_INTERVAL_S
         {
@@ -591,6 +749,10 @@ Milk Toast Taco wgpu renderer
   mtt_cube --help                 this text
 Scene format: {\"entities\": [{\"id\": 1, \"pos\": [x, y, z]}]} (z-up, meters)";
 
+const CONTROLS: &str = "\
+camera: left-drag orbit | wheel zoom | WASD/arrows pan | R/F up/down
+        Space auto-rotate | C reset view | Esc quit";
+
 // Headless scene validation for --check (and pytest): prints a one-line
 // summary, exit 0 on success, 1 on failure. No window is ever created.
 fn check_scene(path: &std::path::Path) -> i32 {
@@ -642,7 +804,7 @@ fn main() {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
-                println!("{USAGE}");
+                println!("{USAGE}\n{CONTROLS}");
                 return;
             }
             "--scene" => match args.next() {
@@ -684,21 +846,62 @@ fn main() {
     );
     let mut state = State::new(window.clone(), mode);
     match &state.mode {
-        Mode::Demo => println!("MTT cube running — close the window or press Esc to quit."),
-        Mode::Scene { .. } => println!("MTT scene running — edit the scene file, watch it update. Esc quits."),
+        Mode::Demo => println!("MTT cube running. {CONTROLS}"),
+        Mode::Scene { .. } => println!("MTT scene running — edit the scene file, watch it update. {CONTROLS}"),
     }
     event_loop.set_control_flow(ControlFlow::Poll); // spin continuously
     let _ = event_loop.run(move |event, elwt| match event {
         Event::WindowEvent { window_id, event } if window_id == window.id() => match event {
             WindowEvent::CloseRequested => elwt.exit(),
             WindowEvent::KeyboardInput {
-                event: KeyEvent {
-                    physical_key: PhysicalKey::Code(KeyCode::Escape),
-                    state: ElementState::Pressed,
-                    ..
-                },
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(code),
+                        state: key_state,
+                        repeat,
+                        ..
+                    },
                 ..
-            } => elwt.exit(),
+            } => match (code, key_state) {
+                (KeyCode::Escape, ElementState::Pressed) => elwt.exit(),
+                // Space toggles auto-rotate (ignore key-repeat).
+                (KeyCode::Space, ElementState::Pressed) if !repeat => {
+                    state_camera_auto_toggle(&mut state);
+                }
+                // C resets the framing.
+                (KeyCode::KeyC, ElementState::Pressed) if !repeat => state.reset_view(),
+                // Everything else feeds smooth pan while held.
+                (_, ElementState::Pressed) => {
+                    state.held.insert(code);
+                }
+                (_, ElementState::Released) => {
+                    state.held.remove(&code);
+                }
+            },
+            WindowEvent::MouseInput { button: MouseButton::Left, state: ElementState::Pressed, .. } => {
+                state.dragging = Some(MouseButton::Left);
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                state.dragging = None;
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                // Orbit convention (three.js/Blender parity): drag right ->
+                // camera orbits right, drag down -> camera rises (see the tops).
+                if state.dragging.is_some() {
+                    if let Some(last) = state.last_cursor {
+                        let dx = position.x - last.x;
+                        let dy = position.y - last.y;
+                        state.camera.yaw += (dx * 0.0055) as f32;
+                        state.camera.pitch =
+                            (state.camera.pitch + (dy * 0.0055) as f32).clamp(-1.45, 1.45);
+                    }
+                }
+                state.last_cursor = Some(position);
+            }
+            WindowEvent::MouseWheel { delta, .. } => match delta {
+                MouseScrollDelta::LineDelta(_, y) => state.camera.zoom_by(1.1f32.powf(-y)),
+                MouseScrollDelta::PixelDelta(p) => state.camera.zoom_by(1.001f32.powf(-(p.y as f32))),
+            },
             WindowEvent::Resized(size) => state.resize(size),
             WindowEvent::RedrawRequested => {
                 state.update();
@@ -716,4 +919,64 @@ fn main() {
         Event::AboutToWait => window.request_redraw(),
         _ => (),
     });
+}
+
+// Space handler split out so the (long) event match stays readable.
+fn state_camera_auto_toggle(state: &mut State) {
+    state.camera.auto = !state.camera.auto;
+    println!("auto-rotate {}", if state.camera.auto { "on" } else { "off" });
+}
+
+// --- headless math tests (cargo test): projection must map near->0,
+// far->1 with positive w, or the whole screen blanks (milestone-3 bug) ---
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+
+    // NDC depth of a view-space point straight ahead (view z is negative).
+    fn ndc_depth(p: &Mat4, view_z: f32) -> (f32, f32) {
+        let clip_z = p[2][2] * view_z + p[3][2];
+        let w = p[2][3] * view_z + p[3][3];
+        (clip_z / w, w)
+    }
+
+    #[test]
+    fn perspective_maps_near_to_zero_far_to_one() {
+        let p = perspective(45.0f32.to_radians(), 4.0 / 3.0, 0.1, 200.0);
+        let (near_ndc, near_w) = ndc_depth(&p, -0.1);
+        let (far_ndc, far_w) = ndc_depth(&p, -200.0);
+        let (mid_ndc, mid_w) = ndc_depth(&p, -5.0);
+        assert!(near_w > 0.0, "w must stay positive, got {near_w}");
+        assert!(far_w > 0.0, "w must stay positive, got {far_w}");
+        assert!((near_ndc - 0.0).abs() < 1e-4, "near maps to {near_ndc}");
+        assert!((far_ndc - 1.0).abs() < 1e-4, "far maps to {far_ndc}");
+        assert!(mid_ndc > 0.0 && mid_ndc < 1.0, "mid maps to {mid_ndc}");
+        assert!(mid_w > 0.0, "w must stay positive, got {mid_w}");
+    }
+
+    #[test]
+    fn look_at_keeps_target_centered() {
+        let eye = [2.0, 2.0, 3.0];
+        let target = [0.0, 0.0, 0.0];
+        let v = look_at(eye, target, [0.0, 1.0, 0.0]);
+        // Target in view space should sit on the -Z axis (x ~= y ~= 0).
+        let x = v[0][0] * target[0] + v[1][0] * target[1] + v[2][0] * target[2] + v[3][0];
+        let y = v[0][1] * target[0] + v[1][1] * target[1] + v[2][1] * target[2] + v[3][1];
+        let z = v[0][2] * target[0] + v[1][2] * target[1] + v[2][2] * target[2] + v[3][2];
+        assert!(x.abs() < 1e-4 && y.abs() < 1e-4, "target off-axis ({x}, {y})");
+        assert!(z < 0.0, "target must be ahead of the camera, got {z}");
+    }
+
+    #[test]
+    fn pan_strafe_goes_screen_right() {
+        // Facing -z (default yaw/pitch): D must move +x, W must move -z.
+        let mut cam = Camera { target: [0.0, 0.0, 0.0], yaw: 0.0, pitch: 0.0, dist: 5.0, auto: false };
+        let eye = cam.eye();
+        cam.pan(eye, 1.0, 0.0);
+        assert!(cam.target[0] > 0.0, "strafe right went {target:?}", target = cam.target);
+        let mut cam = Camera { target: [0.0, 0.0, 0.0], yaw: 0.0, pitch: 0.0, dist: 5.0, auto: false };
+        let eye = cam.eye();
+        cam.pan(eye, 0.0, 1.0);
+        assert!(cam.target[2] < 0.0, "forward went {target:?}", target = cam.target);
+    }
 }

@@ -41,3 +41,13 @@
 #
 # Verified 23/09/2026: --check on mixed good/bad file skips bad rows with
 # bbox summary; live watcher survived 3->6 entity rewrite; 298 pytest pass.
+
+# Camera (milestone 3 — orbit camera, CPU view-proj, no matrix library)
+#
+#   left-drag orbit | wheel zoom | WASD/arrows pan | R/F up/down
+#   Space auto-rotate on/off | C reset view | Esc quit
+#
+# The fixed shader tilt/spin is gone: per-frame Rust builds look_at +
+# perspective (WebGPU 0..1 depth) and uploads a mat4 + tint flag. Pan is
+# camera-relative on the ground plane, scaled by distance; dt clamped so
+# tab-outs don't teleport. Printed on every launch for discoverability.
