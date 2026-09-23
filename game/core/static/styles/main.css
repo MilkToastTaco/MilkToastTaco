@@ -8,6 +8,7 @@ h1 {
     font-family: merriweather;
     color: #FF5D00;
     font-weight: bold;
+    text-align: center;
 }
 
 hr {
@@ -20,6 +21,7 @@ hr {
     width: 80%;
     margin: 0 auto;
     font-family: merriweather;
+    text-align: center;
 }
 
 strong {
@@ -42,6 +44,7 @@ h2 {
     font-family: merriweather;
     color: #FF5D00;
     font-weight: bold;
+    text-align: center;
 }
 details {
     font-family: merriweather;
@@ -86,4 +89,13 @@ button {
     padding: 8px;
 }
 
+/* Centering rules to replace deprecated align="center" attributes */
+h1 img {
+    display: block;
+    margin: 0 auto;
+}
+
+.centered {
+    text-align: center;
+}
 
