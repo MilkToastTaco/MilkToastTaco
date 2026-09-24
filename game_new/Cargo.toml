@@ -1,0 +1,19 @@
+[package]
+name = "game_new"
+version = "0.1.0"
+edition = "2021"
+description = "Milk Toast Taco — new Rust game instance (egui, launched from launcher/)."
+
+[[bin]]
+name = "game_new"
+path = "src/main.rs"
+
+[lib]
+name = "game_new"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["alloc"] }
+roxmltree = "0.20"
