@@ -22,7 +22,40 @@ const LEGACY_PROFILES_REL_PATH: &str = "saves/configuration/launcher_profiles.xm
 const ACTIVE_PROFILE_REL_PATH: &str = "saves/active_profile.xml";
 const PROFILE_FILE_NAME: &str = "profile.xml";
 
+/// Flags that keep the Windows terminal attached (e.g. `mtt_launcher --dev`).
+/// Checked before the GUI starts so there is no extra parsing dependency.
+fn console_flag_present(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter()
+        .any(|a| matches!(a.as_str(), "--dev" | "-d" | "--console" | "--show-console" | "--terminal"))
+}
+
+#[cfg(windows)]
+fn detach_windows_console_unless_dev() {
+    if console_flag_present(std::env::args()) {
+        return;
+    }
+    // SAFETY: FreeConsole takes no args and is always safe to call; it fails
+    // harmlessly (returns 0) when there is no console to detach from.
+    unsafe {
+        FreeConsole();
+    }
+}
+
+#[cfg(not(windows))]
+fn detach_windows_console_unless_dev() {}
+
+#[cfg(windows)]
+extern "system" {
+    fn FreeConsole() -> i32;
+}
+
 fn main() -> eframe::Result<()> {
+    // On Windows the launcher is a console-subsystem exe, so double-clicking
+    // it would pop a terminal. Detach right away unless the user asked for
+    // a terminal with --dev (or aliases below). FreeConsole() is used instead
+    // of hiding the window so launching from an existing terminal leaves that
+    // terminal visible and just detaches the GUI from it.
+    detach_windows_console_unless_dev();
     // Fixed-size, non-resizable / non-maximizable window.
     // Width slimmed ~15%: 720 -> 612. Height unchanged.
     let window_size = [612.0, 580.0];
@@ -1475,5 +1508,15 @@ mod profile_tests {
             game_save_file(2, 10).file_name().and_then(|n| n.to_str()),
             Some(SAVE_FILE_NAME)
         );
+    }
+
+    #[test]
+    fn dev_flag_detection() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(console_flag_present(args(&["mtt_launcher", "--dev"])));
+        assert!(console_flag_present(args(&["mtt_launcher", "--console"])));
+        assert!(console_flag_present(args(&["mtt_launcher", "-d"])));
+        assert!(!console_flag_present(args(&["mtt_launcher"])));
+        assert!(!console_flag_present(args(&["mtt_launcher", "--mode=career"])));
     }
 }
