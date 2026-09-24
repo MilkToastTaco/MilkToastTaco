@@ -120,6 +120,9 @@ struct LauncherApp {
     career_saves: Vec<CareerSaveInfo>,
     new_save_name: String,
     save_menu_error: String,
+    // Set after a successful game spawn so `update` closes the launcher
+    // window on the next frame (the game replaces the launcher).
+    quit_after_launch: bool,
 }
 
 impl Default for LauncherApp {
@@ -139,6 +142,7 @@ impl Default for LauncherApp {
             career_saves: empty_career_saves(),
             new_save_name: String::new(),
             save_menu_error: String::new(),
+            quit_after_launch: false,
         }
     }
 }
@@ -189,7 +193,11 @@ impl LauncherApp {
             }
         }
 
-        let mut cmd = Command::new("./milk_toast_taco");
+        // game_new/ is the Rust egui game instance. Prefer its built binary
+        // (debug first, then release); fall back to the legacy
+        // ./milk_toast_taco entry point so old checkouts still launch.
+        let game_exe = find_game_binary();
+        let mut cmd = Command::new(&game_exe);
         cmd.arg(format!("--mode={}", mode_arg));
         if let Some(pid) = profile_id {
             cmd.arg(format!("--profile={}", pid));
@@ -197,6 +205,9 @@ impl LauncherApp {
         if let Some(slot) = save_slot {
             cmd.arg(format!("--save={}", slot));
         }
+        // Run from the game root so game_new's data/ auto-discovery works
+        // no matter where the launcher binary lives.
+        cmd.current_dir(game_root());
         let result = cmd.spawn();
 
         match result {
@@ -208,6 +219,9 @@ impl LauncherApp {
                     ),
                     _ => format!("Game launched in {} mode!", mode_arg),
                 };
+                // The game is up — close the launcher so it doesn't linger
+                // behind the game window. `update` picks this up next frame.
+                self.quit_after_launch = true;
             }
             Err(e) => {
                 self.status_message = format!("Failed to launch game executable: {}", e);
@@ -485,6 +499,44 @@ fn find_game_root(start: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Locate the game_new executable the launcher should spawn.
+///
+/// Prefers `game_new/target/debug/game_new(.exe)`, then the release build,
+/// so a plain `cargo build -p game_new` is enough during development.
+/// Falls back to the legacy `./milk_toast_taco` entry point when neither
+/// binary exists yet (keeps old checkouts launching).
+fn find_game_binary() -> PathBuf {
+    #[cfg(windows)]
+    const EXE: &str = "game_new.exe";
+    #[cfg(not(windows))]
+    const EXE: &str = "game_new";
+    let root = game_root();
+    for rel in [
+        format!("game_new/target/debug/{}", EXE),
+        format!("game_new/target/release/{}", EXE),
+    ] {
+        let candidate = root.join(&rel);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    // Compile-time dev fallback: <root>/launcher -> <root>/game_new/target/...
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Some(root_parent) = manifest.parent() {
+        for profile in ["debug", "release"] {
+            let candidate = root_parent
+                .join("game_new")
+                .join("target")
+                .join(profile)
+                .join(EXE);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from("./milk_toast_taco")
 }
 
 fn load_launcher_profiles() -> (Vec<LauncherProfile>, Option<u8>) {
@@ -925,6 +977,12 @@ fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.set_visuals(egui::Visuals::dark());
+
+        // Game spawned successfully — hand off by closing the launcher.
+        if self.quit_after_launch {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
 
         // Very top bar: profile button pinned to the top-right corner.
         egui::TopBottomPanel::top("profile_bar").show(ctx, |ui| {
