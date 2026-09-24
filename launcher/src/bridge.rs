@@ -309,7 +309,6 @@ impl BackendBridge {
                 Err(_) => continue,
             }
         }
-        None
     }
 
     /// True while the child process is still running.
@@ -471,6 +470,7 @@ fn reader_loop(
     pending.lock().expect("pending poisoned").clear(); // drops senders -> waiters see Disconnected
 }
 
+#[cfg(test)]
 fn workspace_root() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -478,6 +478,7 @@ fn workspace_root() -> std::path::PathBuf {
         .to_path_buf()
 }
 
+#[cfg(test)]
 fn test_python() -> String {
     std::env::var("MTT_TEST_PYTHON").unwrap_or_else(|_| "python".to_string())
 }

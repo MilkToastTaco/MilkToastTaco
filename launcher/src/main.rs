@@ -2,6 +2,9 @@ use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// Python backend bridge (JSONL stdio). Allowed dead code until the
+// launcher UI actually opens a BackendBridge connection.
+#[allow(dead_code)]
 mod bridge;
 
 const MAX_PROFILES: usize = 20;
