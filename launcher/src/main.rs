@@ -9,6 +9,13 @@ mod bridge;
 
 const MAX_PROFILES: usize = 20;
 const MAX_PROFILE_NAME_LEN: usize = 32;
+// Per-profile career saves: saves/profile_<id>/game_saves/game_save_<1..10>/
+// Each occupied slot folder holds a small save.xml with display metadata.
+const MAX_SAVES_PER_PROFILE: usize = 10;
+const GAME_SAVES_DIR_NAME: &str = "game_saves";
+const GAME_SAVE_PREFIX: &str = "game_save_";
+const SAVE_FILE_NAME: &str = "save.xml";
+const MAX_SAVE_NAME_LEN: usize = 32;
 // Per-profile folders: saves/profile_1/ ... saves/profile_20/, each with profile.xml.
 // Active selection lives outside those folders so future game saves can use them freely.
 const LEGACY_PROFILES_REL_PATH: &str = "saves/configuration/launcher_profiles.xml";
@@ -55,6 +62,14 @@ struct LauncherProfile {
     created_unix: u64,
 }
 
+#[derive(Clone, Debug)]
+struct CareerSaveInfo {
+    slot: u8, // 1..=10
+    exists: bool,
+    name: String,
+    created_unix: u64,
+}
+
 struct LauncherApp {
     active_view: ActiveView,
     status_message: String,
@@ -67,6 +82,11 @@ struct LauncherApp {
     show_profile_menu: bool,
     new_profile_name: String,
     profile_error: String,
+    // --- Career saves ---
+    show_save_menu: bool,
+    career_saves: Vec<CareerSaveInfo>,
+    new_save_name: String,
+    save_menu_error: String,
 }
 
 impl Default for LauncherApp {
@@ -82,6 +102,10 @@ impl Default for LauncherApp {
             show_profile_menu: false,
             new_profile_name: String::new(),
             profile_error: String::new(),
+            show_save_menu: false,
+            career_saves: empty_career_saves(),
+            new_save_name: String::new(),
+            save_menu_error: String::new(),
         }
     }
 }
@@ -99,19 +123,58 @@ impl LauncherApp {
                 app.active_profile_id = None;
             }
         }
+        app.refresh_career_saves();
         app
     }
 
     fn launch_game(&mut self, mode_arg: &str) {
-        self.status_message = format!("Launching Milk Toast Taco ({})...", mode_arg);
+        self.launch_game_with_save(mode_arg, None, None);
+    }
 
-        let result = Command::new("./milk_toast_taco")
-            .arg(format!("--mode={}", mode_arg))
-            .spawn();
+    fn launch_game_with_save(
+        &mut self,
+        mode_arg: &str,
+        profile_id: Option<u8>,
+        save_slot: Option<u8>,
+    ) {
+        match (profile_id, save_slot) {
+            (Some(pid), Some(slot)) => {
+                self.status_message = format!(
+                    "Launching Milk Toast Taco ({}, profile #{}, save {})...",
+                    mode_arg, pid, slot
+                );
+            }
+            (Some(pid), None) => {
+                self.status_message = format!(
+                    "Launching Milk Toast Taco ({} , profile #{})...",
+                    mode_arg, pid
+                );
+            }
+            _ => {
+                self.status_message =
+                    format!("Launching Milk Toast Taco ({})...", mode_arg);
+            }
+        }
+
+        let mut cmd = Command::new("./milk_toast_taco");
+        cmd.arg(format!("--mode={}", mode_arg));
+        if let Some(pid) = profile_id {
+            cmd.arg(format!("--profile={}", pid));
+        }
+        if let Some(slot) = save_slot {
+            cmd.arg(format!("--save={}", slot));
+        }
+        let result = cmd.spawn();
 
         match result {
             Ok(_) => {
-                self.status_message = format!("Game launched in {} mode!", mode_arg);
+                self.status_message = match (profile_id, save_slot) {
+                    (Some(pid), Some(slot)) => format!(
+                        "Game launched in {} mode (profile #{}, save {})!",
+                        mode_arg, pid, slot
+                    ),
+                    _ => format!("Game launched in {} mode!", mode_arg),
+                };
             }
             Err(e) => {
                 self.status_message = format!("Failed to launch game executable: {}", e);
@@ -206,17 +269,16 @@ impl LauncherApp {
             self.active_profile_id = Some(id);
         }
         self.new_profile_name.clear();
-        self.status_message = format!(
-            "Profile #{} created (no gameplay effect yet).",
-            id
-        );
+        self.status_message = format!("Profile #{} created.", id);
         self.persist_new_profile(&profile);
+        self.refresh_career_saves();
     }
 
     fn select_profile(&mut self, id: u8) {
         self.active_profile_id = Some(id);
         self.profile_error.clear();
         self.persist_active();
+        self.refresh_career_saves();
     }
 
     fn delete_profile(&mut self, id: u8) {
@@ -230,6 +292,100 @@ impl LauncherApp {
         }
         self.profile_error.clear();
         self.persist_active();
+        self.refresh_career_saves();
+    }
+
+    // --- Career saves (saves/profile_<id>/game_saves/game_save_<1..10>/) ---
+
+    fn open_career_saves(&mut self) {
+        let Some(pid) = self.active_profile_id else {
+            self.status_message =
+                "No profile selected — create/select a profile first!".to_string();
+            self.show_profile_menu = true;
+            return;
+        };
+        if !self.profiles.iter().any(|p| p.id == pid) {
+            self.active_profile_id = None;
+            self.status_message =
+                "Selected profile no longer exists — pick another one.".to_string();
+            self.show_profile_menu = true;
+            return;
+        }
+        self.save_menu_error.clear();
+        self.refresh_career_saves();
+        self.show_save_menu = true;
+    }
+
+    fn refresh_career_saves(&mut self) {
+        if let Some(pid) = self.active_profile_id {
+            self.career_saves = list_career_saves(pid);
+        } else {
+            self.career_saves = empty_career_saves();
+        }
+    }
+
+    fn next_free_save_slot(&self) -> Option<u8> {
+        self.career_saves
+            .iter()
+            .find(|s| !s.exists)
+            .map(|s| s.slot)
+    }
+
+    fn create_career_save(&mut self, slot: u8) {
+        self.save_menu_error.clear();
+        let Some(pid) = self.active_profile_id else {
+            self.save_menu_error = "No profile selected.".to_string();
+            return;
+        };
+        if !valid_save_slot(slot) {
+            self.save_menu_error = format!("Invalid save slot (1–{}).", MAX_SAVES_PER_PROFILE);
+            return;
+        }
+        let raw = self.new_save_name.trim().to_string();
+        let name = if raw.is_empty() {
+            format!("Save {}", slot)
+        } else {
+            raw
+        };
+        if name.len() > MAX_SAVE_NAME_LEN {
+            self.save_menu_error = format!(
+                "Save name is too long (max {} characters).",
+                MAX_SAVE_NAME_LEN
+            );
+            return;
+        }
+        if let Err(e) = write_career_save(pid, slot, &name) {
+            self.save_menu_error = format!("Failed to create save {}: {}", slot, e);
+            return;
+        }
+        self.new_save_name.clear();
+        self.status_message = format!(
+            "Career save {} created for profile #{} ({}).",
+            slot, pid, name
+        );
+        self.refresh_career_saves();
+    }
+
+    fn play_career_save(&mut self, slot: u8) {
+        let Some(pid) = self.active_profile_id else {
+            self.save_menu_error = "No profile selected.".to_string();
+            return;
+        };
+        self.launch_game_with_save("career", Some(pid), Some(slot));
+    }
+
+    fn delete_career_save(&mut self, slot: u8) {
+        self.save_menu_error.clear();
+        let Some(pid) = self.active_profile_id else {
+            self.save_menu_error = "No profile selected.".to_string();
+            return;
+        };
+        if let Err(e) = remove_career_save(pid, slot) {
+            self.save_menu_error = format!("Failed to delete save {}: {}", slot, e);
+            return;
+        }
+        self.status_message = format!("Career save {} deleted (profile #{}).", slot, pid);
+        self.refresh_career_saves();
     }
 }
 
@@ -385,6 +541,115 @@ fn delete_profile_dir(id: u8) -> std::io::Result<()> {
         std::fs::remove_dir_all(&dir)?;
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Career saves: saves/profile_<id>/game_saves/game_save_<slot>/save.xml
+// Up to MAX_SAVES_PER_PROFILE slots per profile. A slot counts as occupied
+// when its folder exists; save.xml inside carries display metadata:
+//
+// <?xml version="1.0" encoding="UTF-8"?>
+// <save slot="1" name="Save 1" created="1234567890" profile="1" />
+// ---------------------------------------------------------------------------
+
+fn valid_save_slot(slot: u8) -> bool {
+    (1..=MAX_SAVES_PER_PROFILE as u8).contains(&slot)
+}
+
+/// Folder for all career saves of one profile.
+fn game_saves_dir(profile_id: u8) -> PathBuf {
+    profile_dir(profile_id).join(GAME_SAVES_DIR_NAME)
+}
+
+/// Folder for one save slot: .../game_saves/game_save_<slot>/
+fn game_save_dir(profile_id: u8, slot: u8) -> PathBuf {
+    game_saves_dir(profile_id).join(format!("{}{}", GAME_SAVE_PREFIX, slot))
+}
+
+fn game_save_file(profile_id: u8, slot: u8) -> PathBuf {
+    game_save_dir(profile_id, slot).join(SAVE_FILE_NAME)
+}
+
+fn empty_career_saves() -> Vec<CareerSaveInfo> {
+    (1..=MAX_SAVES_PER_PROFILE as u8)
+        .map(|slot| CareerSaveInfo {
+            slot,
+            exists: false,
+            name: String::new(),
+            created_unix: 0,
+        })
+        .collect()
+}
+
+/// Scan all 10 slots for a profile. Missing folders are empty slots; a folder
+/// without readable metadata still counts as occupied ("Unknown save").
+fn list_career_saves(profile_id: u8) -> Vec<CareerSaveInfo> {
+    let mut out = empty_career_saves();
+    for info in out.iter_mut() {
+        let dir = game_save_dir(profile_id, info.slot);
+        if !dir.is_dir() {
+            continue;
+        }
+        info.exists = true;
+        match std::fs::read_to_string(game_save_file(profile_id, info.slot))
+            .ok()
+            .and_then(|text| parse_save_xml(&text, info.slot))
+        {
+            Some((name, created)) => {
+                info.name = name;
+                info.created_unix = created;
+            }
+            None => {
+                info.name = "Unknown save".to_string();
+                info.created_unix = 0;
+            }
+        }
+    }
+    out
+}
+
+/// Create (or overwrite) one career save slot folder + save.xml.
+fn write_career_save(profile_id: u8, slot: u8, name: &str) -> std::io::Result<()> {
+    let dir = game_save_dir(profile_id, slot);
+    std::fs::create_dir_all(&dir)?;
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!-- Milk Toast Taco career save: profile #{pid} slot {slot}. -->\n\
+         <save slot=\"{slot}\" name=\"{}\" created=\"{}\" profile=\"{pid}\" />\n",
+        xml_escape(name),
+        now_unix_secs(),
+        pid = profile_id,
+    );
+    std::fs::write(game_save_file(profile_id, slot), xml)
+}
+
+fn remove_career_save(profile_id: u8, slot: u8) -> std::io::Result<()> {
+    let dir = game_save_dir(profile_id, slot);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
+/// Parse save.xml metadata. The folder slot is canonical (mismatched slot
+/// attributes are ignored). Returns (display_name, created_unix).
+fn parse_save_xml(text: &str, folder_slot: u8) -> Option<(String, u64)> {
+    if !valid_save_slot(folder_slot) {
+        return None;
+    }
+    let start = text.find("<save")?;
+    let tag = &text[start..];
+    let end = tag.find('>')?;
+    let tag_text = &tag[..=end];
+    let raw_name = parse_attr_str(tag_text, "name")?;
+    let name = xml_unescape(&raw_name).trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let created = parse_attr_str(tag_text, "created")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    Some((name, created))
 }
 
 fn load_active_profile() -> Option<u8> {
@@ -791,6 +1056,181 @@ impl eframe::App for LauncherApp {
             }
         }
 
+        // Career save menu (saves/profile_<id>/game_saves/game_save_<1..10>/).
+        if self.show_save_menu {
+            let mut close_saves = false;
+            let mut create_slot: Option<u8> = None;
+            let mut play_slot: Option<u8> = None;
+            let mut delete_slot: Option<u8> = None;
+            let mut refresh = false;
+
+            let title = match (self.active_profile_id, self.active_profile_name()) {
+                (Some(id), Some(name)) => format!("💼 Career Saves — #{} {}", id, name),
+                _ => "💼 Career Saves".to_string(),
+            };
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(false)
+                .min_size(egui::Vec2::new(380.0, 300.0))
+                .show(ctx, |ui| {
+                    match (self.active_profile_id, self.active_profile_name()) {
+                        (Some(id), Some(name)) => {
+                            let used = self.career_saves.iter().filter(|s| s.exists).count();
+                            ui.label(format!(
+                                "Profile #{} — {} ({}/{} saves)",
+                                id, name, used, MAX_SAVES_PER_PROFILE
+                            ));
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "saves/profile_{}/{}/{}1 … {}10",
+                                    id, GAME_SAVES_DIR_NAME, GAME_SAVE_PREFIX, GAME_SAVE_PREFIX
+                                ))
+                                .small()
+                                .weak()
+                                .monospace(),
+                            );
+                        }
+                        _ => {
+                            ui.label("No profile selected.");
+                        }
+                    }
+                    ui.separator();
+
+                    if self.active_profile_id.is_none() {
+                        ui.label("Create/select a profile first (top-right button).");
+                    } else {
+                        ui.horizontal(|ui| {
+                            let name_response = ui.add(
+                                egui::TextEdit::singleline(&mut self.new_save_name)
+                                    .hint_text("New save name… (optional)")
+                                    .desired_width(200.0),
+                            );
+                            let can_create = self.next_free_save_slot().is_some();
+                            if ui
+                                .add_enabled(can_create, egui::Button::new("＋ New in first free"))
+                                .clicked()
+                            {
+                                if let Some(slot) = self.next_free_save_slot() {
+                                    create_slot = Some(slot);
+                                }
+                            }
+                            if name_response.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                if let Some(slot) = self.next_free_save_slot() {
+                                    create_slot = Some(slot);
+                                }
+                            }
+                        });
+                        if self.next_free_save_slot().is_none() {
+                            ui.label(format!(
+                                "Save limit reached (max {} per profile).",
+                                MAX_SAVES_PER_PROFILE
+                            ));
+                        }
+                        ui.separator();
+
+                        egui::ScrollArea::vertical()
+                            .max_height(220.0)
+                            .show(ui, |ui| {
+                                for save in self.career_saves.clone() {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!("Slot {}", save.slot))
+                                                .strong()
+                                                .small(),
+                                        );
+                                        if save.exists {
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(&save.name).strong(),
+                                                );
+                                                if save.created_unix > 0 {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "created {}",
+                                                            save.created_unix
+                                                        ))
+                                                        .small()
+                                                        .weak(),
+                                                    );
+                                                } else {
+                                                    ui.label(
+                                                        egui::RichText::new("metadata missing")
+                                                            .small()
+                                                            .weak(),
+                                                    );
+                                                }
+                                            });
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui.small_button("Delete").clicked() {
+                                                        delete_slot = Some(save.slot);
+                                                    }
+                                                    if ui.small_button("▶ Play").clicked() {
+                                                        play_slot = Some(save.slot);
+                                                    }
+                                                },
+                                            );
+                                        } else {
+                                            ui.label(
+                                                egui::RichText::new("— Empty —").weak().italics(),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui.small_button("＋ New").clicked() {
+                                                        create_slot = Some(save.slot);
+                                                    }
+                                                },
+                                            );
+                                        }
+                                    });
+                                    ui.separator();
+                                }
+                            });
+                    }
+
+                    if !self.save_menu_error.is_empty() {
+                        ui.label(
+                            egui::RichText::new(&self.save_menu_error)
+                                .color(egui::Color32::from_rgb(255, 120, 120))
+                                .small(),
+                        );
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Refresh").clicked() {
+                            refresh = true;
+                        }
+                        if ui.button("Close").clicked() {
+                            close_saves = true;
+                        }
+                    });
+                });
+
+            if let Some(slot) = create_slot {
+                self.create_career_save(slot);
+            }
+            if let Some(slot) = delete_slot {
+                self.delete_career_save(slot);
+            }
+            if refresh {
+                self.save_menu_error.clear();
+                self.refresh_career_saves();
+            }
+            // Play last so its status message isn't overwritten by a refresh.
+            if let Some(slot) = play_slot {
+                self.play_career_save(slot);
+            }
+            if close_saves {
+                self.show_save_menu = false;
+                self.save_menu_error.clear();
+                self.new_save_name.clear();
+            }
+        }
+
         // Bottom Status Bar
         egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -812,13 +1252,7 @@ impl eframe::App for LauncherApp {
                         .add_sized([220.0, 32.0], egui::Button::new("Play Career Mode"))
                         .clicked()
                     {
-                        self.launch_game("career");
-                    }
-                    if ui
-                        .add_sized([220.0, 32.0], egui::Button::new("Play Sandbox Mode"))
-                        .clicked()
-                    {
-                        self.launch_game("sandbox");
+                        self.open_career_saves();
                     }
                     if ui
                         .add_sized([220.0, 32.0], egui::Button::new("Play Multiplayer Mode"))
@@ -999,5 +1433,47 @@ mod profile_tests {
         assert_eq!(profiles[0].id, 1);
         assert_eq!(profiles[1].name, "B");
         assert_eq!(active, Some(2));
+    }
+
+    #[test]
+    fn parses_save_xml_metadata() {
+        let (name, created) =
+            parse_save_xml("<save slot=\"4\" name=\"My Run\" created=\"999\" profile=\"1\" />", 4)
+                .expect("should parse");
+        assert_eq!(name, "My Run");
+        assert_eq!(created, 999);
+    }
+
+    #[test]
+    fn rejects_bad_save_slots_and_empty_names() {
+        assert!(parse_save_xml("<save slot=\"1\" name=\"Hi\" />", 11).is_none());
+        assert!(parse_save_xml("<save slot=\"1\" name=\"   \" />", 1).is_none());
+        assert!(!valid_save_slot(0));
+        assert!(valid_save_slot(10));
+        assert!(!valid_save_slot(11));
+    }
+
+    #[test]
+    fn empty_saves_cover_all_ten_slots() {
+        let saves = empty_career_saves();
+        assert_eq!(saves.len(), MAX_SAVES_PER_PROFILE);
+        assert_eq!(saves.first().map(|s| s.slot), Some(1));
+        assert_eq!(saves.last().map(|s| s.slot), Some(10));
+        assert!(saves.iter().all(|s| !s.exists));
+    }
+
+    #[test]
+    fn save_paths_use_requested_layout() {
+        // saves/profile_1/game_saves/game_save_1/save.xml
+        let dir = game_save_dir(1, 1);
+        let expected_tail = Path::new("saves")
+            .join("profile_1")
+            .join("game_saves")
+            .join("game_save_1");
+        assert!(dir.ends_with(expected_tail));
+        assert_eq!(
+            game_save_file(2, 10).file_name().and_then(|n| n.to_str()),
+            Some(SAVE_FILE_NAME)
+        );
     }
 }
