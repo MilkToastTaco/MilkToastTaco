@@ -2,6 +2,8 @@ use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod bridge;
+
 const MAX_PROFILES: usize = 20;
 const MAX_PROFILE_NAME_LEN: usize = 32;
 // Per-profile folders: saves/profile_1/ ... saves/profile_20/, each with profile.xml.

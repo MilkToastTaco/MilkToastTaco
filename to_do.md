@@ -37,3 +37,7 @@ bus.py:288-297,331-341: payload=payload, no copy. (Central Command Bus System)
 - [ ] load_event_defs: empty registry isn't cached (if ... and _EVENT_DEFS), so missing file re-warns every emit. attach_world double-attach silently ignores new flags
 - [ ] Missing conveniences: once(pattern, cb), bus.clear_history command, sticky flag on bus.emit command (test even notes it: test_bus.py:394).
 - [ ] No per-topic rate limit / spam guard — ecs.tick + ** bridge to output will flood dashboards. Keep bridge default-narrow, e.g. enable_output_bridge("player.**")
+
+
+# Rust <-> Python Bridge (`launcher/`)
+- [ ] Confirm what happens if the python bridge dies. Should handle it gracefully and possibly auto restart it? :D
