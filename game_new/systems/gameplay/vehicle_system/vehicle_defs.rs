@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::vehicle_parts::{PartRegistry, WarnSink};
-use super::vehicle_spec::{SpecMap, clamp, get_f, parse_spec_element};
+use super::vehicle_spec::{SpecMap, clamp, get_f, get_s, parse_spec_element};
 
 /// Subsystem blocks that may carry `part="manufacturer/id"`.
 /// (`damage_weights` never resolves — pure vehicle tuning.)
@@ -53,6 +53,117 @@ pub const PART_BLOCKS: &[&str] = &[
 /// Values that explicitly clear an inherited `part="..."` ref.
 const CLEAR_PART_REFS: &[&str] = &["none", "off", "-", "no"];
 
+/// Meta blocks: economy / insurance / compliance. Unlike [`PART_BLOCKS`]
+/// these never resolve `part="..."` refs — they are plain vehicle data for
+/// future shop, ownership and legal systems. The sim loads them today so
+/// they are validated and dashboard-visible, but no gameplay reads them yet.
+pub const META_BLOCKS: &[&str] = &["economy", "insurance", "compliance"];
+
+/// Insurance cover classes (`<insurance type="...">`). Stored as `u8` in
+/// [`InsuranceSpec::ins_type`]; use [`insurance_label`] for the display name.
+pub const INSURANCE_DRIVER: u8 = 1;
+pub const INSURANCE_COMMERCIAL: u8 = 2;
+pub const INSURANCE_INDUSTRIAL: u8 = 3;
+pub const INSURANCE_LEISURE: u8 = 4;
+pub const INSURANCE_MILITARY_EMERGENCY: u8 = 5;
+pub const INSURANCE_AGRICULTURE: u8 = 6;
+
+/// Display name for an insurance `type` id (1-6). Unknown ids report as
+/// "Unknown" — the loader warns and falls back to Driver (1) instead.
+pub fn insurance_label(ins_type: u8) -> &'static str {
+    match ins_type {
+        INSURANCE_DRIVER => "Driver",
+        INSURANCE_COMMERCIAL => "Commercial",
+        INSURANCE_INDUSTRIAL => "Industrial",
+        INSURANCE_LEISURE => "Leisure",
+        INSURANCE_MILITARY_EMERGENCY => "Military/Emergency",
+        INSURANCE_AGRICULTURE => "Agriculture",
+        _ => "Unknown",
+    }
+}
+
+/// Economy data (`<economy .../>`): shop/ownership future-proofing.
+/// Loaded + validated today; no gameplay system reads these yet.
+#[derive(Debug, Clone)]
+pub struct EconomySpec {
+    /// Sticker price in base currency credits (>= 0, 0 = not for sale/unknown).
+    pub price: f64,
+    /// Vehicle revision count: how many updates this model has had (>= 1).
+    pub version: u32,
+    /// Value depreciation speed, 0-100 (0 = holds value, 100 = drops fastest).
+    /// A future economy system will use this for resale curves.
+    pub depreciation: f64,
+    /// Expected service cost per driven km (>= 0, future upkeep system).
+    pub upkeep_per_km: f64,
+    /// Tax band label (e.g. "A"/"B"/"C", "" = unrated, future tax system).
+    pub tax_class: String,
+}
+
+impl Default for EconomySpec {
+    fn default() -> Self {
+        Self {
+            price: 0.0,
+            version: 1,
+            depreciation: 50.0,
+            upkeep_per_km: 0.0,
+            tax_class: String::new(),
+        }
+    }
+}
+
+/// Insurance data (`<insurance .../>`): cover class + valuation.
+/// Loaded + validated today; no gameplay system reads these yet.
+#[derive(Debug, Clone)]
+pub struct InsuranceSpec {
+    /// Cover class 1-6 (see `INSURANCE_*`; invalid falls back to 1 = Driver).
+    pub ins_type: u8,
+    /// Average insured-for value in credits (>= 0, often ~= price).
+    pub insured_value: f64,
+    /// Excess paid by the driver on a claim (>= 0).
+    pub deductible: f64,
+    /// Yearly premium estimate in credits (>= 0, future billing).
+    pub premium_year: f64,
+}
+
+impl Default for InsuranceSpec {
+    fn default() -> Self {
+        Self {
+            ins_type: INSURANCE_DRIVER,
+            insured_value: 0.0,
+            deductible: 0.0,
+            premium_year: 0.0,
+        }
+    }
+}
+
+/// Compliance data (`<compliance .../>`): legal road status + extras.
+/// Loaded + validated today; no gameplay system reads these yet.
+#[derive(Debug, Clone)]
+pub struct ComplianceSpec {
+    /// True when the vehicle, in stock form, is road worthy.
+    pub roadworthy: bool,
+    /// Emissions standard label (e.g. "Euro6", "EPA", "Zero" for EVs).
+    pub emissions: String,
+    /// Rated seating capacity (0 = unstated).
+    pub seats: u32,
+    /// Rated towing capacity in kg (0 = not rated).
+    pub max_tow_kg: f64,
+    /// Driver licence class required (e.g. "B", "C", "" = standard).
+    pub needs_license: String,
+}
+
+impl Default for ComplianceSpec {
+    fn default() -> Self {
+        Self {
+            roadworthy: true,
+            emissions: String::new(),
+            seats: 0,
+            max_tow_kg: 0.0,
+            needs_license: String::new(),
+        }
+    }
+}
+
 /// One loaded vehicle definition (static specs; live state lives in
 /// [`Vehicle`](super::vehicle::Vehicle)).
 #[derive(Debug, Clone, Default)]
@@ -70,6 +181,12 @@ pub struct VehicleDef {
     pub part_keys: HashMap<String, Option<String>>,
     pub cargo: SpecMap,
     pub damage_weights: SpecMap,
+    /// Shop/ownership future-proofing (`<economy .../>`). No gameplay yet.
+    pub economy: EconomySpec,
+    /// Cover class + valuation (`<insurance .../>`). No gameplay yet.
+    pub insurance: InsuranceSpec,
+    /// Legal road status + extras (`<compliance .../>`). No gameplay yet.
+    pub compliance: ComplianceSpec,
     pub source: String,
 }
 
@@ -114,11 +231,165 @@ struct RawVehicle {
     blocks: HashMap<String, SpecMap>,
     cargo: SpecMap,
     damage_weights: SpecMap,
+    /// Raw `<economy>` attrs (merged through `extends`, typed in `def_from_merged`).
+    economy: SpecMap,
+    /// Raw `<insurance>` attrs (merged through `extends`, typed in `def_from_merged`).
+    insurance: SpecMap,
+    /// Raw `<compliance>` attrs (merged through `extends`, typed in `def_from_merged`).
+    compliance: SpecMap,
     source: String,
 }
 
-fn parse_year(raw: Option<&str>, source: &str, vid: &str, warn: &WarnSink) -> Option<i32> {
-    let text = raw.unwrap_or("").trim();
+// ---------------------------------------------------------------------------
+// Meta blocks (economy / insurance / compliance): graceful typed parsing.
+// Missing keys fall back silently (validator nudges authors); present but
+// garbage values warn + fall back so one typo never kills the whole load.
+// ---------------------------------------------------------------------------
+
+/// Number lookup with fallback: missing key -> `default` silently, garbage
+/// text -> warn + `default` (mirrors the loader's graceful philosophy).
+fn num_or_warn(
+    map: &SpecMap,
+    key: &str,
+    default: f64,
+    block: &str,
+    source: &str,
+    vid: &str,
+    warn: &WarnSink,
+) -> f64 {
+    match map.get(key) {
+        None => default,
+        Some(v) => match v {
+            super::vehicle_spec::SpecValue::Int(i) => *i as f64,
+            super::vehicle_spec::SpecValue::Float(f) => *f,
+            super::vehicle_spec::SpecValue::Text(s) => match s.trim().parse::<f64>() {
+                Ok(f) => f,
+                Err(_) => {
+                    warn(format!(
+                        "{source}: vehicle '{vid}' <{block}> has invalid {key} '{s}', using {default}"
+                    ));
+                    default
+                }
+            },
+        },
+    }
+}
+
+/// Strict-ish bool: true/false/1/0/yes/no/on/off (case-insensitive).
+/// Garbage warns + falls back to `default`.
+fn bool_or_warn(
+    map: &SpecMap,
+    key: &str,
+    default: bool,
+    block: &str,
+    source: &str,
+    vid: &str,
+    warn: &WarnSink,
+) -> bool {
+    match map.get(key) {
+        None => default,
+        Some(v) => {
+            let t = v.as_str().trim().to_lowercase();
+            match t.as_str() {
+                "true" | "1" | "yes" | "y" | "on" => true,
+                "false" | "0" | "no" | "n" | "off" => false,
+                _ => {
+                    warn(format!(
+                        "{source}: vehicle '{vid}' <{block}> has invalid {key} '{t}', using {default}"
+                    ));
+                    default
+                }
+            }
+        }
+    }
+}
+
+/// Build the typed [`EconomySpec`] from a merged raw map (clamped, warned).
+fn parse_economy(map: &SpecMap, source: &str, vid: &str, warn: &WarnSink) -> EconomySpec {
+    // price: sticker price in credits (>= 0, negatives clamp with a warn).
+    let price = num_or_warn(map, "price", 0.0, "economy", source, vid, warn).max(0.0);
+    // version: revision count (>= 1, fractions round down, min 1).
+    let version_raw = num_or_warn(map, "version", 1.0, "economy", source, vid, warn);
+    let version = (version_raw.floor() as i64).max(1) as u32;
+    if version_raw < 1.0 {
+        warn(format!(
+            "{source}: vehicle '{vid}' <economy> has version '{version_raw}', using 1"
+        ));
+    }
+    // depreciation: 0-100 speed of value loss (clamped into range).
+    let depreciation = clamp(
+        num_or_warn(map, "depreciation", 50.0, "economy", source, vid, warn),
+        0.0,
+        100.0,
+    );
+    // upkeep_per_km: service cost per km (>= 0).
+    let upkeep_per_km =
+        num_or_warn(map, "upkeep_per_km", 0.0, "economy", source, vid, warn).max(0.0);
+    // tax_class: free-form band label ("" = unrated).
+    let tax_class = get_s(map, "tax_class", "");
+    EconomySpec {
+        price,
+        version,
+        depreciation,
+        upkeep_per_km,
+        tax_class,
+    }
+}
+
+/// Build the typed [`InsuranceSpec`] from a merged raw map (clamped, warned).
+fn parse_insurance(map: &SpecMap, source: &str, vid: &str, warn: &WarnSink) -> InsuranceSpec {
+    // type: cover class 1-6 (invalid falls back to 1 = Driver with a warn).
+    let raw_type = num_or_warn(map, "type", 1.0, "insurance", source, vid, warn);
+    let ins_type = raw_type.floor() as i64;
+    let ins_type = if (1..=6).contains(&ins_type) {
+        ins_type as u8
+    } else {
+        warn(format!(
+            "{source}: vehicle '{vid}' <insurance> has invalid type '{raw_type}', using 1 (Driver)"
+        ));
+        INSURANCE_DRIVER
+    };
+    // insured_value: average insured-for value in credits (>= 0).
+    let insured_value =
+        num_or_warn(map, "insured_value", 0.0, "insurance", source, vid, warn).max(0.0);
+    // deductible: driver excess on a claim (>= 0).
+    let deductible =
+        num_or_warn(map, "deductible", 0.0, "insurance", source, vid, warn).max(0.0);
+    // premium_year: yearly premium estimate in credits (>= 0).
+    let premium_year =
+        num_or_warn(map, "premium_year", 0.0, "insurance", source, vid, warn).max(0.0);
+    InsuranceSpec {
+        ins_type,
+        insured_value,
+        deductible,
+        premium_year,
+    }
+}
+
+/// Build the typed [`ComplianceSpec`] from a merged raw map (clamped, warned).
+fn parse_compliance(map: &SpecMap, source: &str, vid: &str, warn: &WarnSink) -> ComplianceSpec {
+    // roadworthy: stock-form road legality (defaults true for old files).
+    let roadworthy = bool_or_warn(map, "roadworthy", true, "compliance", source, vid, warn);
+    // emissions: standard label such as Euro6/EPA/Zero ("" = unstated).
+    let emissions = get_s(map, "emissions", "");
+    // seats: rated capacity (0 = unstated, negatives clamp with a warn).
+    let seats_raw = num_or_warn(map, "seats", 0.0, "compliance", source, vid, warn);
+    let seats = (seats_raw.floor() as i64).max(0) as u32;
+    // max_tow_kg: rated towing capacity (0 = not rated).
+    let max_tow_kg =
+        num_or_warn(map, "max_tow_kg", 0.0, "compliance", source, vid, warn).max(0.0);
+    // needs_license: licence class required ("" = standard car licence).
+    let needs_license = get_s(map, "needs_license", "");
+    ComplianceSpec {
+        roadworthy,
+        emissions,
+        seats,
+        max_tow_kg,
+        needs_license,
+    }
+}
+
+fn parse_year(raw: Option<&str>, source: &str, vid: &str, warn: &WarnSink) -> Option<i32> {    let text = raw.unwrap_or("").trim();
     if text.is_empty() {
         return None;
     }
@@ -160,6 +431,17 @@ fn parse_raw_vehicle_el(
             .unwrap_or_default();
         blocks.insert(b.to_string(), spec);
     }
+    // Meta blocks (economy / insurance / compliance): plain data, no part
+    // refs, merged through `extends` like cargo below.
+    let mut meta = HashMap::new();
+    for b in META_BLOCKS {
+        let spec = el
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == *b)
+            .map(|n| parse_spec_element(n, &["description"]))
+            .unwrap_or_default();
+        meta.insert(b.to_string(), spec);
+    }
     let description = el
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "description")
@@ -192,6 +474,9 @@ fn parse_raw_vehicle_el(
                 .find(|n| n.is_element() && n.tag_name().name() == "damage_weights")
                 .map(|n| parse_spec_element(n, &["description"]))
                 .unwrap_or_default(),
+            economy: meta.remove("economy").unwrap_or_default(),
+            insurance: meta.remove("insurance").unwrap_or_default(),
+            compliance: meta.remove("compliance").unwrap_or_default(),
             source: source.to_string(),
         },
     ))
@@ -223,6 +508,14 @@ fn merged_raw(raw: &RawVehicle, base: Option<&RawVehicle>) -> RawVehicle {
             damage.extend(raw.damage_weights.clone());
             let mut cargo = b.cargo.clone();
             cargo.extend(raw.cargo.clone());
+            // Meta blocks merge per-attribute like cargo: a child tweaks one
+            // number (e.g. facelift price) while inheriting the rest.
+            let mut economy = b.economy.clone();
+            economy.extend(raw.economy.clone());
+            let mut insurance = b.insurance.clone();
+            insurance.extend(raw.insurance.clone());
+            let mut compliance = b.compliance.clone();
+            compliance.extend(raw.compliance.clone());
             RawVehicle {
                 id: raw.id.clone(),
                 extends: None,
@@ -237,6 +530,9 @@ fn merged_raw(raw: &RawVehicle, base: Option<&RawVehicle>) -> RawVehicle {
                 blocks,
                 cargo,
                 damage_weights: damage,
+                economy,
+                insurance,
+                compliance,
                 source: raw.source.clone(),
             }
         }
@@ -371,6 +667,9 @@ fn def_from_merged(
         extends_base,
         cargo: m.cargo.clone(),
         damage_weights: m.damage_weights.clone(),
+        economy: parse_economy(&m.economy, &m.source, &m.id, warn),
+        insurance: parse_insurance(&m.insurance, &m.source, &m.id, warn),
+        compliance: parse_compliance(&m.compliance, &m.source, &m.id, warn),
         source: m.source.clone(),
         ..Default::default()
     };
@@ -774,4 +1073,160 @@ pub fn block_f(def: &VehicleDef, block: &str, key: &str, default: f64) -> f64 {
         .get(block)
         .map(|m| get_f(m, key, default))
         .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    fn quiet_warn() -> (WarnSink, Arc<Mutex<Vec<String>>>) {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let capture = seen.clone();
+        let sink: WarnSink = Arc::new(move |msg: String| {
+            capture.lock().expect("warn lock").push(msg);
+        });
+        (sink, seen)
+    }
+
+    fn def_from_xml(xml: &str) -> (VehicleDef, Vec<String>) {
+        let (warn, seen) = quiet_warn();
+        let doc = roxmltree::Document::parse(xml).expect("test xml parses");
+        let (key, raw) =
+            parse_raw_vehicle_el(doc.root_element(), "test.xml", "testfam", &warn)
+                .expect("test vehicle parses");
+        assert_eq!(key, "test_car");
+        let merged = merged_raw(&raw, None);
+        let parts = PartRegistry::new(warn.clone());
+        let def = def_from_merged(&merged, None, &parts, &warn);
+        let warnings = seen.lock().expect("warn lock").clone();
+        (def, warnings)
+    }
+
+    const FULL_META: &str = r#"<vehicle id="test_car" name="Test Car" category="cars" year="2020">
+        <description>Meta test.</description>
+        <physics mass_kg="1200" top_speed_kmh="180" accel_ms2="6.0" brake_ms2="10.0" drag="0.35" />
+        <economy price="18000" version="3" depreciation="25" upkeep_per_km="0.09" tax_class="B" />
+        <insurance type="2" insured_value="16000" deductible="500" premium_year="900" />
+        <compliance roadworthy="true" emissions="Euro6" seats="5" max_tow_kg="1200" needs_license="B" />
+    </vehicle>"#;
+
+    #[test]
+    fn parses_all_meta_blocks() {
+        let (def, warnings) = def_from_xml(FULL_META);
+        assert!(warnings.is_empty(), "unexpected warns: {warnings:?}");
+        assert_eq!(def.economy.price, 18_000.0);
+        assert_eq!(def.economy.version, 3);
+        assert_eq!(def.economy.depreciation, 25.0);
+        assert_eq!(def.economy.upkeep_per_km, 0.09);
+        assert_eq!(def.economy.tax_class, "B");
+        assert_eq!(def.insurance.ins_type, 2);
+        assert_eq!(insurance_label(2), "Commercial");
+        assert_eq!(def.insurance.insured_value, 16_000.0);
+        assert_eq!(def.insurance.deductible, 500.0);
+        assert_eq!(def.insurance.premium_year, 900.0);
+        assert!(def.compliance.roadworthy);
+        assert_eq!(def.compliance.emissions, "Euro6");
+        assert_eq!(def.compliance.seats, 5);
+        assert_eq!(def.compliance.max_tow_kg, 1200.0);
+        assert_eq!(def.compliance.needs_license, "B");
+    }
+
+    #[test]
+    fn missing_meta_blocks_fall_back_to_defaults() {
+        let (def, _) = def_from_xml(
+            r#"<vehicle id="test_car" name="T" category="cars"><physics mass_kg="1000" /></vehicle>"#,
+        );
+        assert_eq!(def.economy.price, 0.0);
+        assert_eq!(def.economy.version, 1);
+        assert_eq!(def.economy.depreciation, 50.0);
+        assert_eq!(def.insurance.ins_type, INSURANCE_DRIVER);
+        assert_eq!(def.insurance.insured_value, 0.0);
+        assert!(def.compliance.roadworthy);
+        assert_eq!(def.compliance.seats, 0);
+    }
+
+    #[test]
+    fn invalid_values_warn_and_clamp() {
+        let (def, warnings) = def_from_xml(
+            r#"<vehicle id="test_car" name="T" category="cars">
+                <economy price="-5" version="0" depreciation="150" />
+                <insurance type="9" insured_value="-1" />
+                <compliance roadworthy="maybe" max_tow_kg="-10" />
+            </vehicle>"#,
+        );
+        assert_eq!(def.economy.price, 0.0);
+        assert_eq!(def.economy.version, 1);
+        assert_eq!(def.economy.depreciation, 100.0);
+        assert_eq!(def.insurance.ins_type, INSURANCE_DRIVER);
+        assert_eq!(def.insurance.insured_value, 0.0);
+        assert!(def.compliance.roadworthy);
+        assert_eq!(def.compliance.max_tow_kg, 0.0);
+        assert!(!warnings.is_empty(), "expected loader warnings");
+    }
+
+    #[test]
+    fn insurance_labels_cover_all_six_classes() {
+        assert_eq!(insurance_label(1), "Driver");
+        assert_eq!(insurance_label(2), "Commercial");
+        assert_eq!(insurance_label(3), "Industrial");
+        assert_eq!(insurance_label(4), "Leisure");
+        assert_eq!(insurance_label(5), "Military/Emergency");
+        assert_eq!(insurance_label(6), "Agriculture");
+        assert_eq!(insurance_label(99), "Unknown");
+    }
+
+    #[test]
+    fn roadworthy_accepts_common_bool_spellings() {
+        for (raw, want) in [
+            ("true", true),
+            ("false", false),
+            ("1", true),
+            ("0", false),
+            ("yes", true),
+            ("no", false),
+            ("on", true),
+            ("off", false),
+        ] {
+            let xml = format!(
+                r#"<vehicle id="test_car" name="T" category="cars"><compliance roadworthy="{raw}" /></vehicle>"#
+            );
+            let (def, _) = def_from_xml(&xml);
+            assert_eq!(def.compliance.roadworthy, want, "input {raw}");
+        }
+    }
+
+    #[test]
+    fn extends_merges_meta_per_attribute() {
+        let (warn, _) = quiet_warn();
+        let base_xml = r#"<vehicle id="base_car" name="Base" category="cars">
+            <economy price="20000" version="1" depreciation="40" upkeep_per_km="0.1" tax_class="C" />
+            <insurance type="1" insured_value="18000" deductible="500" premium_year="800" />
+            <compliance roadworthy="true" emissions="Euro5" seats="5" max_tow_kg="1000" needs_license="B" />
+        </vehicle>"#;
+        let child_xml = r#"<vehicle id="child_car" extends="base_car" name="Child" category="cars">
+            <economy price="22000" version="2" />
+            <insurance type="2" />
+        </vehicle>"#;
+        let base_doc = roxmltree::Document::parse(base_xml).expect("base parses");
+        let child_doc = roxmltree::Document::parse(child_xml).expect("child parses");
+        let (_, base_raw) =
+            parse_raw_vehicle_el(base_doc.root_element(), "base.xml", "fam", &warn)
+                .expect("base raw");
+        let (_, child_raw) =
+            parse_raw_vehicle_el(child_doc.root_element(), "child.xml", "fam", &warn)
+                .expect("child raw");
+        let merged = merged_raw(&child_raw, Some(&base_raw));
+        let parts = PartRegistry::new(warn.clone());
+        let def = def_from_merged(&merged, Some("base_car".to_string()), &parts, &warn);
+        // Child-stated wins; the rest inherits from the base.
+        assert_eq!(def.economy.price, 22_000.0);
+        assert_eq!(def.economy.version, 2);
+        assert_eq!(def.economy.depreciation, 40.0);
+        assert_eq!(def.economy.tax_class, "C");
+        assert_eq!(def.insurance.ins_type, 2);
+        assert_eq!(def.insurance.insured_value, 18_000.0);
+        assert!(def.compliance.roadworthy);
+        assert_eq!(def.compliance.seats, 5);
+    }
 }

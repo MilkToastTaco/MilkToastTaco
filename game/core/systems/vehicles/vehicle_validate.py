@@ -79,6 +79,16 @@ KNOWN_ATTRS: Dict[str, set] = {
               "bed_width_m", "bed_height_m"},
     "damage_weights": {"engine", "transmission", "fuel", "wheels",
                        "body", "electrical", "suspension"},
+    # Meta blocks (economy/insurance/compliance): owned + validated by the
+    # Rust vehicle system (game_new). The Python loader ignores them
+    # gracefully (it only looks up known block names); they are allowlisted
+    # here so shared data/ files don't fail test_vehicle_data.py. No Python
+    # gameplay reads these — see docs/vehicle_authoring.md.
+    "economy": {"price", "version", "depreciation",
+                "upkeep_per_km", "tax_class"},
+    "insurance": {"type", "insured_value", "deductible", "premium_year"},
+    "compliance": {"roadworthy", "emissions", "seats",
+                   "max_tow_kg", "needs_license"},
 }
 
 CARGO_CLASSES = ("unit", "bulk_solid", "bulk_liquid")

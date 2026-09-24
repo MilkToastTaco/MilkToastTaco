@@ -14,5 +14,26 @@
     <tires kind="all_terrain" grip="0.95" />
     <!-- Ute bed: flatbed units only (machinery won't fit — bed too short). -->
     <cargo volume="flatbed" capacity_m3="4" max_kg="1200" bed_length_m="2.2" bed_width_m="1.8" />
+    <!-- Economy (shop/ownership data; loaded now, no gameplay yet):
+         price = sticker price in credits (0 = not for sale);
+         version = revision count, how many updates (integer >= 1);
+         depreciation = value-loss speed 0-100 (0 holds value, 100 fastest);
+         upkeep_per_km = service cost per km in credits;
+         tax_class = tax band label like A/B/C (empty = unrated). -->
+    <economy price="16000" version="2" depreciation="55" upkeep_per_km="0.09" tax_class="C" />
+    <!-- Insurance (cover + valuation; loaded now, no gameplay yet):
+         type = 1 Driver, 2 Commercial, 3 Industrial, 4 Leisure,
+                5 Military/Emergency, 6 Agriculture;
+         insured_value = average insured-for value in credits;
+         deductible = driver excess paid on a claim;
+         premium_year = yearly premium estimate in credits. -->
+    <insurance type="2" insured_value="15000" deductible="500" premium_year="950" />
+    <!-- Compliance (legal road status; loaded now, no gameplay yet):
+         roadworthy = true/false, road legal in STOCK form;
+         emissions = standard label (Euro5/Euro6/EPA/Zero for EVs);
+         seats = rated seating capacity (0 = unstated);
+         max_tow_kg = rated towing capacity in kg (0 = not rated);
+         needs_license = licence class required (B car, C truck). -->
+    <compliance roadworthy="true" emissions="Euro4" seats="2" max_tow_kg="2500" needs_license="B" />
     <damage_weights engine="35" transmission="15" fuel="15" wheels="10" body="10" electrical="8" suspension="7" />
 </vehicle>

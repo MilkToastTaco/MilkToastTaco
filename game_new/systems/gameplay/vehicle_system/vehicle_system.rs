@@ -41,7 +41,7 @@ use super::vehicle::CargoRow;
 use super::vehicle::{self, Vehicle};
 use super::vehicle_controller as controller;
 use super::vehicle_damage as damage;
-use super::vehicle_defs::{FamilyRow, VehicleDef, VehicleDefs, def_families};
+use super::vehicle_defs::{FamilyRow, VehicleDef, VehicleDefs, def_families, insurance_label};
 use super::vehicle_engine as engine;
 use super::vehicle_engine_sim as engine_sim;
 use super::vehicle_fuel as fuel;
@@ -235,6 +235,24 @@ impl VehicleSystem {
             "cargo_volume": num(cargo, "volume"),
             "cargo_capacity_m3": num(cargo, "capacity_m3"),
             "cargo_max_kg": num(cargo, "max_kg"),
+            // Meta blocks (economy / insurance / compliance): loaded for
+            // future shop + ownership + legal systems; shown here so the
+            // configurator and dashboards can already display them.
+            "price": d.economy.price,
+            "version": d.economy.version,
+            "depreciation": d.economy.depreciation,
+            "upkeep_per_km": d.economy.upkeep_per_km,
+            "tax_class": d.economy.tax_class,
+            "insurance_type": d.insurance.ins_type,
+            "insurance_label": insurance_label(d.insurance.ins_type),
+            "insured_value": d.insurance.insured_value,
+            "deductible": d.insurance.deductible,
+            "premium_year": d.insurance.premium_year,
+            "roadworthy": d.compliance.roadworthy,
+            "emissions": d.compliance.emissions,
+            "seats": d.compliance.seats,
+            "max_tow_kg": d.compliance.max_tow_kg,
+            "needs_license": d.compliance.needs_license,
         })
     }
 
@@ -554,6 +572,15 @@ impl VehicleSystem {
                 "destroyed",
                 json!(damage::is_destroyed(&veh.damage, d)),
             );
+            // Static meta facts from the def (price/insurance/roadworthy):
+            // snapshots stay valid even if data files change mid-save.
+            put(obj, "price", json!(d.economy.price));
+            put(obj, "version", json!(d.economy.version));
+            put(obj, "depreciation", json!(d.economy.depreciation));
+            put(obj, "insurance_type", json!(d.insurance.ins_type));
+            put(obj, "insurance_label", json!(insurance_label(d.insurance.ins_type)));
+            put(obj, "insured_value", json!(d.insurance.insured_value));
+            put(obj, "roadworthy", json!(d.compliance.roadworthy));
         }
         v
     }

@@ -27,5 +27,26 @@
     <tires kind="road" grip="0.95" />
     <!-- Flatbed: units only (machinery fits this 7m bed). -->
     <cargo volume="flatbed" capacity_m3="25" max_kg="20000" bed_length_m="7.0" bed_width_m="2.5" />
+    <!-- Economy (shop/ownership data; loaded now, no gameplay yet):
+         price = sticker price in credits (0 = not for sale);
+         version = revision count, how many updates (integer >= 1);
+         depreciation = value-loss speed 0-100 (0 holds value, 100 fastest);
+         upkeep_per_km = service cost per km in credits;
+         tax_class = tax band label like A/B/C (empty = unrated). -->
+    <economy price="85000" version="4" depreciation="30" upkeep_per_km="0.28" tax_class="D" />
+    <!-- Insurance (cover + valuation; loaded now, no gameplay yet):
+         type = 1 Driver, 2 Commercial, 3 Industrial, 4 Leisure,
+                5 Military/Emergency, 6 Agriculture;
+         insured_value = average insured-for value in credits;
+         deductible = driver excess paid on a claim;
+         premium_year = yearly premium estimate in credits. -->
+    <insurance type="2" insured_value="80000" deductible="2000" premium_year="3800" />
+    <!-- Compliance (legal road status; loaded now, no gameplay yet):
+         roadworthy = true/false, road legal in STOCK form;
+         emissions = standard label (Euro5/Euro6/EPA/Zero for EVs);
+         seats = rated seating capacity (0 = unstated);
+         max_tow_kg = rated towing capacity in kg (0 = not rated);
+         needs_license = licence class required (B car, C truck). -->
+    <compliance roadworthy="true" emissions="Euro5" seats="2" max_tow_kg="40000" needs_license="C" />
     <damage_weights engine="35" transmission="15" fuel="15" wheels="10" body="10" electrical="8" suspension="7" />
 </vehicle>

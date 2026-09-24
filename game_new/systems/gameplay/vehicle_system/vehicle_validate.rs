@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::vehicle_defs::PART_BLOCKS;
+use super::vehicle_defs::{INSURANCE_AGRICULTURE, INSURANCE_DRIVER, META_BLOCKS};
 use super::vehicle_parts::PART_TYPES;
 
 /// One validator finding.
@@ -115,6 +116,23 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "bed_length_m",
             "bed_width_m",
             "part",
+        ],
+        // Meta blocks (future shop/ownership/legal systems; sim ignores).
+        // Every attribute is commented in data files — see vehicle_authoring.
+        "economy" => &[
+            "price",
+            "version",
+            "depreciation",
+            "upkeep_per_km",
+            "tax_class",
+        ],
+        "insurance" => &["type", "insured_value", "deductible", "premium_year"],
+        "compliance" => &[
+            "roadworthy",
+            "emissions",
+            "seats",
+            "max_tow_kg",
+            "needs_license",
         ],
         "damage_weights" => &[
             "engine",
@@ -430,6 +448,7 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                 if tag != "cargo"
                     && tag != "damage_weights"
                     && !PART_BLOCKS.contains(&tag.as_str())
+                    && !META_BLOCKS.contains(&tag.as_str())
                 {
                     issues.push(ValidationIssue::warning(
                         &file,
@@ -502,6 +521,21 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                     ));
                 }
             }
+            // Meta blocks are load-optional (old files predate them) but every
+            // new vehicle should state them — warn so they aren't forgotten.
+            // (`extends` children inherit their base's blocks, so they stay
+            // silent here; per-attribute overrides still merge at load.)
+            let has_base = v.attribute("extends").map(|s| !s.trim().is_empty()).unwrap_or(false);
+            if !has_base {
+                for want in META_BLOCKS {
+                    if !present.contains(*want) {
+                        issues.push(ValidationIssue::warning(
+                            &file,
+                            format!("vehicle '{vid}' is missing <{want}> (defaults apply; see vehicle_authoring)"),
+                        ));
+                    }
+                }
+            }
             // Implausible values.
             let block = |name: &str| {
                 v.children()
@@ -548,6 +582,92 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                     issues.push(ValidationIssue::error(
                         &file,
                         format!("vehicle '{vid}' has negative power_kw"),
+                    ));
+                }
+            }
+            // Meta value plausibility (economy / insurance / compliance).
+            if let Some(e) = block("economy") {
+                if num_attr(e, "price").map(|m| m < 0.0).unwrap_or(false) {
+                    issues.push(ValidationIssue::error(
+                        &file,
+                        format!("vehicle '{vid}' has negative <economy> price"),
+                    ));
+                }
+                match e.attribute("version") {
+                    Some(raw) => {
+                        let bad = raw.trim().parse::<f64>().map(|n| n < 1.0 || n.fract() != 0.0).unwrap_or(true);
+                        if bad {
+                            issues.push(ValidationIssue::error(
+                                &file,
+                                format!("vehicle '{vid}' has invalid <economy> version '{raw}' (integer >= 1)"),
+                            ));
+                        }
+                    }
+                    None => {}
+                }
+                if num_attr(e, "depreciation")
+                    .map(|m| !(0.0..=100.0).contains(&m))
+                    .unwrap_or(false)
+                {
+                    issues.push(ValidationIssue::error(
+                        &file,
+                        format!("vehicle '{vid}' has out-of-range <economy> depreciation (0-100)"),
+                    ));
+                }
+                if num_attr(e, "upkeep_per_km").map(|m| m < 0.0).unwrap_or(false) {
+                    issues.push(ValidationIssue::error(
+                        &file,
+                        format!("vehicle '{vid}' has negative <economy> upkeep_per_km"),
+                    ));
+                }
+            }
+            if let Some(el) = block("insurance") {
+                match el.attribute("type") {
+                    Some(raw) => {
+                        let bad = raw.trim().parse::<f64>().map(|n| {
+                            n.fract() != 0.0 || !(INSURANCE_DRIVER as f64..=INSURANCE_AGRICULTURE as f64).contains(&n)
+                        }).unwrap_or(true);
+                        if bad {
+                            issues.push(ValidationIssue::error(
+                                &file,
+                                format!("vehicle '{vid}' has invalid <insurance> type '{raw}' (1-6: 1 Driver, 2 Commercial, 3 Industrial, 4 Leisure, 5 Military/Emergency, 6 Agriculture)"),
+                            ));
+                        }
+                    }
+                    None => {}
+                }
+                for attr in ["insured_value", "deductible", "premium_year"] {
+                    if num_attr(el, attr).map(|m| m < 0.0).unwrap_or(false) {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!("vehicle '{vid}' has negative <insurance> {attr}"),
+                        ));
+                    }
+                }
+            }
+            if let Some(el) = block("compliance") {
+                match el.attribute("roadworthy") {
+                    Some(raw) => {
+                        let t = raw.trim().to_lowercase();
+                        if !["true", "false", "1", "0", "yes", "no", "y", "n", "on", "off"].contains(&t.as_str()) {
+                            issues.push(ValidationIssue::error(
+                                &file,
+                                format!("vehicle '{vid}' has invalid <compliance> roadworthy '{raw}' (true/false)"),
+                            ));
+                        }
+                    }
+                    None => {}
+                }
+                if num_attr(el, "seats").map(|m| m < 0.0).unwrap_or(false) {
+                    issues.push(ValidationIssue::error(
+                        &file,
+                        format!("vehicle '{vid}' has negative <compliance> seats"),
+                    ));
+                }
+                if num_attr(el, "max_tow_kg").map(|m| m < 0.0).unwrap_or(false) {
+                    issues.push(ValidationIssue::error(
+                        &file,
+                        format!("vehicle '{vid}' has negative <compliance> max_tow_kg"),
                     ));
                 }
             }

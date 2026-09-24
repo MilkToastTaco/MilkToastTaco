@@ -629,6 +629,35 @@ impl GameApp {
                         ui.label("Turbo part:");
                         ui.monospace(Self::str_field(&summary, "turbo_part"));
                         ui.end_row();
+                        ui.label("Price:");
+                        ui.monospace(format!(
+                            "{} (v{})",
+                            Self::num_field(&summary, "price"),
+                            Self::num_field(&summary, "version"),
+                        ));
+                        ui.end_row();
+                        ui.label("Depreciation:");
+                        ui.monospace(format!(
+                            "{}/100",
+                            Self::num_field(&summary, "depreciation"),
+                        ));
+                        ui.end_row();
+                        ui.label("Insurance:");
+                        ui.monospace(format!(
+                            "{} — {} ({} cover)",
+                            Self::str_field(&summary, "insurance_label"),
+                            Self::num_field(&summary, "insured_value"),
+                            Self::num_field(&summary, "insurance_type"),
+                        ));
+                        ui.end_row();
+                        ui.label("Roadworthy:");
+                        ui.monospace(format!(
+                            "{} · {} · {} seat(s)",
+                            Self::str_field(&summary, "roadworthy"),
+                            Self::str_field(&summary, "emissions"),
+                            Self::num_field(&summary, "seats"),
+                        ));
+                        ui.end_row();
                     });
                 ui.separator();
 

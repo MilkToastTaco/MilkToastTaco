@@ -8,5 +8,27 @@
     <drivetrain layout="fwd" efficiency="0.95" />
     <wheels count="4" radius_m="0.25" />
     <tires kind="road" grip="0.8" />
+    <!-- Economy (shop/ownership data; loaded now, no gameplay yet):
+         price = sticker price in credits (0 = not for sale);
+         version = revision count, how many updates (integer >= 1);
+         depreciation = value-loss speed 0-100 (classics barely drop);
+         upkeep_per_km = service cost per km in credits;
+         tax_class = tax band label like A/B/C (empty = unrated). -->
+    <economy price="6000" version="2" depreciation="10" upkeep_per_km="0.06" tax_class="A" />
+    <!-- Insurance (cover + valuation; loaded now, no gameplay yet):
+         type = 1 Driver, 2 Commercial, 3 Industrial, 4 Leisure,
+                5 Military/Emergency, 6 Agriculture (Leisure fits classics);
+         insured_value = average insured-for value in credits (agreed classic
+         value here, above sticker price);
+         deductible = driver excess paid on a claim;
+         premium_year = yearly premium estimate in credits. -->
+    <insurance type="4" insured_value="9000" deductible="300" premium_year="450" />
+    <!-- Compliance (legal road status; loaded now, no gameplay yet):
+         roadworthy = true/false, road legal in STOCK form;
+         emissions = standard label (predates Euro norms, so Pre-Euro);
+         seats = rated seating capacity (0 = unstated);
+         max_tow_kg = rated towing capacity in kg (0 = not rated);
+         needs_license = licence class required (B car, C truck). -->
+    <compliance roadworthy="true" emissions="Pre-Euro" seats="4" max_tow_kg="0" needs_license="B" />
     <damage_weights engine="25" transmission="20" fuel="10" wheels="10" body="15" electrical="10" suspension="10" />
 </vehicle>

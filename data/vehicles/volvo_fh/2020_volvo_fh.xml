@@ -25,4 +25,16 @@
     <tires kind="road" grip="0.97" />
     <!-- Tanker refit on the 2012 flatbed line: liquids only (bed dims inherit, unused for bulk). -->
     <cargo volume="tanker" capacity_m3="30" max_kg="25000" />
+    <!-- Meta delta on top of the 2012 base (extends merges per-attribute:
+         unstated economy/insurance/compliance values inherit). Facelift costs
+         more, is one revision newer, and meets Euro6. Attribute legend:
+         economy: price (credits) / version (integer >= 1) /
+         depreciation (0-100 value-loss speed) / upkeep_per_km / tax_class;
+         insurance: type (1 Driver, 2 Commercial, 3 Industrial, 4 Leisure,
+         5 Military/Emergency, 6 Agriculture) / insured_value / deductible /
+         premium_year; compliance: roadworthy (stock road legal?) / emissions /
+         seats / max_tow_kg / needs_license. -->
+    <economy price="105000" version="5" />
+    <insurance insured_value="98000" />
+    <compliance emissions="Euro6" />
 </vehicle>

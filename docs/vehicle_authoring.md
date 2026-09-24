@@ -98,8 +98,50 @@ from the base; stated attributes/blocks override per-attribute. Chains
 allowed (`2024` extends `2020` extends `2012`); cycles and missing targets
 are validator errors. Parts support `extends=` the same way (specs merge).
 
-## Add cargo in 3 steps
+## Economy, insurance & compliance blocks (future-proof)
 
+Every vehicle also carries three meta blocks for future shop, ownership
+and legal systems. The Rust sim **loads and validates them today** (see
+`list_defs` / configurator) but **no gameplay reads them yet** — they exist
+so the data is ready when those systems land. All three merge through
+`extends=` per-attribute, so a facelift states only its delta.
+
+```xml
+<economy price="38000" version="2" depreciation="45" upkeep_per_km="0.11" tax_class="C" />
+<insurance type="1" insured_value="35000" deductible="600" premium_year="1100" />
+<compliance roadworthy="true" emissions="EPA" seats="5" max_tow_kg="4500" needs_license="B" />
+```
+
+### `<economy>` — shop / ownership data
+
+| attr | meaning | rules |
+|---|---|---|
+| `price` | Sticker price in base currency credits | `>= 0` (`0` = not for sale / unknown) |
+| `version` | Revision count — how many updates this model has had | integer `>= 1` |
+| `depreciation` | Value-loss speed, `0`–`100` (`0` holds value, `100` drops fastest). A future economy system will drive resale curves off this | clamped `0`–`100` |
+| `upkeep_per_km` | Expected service cost per driven km in credits (future upkeep system) | `>= 0` |
+| `tax_class` | Tax band label like `A`/`B`/`C` (future tax system) | free text, empty = unrated |
+
+### `<insurance>` — cover class + valuation
+
+| attr | meaning | rules |
+|---|---|---|
+| `type` | Cover class: `1` Driver (private), `2` Commercial, `3` Industrial, `4` Leisure, `5` Military/Emergency, `6` Agriculture | integer `1`–`6` (invalid falls back to `1` with a warning) |
+| `insured_value` | Average insured-for value in credits (often ~= `price`; classics may agree above it) | `>= 0` |
+| `deductible` | Driver excess paid on a claim | `>= 0` |
+| `premium_year` | Yearly premium estimate in credits (future billing) | `>= 0` |
+
+### `<compliance>` — legal road status
+
+| attr | meaning | rules |
+|---|---|---|
+| `roadworthy` | Road legal in **stock** form (`false` for field-only tractors, off-road UTVs…) | `true`/`false` (also `1`/`0`, `yes`/`no`, `on`/`off`) |
+| `emissions` | Emissions standard label (`Euro5`/`Euro6`, `EPA`, `Zero` for pure EVs, `Pre-Euro` for pre-1992) | free text, empty = unstated |
+| `seats` | Rated seating capacity | `>= 0` (`0` = unstated) |
+| `max_tow_kg` | Rated towing capacity in kg | `>= 0` (`0` = not rated) |
+| `needs_license` | Licence class required (`B` car, `C` truck) | free text, empty = standard |
+
+## Add cargo in 3 steps
 1. **Cargo type**: `data/cargo/<category>/<name>.xml`, root
    `<cargo id name category>` with exactly one `<bulk state density>` (m3,
    no dimensions) or `<unit weight length width height>` (counted).
