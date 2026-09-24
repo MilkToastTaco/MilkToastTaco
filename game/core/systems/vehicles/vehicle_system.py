@@ -573,7 +573,8 @@ def list_defs(family: Optional[str] = None,
             "description": d["description"],
             "mass_kg": phys["mass_kg"],
             "top_speed_kmh": round(phys["top_speed_ms"] * 3.6, 1),
-            "fuel_capacity_l": fuel_spec(d)["capacity_l"],
+            "fuel_capacity": fuel_spec(d)["capacity"],
+            "fuel_unit": fuel_spec(d)["unit"],
             "fuel_type": fuel_spec(d)["type"],
             "power_kw": power_kw,
             "engine_part": d.get("engine_part"),
@@ -649,7 +650,7 @@ def spawn(def_id: str, pos: Any = None, heading_deg: float = 0.0) -> Dict[str, A
             family=str(d.get("family", "") or ""),
             pos=position,
             heading_deg=heading,
-            fuel_l=fuel_spec(d)["capacity_l"],
+            fuel_l=fuel_spec(d)["capacity"],
             damage=blank_damage(),
         )
         _vehicles[iid] = veh
@@ -752,8 +753,9 @@ def _vehicle_view(veh: Vehicle) -> Dict[str, Any]:
         data["total_mass_kg"] = 0.0
         data["cargo_capacity"] = {}
     data["condition"] = round(overall_condition(veh.damage, d), 2)
-    data["fuel_pct"] = round(fuel_pct(veh.fuel_l, spec_fuel["capacity_l"]), 2)
-    data["fuel_capacity_l"] = spec_fuel["capacity_l"]
+    data["fuel_pct"] = round(fuel_pct(veh.fuel_l, spec_fuel["capacity"]), 2)
+    data["fuel_capacity"] = spec_fuel["capacity"]
+    data["fuel_unit"] = spec_fuel["unit"]
     data["speed_kmh"] = round(veh.speed_ms * 3.6, 2)
     data["gear"] = gear
     data["destroyed"] = is_destroyed(veh.damage, d)
@@ -873,7 +875,7 @@ def refuel_vehicle(instance_id: str, amount_l: Optional[float] = None) -> Dict[s
         if veh is None:
             return _err(f"unknown vehicle '{instance_id}'")
         d = get_def(veh.def_id) or {}
-        cap = fuel_spec(d)["capacity_l"]
+        cap = fuel_spec(d)["capacity"]
         try:
             amount = cap - veh.fuel_l if amount_l is None else float(amount_l)
         except (TypeError, ValueError):
@@ -1069,7 +1071,7 @@ def _load_vehicle_sim(state: Any) -> None:
         # Clamp fuel to the CURRENT def capacity (defs may have changed).
         d = get_def(veh.def_id)
         if d is not None:
-            veh.fuel_l = max(0.0, min(veh.fuel_l, fuel_spec(d)["capacity_l"]))
+            veh.fuel_l = max(0.0, min(veh.fuel_l, fuel_spec(d)["capacity"]))
         _vehicles[veh.instance_id] = veh
 
 

@@ -12,15 +12,47 @@ def _f(value: Any, default: float = 0.0) -> float:
         return float(default)
 
 
+def fuel_unit_for(fuel_type: Any) -> str:
+    """Display/parse unit for a fuel type ("electric" -> "kWh", else "L")."""
+    if str(fuel_type or "").strip().lower() == "electric":
+        return "kWh"
+    return "L"
+
+
+def is_electric(fuel_type: Any) -> bool:
+    """True when the fuel type stores energy as charge, not liquid."""
+    return fuel_unit_for(fuel_type) == "kWh"
+
+
 def fuel_spec(def_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """Extract the <fuel> spec block (capacity_l, type, usage)."""
+    """Extract the <fuel> spec block (capacity, unit, type, usage).
+
+    Electrics prefer capacity_kwh / usage_kwh_per_100km but fall back to
+    the legacy capacity_l / usage_l_per_100km attributes (interpreted as
+    kWh) so old data files keep parsing.
+    """
     fuel = def_dict.get("fuel", {}) if isinstance(def_dict, dict) else {}
     if not isinstance(fuel, dict):
         fuel = {}
+    fuel_type = str(fuel.get("type", "petrol") or "petrol")
+    unit = fuel_unit_for(fuel_type)
+    if is_electric(fuel_type):
+        if "capacity_kwh" in fuel:
+            capacity = _f(fuel.get("capacity_kwh"), 50.0)
+        else:
+            capacity = _f(fuel.get("capacity_l"), 50.0)
+        if "usage_kwh_per_100km" in fuel:
+            usage = _f(fuel.get("usage_kwh_per_100km"), 8.0)
+        else:
+            usage = _f(fuel.get("usage_l_per_100km"), 8.0)
+    else:
+        capacity = _f(fuel.get("capacity_l"), 50.0)
+        usage = _f(fuel.get("usage_l_per_100km"), 8.0)
     return {
-        "capacity_l": max(0.0, _f(fuel.get("capacity_l", 50.0), 50.0)),
-        "type": str(fuel.get("type", "petrol") or "petrol"),
-        "usage_l_per_100km": max(0.0, _f(fuel.get("usage_l_per_100km", 8.0), 8.0)),
+        "capacity": max(0.0, capacity),
+        "unit": unit,
+        "type": fuel_type,
+        "usage_per_100km": max(0.0, usage),
     }
 
 
@@ -60,4 +92,4 @@ def is_starved(fuel_l: float) -> bool:
     return _f(fuel_l, 0.0) <= 0.0
 
 
-__all__ = ["fuel_spec", "consume", "refuel", "fuel_pct", "is_starved"]
+__all__ = ["fuel_spec", "fuel_unit_for", "is_electric", "consume", "refuel", "fuel_pct", "is_starved"]

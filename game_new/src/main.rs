@@ -617,8 +617,9 @@ impl GameApp {
                         ui.end_row();
                         ui.label("Fuel:");
                         ui.monospace(format!(
-                            "{} L {}",
-                            Self::num_field(&summary, "fuel_capacity_l"),
+                            "{} {} {}",
+                            Self::num_field(&summary, "fuel_capacity"),
+                            Self::str_field(&summary, "fuel_unit"),
                             Self::str_field(&summary, "fuel_type"),
                         ));
                         ui.end_row();

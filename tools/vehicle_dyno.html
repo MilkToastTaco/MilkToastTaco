@@ -264,6 +264,7 @@ function dynoNumbers(view, spec) {
     kwOut: running ? ratedKw * thr : 0, ratedKw,
     boost: Math.max(0, num(view.power_boost_pct, 0)), thr,
     speed: num(view.speed_kmh, 0), fuelPct: num(view.fuel_pct, 0), fuelL: num(view.fuel_l, 0),
+    fuelUnit: view.fuel_unit || "L",
     gear: num(view.gear, 1), cond: num(view.condition, 100), brake: num(view.brake, 0),
     running,
   };
@@ -318,9 +319,9 @@ function renderDyno(view) {
   setBar("bar-spd", n.speed / Math.max(S.topSpeed, 1), `${n.speed.toFixed(1)} km/h · gear ${n.gear.toFixed(0)}`);
   const fuelBar = el("bar-fuel");
   fuelBar.classList.toggle("low", n.fuelPct < 15);
-  setBar("bar-fuel", n.fuelPct / 100, `${n.fuelL.toFixed(1)} L (${n.fuelPct.toFixed(0)}%)`);
+    setBar("bar-fuel", n.fuelPct / 100, `${n.fuelL.toFixed(1)} ${n.fuelUnit} (${n.fuelPct.toFixed(0)}%)`);
   el("state-line").textContent =
-    `throttle ${n.thr.toFixed(2)} · brake ${n.brake.toFixed(2)} · cond ${n.cond.toFixed(0)} · odo ${num(view.odometer_km, 0).toFixed(2)} km · fuel ${num(view.fuel_l, 0).toFixed(1)} L`;
+     `throttle ${n.thr.toFixed(2)} · brake ${n.brake.toFixed(2)} · cond ${n.cond.toFixed(0)} · odo ${num(view.odometer_km, 0).toFixed(2)} km · fuel ${num(view.fuel_l, 0).toFixed(1)} ${view.fuel_unit || "L"}`;
 }
 function renderMuleHead() {
   if (!S.dynoId) {
@@ -346,7 +347,7 @@ function renderDefs() {
     row.innerHTML = `<div class="id"></div><div class="meta"></div>`;
     row.querySelector(".id").textContent = `${d.year || "—"} · ${d.id}`;
     row.querySelector(".meta").textContent =
-      `${d.family || "—"} · ${num(d.power_kw).toFixed(0)} kW · ${num(d.top_speed_kmh).toFixed(0)} km/h · ${d.fuel_capacity_l ?? "?"} L`;
+      `${d.family || "—"} · ${num(d.power_kw).toFixed(0)} kW · ${num(d.top_speed_kmh).toFixed(0)} km/h · ${d.fuel_capacity ?? "?"} ${d.fuel_unit || "L"}`;
     row.title = "Click to put this vehicle on the dyno";
     row.onclick = () => spawnDyno(d.id);
     box.appendChild(row);
@@ -438,7 +439,7 @@ async function spawnDyno(defId) {
     } catch (e) { S.engNote = "engine part lookup failed"; }
   } else { S.engNote = "inline engine (no part)"; }
   el("spec-line").textContent =
-    `engine ${row.engine_part || "inline"} · turbo ${row.turbo_part || "none"} · fuel ${row.fuel_capacity_l ?? "?"} L ${row.fuel_type || ""} · cargo ${row.cargo_max_kg ?? "—"} kg`;
+     `engine ${row.engine_part || "inline"} · turbo ${row.turbo_part || "none"} · fuel ${row.fuel_capacity ?? "?"} ${row.fuel_unit || "L"} ${row.fuel_type || ""} · cargo ${row.cargo_max_kg ?? "—"} kg`;
   await renderParts(defId);
   try { await api("vehicle.start", { instance_id: S.dynoId }); }
   catch (e) { log(`start failed: ${e.message}`); }

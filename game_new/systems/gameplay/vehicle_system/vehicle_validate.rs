@@ -78,7 +78,14 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "boost_ratio",
             "volumetric_efficiency",
         ],
-        "fuel" => &["capacity_l", "type", "usage_l_per_100km", "part"],
+        "fuel" => &[
+            "capacity_l",
+            "capacity_kwh",
+            "type",
+            "usage_l_per_100km",
+            "usage_kwh_per_100km",
+            "part",
+        ],
         "transmission" => &["type", "gears", "part"],
         "drivetrain" => &["layout", "efficiency", "part"],
         "differential" => &["type", "ratio", "part"],
@@ -515,7 +522,11 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                 }
             }
             if let Some(f) = block("fuel") {
-                if num_attr(f, "capacity_l").map(|m| m < 0.0).unwrap_or(false) {
+                if num_attr(f, "capacity_l").map(|m| m < 0.0).unwrap_or(false)
+                    || num_attr(f, "capacity_kwh")
+                        .map(|m| m < 0.0)
+                        .unwrap_or(false)
+                {
                     issues.push(ValidationIssue::error(
                         &file,
                         format!("vehicle '{vid}' has negative fuel capacity"),

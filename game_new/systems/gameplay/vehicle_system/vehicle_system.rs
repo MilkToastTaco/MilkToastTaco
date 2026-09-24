@@ -226,7 +226,8 @@ impl VehicleSystem {
             "description": d.description,
             "mass_kg": phys.mass_kg,
             "top_speed_kmh": (phys.top_speed_ms * 3.6 * 10.0).round() / 10.0,
-            "fuel_capacity_l": fuel_spec.capacity_l,
+            "fuel_capacity": fuel_spec.capacity,
+            "fuel_unit": fuel_spec.unit,
             "fuel_type": fuel_spec.fuel_type,
             "power_kw": (turbo::effective_power_kw(d) * 10.0).round() / 10.0,
             "engine_part": d.part_key("engine"),
@@ -416,7 +417,7 @@ impl VehicleSystem {
             d.family.clone(),
             position,
             heading,
-            fuel::fuel_spec(&d).capacity_l,
+            fuel::fuel_spec(&d).capacity,
             damage::blank_damage(),
         );
         self.vehicles.insert(iid.clone(), veh);
@@ -538,11 +539,12 @@ impl VehicleSystem {
                 "condition",
                 json!((damage::overall_condition(&veh.damage, d) * 100.0).round() / 100.0),
             );
-            put(obj, 
+            put(obj,
                 "fuel_pct",
-                json!((fuel::fuel_pct(veh.fuel_l, spec_fuel.capacity_l) * 100.0).round() / 100.0),
+                json!((fuel::fuel_pct(veh.fuel_l, spec_fuel.capacity) * 100.0).round() / 100.0),
             );
-            put(obj, "fuel_capacity_l", json!(spec_fuel.capacity_l));
+            put(obj, "fuel_capacity", json!(spec_fuel.capacity));
+            put(obj, "fuel_unit", json!(spec_fuel.unit));
             put(obj, 
                 "speed_kmh",
                 json!((veh.speed_ms * 3.6 * 100.0).round() / 100.0),
@@ -760,8 +762,8 @@ impl VehicleSystem {
             ..Default::default()
         };
         let cap = match self.defs.get(&blank.id) {
-            Some(d) => fuel::fuel_spec(d).capacity_l,
-            None => fuel::fuel_spec(&blank).capacity_l,
+            Some(d) => fuel::fuel_spec(d).capacity,
+            None => fuel::fuel_spec(&blank).capacity,
         };
         let amount = match amount_l {
             None => cap - fuel_now,
@@ -1043,7 +1045,7 @@ impl VehicleSystem {
                 veh.fuel_l = veh
                     .fuel_l
                     .max(0.0)
-                    .min(fuel::fuel_spec(d).capacity_l);
+                    .min(fuel::fuel_spec(d).capacity);
             }
             self.vehicles.insert(veh.instance_id.clone(), veh);
         }
@@ -1142,7 +1144,7 @@ mod tests {
         assert!(rep.distance_m > 0.0);
         let after = sys.get(&iid).expect("get");
         assert!(after["speed_kmh"].as_f64().unwrap() > 0.0);
-        assert!(after["fuel_l"].as_f64().unwrap() < after["fuel_capacity_l"].as_f64().unwrap());
+        assert!(after["fuel_l"].as_f64().unwrap() < after["fuel_capacity"].as_f64().unwrap());
         // Save / load round-trip.
         let snap = sys.save();
         let mut sys2 = system();

@@ -3,7 +3,7 @@
     <description>Pure-electric utility terrain vehicle.</description>
     <physics mass_kg="800" top_speed_kmh="80" accel_ms2="4.0" brake_ms2="9.0" drag="0.45" />
     <engine part="cfmoto/cfmoto_pmsm_35kw" />
-    <fuel capacity_l="15" type="electric" usage_l_per_100km="13.5" />
+    <fuel capacity_kwh="15" type="electric" usage_kwh_per_100km="13.5" />
     <drivetrain layout="4x4" efficiency="0.9" />
     <wheels count="4" radius_m="0.32" />
     <suspension type="independent" />

@@ -249,7 +249,8 @@ def list_defs_text() -> int:
     for d in rows:
         print(f"{d.get('id',''):<22} {str(d.get('year') or '-'):<6} "
               f"{str(d.get('family') or '-'):<16} {float(d.get('power_kw') or 0):>7.1f} "
-              f"{float(d.get('top_speed_kmh') or 0):>7.1f} {d.get('fuel_capacity_l','?')}L")
+              f"{float(d.get('top_speed_kmh') or 0):>7.1f} {d.get('fuel_capacity','?')}"
+              f"{d.get('fuel_unit','L')}")
     print(f"({len(rows)} defs)")
     return 0
 

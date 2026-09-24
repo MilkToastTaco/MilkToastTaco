@@ -5,6 +5,7 @@ import unittest
 import game.core.bus as bus
 from game.core.command_registry import execute
 from game.core.systems.vehicles import vehicle_system as vs
+from game.core.systems.vehicles.vehicle_fuel import fuel_spec, fuel_unit_for
 
 
 class VehicleSimCase(unittest.TestCase):
@@ -207,13 +208,49 @@ class TestDamage(VehicleSimCase):
         self.assertEqual(vs.get_vehicle(iid)["condition"], 100.0)
 
 
+class TestElectricFuel(unittest.TestCase):
+    """EV fuel is metered in kWh, combustion in L (see vehicle_fuel)."""
+
+    def test_unit_mapping(self):
+        self.assertEqual(fuel_unit_for("electric"), "kWh")
+        self.assertEqual(fuel_unit_for(" Electric "), "kWh")
+        self.assertEqual(fuel_unit_for("petrol"), "L")
+        self.assertEqual(fuel_unit_for("diesel"), "L")
+
+    def test_kwh_keys_preferred(self):
+        spec = fuel_spec({"fuel": {"capacity_kwh": 15, "type": "electric",
+                                   "usage_kwh_per_100km": 13.5}})
+        self.assertEqual(spec["unit"], "kWh")
+        self.assertEqual(spec["capacity"], 15)
+        self.assertEqual(spec["usage_per_100km"], 13.5)
+
+    def test_legacy_litre_keys_fall_back(self):
+        spec = fuel_spec({"fuel": {"capacity_l": 15, "type": "electric",
+                                   "usage_l_per_100km": 13.5}})
+        self.assertEqual(spec["unit"], "kWh")
+        self.assertEqual(spec["capacity"], 15)
+        self.assertEqual(spec["usage_per_100km"], 13.5)
+
+    def test_combustion_stays_litres(self):
+        spec = fuel_spec({"fuel": {"capacity_l": 60, "type": "diesel",
+                                   "usage_l_per_100km": 9.5}})
+        self.assertEqual(spec["unit"], "L")
+        self.assertEqual(spec["capacity"], 60)
+
+    def test_real_ev_def_reports_kwh(self):
+        by_id = {d["id"]: d for d in vs.list_defs()}
+        ev = by_id["2026_cfmoto_uforce_u6_ev"]
+        self.assertEqual(ev["fuel_unit"], "kWh")
+        self.assertEqual(ev["fuel_capacity"], 15)
+
+
 class TestRefuel(VehicleSimCase):
     def test_refuel_fills_and_clamps(self):
         iid = vs.spawn("sim_sedan")["vehicle"]["instance_id"]
         vs._vehicles[iid].fuel_l = 5.0
         res = vs.refuel_vehicle(iid)
         self.assertEqual(res["status"], "success")
-        cap = vs.get_vehicle(iid)["fuel_capacity_l"]
+        cap = vs.get_vehicle(iid)["fuel_capacity"]
         self.assertAlmostEqual(vs.get_vehicle(iid)["fuel_l"], cap)
         # Overfill clamps, never exceeds capacity.
         vs.refuel_vehicle(iid, amount_l=9999)

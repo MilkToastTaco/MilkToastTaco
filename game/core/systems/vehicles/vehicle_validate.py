@@ -54,7 +54,8 @@ KNOWN_ATTRS: Dict[str, set] = {
                # Engine simulator physics inputs (see vehicle_engine_sim.py).
                "bore_mm", "stroke_mm", "boost_ratio",
                "volumetric_efficiency"},
-    "fuel": {"capacity_l", "type", "usage_l_per_100km", "part"},
+    "fuel": {"capacity_l", "capacity_kwh", "type", "usage_l_per_100km",
+             "usage_kwh_per_100km", "part"},
     "transmission": {"type", "gears", "part"},
     "drivetrain": {"layout", "efficiency", "part"},
     "differential": {"type", "ratio", "part"},
@@ -171,10 +172,11 @@ def _validate_vehicle_el(v: ET.Element, source: str, family: str,
                                      f"(got '{phys.get(attr)}')", vid))
     fuel = v.find("fuel")
     if fuel is not None:
-        val = _num(fuel, "capacity_l")
-        if val is not None and val < 0:
-            issues.append(_issue("error", source, "value",
-                                 f"<fuel> capacity_l must be >= 0", vid))
+        for attr in ("capacity_l", "capacity_kwh"):
+            val = _num(fuel, attr)
+            if val is not None and val < 0:
+                issues.append(_issue("error", source, "value",
+                                     f"<fuel> {attr} must be >= 0", vid))
     eng = v.find("engine")
     if eng is not None:
         for attr in ("power_kw", "torque_nm", "displacement_cc",
