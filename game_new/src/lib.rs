@@ -10,3 +10,8 @@
 // Engine system: `game_new/systems/engine/`.
 #[path = "../systems/engine/mod.rs"]
 pub mod engine;
+
+// Gameplay systems: `game_new/systems/gameplay/` (one folder per large
+// system below it, e.g. `gameplay/vehicle_system/`).
+#[path = "../systems/gameplay/mod.rs"]
+pub mod gameplay;
