@@ -6,6 +6,8 @@ use std::process::Command;
 // launcher UI actually opens a BackendBridge connection.
 #[allow(dead_code)]
 mod bridge;
+// Patch notes loader (docs/patch_notes/DD_MM_YYYY.md -> formatted UI).
+mod patch_notes;
 
 const MAX_PROFILES: usize = 20;
 const MAX_PROFILE_NAME_LEN: usize = 32;
@@ -123,6 +125,10 @@ struct LauncherApp {
     // Set after a successful game spawn so `update` closes the launcher
     // window on the next frame (the game replaces the launcher).
     quit_after_launch: bool,
+    // --- Patch notes (docs/patch_notes/DD_MM_YYYY.md, newest first) ---
+    patch_notes: Vec<patch_notes::PatchNote>,
+    patch_notes_error: String,
+    patch_notes_dir: String,
 }
 
 impl Default for LauncherApp {
@@ -143,6 +149,9 @@ impl Default for LauncherApp {
             new_save_name: String::new(),
             save_menu_error: String::new(),
             quit_after_launch: false,
+            patch_notes: Vec::new(),
+            patch_notes_error: String::new(),
+            patch_notes_dir: String::new(),
         }
     }
 }
@@ -161,7 +170,17 @@ impl LauncherApp {
             }
         }
         app.refresh_career_saves();
+        app.refresh_patch_notes();
         app
+    }
+
+    /// (Re)load patch notes from docs/patch_notes/ into the cached view model.
+    fn refresh_patch_notes(&mut self) {
+        let dir = patch_notes::resolve_dir(&game_root());
+        self.patch_notes_dir = dir.display().to_string();
+        let (notes, error) = patch_notes::load_patch_notes(&dir);
+        self.patch_notes = notes;
+        self.patch_notes_error = error.unwrap_or_default();
     }
 
     fn launch_game(&mut self, mode_arg: &str) {
@@ -974,6 +993,62 @@ fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     ))
 }
 
+// ---------------------------------------------------------------------------
+// Patch notes rendering (docs/patch_notes/DD_MM_YYYY.md, newest first).
+// Each note is a collapsible card: title + date, intro, three colour-coded
+// sections with wrapped bullets, and an italic sign-off.
+// ---------------------------------------------------------------------------
+
+/// Render one patch note as a collapsible card. Newest note opens by default.
+fn render_patch_note(ui: &mut egui::Ui, note: &patch_notes::PatchNote, open_by_default: bool) {
+    let header = egui::RichText::new(&note.title)
+        .strong()
+        .size(15.0)
+        .color(egui::Color32::from_rgb(255, 180, 50));
+    egui::CollapsingHeader::new(header)
+        .default_open(open_by_default)
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(format!("📅 {} · {}.md", note.date_display, note.file_stem))
+                    .small()
+                    .weak()
+                    .italics()
+                    .monospace(),
+            );
+            if !note.intro.is_empty() {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(&note.intro).wrap(true));
+            }
+            render_patch_section(ui, "✨ New Features:", note.features.as_slice(), egui::Color32::from_rgb(120, 220, 120));
+            render_patch_section(ui, "🐛 Bug Fixes:", note.fixes.as_slice(), egui::Color32::from_rgb(255, 140, 120));
+            render_patch_section(ui, "📦 Misc:", note.misc.as_slice(), egui::Color32::from_rgb(140, 180, 255));
+            if !note.outro.is_empty() {
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(egui::RichText::new(&note.outro).italics()).wrap(true),
+                );
+            }
+        });
+}
+
+/// Render one `##` section (header + wrapped `•` bullets). Skips empty lists
+/// so notes without e.g. bug fixes don't show an empty header.
+fn render_patch_section(
+    ui: &mut egui::Ui,
+    header: &str,
+    items: &[String],
+    color: egui::Color32,
+) {
+    if items.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.label(egui::RichText::new(header).strong().color(color));
+    for item in items {
+        ui.add(egui::Label::new(format!("• {}", item)).wrap(true));
+    }
+}
+
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.set_visuals(egui::Visuals::dark());
@@ -1456,15 +1531,50 @@ impl eframe::App for LauncherApp {
                             ui.checkbox(&mut self.fullscreen, "Run Fullscreen");
                         }
                         ActiveView::PatchNotes => {
-                            ui.heading("Patchnotes & Updates");
+                            ui.horizontal(|ui| {
+                                ui.heading("Patchnotes & Updates");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("⟳ Refresh").clicked() {
+                                            self.refresh_patch_notes();
+                                            self.status_message = format!(
+                                                "Patch notes refreshed ({} found).",
+                                                self.patch_notes.len()
+                                            );
+                                        }
+                                    },
+                                );
+                            });
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} note(s) · {}",
+                                    self.patch_notes.len(),
+                                    self.patch_notes_dir
+                                ))
+                                .small()
+                                .weak()
+                                .monospace(),
+                            );
                             ui.separator();
+                            if !self.patch_notes_error.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(&self.patch_notes_error)
+                                        .color(egui::Color32::from_rgb(255, 120, 120))
+                                        .small(),
+                                );
+                                ui.separator();
+                            }
                             egui::ScrollArea::vertical().show(ui, |ui| {
-                                ui.strong("v1.0.4 Update");
-                                ui.label("• Fixed simulator stability issues.");
-                                ui.label("• Improved Military Campaign pathfinding.");
-                                ui.add_space(10.0);
-                                ui.strong("v1.0.0 Release");
-                                ui.label("• Initial release of Milk Toast Taco Simulator!");
+                                if self.patch_notes.is_empty() {
+                                    ui.label(
+                                        "No patch notes found yet. Add DD_MM_YYYY.md files under docs/patch_notes/!",
+                                    );
+                                }
+                                for (idx, note) in self.patch_notes.iter().enumerate() {
+                                    render_patch_note(ui, note, idx == 0);
+                                    ui.separator();
+                                }
                             });
                         }
                     }
