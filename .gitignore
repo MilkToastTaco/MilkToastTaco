@@ -6,6 +6,9 @@ scan_reports/
 main_config.xml
 
 
+# AI
+.kiro/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
