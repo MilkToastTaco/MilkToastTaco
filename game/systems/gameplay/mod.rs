@@ -12,3 +12,9 @@ pub mod vehicle_system;
 /// (`data/radio.xml`: CB/VHF/UHF bands, range physics, streamed speech).
 #[path = "radio_system/mod.rs"]
 pub mod radio_system;
+
+/// MTT game time system — drives in-game time, time scales (1×–25×),
+/// time skipping, and `game.time_tick` / `game.time_scale_changed` /
+/// `game.time_skipped` bus events.
+#[path = "game_time_system/mod.rs"]
+pub mod game_time_system;

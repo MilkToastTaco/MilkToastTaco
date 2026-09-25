@@ -76,6 +76,80 @@
     <field name="dt" type="float" required="true" />
   </event>
 
+  <!-- Game time system (game/systems/gameplay/game_time_system/). -->
+  <event topic="game.time_tick">
+    <description>
+      One game-time frame elapsed. Emitted every tick where game_dt &gt; 0.
+      Systems that depend on in-game time (weather, NPCs, jobs, etc.) should
+      subscribe to this topic rather than importing the time system directly.
+    </description>
+    <!-- Core time fields: always present. -->
+    <field name="game_dt"            type="float" required="true"  />
+    <field name="real_dt"            type="float" required="true"  />
+    <field name="scale"              type="str"   required="true"  />
+    <field name="scale_multiplier"   type="float" required="true"  />
+    <field name="total_game_seconds" type="float" required="true"  />
+    <!-- Full calendar snapshot: use whichever fields you need. -->
+    <field name="year"               type="int"   required="true"  />
+    <field name="month"              type="int"   required="true"  />
+    <field name="day"                type="int"   required="true"  />
+    <field name="hour"               type="int"   required="true"  />
+    <field name="minute"             type="int"   required="true"  />
+    <field name="second"             type="int"   required="true"  />
+    <field name="second_frac"        type="float" required="true"  />
+    <field name="total_days"         type="int"   required="true"  />
+    <field name="day_name"           type="str"   required="true"  />
+    <field name="month_name"         type="str"   required="true"  />
+    <!-- Human-readable strings: handy for UI / debug. -->
+    <field name="display_long"       type="str"   required="false" />
+    <field name="display_short"      type="str"   required="false" />
+    <field name="display_iso"        type="str"   required="false" />
+    <field name="display_time"       type="str"   required="false" />
+  </event>
+
+  <event topic="game.time_scale_changed">
+    <description>
+      The active time scale changed. Emitted immediately when set_scale() is
+      called, before the next tick (so listeners can adjust before new game_dt
+      values arrive).
+    </description>
+    <field name="old_scale"          type="str"   required="true"  />
+    <field name="new_scale"          type="str"   required="true"  />
+    <field name="old_multiplier"     type="float" required="true"  />
+    <field name="new_multiplier"     type="float" required="true"  />
+    <field name="total_game_seconds" type="float" required="true"  />
+    <!-- Calendar snapshot at the moment of the change. -->
+    <field name="year"               type="int"   required="true"  />
+    <field name="month"              type="int"   required="true"  />
+    <field name="day"                type="int"   required="true"  />
+    <field name="hour"               type="int"   required="true"  />
+    <field name="minute"             type="int"   required="true"  />
+    <field name="second"             type="int"   required="true"  />
+    <field name="display_iso"        type="str"   required="false" />
+  </event>
+
+  <event topic="game.time_skipped">
+    <description>
+      In-game time was skipped forward instantly (skip_by / skip_to_hour).
+      Real time did NOT advance. Systems should treat this as a discontinuity
+      and re-evaluate any time-based state immediately (e.g. NPC schedules,
+      weather transitions, scheduled jobs).
+    </description>
+    <field name="skip_seconds"       type="float" required="true"  />
+    <field name="skip_reason"        type="str"   required="true"  />
+    <field name="total_game_seconds" type="float" required="true"  />
+    <!-- Calendar snapshot after the skip. -->
+    <field name="year"               type="int"   required="true"  />
+    <field name="month"              type="int"   required="true"  />
+    <field name="day"                type="int"   required="true"  />
+    <field name="hour"               type="int"   required="true"  />
+    <field name="minute"             type="int"   required="true"  />
+    <field name="second"             type="int"   required="true"  />
+    <field name="target_hour"        type="int"   required="false" />
+    <field name="display_iso"        type="str"   required="false" />
+    <field name="display_long"       type="str"   required="false" />
+  </event>
+
   <!-- Radio (game/core/systems/radio.py). -->
   <event topic="radio.created">
     <description>A radio device was registered.</description>
