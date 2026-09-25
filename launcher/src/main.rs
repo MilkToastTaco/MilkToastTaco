@@ -108,8 +108,21 @@ struct CareerSaveInfo {
 struct LauncherApp {
     active_view: ActiveView,
     status_message: String,
-    graphics_quality: String,
-    fullscreen: bool,
+    // --- Game options (backed by main_config.xml) ---
+    has_numpad: bool,
+    mods_enabled: bool,
+    multiplayer_enabled: bool,
+    controller_enabled: bool,
+    send_crash_reports: bool,
+    graphics_mode: GraphicsMode,
+    simulation_mode: SimulationMode,
+    automatic_updates: bool,
+    ford_early_warning: bool,
+    rubberduck_anticheat: bool,
+    offline_mode: bool,
+    third_party_mod_repos: bool,
+    automatic_save_backups: bool,
+    options_error: String,
     logo_texture: Option<egui::TextureHandle>,
     // --- Profiles ---
     profiles: Vec<LauncherProfile>,
@@ -136,8 +149,20 @@ impl Default for LauncherApp {
         Self {
             active_view: ActiveView::Home,
             status_message: "Ready to launch!".to_string(),
-            graphics_quality: "High".to_string(),
-            fullscreen: true,
+            has_numpad: true,
+            mods_enabled: true,
+            multiplayer_enabled: true,
+            controller_enabled: true,
+            send_crash_reports: true,
+            graphics_mode: GraphicsMode::High,
+            simulation_mode: SimulationMode::High,
+            automatic_updates: true,
+            ford_early_warning: false,
+            rubberduck_anticheat: false,
+            offline_mode: false,
+            third_party_mod_repos: false,
+            automatic_save_backups: true,
+            options_error: String::new(),
             logo_texture: None,
             profiles: Vec::new(),
             active_profile_id: None,
@@ -171,7 +196,81 @@ impl LauncherApp {
         }
         app.refresh_career_saves();
         app.refresh_patch_notes();
+        // Load real options from main_config.xml (falls back to defaults
+        // above when the file is missing/corrupt — same as the old Python
+        // launcher's load_main_config behaviour).
+        let config = load_main_config();
+        app.has_numpad = config.has_numpad;
+        app.mods_enabled = config.mods_enabled;
+        app.multiplayer_enabled = config.multiplayer_enabled;
+        app.controller_enabled = config.controller_enabled;
+        app.send_crash_reports = config.send_crash_reports;
+        app.graphics_mode = config.graphics_mode;
+        app.simulation_mode = config.simulation_mode;
+        app.automatic_updates = config.automatic_updates;
+        app.ford_early_warning = config.ford_early_warning;
+        app.rubberduck_anticheat = config.rubberduck_anticheat;
+        app.offline_mode = config.offline_mode;
+        app.third_party_mod_repos = config.third_party_mod_repos;
+        app.automatic_save_backups = config.automatic_save_backups;
         app
+    }
+
+    /// Persist the current in-memory options to main_config.xml.
+    /// Other keys (onboarding_run, main_profile_username) are preserved.
+    /// Offline mode wins: it forces automatic updates + multiplayer off.
+    fn save_options(&mut self) {
+        if self.offline_mode {
+            self.automatic_updates = false;
+            self.multiplayer_enabled = false;
+        }
+        let config = MainConfig {
+            has_numpad: self.has_numpad,
+            mods_enabled: self.mods_enabled,
+            multiplayer_enabled: self.multiplayer_enabled,
+            controller_enabled: self.controller_enabled,
+            send_crash_reports: self.send_crash_reports,
+            graphics_mode: self.graphics_mode,
+            simulation_mode: self.simulation_mode,
+            automatic_updates: self.automatic_updates,
+            ford_early_warning: self.ford_early_warning,
+            rubberduck_anticheat: self.rubberduck_anticheat,
+            offline_mode: self.offline_mode,
+            third_party_mod_repos: self.third_party_mod_repos,
+            automatic_save_backups: self.automatic_save_backups,
+            ..load_main_config()
+        };
+        match save_main_config(&config) {
+            Ok(_) => {
+                self.options_error.clear();
+            }
+            Err(e) => {
+                self.options_error = format!(
+                    "Failed to save {}: {}",
+                    main_config_path().display(),
+                    e
+                );
+            }
+        }
+    }
+
+    /// Re-read main_config.xml from disk into the Options UI.
+    fn reload_options(&mut self) {
+        let config = load_main_config();
+        self.has_numpad = config.has_numpad;
+        self.mods_enabled = config.mods_enabled;
+        self.multiplayer_enabled = config.multiplayer_enabled;
+        self.controller_enabled = config.controller_enabled;
+        self.send_crash_reports = config.send_crash_reports;
+        self.graphics_mode = config.graphics_mode;
+        self.simulation_mode = config.simulation_mode;
+        self.automatic_updates = config.automatic_updates;
+        self.ford_early_warning = config.ford_early_warning;
+        self.rubberduck_anticheat = config.rubberduck_anticheat;
+        self.offline_mode = config.offline_mode;
+        self.third_party_mod_repos = config.third_party_mod_repos;
+        self.automatic_save_backups = config.automatic_save_backups;
+        self.options_error.clear();
     }
 
     /// (Re)load patch notes from docs/patch_notes/ into the cached view model.
@@ -994,6 +1093,318 @@ fn xml_unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
+// ---------------------------------------------------------------------------
+// Main config: root-level main_config.xml (owns the 13 gameplay options).
+//
+// <?xml version="1.0" encoding="UTF-8"?>
+// <main_config>
+//     <onboarding_run>true</onboarding_run>
+//     <has_numpad>true</has_numpad>
+//     <mod_support_enabled>true</mod_support_enabled>
+//     <multiplayer_enabled>true</multiplayer_enabled>
+//     <main_profile_username>FunnyTom777</main_profile_username>
+//     <controller_support>true</controller_support>
+//     <send_crash_reports>true</send_crash_reports>
+//     <graphics_mode>high</graphics_mode>
+//     <simulation_mode>high</simulation_mode>
+//     <automatic_updates>true</automatic_updates>
+//     <ford_early_warning>false</ford_early_warning>
+//     <rubberduck_anticheat>false</rubberduck_anticheat>
+//     <offline_mode>false</offline_mode>
+//     <third_party_mod_repos>false</third_party_mod_repos>
+//     <automatic_save_backups>true</automatic_save_backups>
+// </main_config>
+//
+// Loading never panics: missing file / corrupt XML / unknown values fall
+// back to defaults per key (mirrors archive/main.py load_main_config).
+// Saving preserves onboarding_run + main_profile_username so the Options
+// menu never clobbers onboarding state.
+// Offline mode wins: when <offline_mode>true</offline_mode>, automatic
+// updates + multiplayer are forced false on load (and in the UI).
+// ---------------------------------------------------------------------------
+
+/// Graphics preset. Stored lowercase in XML; `pc_detonator3000` is the joke
+/// ultra preset. Unknown values fall back to High.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum GraphicsMode {
+    Low,
+    Medium,
+    #[default]
+    High,
+    PcDetonator3000,
+}
+
+impl GraphicsMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            GraphicsMode::Low => "low",
+            GraphicsMode::Medium => "medium",
+            GraphicsMode::High => "high",
+            GraphicsMode::PcDetonator3000 => "pc_detonator3000",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            GraphicsMode::Low => "Low",
+            GraphicsMode::Medium => "Medium",
+            GraphicsMode::High => "High",
+            GraphicsMode::PcDetonator3000 => "PC-Detonator3000",
+        }
+    }
+
+    fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "low" => Some(GraphicsMode::Low),
+            "medium" | "med" => Some(GraphicsMode::Medium),
+            "high" => Some(GraphicsMode::High),
+            "pc-detonator3000" | "pc_detonator3000" | "pc detonator3000" | "pcdetonator3000"
+            | "detonator3000" | "pc_detonator" => Some(GraphicsMode::PcDetonator3000),
+            _ => None,
+        }
+    }
+}
+
+/// Simulation fidelity. Stored lowercase in XML; unknown falls back to High.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum SimulationMode {
+    Low,
+    #[default]
+    High,
+}
+
+impl SimulationMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            SimulationMode::Low => "low",
+            SimulationMode::High => "high",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            SimulationMode::Low => "Low",
+            SimulationMode::High => "High",
+        }
+    }
+
+    fn from_str(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "low" => Some(SimulationMode::Low),
+            "high" => Some(SimulationMode::High),
+            _ => None,
+        }
+    }
+}
+
+/// In-memory view of main_config.xml. Booleans are canonical true/false
+/// (`"unknown"` from old onboarding Skips reads as false until re-saved).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MainConfig {
+    has_numpad: bool,
+    mods_enabled: bool,
+    multiplayer_enabled: bool,
+    controller_enabled: bool,
+    send_crash_reports: bool,
+    graphics_mode: GraphicsMode,
+    simulation_mode: SimulationMode,
+    automatic_updates: bool,
+    ford_early_warning: bool,
+    rubberduck_anticheat: bool,
+    offline_mode: bool,
+    third_party_mod_repos: bool,
+    automatic_save_backups: bool,
+    onboarding_run: String,
+    main_profile_username: String,
+}
+
+impl Default for MainConfig {
+    fn default() -> Self {
+        Self {
+            has_numpad: true,
+            mods_enabled: true,
+            multiplayer_enabled: true,
+            controller_enabled: true,
+            send_crash_reports: true,
+            graphics_mode: GraphicsMode::High,
+            simulation_mode: SimulationMode::High,
+            automatic_updates: true,
+            ford_early_warning: false,
+            rubberduck_anticheat: false,
+            offline_mode: false,
+            third_party_mod_repos: false,
+            automatic_save_backups: true,
+            onboarding_run: "true".to_string(),
+            main_profile_username: String::new(),
+        }
+    }
+}
+
+fn main_config_path() -> PathBuf {
+    game_root().join("main_config.xml")
+}
+
+/// Extract `<tag>value</tag>` text (first match). Returns None when the tag
+/// is missing or unclosed.
+fn parse_tag_value(text: &str, tag: &str) -> Option<String> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+    let start = text.find(&open)? + open.len();
+    let rest = &text[start..];
+    let end = rest.find(&close)?;
+    Some(rest[..end].to_string())
+}
+
+fn parse_bool_tag(text: &str, tag: &str, default: bool) -> bool {
+    match parse_tag_value(text, tag) {
+        Some(v) => match v.trim().to_lowercase().as_str() {
+            "true" => true,
+            "false" | "unknown" => false,
+            _ => default,
+        },
+        None => default,
+    }
+}
+
+fn parse_main_config_text(text: &str) -> MainConfig {
+    let defaults = MainConfig::default();
+    // onboarding_run: keep whatever valid value exists ("true"/"false"),
+    // else fall back to default.
+    let onboarding_run = match parse_tag_value(text, "onboarding_run") {
+        Some(v) => {
+            let norm = v.trim().to_lowercase();
+            if norm == "true" || norm == "false" {
+                norm
+            } else {
+                defaults.onboarding_run.clone()
+            }
+        }
+        None => defaults.onboarding_run.clone(),
+    };
+    let main_profile_username = parse_tag_value(text, "main_profile_username")
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    let graphics_mode = parse_tag_value(text, "graphics_mode")
+        .and_then(|v| GraphicsMode::from_str(&v))
+        .unwrap_or(defaults.graphics_mode);
+    let simulation_mode = parse_tag_value(text, "simulation_mode")
+        .and_then(|v| SimulationMode::from_str(&v))
+        .unwrap_or(defaults.simulation_mode);
+    let offline_mode = parse_bool_tag(text, "offline_mode", defaults.offline_mode);
+    // Offline mode wins: no updates, no multiplayer (even if hand-edited on).
+    let (multiplayer_enabled, automatic_updates) = if offline_mode {
+        (false, false)
+    } else {
+        (
+            parse_bool_tag(
+                text,
+                "multiplayer_enabled",
+                defaults.multiplayer_enabled,
+            ),
+            parse_bool_tag(text, "automatic_updates", defaults.automatic_updates),
+        )
+    };
+    MainConfig {
+        has_numpad: parse_bool_tag(text, "has_numpad", defaults.has_numpad),
+        mods_enabled: parse_bool_tag(
+            text,
+            "mod_support_enabled",
+            defaults.mods_enabled,
+        ),
+        multiplayer_enabled,
+        controller_enabled: parse_bool_tag(
+            text,
+            "controller_support",
+            defaults.controller_enabled,
+        ),
+        send_crash_reports: parse_bool_tag(
+            text,
+            "send_crash_reports",
+            defaults.send_crash_reports,
+        ),
+        graphics_mode,
+        simulation_mode,
+        automatic_updates,
+        ford_early_warning: parse_bool_tag(
+            text,
+            "ford_early_warning",
+            defaults.ford_early_warning,
+        ),
+        rubberduck_anticheat: parse_bool_tag(
+            text,
+            "rubberduck_anticheat",
+            defaults.rubberduck_anticheat,
+        ),
+        offline_mode,
+        third_party_mod_repos: parse_bool_tag(
+            text,
+            "third_party_mod_repos",
+            defaults.third_party_mod_repos,
+        ),
+        automatic_save_backups: parse_bool_tag(
+            text,
+            "automatic_save_backups",
+            defaults.automatic_save_backups,
+        ),
+        onboarding_run,
+        main_profile_username,
+    }
+}
+
+fn load_main_config() -> MainConfig {
+    match std::fs::read_to_string(main_config_path()) {
+        Ok(text) => parse_main_config_text(&text),
+        Err(_) => MainConfig::default(),
+    }
+}
+
+fn save_main_config(config: &MainConfig) -> std::io::Result<()> {
+    fn b(v: bool) -> &'static str {
+        if v {
+            "true"
+        } else {
+            "false"
+        }
+    }
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!-- Milk Toast Taco launcher config. Edit by hand or re-run onboarding. -->\n\
+         <main_config>\n\
+         \x20   <onboarding_run>{}</onboarding_run>\n\
+         \x20   <has_numpad>{}</has_numpad>\n\
+         \x20   <mod_support_enabled>{}</mod_support_enabled>\n\
+         \x20   <multiplayer_enabled>{}</multiplayer_enabled>\n\
+         \x20   <main_profile_username>{}</main_profile_username>\n\
+         \x20   <controller_support>{}</controller_support>\n\
+         \x20   <send_crash_reports>{}</send_crash_reports>\n\
+         \x20   <graphics_mode>{}</graphics_mode>\n\
+         \x20   <simulation_mode>{}</simulation_mode>\n\
+         \x20   <automatic_updates>{}</automatic_updates>\n\
+         \x20   <ford_early_warning>{}</ford_early_warning>\n\
+         \x20   <rubberduck_anticheat>{}</rubberduck_anticheat>\n\
+         \x20   <offline_mode>{}</offline_mode>\n\
+         \x20   <third_party_mod_repos>{}</third_party_mod_repos>\n\
+         \x20   <automatic_save_backups>{}</automatic_save_backups>\n\
+         </main_config>\n",
+        xml_escape(&config.onboarding_run),
+        b(config.has_numpad),
+        b(config.mods_enabled),
+        b(config.multiplayer_enabled),
+        xml_escape(&config.main_profile_username),
+        b(config.controller_enabled),
+        b(config.send_crash_reports),
+        config.graphics_mode.as_str(),
+        config.simulation_mode.as_str(),
+        b(config.automatic_updates),
+        b(config.ford_early_warning),
+        b(config.rubberduck_anticheat),
+        b(config.offline_mode),
+        b(config.third_party_mod_repos),
+        b(config.automatic_save_backups),
+    );
+    std::fs::write(main_config_path(), xml)
+}
+
 /// Load the embedded MilkToastTaco logo PNG into an egui texture.
 ///
 /// Embedded at compile time so the launcher works regardless of working dir.
@@ -1534,18 +1945,288 @@ impl eframe::App for LauncherApp {
                         ActiveView::Options => {
                             ui.heading("Launcher & Game Options");
                             ui.separator();
-                            ui.horizontal(|ui| {
-                                ui.label("Graphics:");
-                                egui::ComboBox::from_label("")
-                                    .selected_text(&self.graphics_quality)
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut self.graphics_quality, "Low".into(), "Low");
-                                        ui.selectable_value(&mut self.graphics_quality, "Medium".into(), "Medium");
-                                        ui.selectable_value(&mut self.graphics_quality, "High".into(), "High");
-                                        ui.selectable_value(&mut self.graphics_quality, "Ultra".into(), "Ultra");
-                                    });
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Saved to {}",
+                                    main_config_path().display()
+                                ))
+                                .small()
+                                .weak()
+                                .monospace(),
+                            );
+                            ui.add_space(4.0);
+
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                // Each toggle saves straight to main_config.xml.
+                                if ui.checkbox(&mut self.has_numpad, "Has Numpad").changed() {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "Numpad support {}.",
+                                        if self.has_numpad { "enabled" } else { "disabled" }
+                                    );
+                                }
+                                if ui.checkbox(&mut self.mods_enabled, "Mods Enabled").changed() {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "Mods {}.",
+                                        if self.mods_enabled { "enabled" } else { "disabled" }
+                                    );
+                                }
+                                // Multiplayer is forced off while offline.
+                                let multiplayer_resp = ui.add_enabled(
+                                    !self.offline_mode,
+                                    egui::Checkbox::new(
+                                        &mut self.multiplayer_enabled,
+                                        "Multiplayer Enabled",
+                                    ),
+                                );
+                                if multiplayer_resp.changed() {
+                                    if self.offline_mode {
+                                        self.multiplayer_enabled = false;
+                                        self.status_message =
+                                            "Disable Offline Mode to use multiplayer!".to_string();
+                                    } else {
+                                        self.save_options();
+                                        self.status_message = format!(
+                                            "Multiplayer {}.",
+                                            if self.multiplayer_enabled {
+                                                "enabled"
+                                            } else {
+                                                "disabled"
+                                            }
+                                        );
+                                    }
+                                }
+                                if ui
+                                    .checkbox(&mut self.controller_enabled, "Controller Enabled")
+                                    .changed()
+                                {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "Controller support {}.",
+                                        if self.controller_enabled { "enabled" } else { "disabled" }
+                                    );
+                                }
+                                if ui
+                                    .checkbox(&mut self.send_crash_reports, "Send Crash Reports?")
+                                    .changed()
+                                {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "Crash reports {}.",
+                                        if self.send_crash_reports { "enabled" } else { "disabled" }
+                                    );
+                                }
+
+                                ui.add_space(4.0);
+                                ui.separator();
+                                ui.add_space(4.0);
+
+                                // Graphics + simulation presets.
+                                let prev_graphics = self.graphics_mode;
+                                let prev_simulation = self.simulation_mode;
+                                ui.horizontal(|ui| {
+                                    ui.label("Graphics Mode:");
+                                    egui::ComboBox::from_id_source("graphics_mode")
+                                        .selected_text(self.graphics_mode.label())
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut self.graphics_mode,
+                                                GraphicsMode::Low,
+                                                GraphicsMode::Low.label(),
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.graphics_mode,
+                                                GraphicsMode::Medium,
+                                                GraphicsMode::Medium.label(),
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.graphics_mode,
+                                                GraphicsMode::High,
+                                                GraphicsMode::High.label(),
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.graphics_mode,
+                                                GraphicsMode::PcDetonator3000,
+                                                GraphicsMode::PcDetonator3000.label(),
+                                            );
+                                        });
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Simulation Mode:");
+                                    egui::ComboBox::from_id_source("simulation_mode")
+                                        .selected_text(self.simulation_mode.label())
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut self.simulation_mode,
+                                                SimulationMode::Low,
+                                                SimulationMode::Low.label(),
+                                            );
+                                            ui.selectable_value(
+                                                &mut self.simulation_mode,
+                                                SimulationMode::High,
+                                                SimulationMode::High.label(),
+                                            );
+                                        });
+                                });
+                                if self.graphics_mode != prev_graphics
+                                    || self.simulation_mode != prev_simulation
+                                {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "Graphics: {}, Simulation: {}.",
+                                        self.graphics_mode.label(),
+                                        self.simulation_mode.label()
+                                    );
+                                }
+
+                                ui.add_space(4.0);
+                                ui.separator();
+                                ui.add_space(4.0);
+
+                                // Automatic updates are forced off while offline.
+                                let updates_resp = ui.add_enabled(
+                                    !self.offline_mode,
+                                    egui::Checkbox::new(
+                                        &mut self.automatic_updates,
+                                        "Automatic Updates (Experimental)",
+                                    ),
+                                );
+                                if updates_resp.changed() {
+                                    if self.offline_mode {
+                                        self.automatic_updates = false;
+                                        self.status_message =
+                                            "Disable Offline Mode to use automatic updates!"
+                                                .to_string();
+                                    } else {
+                                        self.save_options();
+                                        self.status_message = format!(
+                                            "Automatic updates {}.",
+                                            if self.automatic_updates {
+                                                "enabled"
+                                            } else {
+                                                "disabled"
+                                            }
+                                        );
+                                    }
+                                }
+                                if ui
+                                    .checkbox(
+                                        &mut self.ford_early_warning,
+                                        "FoundOnRubbishDump (FORD) Early Warning System (Experimental)",
+                                    )
+                                    .changed()
+                                {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "FORD Early Warning System {}.",
+                                        if self.ford_early_warning {
+                                            "enabled"
+                                        } else {
+                                            "disabled"
+                                        }
+                                    );
+                                }
+                                if ui
+                                    .checkbox(
+                                        &mut self.rubberduck_anticheat,
+                                        "RubberDuck Anti-Cheat System (Experimental)",
+                                    )
+                                    .changed()
+                                {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "RubberDuck Anti-Cheat {}.",
+                                        if self.rubberduck_anticheat {
+                                            "enabled"
+                                        } else {
+                                            "disabled"
+                                        }
+                                    );
+                                }
+                                if ui
+                                    .checkbox(&mut self.offline_mode, "Offline Mode")
+                                    .changed()
+                                {
+                                    if self.offline_mode {
+                                        self.automatic_updates = false;
+                                        self.multiplayer_enabled = false;
+                                    }
+                                    self.save_options();
+                                    self.status_message = if self.offline_mode {
+                                        "Offline Mode enabled — automatic updates + multiplayer disabled."
+                                            .to_string()
+                                    } else {
+                                        "Offline Mode disabled.".to_string()
+                                    };
+                                }
+                                if self.offline_mode {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Offline Mode forces automatic updates + multiplayer off.",
+                                        )
+                                        .small()
+                                        .weak()
+                                        .italics(),
+                                    );
+                                }
+                                if ui
+                                    .checkbox(
+                                        &mut self.third_party_mod_repos,
+                                        "Allow Third Party Mod Repositorys (Experimental)",
+                                    )
+                                    .changed()
+                                {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "Third party mod repositories {}.",
+                                        if self.third_party_mod_repos {
+                                            "enabled"
+                                        } else {
+                                            "disabled"
+                                        }
+                                    );
+                                }
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Third Party Mod Repositories not affiliated with MEEEEEE! Use at your own risk >:O",
+                                    )
+                                    .small()
+                                    .weak()
+                                    .italics(),
+                                );
+                                if ui
+                                    .checkbox(
+                                        &mut self.automatic_save_backups,
+                                        "Automatic Save Backups",
+                                    )
+                                    .changed()
+                                {
+                                    self.save_options();
+                                    self.status_message = format!(
+                                        "Automatic save backups {}.",
+                                        if self.automatic_save_backups {
+                                            "enabled"
+                                        } else {
+                                            "disabled"
+                                        }
+                                    );
+                                }
+
+                                if !self.options_error.is_empty() {
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(&self.options_error)
+                                            .color(egui::Color32::from_rgb(255, 120, 120))
+                                            .small(),
+                                    );
+                                }
+                                ui.add_space(4.0);
+                                if ui.small_button("⟳ Reload from disk").clicked() {
+                                    self.reload_options();
+                                    self.status_message = "Options reloaded.".to_string();
+                                }
                             });
-                            ui.checkbox(&mut self.fullscreen, "Run Fullscreen");
                         }
                         ActiveView::PatchNotes => {
                             ui.horizontal(|ui| {
@@ -1703,5 +2384,97 @@ mod profile_tests {
         assert!(console_flag_present(args(&["mtt_launcher", "-d"])));
         assert!(!console_flag_present(args(&["mtt_launcher"])));
         assert!(!console_flag_present(args(&["mtt_launcher", "--mode=career"])));
+    }
+
+    #[test]
+    fn parses_full_main_config() {
+        let text = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+            <main_config>\n\
+            \x20   <onboarding_run>true</onboarding_run>\n\
+            \x20   <has_numpad>true</has_numpad>\n\
+            \x20   <mod_support_enabled>false</mod_support_enabled>\n\
+            \x20   <multiplayer_enabled>true</multiplayer_enabled>\n\
+            \x20   <main_profile_username>FunnyTom777</main_profile_username>\n\
+            \x20   <controller_support>false</controller_support>\n\
+            \x20   <send_crash_reports>true</send_crash_reports>\n\
+            </main_config>\n";
+        let cfg = parse_main_config_text(text);
+        assert!(cfg.has_numpad);
+        assert!(!cfg.mods_enabled);
+        assert!(cfg.multiplayer_enabled);
+        assert!(!cfg.controller_enabled);
+        assert!(cfg.send_crash_reports);
+        assert_eq!(cfg.onboarding_run, "true");
+        assert_eq!(cfg.main_profile_username, "FunnyTom777");
+        // New keys absent -> defaults.
+        assert_eq!(cfg.graphics_mode, GraphicsMode::High);
+        assert_eq!(cfg.simulation_mode, SimulationMode::High);
+        assert!(cfg.automatic_updates);
+        assert!(!cfg.ford_early_warning);
+        assert!(!cfg.rubberduck_anticheat);
+        assert!(!cfg.offline_mode);
+        assert!(!cfg.third_party_mod_repos);
+        assert!(cfg.automatic_save_backups);
+    }
+
+    #[test]
+    fn parses_new_option_keys() {
+        let text = "<main_config>\
+            <graphics_mode>pc_detonator3000</graphics_mode>\
+            <simulation_mode>low</simulation_mode>\
+            <automatic_updates>false</automatic_updates>\
+            <ford_early_warning>true</ford_early_warning>\
+            <rubberduck_anticheat>true</rubberduck_anticheat>\
+            <offline_mode>false</offline_mode>\
+            <third_party_mod_repos>true</third_party_mod_repos>\
+            <automatic_save_backups>false</automatic_save_backups>\
+            </main_config>";
+        let cfg = parse_main_config_text(text);
+        assert_eq!(cfg.graphics_mode, GraphicsMode::PcDetonator3000);
+        assert_eq!(cfg.graphics_mode.label(), "PC-Detonator3000");
+        assert_eq!(cfg.simulation_mode, SimulationMode::Low);
+        assert!(!cfg.automatic_updates);
+        assert!(cfg.ford_early_warning);
+        assert!(cfg.rubberduck_anticheat);
+        assert!(!cfg.offline_mode);
+        assert!(cfg.third_party_mod_repos);
+        assert!(!cfg.automatic_save_backups);
+        // Bad enum values fall back to defaults.
+        let bad = parse_main_config_text(
+            "<main_config><graphics_mode>ultra potato</graphics_mode>\
+             <simulation_mode>medium</simulation_mode></main_config>",
+        );
+        assert_eq!(bad.graphics_mode, GraphicsMode::High);
+        assert_eq!(bad.simulation_mode, SimulationMode::High);
+    }
+
+    #[test]
+    fn offline_mode_forces_updates_and_multiplayer_off() {
+        let cfg = parse_main_config_text(
+            "<main_config><offline_mode>true</offline_mode>\
+             <automatic_updates>true</automatic_updates>\
+             <multiplayer_enabled>true</multiplayer_enabled></main_config>",
+        );
+        assert!(cfg.offline_mode);
+        assert!(!cfg.automatic_updates);
+        assert!(!cfg.multiplayer_enabled);
+    }
+
+    #[test]
+    fn main_config_unknown_and_missing_fall_back() {
+        // "unknown" (old Skip value) reads as false; bad onboarding falls back.
+        let cfg = parse_main_config_text(
+            "<main_config><has_numpad>unknown</has_numpad>\
+             <controller_support>UNKNOWN</controller_support>\
+             <onboarding_run>maybe</onboarding_run></main_config>",
+        );
+        assert!(!cfg.has_numpad);
+        assert!(!cfg.controller_enabled);
+        assert_eq!(cfg.onboarding_run, "true");
+        // Missing keys use defaults.
+        assert!(cfg.mods_enabled);
+        assert!(cfg.multiplayer_enabled);
+        assert!(cfg.send_crash_reports);
+        assert!(cfg.main_profile_username.is_empty());
     }
 }
