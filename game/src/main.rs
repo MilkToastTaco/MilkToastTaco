@@ -1,3 +1,4 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! mtt_game egui UI — launched from `launcher/` after save selection.
 //!
 //! Layout mirrors `launcher/src/main.rs` on purpose:
@@ -41,6 +42,8 @@ struct LaunchInfo {
     mode: String,
     profile_id: Option<u8>,
     save_slot: Option<u8>,
+    /// `--windowed` skips fullscreen (dev convenience; default is fullscreen).
+    windowed: bool,
 }
 
 impl LaunchInfo {
@@ -48,6 +51,7 @@ impl LaunchInfo {
         let mut mode = "career".to_string();
         let mut profile_id = None;
         let mut save_slot = None;
+        let mut windowed = false;
         for arg in std::env::args().skip(1) {
             if let Some(v) = arg.strip_prefix("--mode=") {
                 if !v.trim().is_empty() {
@@ -61,12 +65,15 @@ impl LaunchInfo {
                 if let Ok(slot) = v.trim().parse::<u8>() {
                     save_slot = Some(slot);
                 }
+            } else if arg == "--windowed" {
+                windowed = true;
             }
         }
         Self {
             mode,
             profile_id,
             save_slot,
+            windowed,
         }
     }
 
@@ -91,6 +98,15 @@ struct GameApp {
     launch: LaunchInfo,
     view: GameView,
     status_message: String,
+    /// Current fullscreen state (starts fullscreen unless `--windowed`).
+    /// Toggled with F11 or the session-bar button.
+    fullscreen: bool,
+    /// Startup `with_fullscreen(true)` only half-applies on some systems
+    /// (borderless chrome at windowed size), and a single first-frame
+    /// command can get lost while the window isn't ready/focused yet.
+    /// So the fullscreen command is re-sent while this counts down to
+    /// zero (with forced repaints so the frames actually happen).
+    pending_startup_fullscreen_frames: u8,
     // --- vehicle system + configurator state ---
     system: VehicleSystem,
     defs: Vec<serde_json::Value>,
@@ -178,10 +194,16 @@ impl GameApp {
             .first()
             .and_then(|d| d["id"].as_str())
             .map(|s| s.to_string());
+        let launch = LaunchInfo::from_args();
+        let fullscreen = !launch.windowed;
         Self {
-            launch: LaunchInfo::from_args(),
+            launch,
             view: GameView::MainMenu,
             status_message: status,
+            fullscreen,
+            // Windowed starts need no fix-up; fullscreen starts get the
+            // repeated command in `update` (~0.5s worth of frames).
+            pending_startup_fullscreen_frames: if fullscreen { 30 } else { 0 },
             system,
             defs,
             filter_text: String::new(),
@@ -335,11 +357,15 @@ impl GameApp {
 }
 
 fn main() -> eframe::Result<()> {
+    // Fullscreen by default (launcher hand-off feels like a real game
+    // launch); `--windowed` opts out for development.
+    let start_fullscreen = !LaunchInfo::from_args().windowed;
     let window_size = [1024.0, 640.0];
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(window_size)
             .with_min_inner_size([800.0, 500.0])
+            .with_fullscreen(start_fullscreen)
             .with_title("Milk Toast Taco"),
         ..Default::default()
     };
@@ -360,6 +386,25 @@ impl eframe::App for GameApp {
             return;
         }
 
+        // Startup fullscreen fix-up (see field docs): re-assert until the
+        // countdown runs out so early/lost commands don't leave us in the
+        // half-applied borderless-at-windowed-size state.
+        if self.pending_startup_fullscreen_frames > 0 {
+            self.pending_startup_fullscreen_frames -= 1;
+            if self.fullscreen {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                // eframe is demand-driven: force frames so the countdown
+                // actually ticks instead of stalling after frame 1.
+                ctx.request_repaint();
+            }
+        }
+
+        // F11 toggles fullscreen at runtime.
+        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.fullscreen = !self.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+
         // Top bar: session context + back button.
         egui::TopBottomPanel::top("session_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -367,6 +412,12 @@ impl eframe::App for GameApp {
                     if ui.button("⬅ Menu").clicked() {
                         self.view = GameView::MainMenu;
                     }
+                }
+                // Fullscreen toggle (mirrors F11).
+                let fs_label = if self.fullscreen { "⛶ Windowed" } else { "⛶ Fullscreen" };
+                if ui.small_button(fs_label).clicked() {
+                    self.fullscreen = !self.fullscreen;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -793,6 +844,7 @@ mod launch_info_tests {
         let mut mode = "career".to_string();
         let mut profile_id = None;
         let mut save_slot = None;
+        let mut windowed = false;
         for arg in args {
             if let Some(v) = arg.strip_prefix("--mode=") {
                 if !v.trim().is_empty() {
@@ -806,12 +858,15 @@ mod launch_info_tests {
                 if let Ok(slot) = v.trim().parse::<u8>() {
                     save_slot = Some(slot);
                 }
+            } else if *arg == "--windowed" {
+                windowed = true;
             }
         }
         LaunchInfo {
             mode,
             profile_id,
             save_slot,
+            windowed,
         }
     }
 
@@ -829,5 +884,12 @@ mod launch_info_tests {
         assert_eq!(info.mode, "career");
         assert_eq!(info.profile_id, None);
         assert_eq!(info.save_slot, None);
+        assert!(!info.windowed);
+    }
+
+    #[test]
+    fn windowed_flag_opts_out_of_fullscreen() {
+        let info = info_from(&["--windowed"]);
+        assert!(info.windowed);
     }
 }

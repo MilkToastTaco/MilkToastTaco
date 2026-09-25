@@ -538,7 +538,12 @@ fn find_game_binary() -> PathBuf {
     #[cfg(not(windows))]
     const LEGACY_EXE: &str = "game_new";
     let root = game_root();
+    // Workspace builds land in <root>/target/... (the workspace target dir).
+    // Per-crate <root>/game/target/... paths are pre-workspace leftovers,
+    // kept as fallbacks so old dev builds still launch.
     for rel in [
+        format!("target/debug/{}", EXE),
+        format!("target/release/{}", EXE),
         format!("game/target/debug/{}", EXE),
         format!("game/target/release/{}", EXE),
         format!("game/target/debug/{}", LEGACY_EXE),
@@ -549,18 +554,20 @@ fn find_game_binary() -> PathBuf {
             return candidate;
         }
     }
-    // Compile-time dev fallback: <root>/launcher -> <root>/game/target/...
+    // Compile-time dev fallback: <root>/launcher -> <root>/target/... and
+    // the legacy <root>/game/target/... layout.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Some(root_parent) = manifest.parent() {
         for profile in ["debug", "release"] {
             for exe in [EXE, LEGACY_EXE] {
-                let candidate = root_parent
-                    .join("game")
-                    .join("target")
-                    .join(profile)
-                    .join(exe);
-                if candidate.is_file() {
-                    return candidate;
+                for target_dir in ["target", "game/target"] {
+                    let candidate = root_parent
+                        .join(target_dir)
+                        .join(profile)
+                        .join(exe);
+                    if candidate.is_file() {
+                        return candidate;
+                    }
                 }
             }
         }

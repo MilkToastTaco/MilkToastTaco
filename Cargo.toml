@@ -7,7 +7,8 @@
 # `archive/engine/native/` is intentionally NOT a member: it's the archived
 # Python-era native module, kept buildable standalone via its own Cargo.toml.
 #
-# Build everything:  `cargo build`
+# Build everything:  `cargo build --workspace`
+# (bare `cargo build` only builds the default member below)
 # Run the launcher:   `cargo run` (default) or `cargo run -p mtt_launcher`
 # Run the game alone: `cargo run -p mtt_game`
 
