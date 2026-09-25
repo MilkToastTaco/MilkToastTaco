@@ -14,6 +14,8 @@
 
 `🟧 lt` _Long Term_ - a Long term feature, not to be implemented right away, reqires long term development to be completed.
 
+`⬜ vi` _Vehicle Idea_ - An idea for a new Vehicle for Milk Toast Taco.
+
 ## List
 
 - [ ] **Radio system** Frequencies, range, TX/RX, streamed speech. `🟪 wip` (v1: `game/core/systems/radio.py` + `data/radio.xml` + `docs/radio.md`)
@@ -31,3 +33,4 @@
 - [ ] **Engine simulator + internals** Formula-based combustion sim (Otto efficiency, BMEP torque, piston-speed redline, BSFC fuel, coolant/overheat, starter gate) replacing all hardcoded ratings; engines are assemblies (starter/crankshaft/injectors/pistons/radiator parts, OEM + R-Sport + aftermarket). `🟨 hp` `🟪 wip` (v1: `vehicle_engine_sim.py` + `vehicle.engine_info` + `docs/engine_sim.md`, see `docs/release_notes/engine_sim_v1_2026-09-23.md`)
 - [ ] **Vehicle futureproofing** Strict `vehicle.validate` + auto-tested data tree, `extends=` inheritance (vehicles + parts), mount-standard fitment, authoring guide. `🟨 hp` `🟪 wip` (v1: `vehicle_validate.py` + `test_vehicle_data.py` + `docs/vehicle_authoring.md`)
 - [ ] **Cargo system** Volume + weight limits, dimensions, flatbed/box/tipper/tanker kinds, mass-scaled physics, delivery-job hooks. `🟨 hp` `🟪 wip` (v1: `cargo.py` + `data/cargo/` 11 types + `vehicle.load/unload/cargo` + `docs/cargo.md`, see `docs/release_notes/cargo_v1_2026-09-22.md`)
+- [ ] **Toyota Troop Carrier (Troopy)** `⬜ vi`
