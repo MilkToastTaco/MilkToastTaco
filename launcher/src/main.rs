@@ -24,6 +24,37 @@ const LEGACY_PROFILES_REL_PATH: &str = "saves/configuration/launcher_profiles.xm
 const ACTIVE_PROFILE_REL_PATH: &str = "saves/active_profile.xml";
 const PROFILE_FILE_NAME: &str = "profile.xml";
 
+// Other MTT tools launchable from the Tools view. Placeholders for now:
+// entries do nothing except post a "coming soon" status message.
+const MTT_TOOLS: &[(&str, &str)] = &[
+    (
+        "World Editor",
+        "World editor for editing the Milk Toast Taco world.",
+    ),
+    (
+        "Save Verifier Tool",
+        "Verifies all your saves, with tools for attempting to fix corrupted saves or restoring from backups.",
+    ),
+    (
+        "Multiplayer Dedicated Server Creation Tool",
+        "Create dedicated MTT servers.",
+    ),
+    (
+        "Vehicle Creator Tool",
+        "Create new vehicles, can be added to mods.",
+    ),
+    ("Mod Editor", "Create or edit mods."),
+    (
+        "Bug/Security Reporter Tool",
+        "Report bugs or security problems related to Milk Toast Taco.",
+    ),
+    (
+        "Mod Checker Tool",
+        "Scans all mods and reports any errors, warnings or potential issues.",
+    ),
+    ("Development Console", "Open the MTT development console."),
+];
+
 /// Flags that keep the Windows terminal attached (e.g. `mtt_launcher --dev`).
 /// Checked before the GUI starts so there is no extra parsing dependency.
 fn console_flag_present(args: impl IntoIterator<Item = String>) -> bool {
@@ -85,6 +116,7 @@ enum ActiveView {
     Home,
     ModRepo,
     Plugins,
+    Tools,
     Options,
     PatchNotes,
 }
@@ -284,6 +316,12 @@ impl LauncherApp {
 
     fn launch_game(&mut self, mode_arg: &str) {
         self.launch_game_with_save(mode_arg, None, None);
+    }
+
+    /// Placeholder for Tools-view launches. Posts a status message for now;
+    /// real tool spawning gets wired in here later.
+    fn launch_tool(&mut self, name: &str) {
+        self.status_message = format!("{} is coming soon — not implemented yet!", name);
     }
 
     fn launch_game_with_save(
@@ -1881,6 +1919,12 @@ impl eframe::App for LauncherApp {
                         self.active_view = ActiveView::Plugins;
                     }
                     if ui
+                        .add_sized([220.0, 28.0], egui::Button::new("Tools"))
+                        .clicked()
+                    {
+                        self.active_view = ActiveView::Tools;
+                    }
+                    if ui
                         .add_sized([220.0, 28.0], egui::Button::new("Options"))
                         .clicked()
                     {
@@ -1941,6 +1985,24 @@ impl eframe::App for LauncherApp {
                             ui.label("Active API Plugins:");
                             ui.label("• Simulator Physics Core v2.1");
                             ui.label("• Advanced AI Director v1.0");
+                        }
+                        ActiveView::Tools => {
+                            ui.heading("Tools");
+                            ui.separator();
+                            ui.label("Launch other Milk Toast Taco tools.");
+                            ui.add_space(4.0);
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                for (name, description) in MTT_TOOLS {
+                                    ui.label(egui::RichText::new(*name).strong());
+                                    ui.label(
+                                        egui::RichText::new(*description).small().weak(),
+                                    );
+                                    if ui.small_button(format!("Launch {}", name)).clicked() {
+                                        self.launch_tool(name);
+                                    }
+                                    ui.separator();
+                                }
+                            });
                         }
                         ActiveView::Options => {
                             ui.heading("Launcher & Game Options");
