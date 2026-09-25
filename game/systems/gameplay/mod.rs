@@ -1,7 +1,7 @@
-//! Gameplay systems (`game_new/systems/gameplay/`).
+//! Gameplay systems (`game/systems/gameplay/`).
 //!
 //! One folder per large system below this directory (see
-//! `game_new/systems/systems_rules.md`); every file inside a system folder
+//! `game/systems/systems_rules.md`); every file inside a system folder
 //! is prefixed with that system's name.
 
 /// MTT vehicle system — Rust port of `game/core/systems/vehicles/`.

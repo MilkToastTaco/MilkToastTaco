@@ -1,9 +1,9 @@
-# This is the **New** Rust game instance of Milk Toast Taco.
+# This is the Rust game instance of Milk Toast Taco (`mtt_game`).
 
 - Launched from the Launcher (`launcher/`) — the launcher spawns
-  `game_new/target/{debug,release}/game_new(.exe)` with
+  `game/target/{debug,release}/mtt_game(.exe)` with
   `--mode= --profile= --save=` args (see `find_game_binary`).
-- egui UI (`game_new/src/main.rs`, same chrome style as the launcher).
+- egui UI (`game/src/main.rs`, same chrome style as the launcher).
 - Game menu (after save select) — currently one working entry:
   **Vehicle Configurator**: pick a vehicle from the lineup
   (`VehicleSystem::list_defs`), view specs, select option parts per

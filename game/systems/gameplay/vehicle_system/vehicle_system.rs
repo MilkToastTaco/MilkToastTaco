@@ -1108,7 +1108,7 @@ impl Default for VehicleSystem {
 }
 
 /// Locate a `data/<kind>/` dir: walk up from the current directory, then
-/// try the compile-time manifest sibling (`game_new/../data/<kind>`).
+/// try the compile-time manifest sibling (`game/../data/<kind>`).
 pub fn discover_data_dir(kind: &str) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {

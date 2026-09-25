@@ -212,7 +212,7 @@ impl LauncherApp {
             }
         }
 
-        // game_new/ is the Rust egui game instance. Prefer its built binary
+        // game/ is the Rust egui game instance. Prefer its built binary
         // (debug first, then release); fall back to the legacy
         // ./milk_toast_taco entry point so old checkouts still launch.
         let game_exe = find_game_binary();
@@ -224,7 +224,7 @@ impl LauncherApp {
         if let Some(slot) = save_slot {
             cmd.arg(format!("--save={}", slot));
         }
-        // Run from the game root so game_new's data/ auto-discovery works
+        // Run from the game root so the game's data/ auto-discovery works
         // no matter where the launcher binary lives.
         cmd.current_dir(game_root());
         let result = cmd.spawn();
@@ -520,38 +520,48 @@ fn find_game_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Locate the game_new executable the launcher should spawn.
+/// Locate the mtt_game executable the launcher should spawn.
 ///
-/// Prefers `game_new/target/debug/game_new(.exe)`, then the release build,
-/// so a plain `cargo build -p game_new` is enough during development.
-/// Falls back to the legacy `./milk_toast_taco` entry point when neither
-/// binary exists yet (keeps old checkouts launching).
+/// Prefers `game/target/debug/mtt_game(.exe)`, then the release build,
+/// so a plain `cargo build -p mtt_game` is enough during development.
+/// Falls back to the pre-rename `game_new` binary and then the legacy
+/// `./milk_toast_taco` entry point when neither exists yet.
 fn find_game_binary() -> PathBuf {
     #[cfg(windows)]
-    const EXE: &str = "game_new.exe";
+    const EXE: &str = "mtt_game.exe";
     #[cfg(not(windows))]
-    const EXE: &str = "game_new";
+    const EXE: &str = "mtt_game";
+    // Pre-rename binary name (package was `game_new` before the workspace
+    // cleanup) — keeps existing dev builds launching after the rename.
+    #[cfg(windows)]
+    const LEGACY_EXE: &str = "game_new.exe";
+    #[cfg(not(windows))]
+    const LEGACY_EXE: &str = "game_new";
     let root = game_root();
     for rel in [
-        format!("game_new/target/debug/{}", EXE),
-        format!("game_new/target/release/{}", EXE),
+        format!("game/target/debug/{}", EXE),
+        format!("game/target/release/{}", EXE),
+        format!("game/target/debug/{}", LEGACY_EXE),
+        format!("game/target/release/{}", LEGACY_EXE),
     ] {
         let candidate = root.join(&rel);
         if candidate.is_file() {
             return candidate;
         }
     }
-    // Compile-time dev fallback: <root>/launcher -> <root>/game_new/target/...
+    // Compile-time dev fallback: <root>/launcher -> <root>/game/target/...
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Some(root_parent) = manifest.parent() {
         for profile in ["debug", "release"] {
-            let candidate = root_parent
-                .join("game_new")
-                .join("target")
-                .join(profile)
-                .join(EXE);
-            if candidate.is_file() {
-                return candidate;
+            for exe in [EXE, LEGACY_EXE] {
+                let candidate = root_parent
+                    .join("game")
+                    .join("target")
+                    .join(profile)
+                    .join(exe);
+                if candidate.is_file() {
+                    return candidate;
+                }
             }
         }
     }

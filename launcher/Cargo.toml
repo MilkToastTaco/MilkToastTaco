@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-eframe = "0.27" # Core GUI framework
-image = "0.24" # Decode embedded logo PNG for egui texture
-serde = { version = "1", features = ["derive"] } # Bridge protocol types
-serde_json = "1" # Python <-> Rust JSONL bridge (src/bridge.rs)
+eframe = { workspace = true } # Core GUI framework
+image = { workspace = true } # Decode embedded logo PNG for egui texture
+serde = { workspace = true } # Bridge protocol types
+serde_json = { workspace = true } # Python <-> Rust JSONL bridge (src/bridge.rs)

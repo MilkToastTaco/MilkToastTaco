@@ -1,4 +1,4 @@
-//! Engine system module root (`game_new/systems/engine/`).
+//! Engine system module root (`game/systems/engine/`).
 //!
 //! Per `systems_rules.md`: no sub-folders below this directory, and every
 //! file in here is prefixed with `engine_` so its purpose is obvious.

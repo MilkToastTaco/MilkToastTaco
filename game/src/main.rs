@@ -1,4 +1,4 @@
-//! game_new egui UI — launched from `launcher/` after save selection.
+//! mtt_game egui UI — launched from `launcher/` after save selection.
 //!
 //! Layout mirrors `launcher/src/main.rs` on purpose:
 //! fixed chrome (top bar + header + status bar) with a dynamic center.
@@ -11,7 +11,7 @@
 //! base vehicle spawns in the sim.
 
 use eframe::egui;
-use game_new::gameplay::vehicle_system::{
+use mtt_game::gameplay::vehicle_system::{
     vehicle_parts::PART_TYPES, vehicle_system::VehicleSystem,
 };
 use std::collections::HashMap;
@@ -122,7 +122,7 @@ fn game_root() -> PathBuf {
             }
         }
     }
-    // Compile-time fallback: CARGO_MANIFEST_DIR is <root>/game_new.
+    // Compile-time fallback: CARGO_MANIFEST_DIR is <root>/game.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Some(parent) = manifest.parent() {
         return parent.to_path_buf();
@@ -136,7 +136,7 @@ fn find_game_root(start: &Path) -> Option<PathBuf> {
         if cur.join("main_config.xml").is_file() {
             return Some(cur);
         }
-        if cur.join("saves").is_dir() && cur.join("game_new").is_dir() {
+        if cur.join("saves").is_dir() && cur.join("game").is_dir() {
             return Some(cur);
         }
         if !cur.pop() {

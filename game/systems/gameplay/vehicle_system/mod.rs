@@ -1,4 +1,4 @@
-//! MTT vehicle system module root (`game_new/systems/gameplay/vehicle_system/`).
+//! MTT vehicle system module root (`game/systems/gameplay/vehicle_system/`).
 //!
 //! Rust port of `game/core/systems/vehicles/` (see
 //! `game/core/systems/vehicles/vehicle_system.md`). Per `systems_rules.md`
@@ -9,7 +9,7 @@
 //! system — no `data/` changes needed:
 //!
 //! ```rust,no_run
-//! use game_new::gameplay::vehicle_system::vehicle_system::VehicleSystem;
+//! use mtt_game::gameplay::vehicle_system::vehicle_system::VehicleSystem;
 //!
 //! let mut sim = VehicleSystem::new(); // auto-discovers data/ dirs
 //! let v = sim.spawn("sim_sedan", None, 0.0).expect("spawn sim_sedan");
@@ -43,7 +43,7 @@
 //!
 //! - `vehicle_shop.py` (shop/ownership/economy live outside the sim's v1
 //!   scope in Python too — the docstring calls it standalone-first).
-//! - `vehicle.*` dashboard commands (no command registry in `game_new` yet —
+//! - `vehicle.*` dashboard commands (no command registry in `mtt_game` yet —
 //!   call the [`vehicle_system::VehicleSystem`] methods directly).
 //! - Cargo-mass coupling: Python reaches into `game.core.systems.cargo`
 //!   mid-tick; here [`vehicle_system::VehicleSystem::set_cargo_weight`]

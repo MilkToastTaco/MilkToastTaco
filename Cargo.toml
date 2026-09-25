@@ -1,0 +1,26 @@
+# Milk Toast Taco — Cargo workspace root.
+#
+# Virtual manifest: no package here, just shared config for the members.
+# - `launcher/` — mtt_launcher, the main entry point (egui launcher).
+# - `game/`     — mtt_game, the Rust game instance spawned by the launcher.
+#
+# `archive/engine/native/` is intentionally NOT a member: it's the archived
+# Python-era native module, kept buildable standalone via its own Cargo.toml.
+#
+# Build everything:  `cargo build`
+# Run the launcher:   `cargo run -p mtt_launcher`
+# Run the game alone: `cargo run -p mtt_game`
+
+[workspace]
+members = ["launcher", "game"]
+resolver = "2"
+
+# Central dependency versions — members use `dep = { workspace = true }`
+# so eframe/serde/etc. stay in lockstep across launcher + game.
+[workspace.dependencies]
+eframe = "0.27"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = "0.24" # Decode embedded logo PNG for egui texture (launcher)
+chrono = { version = "0.4", features = ["alloc"] }
+roxmltree = "0.20"

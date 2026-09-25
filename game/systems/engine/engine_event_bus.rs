@@ -1,4 +1,4 @@
-//! Engine event bus (`game_new/systems/engine/engine_event_bus.rs`).
+//! Engine event bus (`game/systems/engine/engine_event_bus.rs`).
 //!
 //! Rust port of the Python central command bus (`game/core/bus.py`).
 //! Systems "shout into the void" via [`EventBus::emit`] / [`EventBus::post`];
@@ -6,7 +6,7 @@
 //! the bus is the only shared dependency:
 //!
 //! ```rust
-//! use game_new::engine::engine_event_bus::EventBus;
+//! use mtt_game::engine::engine_event_bus::EventBus;
 //! use serde_json::json;
 //!
 //! let bus = EventBus::new();
@@ -48,14 +48,14 @@
 //!   directly instead — see [`EventBus::emit_ecs_entity_created`] etc.
 //! - **Generic output bridge.** Python forwards into `game.core.output`.
 //!   Here [`EventBus::bridge`] forwards matching events into any caller-supplied
-//!   sink, since `game_new` has no output system yet.
+//!   sink, since `mtt_game` has no output system yet.
 //! - **Payload is `serde_json::Value`.** This matches the Python "JSON-like"
 //!   contract and gives cheap deep clones for history / replay snapshots.
 //!
 //! ## Not ported (nothing to hook into yet)
 //!
-//! - `bus.*` dashboard commands (no command registry in `game_new` yet).
-//! - `WorldBusSystem` (no Rust ECS in `game_new` yet — use `emit_ecs_tick`
+//! - `bus.*` dashboard commands (no command registry in `mtt_game` yet).
+//! - `WorldBusSystem` (no Rust ECS in `mtt_game` yet — use `emit_ecs_tick`
 //!   from your world's update loop when it exists).
 
 use std::collections::{HashMap, VecDeque};
@@ -922,7 +922,7 @@ impl EventBus {
         )
     }
 
-    // -- output bridge (generic sink; game_new has no output system yet) --------
+    // -- output bridge (generic sink; mtt_game has no output system yet) --------
 
     /// Forward matching bus events into any caller-supplied `sink`
     /// (equivalent of Python's `enable_output_bridge`, minus the hardcoded
