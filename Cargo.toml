@@ -8,11 +8,14 @@
 # Python-era native module, kept buildable standalone via its own Cargo.toml.
 #
 # Build everything:  `cargo build`
-# Run the launcher:   `cargo run -p mtt_launcher`
+# Run the launcher:   `cargo run` (default) or `cargo run -p mtt_launcher`
 # Run the game alone: `cargo run -p mtt_game`
 
 [workspace]
 members = ["launcher", "game"]
+# Bare `cargo run` / `cargo build` / `cargo test` target the launcher,
+# which is the main entry point (it spawns the game itself).
+default-members = ["launcher"]
 resolver = "2"
 
 # Central dependency versions — members use `dep = { workspace = true }`
