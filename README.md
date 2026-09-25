@@ -9,6 +9,7 @@ Welcome to Milk Toast Taco!
 I honestly don't know how you found this... But your obviously here if your reading this!
 So i might as well tell you about Milk Toast Taco!
 
+### ⚠️⚠️⚠️ **Notice**: Milk Toast Taco is currently undergoing a Major Rust Rewrite.⚠️⚠️⚠️
 ### Roadmap
 We dont really have a set Roadmap, but view ![FEATURE_IDEAS.md](FEATURE_IDEAS.md) to see low/high priority and long term ideas.
 If you have a idea you'd like to get added, you can submit a new [issue](https://github.com/MilkToastTaco/MilkToastTaco/issues/new), and label it with the `Feature Suggestion` label, and i might add it to the Feature List! :D
@@ -16,14 +17,14 @@ If you have a idea you'd like to get added, you can submit a new [issue](https:/
 
 ### Install Milk Toast Taco
 
-> **Note:** This guide is for **Windows only**. If you're using Mac or Linux, you'll have to work it out yourself, as I've never used Mac. If you're on Linux, I presume you already know how to use Python anyway. 🤣
+> **Note:** This guide is for **Windows only**. If you're using Mac or Linux, you'll have to work it out yourself...
 
-First, you'll need **Python 3.11 or newer** installed.
+First, you'll need **Rust** installed. 
 
-You can get Python [here](https://www.python.org/downloads) if you don't already have it.
-> You can check if you already have it installed by running `python --version` in your terminal.
+You can get Rust [here](https://rustup.rs/) if you don't already have it.
+> You can check if you already have it installed by running `cargo --version` in your terminal.
 
-Once Python is installed, go to the top of this page and find the big green **Code** button.
+Once Rust is installed, go to the top of this page and find the big green **Code** button.
 
 <a href="#"><img width="586" height="65" alt="Screenshot 2026-09-11 104725" src="https://github.com/user-attachments/assets/443f9e5e-37e4-483b-8061-1ae7b51591f6" /></a>
 
@@ -45,33 +46,31 @@ Find the MTT `.zip` file, which should look something like:
 
 Right-click on the ZIP file and select **Extract All**.
 
-<a href="#"><img width="340" height="402" alt="Screenshot 2026-09-11 105555" src="https://github.com/user-attachments/assets/be93958b-20d6-417c-9ae6-729bc9bd85ee" /></a>
-
-Click **Extract**.
-
 Windows will then extract MTT into a new folder. The folder will probably have the same name as the ZIP file.
 
-Open that new folder, and it should look something like this:
-
-<a href="#"><img width="765" height="857" alt="Screenshot 2026-09-11 105448" src="https://github.com/user-attachments/assets/f71ba70d-fb2d-4071-bcf9-3dccccaaab8e" /></a>
+Open that new folder.
 
 Now, right-click somewhere empty inside the folder and select **Open in Terminal**.
 
+<a href="#"><img width="340" height="402" alt="Screenshot 2026-09-11 105555" src="https://github.com/user-attachments/assets/be93958b-20d6-417c-9ae6-729bc9bd85ee" /></a>
+
 A terminal window will open.
 
-From there, simply type:
+From there, type:
 
 ```text
-python main.py
+cargo build
 ```
+Hit enter. It will build the project (And download any needed dependencies). This might take awhile.
 
-Then hit **Enter**.
+After that has completed, then type in:
+```text
+cargo run
+```
 
 The MTT launcher should pop up!
 
 **You're all done! 🎉**
-
-> **Note:** If you get an error such as `Python was not found` when trying to run `main.py`, it likely means either Python isn't installed correctly or it hasn't been added to your PATH. Just Google the error you get and you'll probably find the solution. :D
 
 <br>
 <br>
