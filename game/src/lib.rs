@@ -15,3 +15,9 @@ pub mod engine;
 // system below it, e.g. `gameplay/vehicle_system/`).
 #[path = "../systems/gameplay/mod.rs"]
 pub mod gameplay;
+
+// Renderer system: `game/systems/renderer/` (Bevy-based 3D foundation;
+// demo spinning cube + process launcher for the egui "Test Renderer"
+// button — runs as its own window/process, never in-process).
+#[path = "../systems/renderer/mod.rs"]
+pub mod renderer;

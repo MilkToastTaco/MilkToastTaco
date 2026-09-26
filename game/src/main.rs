@@ -15,6 +15,7 @@ use eframe::egui;
 use mtt_game::gameplay::vehicle_system::{
     vehicle_parts::PART_TYPES, vehicle_system::VehicleSystem,
 };
+use mtt_game::renderer as renderer_sys;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -129,6 +130,9 @@ struct GameApp {
     /// F1 command-console overlay (draggable window + input line;
     /// a future command system plugs into it via `set_external_handler`).
     console: DevConsole,
+    /// Last "Test Renderer" launch note (also mirrored to `status_message`).
+    /// Stays separate so the Drive bay can show it after navigation.
+    renderer_status: String,
 }
 
 /// Locate the game root (the dir containing main_config.xml + saves/).
@@ -225,6 +229,7 @@ impl GameApp {
             spawn_report: String::new(),
             pending_quit: false,
             console: DevConsole::new(),
+            renderer_status: String::new(),
         }
     }
 
@@ -332,6 +337,24 @@ impl GameApp {
             None => {
                 self.status_message =
                     "Launcher binary not found (build launcher/ first).".to_string();
+            }
+        }
+    }
+
+    /// Spawn the standalone Bevy renderer (`mtt_renderer` binary) as a
+    /// detached process so its window opens alongside the egui UI.
+    /// Never blocks: both windows stay usable. Reports back via
+    /// `renderer_status` + the shared status bar.
+    fn launch_test_renderer(&mut self) {
+        match renderer_sys::launch_renderer() {
+            Ok(_) => {
+                self.renderer_status =
+                    "Renderer launching… (spinning-cube demo window)".to_string();
+                self.status_message = self.renderer_status.clone();
+            }
+            Err(e) => {
+                self.renderer_status = format!("Could not launch renderer: {}", e);
+                self.status_message = self.renderer_status.clone();
             }
         }
     }
@@ -833,6 +856,20 @@ impl GameApp {
                     self.goto(GameView::VehicleConfigurator, "Vehicle Configurator opened.");
                 }
             });
+            // Renderer bay (live): opens the standalone Bevy demo window.
+            ui.group(|ui| {
+                ui.set_min_width(207.0);
+                ui.label(egui::RichText::new("🧊 Renderer").strong());
+                ui.label(
+                    egui::RichText::new("Bevy 3D foundation — spinning-cube demo in its own window.")
+                        .small()
+                        .weak(),
+                );
+                ui.add_space(4.0);
+                if ui.button("🧪 Test Renderer →").clicked() {
+                    self.launch_test_renderer();
+                }
+            });
             // Placeholder bays (disabled, but visible so the roadmap reads).
             ui.add_enabled_ui(false, |ui| {
                 ui.group(|ui| {
@@ -849,6 +886,15 @@ impl GameApp {
                 });
             });
         });
+        // Renderer launch feedback lives under the bays so it survives.
+        if !self.renderer_status.is_empty() {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(&self.renderer_status)
+                    .small()
+                    .monospace(),
+            );
+        }
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new("Note: contains 0% milk, 0% toast, and 0% tacos.")
@@ -885,6 +931,32 @@ impl GameApp {
                     .weak()
                     .italics(),
             );
+        });
+        ui.add_space(8.0);
+        // Bevy renderer foundation: demo window spawns as its own process
+        // so the egui UI never blocks. Full Drive scene docks here later.
+        ui.group(|ui| {
+            ui.label(egui::RichText::new("RENDERER").small().heading());
+            ui.label(
+                egui::RichText::new("Bevy 3D foundation — spinning-cube demo.")
+                    .small()
+                    .weak(),
+            );
+            ui.add_space(4.0);
+            if ui
+                .add_sized([220.0, 37.0], egui::Button::new("🧪 Test Renderer"))
+                .clicked()
+            {
+                self.launch_test_renderer();
+            }
+            if !self.renderer_status.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(&self.renderer_status)
+                        .small()
+                        .monospace(),
+                );
+            }
         });
         ui.add_space(8.0);
         if ui.button("🔧 Open Configurator instead →").clicked() {

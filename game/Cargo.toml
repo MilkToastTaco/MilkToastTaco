@@ -8,6 +8,10 @@ description = "Milk Toast Taco — Rust game instance (egui, launched from launc
 name = "mtt_game"
 path = "src/main.rs"
 
+[[bin]]
+name = "mtt_renderer"
+path = "src/bin/mtt_renderer.rs"
+
 [lib]
 name = "mtt_game"
 path = "src/lib.rs"
@@ -18,3 +22,4 @@ serde_json = { workspace = true }
 chrono = { workspace = true }
 roxmltree = { workspace = true }
 eframe = { workspace = true }
+bevy = { workspace = true }

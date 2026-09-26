@@ -1,0 +1,125 @@
+//! Renderer process launcher (`renderer_launcher`).
+//!
+//! The egui game UI never runs Bevy in-process (two event loops / two
+//! windows in one thread end in tears). Instead [`launch_renderer`] spawns
+//! the `mtt_renderer` binary as a detached child process:
+//! prebuilt binary first (workspace `target/` wins, legacy `game/target/`
+//! fallback), `cargo run -p mtt_game --bin mtt_renderer` fallback so the
+//! button still works on a fresh checkout with no `target/` yet.
+//!
+//! Path probing is split into the pure [`renderer_candidates`] helper so it
+//! stays unit-testable without touching the real filesystem layout.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+
+// Binary file name per platform.
+#[cfg(windows)]
+pub const RENDERER_EXE: &str = "mtt_renderer.exe";
+#[cfg(not(windows))]
+pub const RENDERER_EXE: &str = "mtt_renderer";
+
+// Candidate install locations for the renderer binary, in priority order.
+// Workspace builds land in `<root>/target/...`; `<root>/game/target/...`
+// entries are pre-workspace leftovers kept so old dev builds still launch.
+pub fn renderer_candidates(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for target_dir in ["target", "game/target"] {
+        for profile in ["debug", "release"] {
+            out.push(root.join(target_dir).join(profile).join(RENDERER_EXE));
+        }
+    }
+    out
+}
+
+// Locate the game root (the dir holding `main_config.xml` + `saves/`).
+// Mirrors the discovery in `game/src/main.rs` so both agree.
+fn game_root() -> PathBuf {
+    if let Ok(cwd) = std::env::current_dir() {
+        if let Some(root) = find_game_root(&cwd) {
+            return root;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Some(root) = find_game_root(dir) {
+                return root;
+            }
+        }
+    }
+    // Compile-time fallback: CARGO_MANIFEST_DIR is `<root>/game`.
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Some(parent) = manifest.parent() {
+        return parent.to_path_buf();
+    }
+    PathBuf::from(".")
+}
+
+// Walk up from `start` until a dir looks like the game root.
+fn find_game_root(start: &Path) -> Option<PathBuf> {
+    let mut cur = start.to_path_buf();
+    loop {
+        if cur.join("main_config.xml").is_file() {
+            return Some(cur);
+        }
+        if cur.join("saves").is_dir() && cur.join("game").is_dir() {
+            return Some(cur);
+        }
+        if !cur.pop() {
+            break;
+        }
+    }
+    None
+}
+
+// First existing renderer binary, if any developer build is present.
+pub fn find_renderer_binary() -> Option<PathBuf> {
+    let root = game_root();
+    renderer_candidates(&root)
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+// Spawn the renderer without blocking the egui UI. Returns the child on
+// success so callers can (optionally) track it; errors carry a human
+// message for the status bar.
+pub fn launch_renderer() -> io::Result<Child> {
+    let root = game_root();
+    // Fast path: a prebuilt binary — just spawn it detached.
+    if let Some(exe) = renderer_candidates(&root).into_iter().find(|p| p.is_file()) {
+        return Command::new(&exe).current_dir(&root).spawn();
+    }
+    // Slow path: no binary yet — build+run via cargo in the background.
+    // `cargo` must be on PATH (it is for every dev checkout).
+    Command::new("cargo")
+        .args(["run", "-p", "mtt_game", "--bin", "mtt_renderer"])
+        .current_dir(&root)
+        .spawn()
+}
+
+#[cfg(test)]
+mod renderer_launcher_tests {
+    use super::*;
+
+    #[test]
+    fn candidates_prefer_workspace_target() {
+        // First hit must be the workspace debug build, legacy paths last.
+        let root = Path::new("/root");
+        let got = renderer_candidates(root);
+        assert_eq!(got.len(), 4);
+        assert_eq!(got[0], root.join("target/debug").join(RENDERER_EXE));
+        assert_eq!(got[1], root.join("target/release").join(RENDERER_EXE));
+        assert_eq!(got[2], root.join("game/target/debug").join(RENDERER_EXE));
+        assert_eq!(got[3], root.join("game/target/release").join(RENDERER_EXE));
+    }
+
+    #[test]
+    fn exe_name_matches_platform() {
+        // Guards accidental renames breaking both launcher + docs.
+        #[cfg(windows)]
+        assert_eq!(RENDERER_EXE, "mtt_renderer.exe");
+        #[cfg(not(windows))]
+        assert_eq!(RENDERER_EXE, "mtt_renderer");
+    }
+}
