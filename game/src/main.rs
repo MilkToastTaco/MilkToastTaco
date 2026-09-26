@@ -19,6 +19,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// F1 command-console overlay (draggable egui window + input line).
+mod console;
+use console::DevConsole;
+
 // Blocks shown as configurable options. Subset of PART_TYPES that players
 // actually shop for; engine internals (starter/crankshaft/...) stay under
 // the engine report instead of cluttering the picker list.
@@ -122,6 +126,9 @@ struct GameApp {
     /// Set once the launcher has been re-spawned so `update` can close
     /// the game window on the next frame.
     pending_quit: bool,
+    /// F1 command-console overlay (draggable window + input line;
+    /// a future command system plugs into it via `set_external_handler`).
+    console: DevConsole,
 }
 
 /// Locate the game root (the dir containing main_config.xml + saves/).
@@ -217,6 +224,7 @@ impl GameApp {
             chosen: HashMap::new(),
             spawn_report: String::new(),
             pending_quit: false,
+            console: DevConsole::new(),
         }
     }
 
@@ -411,6 +419,15 @@ impl eframe::App for GameApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         }
 
+        // F1 toggles the command-console overlay (works everywhere,
+        // including while typing in the console's own input line).
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            self.console.toggle();
+        }
+        // Keep the console's `status` command honest.
+        self.console.set_context(self.launch.subtitle());
+        self.console.show(ctx);
+
         // Slim session bar: brand dot + session pill on the left,
         // display controls pinned right.
         egui::TopBottomPanel::top("session_bar").show(ctx, |ui| {
@@ -435,6 +452,10 @@ impl eframe::App for GameApp {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
                             self.fullscreen,
                         ));
+                    }
+                    // Console toggle (mirrors F1).
+                    if ui.small_button("⌨ Console").clicked() {
+                        self.console.toggle();
                     }
                     ui.label(
                         egui::RichText::new(match self.view {
@@ -474,6 +495,14 @@ impl eframe::App for GameApp {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Status:").strong());
                 ui.label(&self.status_message);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new("F1 console · F11 fullscreen")
+                            .small()
+                            .weak()
+                            .monospace(),
+                    );
+                });
             });
         });
 
