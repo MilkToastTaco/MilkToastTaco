@@ -28,3 +28,4 @@ serde_json = "1"
 image = "0.24" # Decode embedded logo PNG for egui texture (launcher)
 chrono = { version = "0.4", features = ["alloc"] }
 roxmltree = "0.20"
+bevy = "=0.19.0"
