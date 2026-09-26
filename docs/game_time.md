@@ -109,6 +109,24 @@ Key payload fields:
 }
 ```
 
+### Boundary flags (added 2026-09-26 for the bank system)
+
+Both `game.time_tick` and `game.time_skipped` also carry these purely
+additive fields so time-driven systems (bank interest/fees, schedules) can
+react without tracking watermarks from scratch:
+
+| Field | Meaning |
+|---|---|
+| `prev_total_days` | `total_days` before this tick/skip |
+| `days_elapsed` | `total_days - prev_total_days` (saturating, ≥ 0) |
+| `day_changed` | calendar date (y/m/d) differs from before |
+| `month_changed` | calendar month (y/m) differs from before |
+| `year_changed` | calendar year differs from before |
+
+`game.time_skipped` additionally carries `total_days` now (previously only
+`time_tick` had it). Old listeners that ignore the new fields are
+unaffected.
+
 ### `game.time_scale_changed`
 
 Emitted immediately when `set_scale()` is called.

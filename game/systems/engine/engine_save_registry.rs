@@ -54,10 +54,18 @@ pub const ALL_MODES: &[&str] = &["career", "multiplayer", "military"];
 pub const ALL_MARKER: &str = "all";
 
 /// Default legacy key aliases: old section name -> canonical provider key.
+///
+/// `bank` is the canonical finance key (see `BANK_SAVE_KEY` in the
+/// bank_wallet system): `bank_cards` is the archived Python card section,
+/// and `wallet` / `economy` / `bank_wallet` are the thin-wrapper / draft
+/// names that all resolve to the same loader.
 pub fn default_aliases() -> HashMap<String, String> {
     HashMap::from([
         ("time".to_string(), "gametime".to_string()),
         ("bank_cards".to_string(), "bank".to_string()),
+        ("wallet".to_string(), "bank".to_string()),
+        ("economy".to_string(), "bank".to_string()),
+        ("bank_wallet".to_string(), "bank".to_string()),
     ])
 }
 

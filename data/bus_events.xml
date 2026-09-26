@@ -105,6 +105,13 @@
     <field name="display_short"      type="str"   required="false" />
     <field name="display_iso"        type="str"   required="false" />
     <field name="display_time"       type="str"   required="false" />
+    <!-- Boundary flags (additive): time-driven systems (bank interest/fees)
+         use these instead of tracking watermarks from scratch. -->
+    <field name="prev_total_days"    type="int"   required="false" />
+    <field name="days_elapsed"       type="int"   required="false" />
+    <field name="day_changed"        type="bool"  required="false" />
+    <field name="month_changed"      type="bool"  required="false" />
+    <field name="year_changed"       type="bool"  required="false" />
   </event>
 
   <event topic="game.time_scale_changed">
@@ -148,6 +155,13 @@
     <field name="target_hour"        type="int"   required="false" />
     <field name="display_iso"        type="str"   required="false" />
     <field name="display_long"       type="str"   required="false" />
+    <!-- Boundary flags (same meaning as game.time_tick). -->
+    <field name="total_days"         type="int"   required="false" />
+    <field name="prev_total_days"    type="int"   required="false" />
+    <field name="days_elapsed"       type="int"   required="false" />
+    <field name="day_changed"        type="bool"  required="false" />
+    <field name="month_changed"      type="bool"  required="false" />
+    <field name="year_changed"       type="bool"  required="false" />
   </event>
 
   <!-- Radio (game/core/systems/radio.py). -->
@@ -279,6 +293,104 @@
     <field name="weight_kg" type="float" required="false" />
     <field name="volume_m3" type="float" required="false" />
   </event>
+  <!-- Bank + wallet (game/systems/gameplay/bank_wallet_system/). -->
+  <event topic="bank.balance_changed">
+    <description>A finance owner's money snapshot changed (wallet, card debt, loan debt).</description>
+    <field name="owner" type="str" required="true" />
+    <field name="wallet_cash" type="float" required="true" />
+    <field name="card_debt" type="float" required="false" />
+    <field name="loan_debt" type="float" required="false" />
+    <field name="total_debt" type="float" required="false" />
+  </event>
+
+  <event topic="bank.card_issued">
+    <description>A bank card was issued to an owner.</description>
+    <field name="owner" type="str" required="true" />
+    <field name="card_id" type="str" required="true" />
+    <field name="bank" type="str" required="true" />
+    <field name="kind" type="str" required="true" />
+  </event>
+
+  <event topic="bank.card_closed">
+    <description>A bank card was closed (left bank).</description>
+    <field name="owner" type="str" required="true" />
+    <field name="card_id" type="str" required="true" />
+    <field name="bank" type="str" required="false" />
+    <field name="kind" type="str" required="false" />
+  </event>
+
+  <event topic="bank.payment">
+    <description>A card payment or credit repayment happened.</description>
+    <field name="owner" type="str" required="true" />
+    <field name="card_id" type="str" required="true" />
+    <field name="kind" type="str" required="true" />
+    <field name="amount" type="float" required="true" />
+    <field name="bank" type="str" required="false" />
+    <field name="desc" type="str" required="false" />
+    <field name="balance" type="float" required="false" />
+    <field name="debt" type="float" required="false" />
+  </event>
+
+  <event topic="bank.transfer">
+    <description>Money moved between wallet/cards for one owner.</description>
+    <field name="owner" type="str" required="true" />
+    <field name="from" type="str" required="true" />
+    <field name="to" type="str" required="true" />
+    <field name="amount" type="float" required="true" />
+  </event>
+
+  <event topic="bank.loan_created">
+    <description>A term loan was taken out (disbursed to wallet cash).</description>
+    <field name="owner" type="str" required="true" />
+    <field name="loan_id" type="str" required="true" />
+    <field name="bank" type="str" required="true" />
+    <field name="principal" type="float" required="true" />
+    <field name="annual_apr" type="float" required="false" />
+    <field name="schedule" type="str" required="false" />
+    <field name="term_months" type="int" required="false" />
+  </event>
+
+  <event topic="bank.interest_accrued">
+    <description>Interest accrued (kind: loan | credit | savings).</description>
+    <field name="owner" type="str" required="true" />
+    <field name="kind" type="str" required="true" />
+    <field name="amount" type="float" required="true" />
+    <field name="bank" type="str" required="false" />
+    <field name="loan_id" type="str" required="false" />
+    <field name="card_id" type="str" required="false" />
+    <field name="schedule" type="str" required="false" />
+  </event>
+
+  <event topic="bank.loan_payment">
+    <description>A repayment was applied to a term loan.</description>
+    <field name="owner" type="str" required="true" />
+    <field name="loan_id" type="str" required="true" />
+    <field name="amount" type="float" required="true" />
+    <field name="balance" type="float" required="true" />
+    <field name="status" type="str" required="false" />
+  </event>
+
+  <event topic="bank.loan_closed">
+    <description>A term loan was fully repaid.</description>
+    <field name="owner" type="str" required="true" />
+    <field name="loan_id" type="str" required="true" />
+  </event>
+
+  <event topic="bank.fee_charged">
+    <description>A membership fee, late fee, or arrears adjustment happened (negative amount = arrears repaid).</description>
+    <field name="owner" type="str" required="true" />
+    <field name="bank" type="str" required="true" />
+    <field name="amount" type="float" required="true" />
+    <field name="reason" type="str" required="true" />
+  </event>
+
+  <event topic="bank.membership_changed">
+    <description>An owner joined or left a bank.</description>
+    <field name="owner" type="str" required="true" />
+    <field name="bank" type="str" required="true" />
+    <field name="is_member" type="bool" required="true" />
+  </event>
+
   <!-- Save system (game/core/systems/save_manager.py). -->
   <event topic="save.profile_created">
     <description>A new save profile folder was created.</description>

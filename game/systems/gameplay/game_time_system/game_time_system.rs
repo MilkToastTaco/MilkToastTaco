@@ -142,9 +142,12 @@ impl GameTimeSystem {
     /// The event payload matches the `game.time_tick` definition in
     /// `data/bus_events.xml`.
     pub fn tick(&mut self, real_dt: f64) {
+        // Snapshot before the tick so boundary flags compare correctly.
+        let before = self.clock.datetime().clone();
         let result = self.clock.tick(real_dt);
 
         if result.game_dt > 0.0 {
+            let after = &result.datetime_after;
             self.emit("game.time_tick", json!({
                 // Core time fields consumed by all downstream systems.
                 "game_dt":            result.game_dt,
@@ -153,21 +156,30 @@ impl GameTimeSystem {
                 "scale_multiplier":   self.clock.scale().multiplier(),
                 "total_game_seconds": result.total_game_seconds,
                 // Full calendar snapshot — systems can consume what they need.
-                "year":       result.datetime_after.year,
-                "month":      result.datetime_after.month,
-                "day":        result.datetime_after.day,
-                "hour":       result.datetime_after.hour,
-                "minute":     result.datetime_after.minute,
-                "second":     result.datetime_after.second,
-                "second_frac":result.datetime_after.second_frac,
-                "total_days": result.datetime_after.total_days,
-                "day_name":   result.datetime_after.day_name(),
-                "month_name": result.datetime_after.month_name(),
+                "year":       after.year,
+                "month":      after.month,
+                "day":        after.day,
+                "hour":       after.hour,
+                "minute":     after.minute,
+                "second":     after.second,
+                "second_frac":after.second_frac,
+                "total_days": after.total_days,
+                "day_name":   after.day_name(),
+                "month_name": after.month_name(),
+                // Boundary flags — lets time-driven systems (bank interest,
+                // fees, schedules) react without tracking watermarks from
+                // scratch. Always present; purely additive (backwards compat).
+                "prev_total_days": before.total_days,
+                "days_elapsed": after.total_days.saturating_sub(before.total_days),
+                "day_changed": (after.year, after.month, after.day)
+                    != (before.year, before.month, before.day),
+                "month_changed": (after.year, after.month) != (before.year, before.month),
+                "year_changed": after.year != before.year,
                 // Human-readable display strings.
-                "display_long":  result.datetime_after.display_long(),
-                "display_short": result.datetime_after.display_date_short(),
-                "display_iso":   result.datetime_after.display_iso(),
-                "display_time":  result.datetime_after.display_time(),
+                "display_long":  after.display_long(),
+                "display_short": after.display_date_short(),
+                "display_iso":   after.display_iso(),
+                "display_time":  after.display_time(),
             }));
         }
     }
@@ -211,20 +223,32 @@ impl GameTimeSystem {
     ///
     /// Returns an error string if `seconds <= 0`.
     pub fn skip_by(&mut self, seconds: f64) -> Result<(), String> {
+        let before = self.clock.datetime().clone();
         let result = self.clock.skip_by(seconds)?;
+        let after = &result.datetime_after;
 
         self.emit("game.time_skipped", json!({
             "skip_seconds":       result.game_dt,
             "skip_reason":        "skip_by",
             "total_game_seconds": result.total_game_seconds,
-            "year":               result.datetime_after.year,
-            "month":              result.datetime_after.month,
-            "day":                result.datetime_after.day,
-            "hour":               result.datetime_after.hour,
-            "minute":             result.datetime_after.minute,
-            "second":             result.datetime_after.second,
-            "display_iso":        result.datetime_after.display_iso(),
-            "display_long":       result.datetime_after.display_long(),
+            "year":               after.year,
+            "month":              after.month,
+            "day":                after.day,
+            "hour":               after.hour,
+            "minute":             after.minute,
+            "second":             after.second,
+            "total_days":         after.total_days,
+            // Same boundary flags as game.time_tick (bank interest needs
+            // them most on skips — a "sleep until morning" jump can cross
+            // day/month/year lines in one event).
+            "prev_total_days": before.total_days,
+            "days_elapsed": after.total_days.saturating_sub(before.total_days),
+            "day_changed": (after.year, after.month, after.day)
+                != (before.year, before.month, before.day),
+            "month_changed": (after.year, after.month) != (before.year, before.month),
+            "year_changed": after.year != before.year,
+            "display_iso":        after.display_iso(),
+            "display_long":       after.display_long(),
         }));
 
         Ok(())
@@ -235,21 +259,30 @@ impl GameTimeSystem {
     ///
     /// `target_hour` is clamped to `[0, 23]`.
     pub fn skip_to_hour(&mut self, target_hour: u32) {
+        let before = self.clock.datetime().clone();
         let result = self.clock.skip_to_hour(target_hour);
+        let after = &result.datetime_after;
 
         self.emit("game.time_skipped", json!({
             "skip_seconds":       result.game_dt,
             "skip_reason":        format!("skip_to_hour_{:02}", target_hour),
             "target_hour":        target_hour,
             "total_game_seconds": result.total_game_seconds,
-            "year":               result.datetime_after.year,
-            "month":              result.datetime_after.month,
-            "day":                result.datetime_after.day,
-            "hour":               result.datetime_after.hour,
-            "minute":             result.datetime_after.minute,
-            "second":             result.datetime_after.second,
-            "display_iso":        result.datetime_after.display_iso(),
-            "display_long":       result.datetime_after.display_long(),
+            "year":               after.year,
+            "month":              after.month,
+            "day":                after.day,
+            "hour":               after.hour,
+            "minute":             after.minute,
+            "second":             after.second,
+            "total_days":         after.total_days,
+            "prev_total_days": before.total_days,
+            "days_elapsed": after.total_days.saturating_sub(before.total_days),
+            "day_changed": (after.year, after.month, after.day)
+                != (before.year, before.month, before.day),
+            "month_changed": (after.year, after.month) != (before.year, before.month),
+            "year_changed": after.year != before.year,
+            "display_iso":        after.display_iso(),
+            "display_long":       after.display_long(),
         }));
     }
 
@@ -422,6 +455,35 @@ mod tests {
         let p = &events[0].1;
         assert!((p["real_dt"].as_f64().unwrap() - 0.1).abs() < 1e-6);
         assert!((p["game_dt"].as_f64().unwrap() - 2.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tick_payload_has_boundary_flags() {
+        let (mut sys, cap) = sys_with_capture();
+        sys.tick(1.0);
+        let events = cap.lock().unwrap();
+        let p = &events[0].1;
+        // New (additive) fields — always present, backwards compatible.
+        assert!(p["prev_total_days"].is_number());
+        assert!(p["days_elapsed"].is_number());
+        assert!(p["day_changed"].is_boolean());
+        assert!(p["month_changed"].is_boolean());
+        assert!(p["year_changed"].is_boolean());
+    }
+
+    #[test]
+    fn skip_across_midnight_sets_day_changed() {
+        let (mut sys, cap) = sys_with_capture();
+        // Epoch is midnight; skip 1h eleven times via skip_by, then check
+        // a skip that crosses midnight reports the boundary.
+        sys.skip_by(3600.0 * 23.0).unwrap(); // 23:00 day 1
+        cap.lock().unwrap().clear();
+        sys.skip_by(3600.0 * 2.0).unwrap(); // 01:00 day 2
+        let events = cap.lock().unwrap();
+        let p = &events[0].1;
+        assert!(p["day_changed"].as_bool().unwrap());
+        assert_eq!(p["days_elapsed"].as_u64().unwrap(), 1);
+        assert!(p["total_days"].is_number());
     }
 
     #[test]

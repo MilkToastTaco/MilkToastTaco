@@ -1,17 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
     banks.xml — MTT Bank Catalog
-    Loaded by game/core/systems/bank.py (fallback to BANKS_FALLBACK if missing).
+    Loaded by game/core/systems/bank.py (Python, archived) and
+    game/systems/gameplay/bank_wallet_system/bank_wallet_defs.rs (Rust, canonical).
 
     Each <bank> is a joinable bank. All numeric values are per-bank config.
     - subscription_fee : monthly membership fee deducted from wallet (0 = free)
     - debit_limit      : max per-transaction for debit cards
     - credit_limit     : max credit line for credit cards
-    - apr              : annual percentage rate for credit debt
+    - apr              : annual percentage rate for credit-card debt
     - color            : brand color for cards/UI
     - icon             : FontAwesome icon name (without fa- prefix) for UI
     - tier             : starter | standard | premium (informational)
-    Add new banks here; they auto-appear in Dashboard V2 + /bank.banks.
+    - savings_apr      : annual % paid on debit-card balances (accrues per interest_schedule)
+    - loan_apr         : annual % charged on term loans from this bank
+    - loan_limit       : max principal per single term loan
+    - loan_term_months : default term for new loans (callers may override)
+    - interest_schedule: daily | monthly | annually — how loan + savings interest accrues.
+                         The bank_wallet system hooks game.time_tick / game.time_skipped
+                         via the event bus and applies interest on day/month/year
+                         boundaries accordingly.
+    - late_fee         : flat fee added to a loan balance on a missed monthly payment
+    - min_payment_pct  : minimum monthly payment as % of remaining loan balance
+    New optional fields default gracefully when missing (old files still load).
+    Add new banks here; they auto-appear in bank listings.
 -->
 <banks version="1">
 
@@ -24,6 +36,13 @@
         <icon>building-columns</icon>
         <tier>starter</tier>
         <description>Your friendly neighborhood bank. No monthly fees, solid limits for everyday life. Great first bank.</description>
+        <savings_apr>1.5</savings_apr>
+        <loan_apr>8.0</loan_apr>
+        <loan_limit>50000</loan_limit>
+        <loan_term_months>24</loan_term_months>
+        <interest_schedule>monthly</interest_schedule>
+        <late_fee>25</late_fee>
+        <min_payment_pct>2.0</min_payment_pct>
     </bank>
 
     <bank id="Coastal Credit" display="Coastal Credit">
@@ -35,6 +54,13 @@
         <icon>water</icon>
         <tier>standard</tier>
         <description>Coastal specialists — high credit line, lower debit cap. $25/mo for premium credit access.</description>
+        <savings_apr>1.0</savings_apr>
+        <loan_apr>10.5</loan_apr>
+        <loan_limit>80000</loan_limit>
+        <loan_term_months>36</loan_term_months>
+        <interest_schedule>monthly</interest_schedule>
+        <late_fee>35</late_fee>
+        <min_payment_pct>2.5</min_payment_pct>
     </bank>
 
     <bank id="Outback Trust" display="Outback Trust">
@@ -46,6 +72,13 @@
         <icon>tractor</icon>
         <tier>standard</tier>
         <description>Rural &amp; farm focused — biggest debit limits, competitive APR. $15/mo community fee.</description>
+        <savings_apr>2.0</savings_apr>
+        <loan_apr>7.0</loan_apr>
+        <loan_limit>60000</loan_limit>
+        <loan_term_months>24</loan_term_months>
+        <interest_schedule>monthly</interest_schedule>
+        <late_fee>20</late_fee>
+        <min_payment_pct>2.0</min_payment_pct>
     </bank>
 
     <bank id="Luxe Private" display="Luxe Private">
@@ -57,6 +90,13 @@
         <icon>crown</icon>
         <tier>premium</tier>
         <description>Private banking for high rollers. Highest limits, lowest APR. $75/mo exclusive membership.</description>
+        <savings_apr>3.0</savings_apr>
+        <loan_apr>5.5</loan_apr>
+        <loan_limit>250000</loan_limit>
+        <loan_term_months>60</loan_term_months>
+        <interest_schedule>monthly</interest_schedule>
+        <late_fee>50</late_fee>
+        <min_payment_pct>1.5</min_payment_pct>
     </bank>
 
     <bank id="Budget Direct" display="Budget Direct">
@@ -68,6 +108,13 @@
         <icon>piggy-bank</icon>
         <tier>starter</tier>
         <description>No-frills, no fees. Low limits but zero cost — good for a second wallet or learning.</description>
+        <savings_apr>0.5</savings_apr>
+        <loan_apr>13.0</loan_apr>
+        <loan_limit>15000</loan_limit>
+        <loan_term_months>12</loan_term_months>
+        <interest_schedule>monthly</interest_schedule>
+        <late_fee>15</late_fee>
+        <min_payment_pct>3.0</min_payment_pct>
     </bank>
 
     <bank id="City Central Bank" display="City Central Bank">
@@ -79,6 +126,13 @@
         <icon>city</icon>
         <tier>standard</tier>
         <description>Downtown's go-to. Balanced debit/credit, modest $10/mo fee. Recommended for business owners.</description>
+        <savings_apr>1.8</savings_apr>
+        <loan_apr>8.5</loan_apr>
+        <loan_limit>70000</loan_limit>
+        <loan_term_months>36</loan_term_months>
+        <interest_schedule>monthly</interest_schedule>
+        <late_fee>30</late_fee>
+        <min_payment_pct>2.0</min_payment_pct>
     </bank>
 
 </banks>

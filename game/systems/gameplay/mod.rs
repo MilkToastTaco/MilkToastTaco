@@ -18,3 +18,9 @@ pub mod radio_system;
 /// `game.time_skipped` bus events.
 #[path = "game_time_system/mod.rs"]
 pub mod game_time_system;
+
+/// MTT bank + wallet system — player finances (wallet cash, multi-bank
+/// debit/credit cards, term loans with scheduled interest, membership
+/// fees) driven by game time through the event bus.
+#[path = "bank_wallet_system/mod.rs"]
+pub mod bank_wallet_system;
