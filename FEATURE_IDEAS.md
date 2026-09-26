@@ -16,6 +16,7 @@
 
 `⬜ vi` _Vehicle Idea_ - An idea for a new Vehicle for Milk Toast Taco.
 
+`💿 si` _System idea_ - An idea for a new System for Milk Toast Taco.
 ## List
 
 - [ ] **Radio system** Frequencies, range, TX/RX, streamed speech. `🟪 wip` (v1: `game/core/systems/radio.py` + `data/radio.xml` + `docs/radio.md`)
