@@ -1,13 +1,13 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 //! mtt_game egui UI — launched from `launcher/` after save selection.
 //!
-//! Layout mirrors `launcher/src/main.rs` on purpose:
-//! fixed chrome (top bar + header + status bar) with a dynamic center.
+//! Sidebar-navigated layout (same dark chrome as the launcher):
+//! slim session bar on top, fixed left nav rail, contextual right
+//! details panel, dynamic center, status bar at the bottom.
 //!
-//! For now the game menu has a single working entry:
-//! **Vehicle Configurator** — pick a vehicle from the lineup
-//! (`VehicleSystem::list_defs`) and select option parts per subsystem
-//! block (`VehicleSystem::compatible_parts`). Selections are preview-only
+//! Views: Dashboard home, **Vehicle Configurator** (lineup / showcase /
+//! workshop), plus Garage + Drive placeholders so the rail stays stable
+//! while those bays are built. Configurator selections are preview-only
 //! for now (no economy/save wiring yet); "Spawn test" proves the chosen
 //! base vehicle spawns in the sim.
 
@@ -88,10 +88,12 @@ impl LaunchInfo {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Clone, Copy)]
 enum GameView {
     MainMenu,
     VehicleConfigurator,
+    Garage,
+    Drive,
 }
 
 struct GameApp {
@@ -182,7 +184,10 @@ fn find_launcher_binary() -> Option<PathBuf> {
 }
 
 impl GameApp {
-    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // Global 15% UI scale-up for readability (fonts, widgets,
+        // hit-boxes). Window + rail widths below are bumped to match.
+        cc.egui_ctx.set_pixels_per_point(1.15);
         let system = VehicleSystem::new();
         let defs = system.list_defs(None, None);
         let status = if defs.is_empty() {
@@ -360,11 +365,12 @@ fn main() -> eframe::Result<()> {
     // Fullscreen by default (launcher hand-off feels like a real game
     // launch); `--windowed` opts out for development.
     let start_fullscreen = !LaunchInfo::from_args().windowed;
-    let window_size = [1024.0, 640.0];
+    // Base 1024x640 + 15% readability scale-up (matches pixels_per_point).
+    let window_size = [1178.0, 736.0];
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(window_size)
-            .with_min_inner_size([800.0, 500.0])
+            .with_min_inner_size([920.0, 575.0])
             .with_fullscreen(start_fullscreen)
             .with_title("Milk Toast Taco"),
         ..Default::default()
@@ -405,44 +411,63 @@ impl eframe::App for GameApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         }
 
-        // Top bar: session context + back button.
+        // Slim session bar: brand dot + session pill on the left,
+        // display controls pinned right.
         egui::TopBottomPanel::top("session_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if self.view != GameView::MainMenu {
-                    if ui.button("⬅ Menu").clicked() {
-                        self.view = GameView::MainMenu;
-                    }
-                }
-                // Fullscreen toggle (mirrors F11).
-                let fs_label = if self.fullscreen { "⛶ Windowed" } else { "⛶ Fullscreen" };
-                if ui.small_button(fs_label).clicked() {
-                    self.fullscreen = !self.fullscreen;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-                }
+                ui.label(
+                    egui::RichText::new("● MTT")
+                        .strong()
+                        .color(egui::Color32::from_rgb(255, 180, 50)),
+                );
+                ui.label(
+                    egui::RichText::new(self.launch.subtitle())
+                        .small()
+                        .weak()
+                        .monospace(),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Fullscreen toggle (mirrors F11).
+                    let fs_label =
+                        if self.fullscreen { "⛶ Windowed" } else { "⛶ Fullscreen" };
+                    if ui.small_button(fs_label).clicked() {
+                        self.fullscreen = !self.fullscreen;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                            self.fullscreen,
+                        ));
+                    }
                     ui.label(
-                        egui::RichText::new(self.launch.subtitle())
-                            .small()
-                            .weak()
-                            .monospace(),
+                        egui::RichText::new(match self.view {
+                            GameView::MainMenu => "dashboard",
+                            GameView::VehicleConfigurator => "configurator",
+                            GameView::Garage => "garage",
+                            GameView::Drive => "drive",
+                        })
+                        .small()
+                        .weak()
+                        .monospace(),
                     );
                 });
             });
         });
 
-        // Header.
-        egui::TopBottomPanel::top("header").show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.vertical_centered(|ui| {
-                ui.heading("🚚 MILK TOAST TACO");
-                ui.label(
-                    egui::RichText::new("The Premier Simulation Experience")
-                        .italics()
-                        .small(),
-                );
+        // Left nav rail: brand header, bay navigation, session card,
+        // quit pinned to the bottom.
+        egui::SidePanel::left("nav_rail")
+            .resizable(false)
+            .default_width(239.0)
+            .show(ctx, |ui| {
+                self.show_nav_rail(ctx, ui);
             });
-            ui.add_space(6.0);
-        });
+
+        // Right details panel: contextual per view (session stats on the
+        // dashboard, workshop + spawn report in the configurator).
+        egui::SidePanel::right("details_rail")
+            .resizable(false)
+            .default_width(304.0)
+            .show(ctx, |ui| {
+                self.show_details_rail(ctx, ui);
+            });
 
         // Status bar.
         egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
@@ -453,104 +478,413 @@ impl eframe::App for GameApp {
         });
 
         egui::CentralPanel::default().show(ctx, |ui| match self.view {
-            GameView::MainMenu => self.show_main_menu(ui),
+            GameView::MainMenu => self.show_dashboard(ui),
             GameView::VehicleConfigurator => self.show_configurator(ctx, ui),
+            GameView::Garage => self.show_garage(ui),
+            GameView::Drive => self.show_drive(ui),
         });
     }
 }
 
 impl GameApp {
-    fn show_main_menu(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(12.0);
+    /// Switch bays from the nav rail / dashboard cards, with a status note.
+    fn goto(&mut self, view: GameView, note: &str) {
+        self.view = view;
+        self.status_message = note.to_string();
+    }
+
+    /// Fixed left rail: brand, bay navigation, session card, quit pinned low.
+    fn show_nav_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
         ui.vertical_centered(|ui| {
-            ui.heading(format!("Welcome, driver! ({})", self.launch.mode));
-            ui.label(format!(
-                "Loaded {} vehicle(s) · {} part type(s)",
-                self.defs.len(),
-                PART_TYPES.len()
-            ));
+            ui.label(
+                egui::RichText::new("🚚 MILK TOAST TACO")
+                    .strong()
+                    .color(egui::Color32::from_rgb(255, 180, 50)),
+            );
+            ui.label(
+                egui::RichText::new("Premier Simulation")
+                    .italics()
+                    .small()
+                    .weak(),
+            );
         });
-        ui.add_space(16.0);
-        ui.columns(2, |columns| {
-            columns[0].vertical(|ui| {
-                ui.label(egui::RichText::new("GARAGE").heading().small());
-                ui.separator();
-                if ui
-                    .add_sized([240.0, 36.0], egui::Button::new("🔧 Vehicle Configurator"))
-                    .clicked()
-                {
-                    self.view = GameView::VehicleConfigurator;
-                    self.status_message = "Vehicle Configurator opened.".to_string();
-                }
-                ui.add_enabled_ui(false, |ui| {
-                    let _ = ui.add_sized([240.0, 30.0], egui::Button::new("🏠 Garage (soon)"));
-                    let _ = ui.add_sized([240.0, 30.0], egui::Button::new("🗺 Drive (soon)"));
-                });
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("More options coming soon.")
-                        .small()
-                        .weak()
-                        .italics(),
-                );
-            });
-            columns[1].vertical(|ui| {
-                ui.label(egui::RichText::new("SESSION").heading().small());
-                ui.separator();
-                ui.label(format!("Mode: {}", self.launch.mode));
-                ui.label(format!(
-                    "Profile: {}",
+        ui.add_space(4.0);
+        ui.separator();
+        ui.label(egui::RichText::new("BAYS").small().heading());
+        // Full-width bay buttons; the active bay gets a warm fill so the
+        // rail reads as navigation instead of a plain button stack.
+        let nav_btn = |ui: &mut egui::Ui, active: bool, label: &str| {
+            let btn = egui::Button::new(label);
+            if active {
+                ui.add_sized(
+                    [202.0, 37.0],
+                    btn.fill(egui::Color32::from_rgb(62, 46, 20)),
+                )
+                .clicked()
+            } else {
+                ui.add_sized([202.0, 37.0], btn).clicked()
+            }
+        };
+        if nav_btn(ui, self.view == GameView::MainMenu, "🏠 Dashboard") {
+            self.goto(GameView::MainMenu, "Dashboard opened.");
+        }
+        if nav_btn(
+            ui,
+            self.view == GameView::VehicleConfigurator,
+            "🔧 Configurator",
+        ) {
+            self.goto(GameView::VehicleConfigurator, "Vehicle Configurator opened.");
+        }
+        if nav_btn(ui, self.view == GameView::Garage, "🏠 Garage") {
+            self.goto(GameView::Garage, "Garage is coming soon.");
+        }
+        if nav_btn(ui, self.view == GameView::Drive, "🗺 Drive") {
+            self.goto(GameView::Drive, "Drive is coming soon.");
+        }
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new("Garage + Drive unlock soon — rail stays put.")
+                .small()
+                .weak()
+                .italics(),
+        );
+        ui.separator();
+        ui.label(egui::RichText::new("SESSION").small().heading());
+        ui.group(|ui| {
+            ui.label(
+                egui::RichText::new(format!("Mode  {}", self.launch.mode))
+                    .small()
+                    .monospace(),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "Profile  {}",
                     self.launch
                         .profile_id
                         .map(|p| format!("#{}", p))
                         .unwrap_or_else(|| "—".to_string())
-                ));
-                ui.label(format!(
-                    "Save slot: {}",
+                ))
+                .small()
+                .monospace(),
+            );
+            ui.label(
+                egui::RichText::new(format!(
+                    "Save  {}",
                     self.launch
                         .save_slot
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| "—".to_string())
-                ));
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Tip: pick a vehicle, try option parts, then Spawn test.",
-                    )
-                    .small()
-                    .weak(),
-                );
-                if ui.button("❌ Quit to launcher").clicked() {
-                    self.quit_to_launcher();
+                ))
+                .small()
+                .monospace(),
+            );
+        });
+        // Pin quit to the rail bottom without covering the session card.
+        let avail = ui.available_height();
+        if avail > 52.0 {
+            ui.add_space(avail - 52.0);
+        }
+        ui.separator();
+        if ui
+            .add_sized(
+                [202.0, 32.0],
+                egui::Button::new("❌ Quit to launcher")
+                    .fill(egui::Color32::from_rgb(120, 30, 30)),
+            )
+            .clicked()
+        {
+            self.quit_to_launcher();
+        }
+        let _ = ctx;
+    }
+
+    /// Contextual right rail: fleet/session stats on the dashboard,
+    /// workshop controls + spawn report in the configurator.
+    fn show_details_rail(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_source("details_rail_scroll")
+            .show(ui, |ui| {
+                match self.view {
+                    GameView::MainMenu => {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new("FLEET").small().heading());
+                        ui.group(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{} vehicles", self.defs.len()))
+                                    .strong(),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} part types · {} families",
+                                    PART_TYPES.len(),
+                                    self.families().len()
+                                ))
+                                .small()
+                                .weak(),
+                            );
+                        });
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("NEXT STEPS").small().heading());
+                        ui.group(|ui| {
+                            ui.label(
+                                egui::RichText::new(
+                                    "1. Open the Configurator from the rail.",
+                                )
+                                .small(),
+                            );
+                            ui.label(
+                                egui::RichText::new("2. Pick a rig, try option parts.")
+                                    .small(),
+                            );
+                            ui.label(
+                                egui::RichText::new("3. Hit Spawn test in the workshop.")
+                                    .small(),
+                            );
+                        });
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Tip: search + family filter live in the configurator toolbar.",
+                            )
+                            .small()
+                            .weak()
+                            .italics(),
+                        );
+                    }
+                    GameView::VehicleConfigurator => {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("WORKSHOP").small().heading());
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} override(s)",
+                                            self.chosen.len()
+                                        ))
+                                        .small()
+                                        .weak()
+                                        .monospace(),
+                                    );
+                                },
+                            );
+                        });
+                        if ui
+                            .add_sized([267.0, 37.0], egui::Button::new("🧪 Spawn test"))
+                            .clicked()
+                        {
+                            self.spawn_test();
+                        }
+                        if ui
+                            .add_sized([267.0, 30.0], egui::Button::new("Reset options"))
+                            .clicked()
+                        {
+                            self.chosen.clear();
+                            self.spawn_report.clear();
+                            self.status_message = "Options reset to stock.".to_string();
+                        }
+                        if !self.spawn_report.is_empty() {
+                            ui.add_space(4.0);
+                            ui.group(|ui| {
+                                ui.label(
+                                    egui::RichText::new(&self.spawn_report)
+                                        .small()
+                                        .monospace(),
+                                );
+                            });
+                        }
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.label(egui::RichText::new("OPTIONS").small().heading());
+                        ui.label(
+                            egui::RichText::new("Preview-only — nothing saved yet.")
+                                .small()
+                                .weak()
+                                .italics(),
+                        );
+                        let Some(def_id) = self.selected_def.clone() else {
+                            ui.label("Pick a vehicle in the lineup first.");
+                            return;
+                        };
+                        egui::ScrollArea::vertical()
+                            .id_source("options_scroll")
+                            .max_height(420.0)
+                            .show(ui, |ui| {
+                                for block in CONFIGURABLE_BLOCKS {
+                                    self.option_row(ctx, ui, &def_id, block);
+                                }
+                            });
+                    }
+                    GameView::Garage | GameView::Drive => {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new("SOON").small().heading());
+                        ui.group(|ui| {
+                            ui.label(
+                                egui::RichText::new(
+                                    "This bay is still on the lift. Configurator stays open for now.",
+                                )
+                                .small(),
+                            );
+                        });
+                        if ui.button("🔧 Open Configurator").clicked() {
+                            self.goto(
+                                GameView::VehicleConfigurator,
+                                "Vehicle Configurator opened.",
+                            );
+                        }
+                    }
                 }
             });
+    }
+
+    /// Dashboard home: hero banner, stat strip, bay cards.
+    fn show_dashboard(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        // Hero banner card.
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new("🚚 MILK TOAST TACO")
+                            .strong()
+                            .size(20.0)
+                            .color(egui::Color32::from_rgb(255, 180, 50)),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Welcome, driver! ({}) — pick a bay and roll out.",
+                            self.launch.mode
+                        ))
+                        .italics()
+                        .small(),
+                    );
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_sized([184.0, 41.0], egui::Button::new("🔧 Open Configurator"))
+                        .clicked()
+                    {
+                        self.goto(GameView::VehicleConfigurator, "Vehicle Configurator opened.");
+                    }
+                });
+            });
         });
+        ui.add_space(8.0);
+        // Stat strip: three tiles across.
+        ui.horizontal(|ui| {
+            for (big, small) in [
+                (self.defs.len().to_string(), "vehicles in lineup"),
+                (PART_TYPES.len().to_string(), "configurable part types"),
+                (self.families().len().to_string(), "families in data/"),
+            ] {
+                ui.group(|ui| {
+                    ui.set_min_width(138.0);
+                    ui.label(egui::RichText::new(big).strong().size(18.0));
+                    ui.label(egui::RichText::new(small).small().weak());
+                });
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("BAYS").small().heading());
+        ui.separator();
+        ui.horizontal(|ui| {
+            // Live bay.
+            ui.group(|ui| {
+                ui.set_min_width(207.0);
+                ui.label(egui::RichText::new("🔧 Configurator").strong());
+                ui.label(
+                    egui::RichText::new("Lineup → showcase → workshop. Try option parts + Spawn test.")
+                        .small()
+                        .weak(),
+                );
+                ui.add_space(4.0);
+                if ui.button("Open bay →").clicked() {
+                    self.goto(GameView::VehicleConfigurator, "Vehicle Configurator opened.");
+                }
+            });
+            // Placeholder bays (disabled, but visible so the roadmap reads).
+            ui.add_enabled_ui(false, |ui| {
+                ui.group(|ui| {
+                    ui.set_min_width(161.0);
+                    ui.label(egui::RichText::new("🏠 Garage").strong());
+                    ui.label(egui::RichText::new("Owned rigs live here.").small().weak());
+                    let _ = ui.button("Soon");
+                });
+                ui.group(|ui| {
+                    ui.set_min_width(161.0);
+                    ui.label(egui::RichText::new("🗺 Drive").strong());
+                    ui.label(egui::RichText::new("Hit the road here.").small().weak());
+                    let _ = ui.button("Soon");
+                });
+            });
+        });
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new("Note: contains 0% milk, 0% toast, and 0% tacos.")
+                .small()
+                .weak()
+                .italics(),
+        );
+    }
+
+    fn show_garage(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.heading("🏠 Garage");
+            ui.label(
+                egui::RichText::new("Owned rigs will park here — still on the lift.")
+                    .small()
+                    .weak()
+                    .italics(),
+            );
+        });
+        ui.add_space(8.0);
+        if ui.button("🔧 Open Configurator instead →").clicked() {
+            self.goto(GameView::VehicleConfigurator, "Vehicle Configurator opened.");
+        }
+    }
+
+    fn show_drive(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        ui.group(|ui| {
+            ui.heading("🗺 Drive");
+            ui.label(
+                egui::RichText::new("The open road arrives here — still paving it.")
+                    .small()
+                    .weak()
+                    .italics(),
+            );
+        });
+        ui.add_space(8.0);
+        if ui.button("🔧 Open Configurator instead →").clicked() {
+            self.goto(GameView::VehicleConfigurator, "Vehicle Configurator opened.");
+        }
     }
 
     fn show_configurator(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
-        // Toolbar.
+        // Breadcrumb + toolbar (filters live here; actions live in the
+        // right workshop rail).
         ui.horizontal(|ui| {
             ui.heading("🔧 Vehicle Configurator");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Reset options").clicked() {
-                    self.chosen.clear();
-                    self.spawn_report.clear();
-                    self.status_message = "Options reset to stock.".to_string();
-                }
-                if ui.button("Spawn test").clicked() {
-                    self.spawn_test();
-                }
-            });
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} shown / {} total",
+                    self.filtered_defs().len(),
+                    self.defs.len()
+                ))
+                .small()
+                .weak()
+                .monospace(),
+            );
         });
-        ui.separator();
-
-        // Filter row.
         ui.horizontal(|ui| {
             ui.label("Search:");
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter_text)
                     .hint_text("name / id / family…")
-                    .desired_width(180.0),
+                    .desired_width(196.0),
             );
             ui.label("Family:");
             let families = self.families();
@@ -566,22 +900,11 @@ impl GameApp {
                         ui.selectable_value(&mut self.family_filter, f.clone(), f);
                     }
                 });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} shown / {} total",
-                        self.filtered_defs().len(),
-                        self.defs.len()
-                    ))
-                    .small()
-                    .weak(),
-                );
-            });
         });
         ui.separator();
 
         ui.columns(2, |columns| {
-            // ---- Left: vehicle lineup ----
+            // ---- Left: garage lineup (cards, not bare labels) ----
             // NOTE: `ui.columns` gives every column the same `Ui` id, so
             // persistent-id widgets (ScrollArea, ComboBox, Grid, ...) must
             // be scoped with `push_id` + explicit `id_source`s, otherwise
@@ -589,23 +912,55 @@ impl GameApp {
             columns[0].push_id("lineup_col", |ui| {
                 ui.vertical(|ui| {
                 ui.label(egui::RichText::new("LINEUP").small().heading());
+                // Full-height lineup: fill the central panel's remaining
+                // height instead of a fixed 440px box, so more rigs fit
+                // before scrolling kicks in.
+                let lineup_h = (ui.available_height() - 4.0).max(200.0);
                 egui::ScrollArea::vertical()
                     .id_source("lineup_scroll")
-                    .max_height(400.0)
+                    .auto_shrink([false, false])
+                    .max_height(lineup_h)
+                    .min_scrolled_height(lineup_h)
                     .show(ui, |ui| {
                         let mut pick: Option<String> = None;
                         for d in self.filtered_defs() {
                             let id = Self::str_field(d, "id");
                             let name = Self::str_field(d, "name");
                             let is_sel = self.selected_def.as_deref() == Some(&id);
-                            let label = format!(
-                                "{} — {} ({} {})",
-                                if is_sel { "●" } else { "○" },
-                                name,
-                                Self::str_field(d, "family"),
-                                Self::str_field(d, "year"),
-                            );
-                            if ui.selectable_label(is_sel, label).clicked() {
+                            let card = egui::Frame::group(ui.style())
+                                .fill(if is_sel {
+                                    egui::Color32::from_rgb(62, 46, 20)
+                                } else {
+                                    ui.visuals().faint_bg_color
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_min_width(207.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(if is_sel { "●" } else { "○" })
+                                                .color(if is_sel {
+                                                    egui::Color32::from_rgb(255, 180, 50)
+                                                } else {
+                                                    egui::Color32::GRAY
+                                                }),
+                                        );
+                                        ui.vertical(|ui| {
+                                            ui.label(egui::RichText::new(&name).strong().small());
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{} · {} · {}",
+                                                    id,
+                                                    Self::str_field(d, "family"),
+                                                    Self::str_field(d, "year"),
+                                                ))
+                                                .small()
+                                                .weak()
+                                                .monospace(),
+                                            );
+                                        });
+                                    });
+                                });
+                            if card.response.interact(egui::Sense::click()).clicked() {
                                 pick = Some(id.clone());
                             }
                         }
@@ -616,8 +971,17 @@ impl GameApp {
                 });
             });
 
-            // ---- Right: details + options ----
+            // ---- Right: showcase (hero card + spec grid) ----
+            // Options + spawn live in the right workshop rail now.
+            // Full-height scroll to mirror the lineup column.
             columns[1].push_id("detail_col", |ui| {
+                let showcase_h = (ui.available_height() - 4.0).max(200.0);
+                egui::ScrollArea::vertical()
+                    .id_source("showcase_scroll")
+                    .auto_shrink([false, false])
+                    .max_height(showcase_h)
+                    .min_scrolled_height(showcase_h)
+                    .show(ui, |ui| {
                 ui.vertical(|ui| {
                 let Some(def_id) = self.selected_def.clone() else {
                     ui.label("No vehicles found — check data/vehicles/.");
@@ -630,26 +994,30 @@ impl GameApp {
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
 
-                ui.label(egui::RichText::new(Self::str_field(&summary, "name")).heading());
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} · {} · {} · {}",
-                        Self::str_field(&summary, "id"),
-                        Self::str_field(&summary, "family"),
-                        Self::str_field(&summary, "category"),
-                        Self::str_field(&summary, "year"),
-                    ))
-                    .small()
-                    .weak()
-                    .monospace(),
-                );
-                if let Some(desc) = self.system.def(&def_id).map(|d| d.description.clone()) {
-                    if !desc.trim().is_empty() {
-                        ui.label(egui::RichText::new(desc).small().italics());
+                ui.group(|ui| {
+                    ui.label(egui::RichText::new(Self::str_field(&summary, "name")).heading());
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} · {} · {} · {}",
+                            Self::str_field(&summary, "id"),
+                            Self::str_field(&summary, "family"),
+                            Self::str_field(&summary, "category"),
+                            Self::str_field(&summary, "year"),
+                        ))
+                        .small()
+                        .weak()
+                        .monospace(),
+                    );
+                    if let Some(desc) = self.system.def(&def_id).map(|d| d.description.clone()) {
+                        if !desc.trim().is_empty() {
+                            ui.label(egui::RichText::new(desc).small().italics());
+                        }
                     }
-                }
-                ui.separator();
+                });
+                ui.add_space(4.0);
 
+                ui.label(egui::RichText::new("SPECS").small().heading());
+                ui.group(|ui| {
                 egui::Grid::new("spec_grid")
                     .num_columns(2)
                     .spacing([12.0, 2.0])
@@ -693,51 +1061,43 @@ impl GameApp {
                             Self::num_field(&summary, "depreciation"),
                         ));
                         ui.end_row();
-                        ui.label("Insurance:");
-                        ui.monospace(format!(
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new("PAPERWORK").small().heading());
+                ui.group(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
                             "{} — {} ({} cover)",
                             Self::str_field(&summary, "insurance_label"),
                             Self::num_field(&summary, "insured_value"),
                             Self::num_field(&summary, "insurance_type"),
-                        ));
-                        ui.end_row();
-                        ui.label("Roadworthy:");
-                        ui.monospace(format!(
+                        ))
+                        .small(),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
                             "{} · {} · {} seat(s)",
                             Self::str_field(&summary, "roadworthy"),
                             Self::str_field(&summary, "emissions"),
                             Self::num_field(&summary, "seats"),
-                        ));
-                        ui.end_row();
-                    });
-                ui.separator();
-
-                ui.label(egui::RichText::new("OPTIONS").small().heading());
-                ui.label(
-                    egui::RichText::new("Pick a part per block — preview only for now.")
+                        ))
                         .small()
                         .weak(),
-                );
-                egui::ScrollArea::vertical()
-                    .id_source("options_scroll")
-                    .max_height(180.0)
-                    .show(ui, |ui| {
-                        for block in CONFIGURABLE_BLOCKS {
-                            self.option_row(ctx, ui, &def_id, block);
-                        }
-                    });
-
-                if !self.spawn_report.is_empty() {
-                    ui.separator();
-                    ui.label(
-                        egui::RichText::new(&self.spawn_report)
-                            .small()
-                            .monospace(),
                     );
-                }
                 });
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Tune it in the workshop rail → then Spawn test.")
+                        .small()
+                        .weak()
+                        .italics(),
+                );
+                });
+                    });
             });
         });
+        let _ = ctx;
     }
 
     /// One subsystem option row: stock value + dropdown of fitting catalog parts.
@@ -799,36 +1159,35 @@ impl GameApp {
             options.insert(0, (stock_key.clone(), label));
         }
 
-        ui.horizontal(|ui| {
+        ui.vertical(|ui| {
             ui.label(egui::RichText::new(block).strong().small().monospace());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Find display label for current key.
-                let current_label = options
-                    .iter()
-                    .find(|(k, _)| *k == current)
-                    .map(|(_, label)| label.clone())
-                    .unwrap_or_else(|| current.clone());
-                egui::ComboBox::from_id_source(format!("opt_{}", block))
-                    .selected_text(current_label)
-                    .width(220.0)
-                    .show_ui(ui, |ui| {
-                        for (key, label) in &options {
-                            if ui
-                                .selectable_label(current.as_str() == key.as_str(), label)
-                                .clicked()
-                            {
-                                if key == &stock_key {
-                                    self.chosen.remove(block);
-                                } else {
-                                    self.chosen.insert(block.to_string(), key.clone());
-                                }
-                                self.status_message =
-                                    format!("{} option → {} ({})", block, label, def_id);
+            // Find display label for current key.
+            let current_label = options
+                .iter()
+                .find(|(k, _)| *k == current)
+                .map(|(_, label)| label.clone())
+                .unwrap_or_else(|| current.clone());
+            egui::ComboBox::from_id_source(format!("opt_{}", block))
+                .selected_text(current_label)
+                .width(230.0)
+                .show_ui(ui, |ui| {
+                    for (key, label) in &options {
+                        if ui
+                            .selectable_label(current.as_str() == key.as_str(), label)
+                            .clicked()
+                        {
+                            if key == &stock_key {
+                                self.chosen.remove(block);
+                            } else {
+                                self.chosen.insert(block.to_string(), key.clone());
                             }
+                            self.status_message =
+                                format!("{} option → {} ({})", block, label, def_id);
                         }
-                    });
-            });
+                    }
+                });
         });
+        ui.add_space(2.0);
         // Keep ctx used explicitly (combo popups need it); silences warnings
         // if egui internals change.
         let _ = ctx;
