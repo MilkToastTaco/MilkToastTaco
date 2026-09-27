@@ -1,22 +1,18 @@
-//! Bevy renderer demo — a single spinning cube (`renderer_demo`).
+//! Demo 3D scene — a single spinning cube (`renderer_demo`).
 //!
-//! [`RendererDemoPlugin`] builds the whole demo scene (camera + light +
-//! cube + ground plane); [`run`] wraps it in `DefaultPlugins` for the
-//! `mtt_renderer` binary. Rotation math lives in [`next_angle`] so it stays
-//! unit-testable without opening a window.
+//! [`RendererDemoPlugin`] builds the scene (camera + light + cube + ground
+//! plane) and rotates the cube every frame. Rotation math lives in the
+//! pure [`next_angle`] helper so it stays unit-testable without opening a
+//! window. Spin speed / pause come from the [`SpinSettings`] resource owned
+//! by [`crate::renderer_overlay`], so the egui overlay controls the 3D.
 
+use crate::renderer_overlay::SpinSettings;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
-// Default spin speed for the demo cube, radians per second.
-pub const SPIN_SPEED: f32 = 1.0;
-
 // Marker for the cube [`spin_demo_cube`] rotates each frame.
-#[derive(Component, Debug, Clone, Copy, PartialEq)]
-pub struct SpinCube {
-    // Rotation speed in radians per second.
-    pub speed: f32,
-}
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SpinCube;
 
 // Advance a rotation angle by `speed * dt`, wrapped to `[0, TAU)` so it
 // never grows unbounded over long demo sessions.
@@ -24,8 +20,8 @@ pub fn next_angle(current: f32, speed: f32, dt: f32) -> f32 {
     (current + speed * dt).rem_euclid(TAU)
 }
 
-// Bevy plugin that owns the demo scene. Kept as a `Plugin` (instead of free
-// `App` extension fns) so future MTT scenes can swap it out cleanly.
+// Bevy plugin that owns the demo scene. Kept as a `Plugin` (instead of
+// free `App` extension fns) so future MTT scenes can swap it out cleanly.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RendererDemoPlugin;
 
@@ -63,7 +59,7 @@ fn setup_demo_scene(
         Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))),
         MeshMaterial3d(materials.add(Color::srgb_u8(255, 180, 50))),
         Transform::from_xyz(0.0, 0.5, 0.0),
-        SpinCube { speed: SPIN_SPEED },
+        SpinCube,
     ));
     // Ground plane so the cube has something to sit over.
     commands.spawn((
@@ -73,32 +69,23 @@ fn setup_demo_scene(
     ));
 }
 
-// Per-frame rotation: yaw the [`SpinCube`] by its speed. Pure rotation math
-// goes through [`next_angle`] so the wrap behaviour is tested, not guessed.
-fn spin_demo_cube(time: Res<Time>, mut query: Query<(&SpinCube, &mut Transform)>) {
-    let dt = time.delta_secs();
-    for (cube, mut transform) in &mut query {
-        // Read current yaw, advance it, write it back (keeps roll/pitch at 0).
-        let (yaw, _, _) = transform.rotation.to_euler(EulerRot::YXZ);
-        let next = next_angle(yaw, cube.speed, dt);
-        transform.rotation = Quat::from_rotation_y(next);
+// Per-frame rotation: yaw the [`SpinCube`] at the overlay-chosen speed.
+// Pure rotation math goes through [`next_angle`] so wrap behaviour is
+// tested, not guessed.
+fn spin_demo_cube(
+    time: Res<Time>,
+    settings: Res<SpinSettings>,
+    mut query: Query<&mut Transform, With<SpinCube>>,
+) {
+    if settings.paused {
+        return;
     }
-}
-
-// Binary entry point: default Bevy window (titled so it reads as MTT) +
-// the demo plugin. Blocking — run it in its own process, never on the egui
-// UI thread (see `renderer_launcher::launch_renderer` which spawns it).
-pub fn run() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "MTT Renderer — spinning cube demo".to_string(),
-                ..default()
-            }),
-            ..default()
-        }))
-        .add_plugins(RendererDemoPlugin)
-        .run();
+    let dt = time.delta_secs();
+    for mut transform in &mut query {
+        // Read current yaw, advance it, write it back (roll/pitch stay 0).
+        let (yaw, _, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        transform.rotation = Quat::from_rotation_y(next_angle(yaw, settings.speed, dt));
+    }
 }
 
 #[cfg(test)]
@@ -124,8 +111,10 @@ mod renderer_demo_tests {
     }
 
     #[test]
-    fn default_spin_speed_is_sane() {
-        // Demo should visibly rotate but not blur: (0, 2π] rad/s.
-        assert!(SPIN_SPEED > 0.0 && SPIN_SPEED <= TAU);
+    fn paused_setting_is_distinct_from_zero_speed() {
+        // Overlay defaults: spinning, 1 rad/s — pause is opt-in.
+        let settings = SpinSettings::default();
+        assert!(!settings.paused);
+        assert!(settings.speed > 0.0);
     }
 }

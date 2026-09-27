@@ -12,3 +12,8 @@
   (`VehicleSystem::list_defs`), view specs, select option parts per
   subsystem block (`compatible_parts`), `Spawn test` preview.
   Selections are preview-only for now (no economy/save wiring yet).
+- **Test Renderer** (dashboard card + Drive bay): spawns the standalone
+  `renderer/` crate (`mtt_renderer` binary) as a detached window — Bevy 3D
+  with the MTT egui chrome overlaid on top (see `docs/renderer.md`).
+  Game-side wiring is pure std (`game/systems/renderer/`); no Bevy in
+  `mtt_game` (it breaks doctest linking).

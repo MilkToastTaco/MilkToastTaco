@@ -2,10 +2,12 @@
 //!
 //! The egui game UI never runs Bevy in-process (two event loops / two
 //! windows in one thread end in tears). Instead [`launch_renderer`] spawns
-//! the `mtt_renderer` binary as a detached child process:
-//! prebuilt binary first (workspace `target/` wins, legacy `game/target/`
-//! fallback), `cargo run -p mtt_game --bin mtt_renderer` fallback so the
-//! button still works on a fresh checkout with no `target/` yet.
+//! the `mtt_renderer` binary (owned by the standalone `renderer/` crate,
+//! where Bevy owns the window and `bevy_egui` draws the MTT chrome on top
+//! of the 3D) as a detached child process: prebuilt binary first
+//! (workspace `target/` wins, legacy `game/target/` fallback),
+//! `cargo run -p mtt_renderer` fallback so the button still works on a
+//! fresh checkout with no `target/` yet.
 //!
 //! Path probing is split into the pure [`renderer_candidates`] helper so it
 //! stays unit-testable without touching the real filesystem layout.
@@ -19,6 +21,10 @@ use std::process::{Child, Command};
 pub const RENDERER_EXE: &str = "mtt_renderer.exe";
 #[cfg(not(windows))]
 pub const RENDERER_EXE: &str = "mtt_renderer";
+
+// Workspace package that owns the renderer binary (used by the cargo
+// fallback in [`launch_renderer`]; tested below so renames get caught).
+pub const RENDERER_PACKAGE: &str = "mtt_renderer";
 
 // Candidate install locations for the renderer binary, in priority order.
 // Workspace builds land in `<root>/target/...`; `<root>/game/target/...`
@@ -93,7 +99,7 @@ pub fn launch_renderer() -> io::Result<Child> {
     // Slow path: no binary yet — build+run via cargo in the background.
     // `cargo` must be on PATH (it is for every dev checkout).
     Command::new("cargo")
-        .args(["run", "-p", "mtt_game", "--bin", "mtt_renderer"])
+        .args(["run", "-p", RENDERER_PACKAGE])
         .current_dir(&root)
         .spawn()
 }
@@ -121,5 +127,12 @@ mod renderer_launcher_tests {
         assert_eq!(RENDERER_EXE, "mtt_renderer.exe");
         #[cfg(not(windows))]
         assert_eq!(RENDERER_EXE, "mtt_renderer");
+    }
+
+    #[test]
+    fn cargo_fallback_targets_renderer_package() {
+        // The renderer is its own workspace crate now (Bevy lives there,
+        // not in mtt_game) — the fallback must build that package.
+        assert_eq!(RENDERER_PACKAGE, "mtt_renderer");
     }
 }
