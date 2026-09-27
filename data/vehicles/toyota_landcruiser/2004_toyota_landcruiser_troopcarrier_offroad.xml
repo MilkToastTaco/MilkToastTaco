@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    2004 Troop Carrier Offroad Spec — touring build on the stock Troopy.
+
+    States only the delta via extends=: muddies, rear locker, bullbar +
+    roof rack (mass), touring price. Own image pin.
+-->
+<vehicle id="2004_toyota_landcruiser_troopcarrier_offroad" extends="2004_toyota_landcruiser_troopcarrier"
+         name="Toyota LandCruiser Troopy Offroad 2004" category="trucks" year="2004"
+         image="toyota/toyota_landcruiser_2004_troop_carrier_offroad_spec1.png">
+    <description>Touring-spec Troopy: muddies, rear locker, bullbar, roof rack. Ready for the Canning.</description>
+    <physics mass_kg="2320" top_speed_kmh="140" accel_ms2="3.4" brake_ms2="8.0" drag="0.54" />
+    <!-- Restated (validator wants engine/fuel on every file, extends or not). -->
+    <engine part="toyota/1HZ" />
+    <fuel capacity_l="130" type="diesel" usage_l_per_100km="13.5" />
+    <differential part="toyota/Cruiser_Locker" />
+    <tires part="toyota/Toyota_MT" />
+    <economy price="64000" version="2" depreciation="18" upkeep_per_km="0.15" tax_class="D" />
+    <!-- Touring rig = Leisure cover. -->
+    <insurance type="4" insured_value="60000" deductible="1000" premium_year="1800" />
+    <compliance roadworthy="true" emissions="Euro3" seats="5" max_tow_kg="3500" needs_license="B" />
+</vehicle>

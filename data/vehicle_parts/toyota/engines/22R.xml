@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Toyota 22R — 2.4L carby inline-4 petrol. Stock on the 1983 Hilux
+    dualcab + spacecab (data/vehicles/toyota_hilux/).
+-->
+<part id="22R" type="engine" manufacturer="toyota" name="Toyota 22R">
+    <description>2.4L inline-4 carby petrol, the early-Hilux workhorse.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Explicit redline: the
+         pushrod-era valvetrain is rated below its piston-speed limit. -->
+    <engine displacement_cc="2366" cylinders="4" compression_ratio="9.0"
+            fuel_type="petrol" boost_ratio="1.0"
+            redline_rpm="5000" idle_rpm="750" />
+</part>

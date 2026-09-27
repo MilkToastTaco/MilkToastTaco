@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    2004 Troop Carrier Extreme Spec — full send on the offroad build.
+
+    Extends the offroad spec: turbo on the 1HZ (inline stats — no part
+    swap), long-range tanks, winch weight. Own image pin.
+-->
+<vehicle id="2004_toyota_landcruiser_troopcarrier_extreme" extends="2004_toyota_landcruiser_troopcarrier_offroad"
+         name="Toyota LandCruiser Troopy Extreme 2004" category="trucks" year="2004"
+         image="toyota/toyota_landcruiser_2004_troop_carrier_offroad_spec_extreme1.png">
+    <description>Extreme-spec Troopy: turbo'd 1HZ, lockers, winch, long-range tanks. The apocalypse taxi.</description>
+    <physics mass_kg="2400" top_speed_kmh="145" accel_ms2="3.8" brake_ms2="8.0" drag="0.54" />
+    <!-- Restated (validator wants engine on every file, extends or not). -->
+    <engine part="toyota/1HZ" />
+    <!-- Bolt-on turbo, tuned into the stock 1HZ (inline, not a part ref). -->
+    <turbo kind="turbo" power_boost_pct="25" torque_boost_pct="30"
+           fuel_penalty_pct="10" redline_shift_rpm="0" />
+    <fuel capacity_l="180" type="diesel" usage_l_per_100km="14.5" />
+    <economy price="78000" version="3" depreciation="15" upkeep_per_km="0.18" tax_class="D" />
+    <insurance type="4" insured_value="72000" deductible="1200" premium_year="2100" />
+    <compliance roadworthy="true" emissions="Euro3" seats="5" max_tow_kg="3500" needs_license="B" />
+</vehicle>

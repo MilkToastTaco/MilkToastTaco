@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Toyota H55F — 5-speed manual. Family-locked to toyota_landcruiser. -->
+<part id="H55F_5MT" type="transmission" manufacturer="toyota" name="Toyota H55F 5-Speed"
+      fits_family="toyota_landcruiser">
+    <description>5-speed manual for 70 Series LandCruisers.</description>
+    <transmission type="manual" gears="5" />
+</part>

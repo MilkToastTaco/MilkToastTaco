@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    1983 Toyota Hilux DualCab — one model year of the toyota_hilux family.
+
+    Fourth-gen dual cab. 22R carby four, part-time 4x4, short bed.
+    Stats live on parts under data/vehicle_parts/toyota/;
+    this file only names the stock fit and the chassis/cargo numbers.
+-->
+<vehicle id="1983_toyota_hilux_dualcab" name="Toyota Hilux DualCab 1983" category="trucks" year="1983"
+         image="toyota/toyota_hilux_1983_dualcab_stock1.png">
+    <description>Fourth-gen Hilux dual cab. 22R carby four, part-time 4x4, unkillable.</description>
+    <physics mass_kg="1330" top_speed_kmh="140" accel_ms2="3.6" brake_ms2="8.0" drag="0.46" />
+    <engine part="toyota/22R" />
+    <fuel capacity_l="60" type="petrol" usage_l_per_100km="12.5" />
+    <transmission part="toyota/L52_5MT" />
+    <differential part="toyota/Hilux_430" />
+    <drivetrain layout="4x4" efficiency="0.88" />
+    <wheels count="4" radius_m="0.36" />
+    <tires part="toyota/Toyota_AT" />
+    <suspension type="leaf" />
+    <brakes abs="false" bias_front="0.65" />
+    <!-- Short dual-cab bed: units only, machinery will not fit. -->
+    <cargo volume="flatbed" capacity_m3="2.0" max_kg="700" bed_length_m="1.5" bed_width_m="1.6" />
+    <!-- Economy (shop/ownership data; loaded now, no gameplay yet):
+         price = sticker price in credits (0 = not for sale);
+         version = revision count, how many updates (integer >= 1);
+         depreciation = value-loss speed 0-100 (survivors hold value);
+         upkeep_per_km = service cost per km in credits;
+         tax_class = tax band label like A/B/C (empty = unrated). -->
+    <economy price="14000" version="1" depreciation="20" upkeep_per_km="0.09" tax_class="C" />
+    <!-- Insurance (cover + valuation; loaded now, no gameplay yet):
+         type = 1 Driver, 2 Commercial, 3 Industrial, 4 Leisure,
+                5 Military/Emergency, 6 Agriculture;
+         insured_value = average insured-for value in credits;
+         deductible = driver excess paid on a claim;
+         premium_year = yearly premium estimate in credits. -->
+    <insurance type="1" insured_value="12000" deductible="400" premium_year="600" />
+    <!-- Compliance (legal road status; loaded now, no gameplay yet):
+         roadworthy = true/false, road legal in STOCK form;
+         emissions = standard label (predates Euro norms, so Pre-Euro);
+         seats = rated seating capacity (0 = unstated);
+         max_tow_kg = rated towing capacity in kg (0 = not rated);
+         needs_license = licence class required (B car, C truck). -->
+    <compliance roadworthy="true" emissions="Pre-Euro" seats="5" max_tow_kg="1500" needs_license="B" />
+    <damage_weights engine="28" transmission="18" fuel="10" wheels="10" body="16" electrical="8" suspension="10" />
+</vehicle>

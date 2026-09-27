@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Toyota all-terrain — OEM light-truck rubber for Hilux + 70 Series. -->
+<part id="Toyota_AT" type="tires" manufacturer="toyota" name="Toyota All-Terrain"
+      fits_family="toyota_hilux toyota_landcruiser">
+    <description>OEM all-terrain rubber for Hilux and 70 Series.</description>
+    <tires kind="all_terrain" grip="0.9" />
+</part>

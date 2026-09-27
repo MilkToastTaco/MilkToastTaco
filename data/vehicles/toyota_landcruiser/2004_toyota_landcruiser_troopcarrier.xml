@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    2004 Toyota LandCruiser Troop Carrier — 78 Series long-roof wagon.
+
+    Same 1HZ + H55F running gear as the single-cab, enclosed van back
+    instead of a tray. Base for the offroad + extreme spec chain.
+-->
+<vehicle id="2004_toyota_landcruiser_troopcarrier" name="Toyota LandCruiser Troop Carrier 2004" category="trucks" year="2004"
+         image="toyota/toyota_landcruiser_2004_troop_carrier_stock1.png">
+    <description>78 Series Troop Carrier. Long-roof wagon, 1HZ diesel, seats the crew plus the kitchen sink.</description>
+    <physics mass_kg="2200" top_speed_kmh="145" accel_ms2="3.6" brake_ms2="8.0" drag="0.52" />
+    <engine part="toyota/1HZ" />
+    <fuel capacity_l="130" type="diesel" usage_l_per_100km="13.5" />
+    <transmission part="toyota/H55F_5MT" />
+    <differential part="toyota/Cruiser_411" />
+    <drivetrain layout="4x4" efficiency="0.86" />
+    <wheels count="4" radius_m="0.40" />
+    <tires part="toyota/Toyota_AT" />
+    <suspension type="leaf" />
+    <brakes abs="false" bias_front="0.62" />
+    <!-- Enclosed long-roof back: volume in, no bed dims. -->
+    <cargo volume="van" capacity_m3="5.0" max_kg="1000" />
+    <!-- Economy (shop/ownership data; loaded now, no gameplay yet):
+         price = sticker price in credits (0 = not for sale);
+         version = revision count, how many updates (integer >= 1);
+         depreciation = value-loss speed 0-100 (Troopies appreciate);
+         upkeep_per_km = service cost per km in credits;
+         tax_class = tax band label like A/B/C (empty = unrated). -->
+    <economy price="52000" version="1" depreciation="20" upkeep_per_km="0.12" tax_class="D" />
+    <!-- Insurance (cover + valuation; loaded now, no gameplay yet):
+         type = 1 Driver, 2 Commercial, 3 Industrial, 4 Leisure,
+                5 Military/Emergency, 6 Agriculture (fleet wagon = Commercial);
+         insured_value = average insured-for value in credits;
+         deductible = driver excess paid on a claim;
+         premium_year = yearly premium estimate in credits. -->
+    <insurance type="2" insured_value="48000" deductible="800" premium_year="1500" />
+    <!-- Compliance (legal road status; loaded now, no gameplay yet):
+         roadworthy = true/false, road legal in STOCK form;
+         emissions = standard label (pre-DPF diesel, so Euro3);
+         seats = rated seating capacity (0 = unstated);
+         max_tow_kg = rated towing capacity in kg (0 = not rated);
+         needs_license = licence class required (B car, C truck). -->
+    <compliance roadworthy="true" emissions="Euro3" seats="5" max_tow_kg="3500" needs_license="B" />
+    <damage_weights engine="30" transmission="18" fuel="10" wheels="10" body="16" electrical="6" suspension="10" />
+</vehicle>

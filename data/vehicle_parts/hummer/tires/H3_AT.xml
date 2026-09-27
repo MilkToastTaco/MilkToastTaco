@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- H3 all-terrain — OEM rubber for the Hummer H3. -->
+<part id="H3_AT" type="tires" manufacturer="hummer" name="H3 All-Terrain"
+      fits_family="hummer_h3">
+    <description>OEM all-terrain rubber for the H3.</description>
+    <tires kind="all_terrain" grip="0.9" />
+</part>

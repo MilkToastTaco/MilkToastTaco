@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Carry road rubber — OEM skinny street tires for the Suzuki Carry. -->
+<part id="Carry_Road" type="tires" manufacturer="suzuki" name="Carry Road Tire"
+      fits_family="suzuki_carry">
+    <description>OEM skinny road rubber for the Carry.</description>
+    <tires kind="road" grip="0.8" />
+</part>

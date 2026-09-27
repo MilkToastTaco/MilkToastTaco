@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Toyota 1HZ — 4.2L naturally aspirated inline-6 diesel. Stock on the
+    2004 LandCruiser single-cab + troop carrier
+    (data/vehicles/toyota_landcruiser/).
+-->
+<part id="1HZ" type="engine" manufacturer="toyota" name="Toyota 1HZ">
+    <description>4.2L inline-6 diesel. Slow, simple, unstoppable.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Explicit redline: direct-
+         injection diesel breathing, not piston-speed. -->
+    <engine displacement_cc="4164" cylinders="6" compression_ratio="22.4"
+            fuel_type="diesel" boost_ratio="1.0"
+            redline_rpm="4200" idle_rpm="650" />
+</part>

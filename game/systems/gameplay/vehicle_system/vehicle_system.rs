@@ -1158,6 +1158,14 @@ mod tests {
             "2020_volvo_fh",
             "2018_ford_f150",
             "2018_dodge_ram_1500",
+            "2006_hummer_h3",
+            "1983_toyota_hilux_dualcab",
+            "1983_toyota_hilux_spacecab",
+            "2004_toyota_landcruiser_singlecab",
+            "2004_toyota_landcruiser_troopcarrier",
+            "2004_toyota_landcruiser_troopcarrier_offroad",
+            "2004_toyota_landcruiser_troopcarrier_extreme",
+            "1993_suzuki_carry",
         ] {
             assert!(ids.contains(&want.to_string()), "missing {want}: {ids:?}");
         }
@@ -1183,6 +1191,42 @@ mod tests {
         sys2.load_state(&snap);
         assert_eq!(sys2.vehicle_count(), 1);
         assert!(sys2.get(&iid).is_some());
+    }
+
+    #[test]
+    fn new_art_rigs_spawn_and_report_sane_power() {
+        let mut sys = system();
+        for (id, min_kw, max_kw) in [
+            ("2006_hummer_h3", 100.0, 220.0),
+            ("1983_toyota_hilux_dualcab", 40.0, 120.0),
+            ("1983_toyota_hilux_spacecab", 40.0, 120.0),
+            ("2004_toyota_landcruiser_singlecab", 60.0, 160.0),
+            ("2004_toyota_landcruiser_troopcarrier", 60.0, 160.0),
+            (
+                "2004_toyota_landcruiser_troopcarrier_offroad",
+                60.0,
+                160.0,
+            ),
+            (
+                "2004_toyota_landcruiser_troopcarrier_extreme",
+                80.0,
+                220.0,
+            ),
+            ("1993_suzuki_carry", 15.0, 60.0),
+        ] {
+            let v = sys
+                .spawn(id, None, 0.0)
+                .unwrap_or_else(|e| panic!("spawn {id}: {e}"));
+            let power = v["power_kw"].as_f64().expect("power_kw");
+            assert!(
+                (min_kw..=max_kw).contains(&power),
+                "{id} power {power} kW outside {min_kw}-{max_kw}"
+            );
+            let iid = v["instance_id"].as_str().unwrap().to_string();
+            sys.start_engine(&iid)
+                .unwrap_or_else(|e| panic!("crank {id}: {e}"));
+            sys.despawn(&iid).expect("despawn");
+        }
     }
 
     #[test]

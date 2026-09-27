@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Hummer L52 — 3.5L inline-5 petrol. Stock on the 2006 H3
+    (data/vehicles/hummer_h3/).
+-->
+<part id="L52_3_5" type="engine" manufacturer="hummer" name="Hummer 3.5L I5">
+    <description>3.5L inline-5 petrol, the 2006 H3 mill.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Redline derives from
+         crank stroke (no explicit rpm attrs needed). -->
+    <engine displacement_cc="3467" cylinders="5" compression_ratio="10.0"
+            fuel_type="petrol" boost_ratio="1.0"
+            idle_rpm="700" />
+</part>

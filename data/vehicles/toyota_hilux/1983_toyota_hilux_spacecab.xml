@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    1983 Toyota Hilux SpaceCab — extra-cab sibling of the dualcab.
+
+    States only the delta via extends=: jump seats behind the front row,
+    longer bed, same 22R heart. Own image pin (would inherit the
+    dualcab's art otherwise).
+-->
+<vehicle id="1983_toyota_hilux_spacecab" extends="1983_toyota_hilux_dualcab"
+         name="Toyota Hilux SpaceCab 1983" category="trucks" year="1983"
+         image="toyota/toyota_hilux_1983_spacecab_stock1.png">
+    <description>Extra-cab Hilux: jump seats behind, longer bed, same 22R heart.</description>
+    <physics mass_kg="1310" top_speed_kmh="140" accel_ms2="3.6" brake_ms2="8.0" drag="0.46" />
+    <!-- Restated (validator wants engine/fuel on every file, extends or not). -->
+    <engine part="toyota/22R" />
+    <fuel capacity_l="60" type="petrol" usage_l_per_100km="12.5" />
+    <!-- Longer extra-cab bed. -->
+    <cargo volume="flatbed" capacity_m3="2.6" max_kg="700" bed_length_m="1.9" bed_width_m="1.6" />
+    <economy price="13500" version="1" depreciation="20" upkeep_per_km="0.09" tax_class="C" />
+    <compliance roadworthy="true" emissions="Pre-Euro" seats="3" max_tow_kg="1500" needs_license="B" />
+</vehicle>

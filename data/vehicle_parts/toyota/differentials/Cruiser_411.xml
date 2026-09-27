@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Cruiser 4.11 open rear — OEM axle for 70 Series LandCruiser. -->
+<part id="Cruiser_411" type="differential" manufacturer="toyota" name="Cruiser 4.11 Axle"
+      fits_family="toyota_landcruiser">
+    <description>OEM 4.11 open rear for 70 Series.</description>
+    <differential type="open" ratio="4.11" />
+</part>

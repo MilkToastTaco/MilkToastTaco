@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- H3 4.10 open rear — OEM axle for the Hummer H3. -->
+<part id="H3_410" type="differential" manufacturer="hummer" name="H3 4.10 Axle"
+      fits_family="hummer_h3">
+    <description>OEM 4.10 open rear for the H3.</description>
+    <differential type="open" ratio="4.10" />
+</part>

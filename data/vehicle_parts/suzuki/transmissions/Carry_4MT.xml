@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Carry 4MT — 4-speed manual. Family-locked to suzuki_carry. -->
+<part id="Carry_4MT" type="transmission" manufacturer="suzuki" name="Carry 4-Speed"
+      fits_family="suzuki_carry">
+    <description>4-speed manual for the Carry kei truck.</description>
+    <transmission type="manual" gears="4" />
+</part>

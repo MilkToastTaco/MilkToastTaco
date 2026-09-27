@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Toyota mud-terrain — OEM-style muddies for offroad-spec Cruisers. -->
+<part id="Toyota_MT" type="tires" manufacturer="toyota" name="Toyota Mud-Terrain"
+      fits_family="toyota_landcruiser">
+    <description>Mud-terrain rubber for offroad-spec 70 Series.</description>
+    <tires kind="mud_terrain" grip="0.95" />
+</part>

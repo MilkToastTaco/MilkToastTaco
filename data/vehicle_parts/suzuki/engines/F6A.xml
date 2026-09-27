@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Suzuki F6A — 657cc inline-3 petrol. Stock on the 1993 Carry
+    (data/vehicles/suzuki_carry/).
+-->
+<part id="F6A" type="engine" manufacturer="suzuki" name="Suzuki F6A">
+    <description>657cc inline-3 petrol, the kei-truck triple.</description>
+    <!-- Simulator physics: ratings are COMPUTED. Explicit redline: tiny
+         triple that loves revs, rated below its piston-speed limit. -->
+    <engine displacement_cc="657" cylinders="3" compression_ratio="8.9"
+            fuel_type="petrol" boost_ratio="1.0"
+            redline_rpm="6500" idle_rpm="900" />
+</part>

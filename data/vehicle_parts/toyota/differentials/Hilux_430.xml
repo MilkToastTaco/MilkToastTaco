@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hilux 4.30 open rear — OEM highway axle for early Hilux. -->
+<part id="Hilux_430" type="differential" manufacturer="toyota" name="Hilux 4.30 Axle"
+      fits_family="toyota_hilux">
+    <description>OEM 4.30 open rear for early Hilux.</description>
+    <differential type="open" ratio="4.30" />
+</part>

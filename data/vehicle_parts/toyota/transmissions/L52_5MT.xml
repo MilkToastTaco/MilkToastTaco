@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Toyota L52 — 5-speed manual. Family-locked to toyota_hilux. -->
+<part id="L52_5MT" type="transmission" manufacturer="toyota" name="Toyota L52 5-Speed"
+      fits_family="toyota_hilux">
+    <description>5-speed manual for early Hilux 4x4s.</description>
+    <transmission type="manual" gears="5" />
+</part>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GM 4L60E — 4-speed automatic. Family-locked to hummer_h3. -->
+<part id="4L60E" type="transmission" manufacturer="hummer" name="GM 4L60E Auto"
+      fits_family="hummer_h3">
+    <description>4-speed automatic for the H3.</description>
+    <transmission type="automatic" gears="4" />
+</part>

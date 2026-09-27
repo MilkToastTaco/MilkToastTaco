@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Cruiser 4.11 locker — OEM-style locking rear for 70 Series tourers. -->
+<part id="Cruiser_Locker" type="differential" manufacturer="toyota" name="Cruiser 4.11 Locker"
+      fits_family="toyota_landcruiser">
+    <description>Locking 4.11 rear for offroad-spec Cruisers.</description>
+    <differential type="locker" ratio="4.11" />
+</part>

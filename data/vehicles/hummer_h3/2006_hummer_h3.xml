@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    2006 Hummer H3 — one model year of the hummer_h3 family.
+
+    Midsize 4x4 with big-truck attitude. 3.5L inline-5 petrol, 4-speed
+    auto. Stats live on parts under data/vehicle_parts/hummer/;
+    this file only names the stock fit and the chassis/cargo numbers.
+-->
+<vehicle id="2006_hummer_h3" name="Hummer H3 2006" category="trucks" year="2006"
+         image="hummer/hummer_h3_2006_stock.png">
+    <description>Midsize 4x4 with big-truck attitude. 3.5L five-pot, 4-speed auto.</description>
+    <physics mass_kg="2130" top_speed_kmh="160" accel_ms2="4.2" brake_ms2="8.5" drag="0.48" />
+    <engine part="hummer/L52_3_5" />
+    <fuel capacity_l="87" type="petrol" usage_l_per_100km="14.5" />
+    <transmission part="hummer/4L60E" />
+    <differential part="hummer/H3_410" />
+    <drivetrain layout="4x4" efficiency="0.85" />
+    <wheels count="4" radius_m="0.40" />
+    <tires part="hummer/H3_AT" />
+    <suspension type="coil" />
+    <brakes abs="true" bias_front="0.60" />
+    <!-- Enclosed wagon back: volume in, no bed dims. -->
+    <cargo volume="van" capacity_m3="2.0" max_kg="500" />
+    <!-- Economy (shop/ownership data; loaded now, no gameplay yet):
+         price = sticker price in credits (0 = not for sale);
+         version = revision count, how many updates (integer >= 1);
+         depreciation = value-loss speed 0-100 (0 holds value, 100 fastest);
+         upkeep_per_km = service cost per km in credits;
+         tax_class = tax band label like A/B/C (empty = unrated). -->
+    <economy price="52000" version="1" depreciation="50" upkeep_per_km="0.15" tax_class="D" />
+    <!-- Insurance (cover + valuation; loaded now, no gameplay yet):
+         type = 1 Driver, 2 Commercial, 3 Industrial, 4 Leisure,
+                5 Military/Emergency, 6 Agriculture;
+         insured_value = average insured-for value in credits;
+         deductible = driver excess paid on a claim;
+         premium_year = yearly premium estimate in credits. -->
+    <insurance type="1" insured_value="48000" deductible="800" premium_year="1500" />
+    <!-- Compliance (legal road status; loaded now, no gameplay yet):
+         roadworthy = true/false, road legal in STOCK form;
+         emissions = standard label (Euro5/Euro6/EPA/Zero for EVs);
+         seats = rated seating capacity (0 = unstated);
+         max_tow_kg = rated towing capacity in kg (0 = not rated);
+         needs_license = licence class required (B car, C truck). -->
+    <compliance roadworthy="true" emissions="EPA" seats="5" max_tow_kg="2000" needs_license="B" />
+    <damage_weights engine="30" transmission="18" fuel="10" wheels="10" body="16" electrical="6" suspension="10" />
+</vehicle>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Carry 5.13 open rear — OEM axle for the Suzuki Carry. -->
+<part id="Carry_513" type="differential" manufacturer="suzuki" name="Carry 5.13 Axle"
+      fits_family="suzuki_carry">
+    <description>OEM 5.13 open rear for the Carry.</description>
+    <differential type="open" ratio="5.13" />
+</part>

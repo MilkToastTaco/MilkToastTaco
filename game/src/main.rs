@@ -1751,6 +1751,29 @@ mod vehicle_preview_tests {
     }
 
     #[test]
+    fn every_def_image_attr_resolves_to_a_file() {
+        let dir = art_dir();
+        let system = VehicleSystem::new();
+        let mut with_art = 0;
+        for def in system.list_defs(None, None) {
+            let id = def.get("id").and_then(|v| v.as_str()).unwrap_or("?");
+            let attr = def.get("image").and_then(|v| v.as_str()).unwrap_or("");
+            if attr.trim().is_empty() {
+                continue;
+            }
+            let path = resolve_explicit_image(&dir, attr);
+            assert!(
+                path.map(|p| p.is_file()).unwrap_or(false),
+                "def '{id}' image='{attr}' resolves to nothing under {}",
+                dir.display()
+            );
+            with_art += 1;
+        }
+        // The 8 new rigs all pin art; guards against silent renames.
+        assert!(with_art >= 8, "expected >= 8 defs with art, got {with_art}");
+    }
+
+    #[test]
     fn checked_in_art_decodes() {
         let dir = art_dir();
         let images = collect_preview_images(&dir);
