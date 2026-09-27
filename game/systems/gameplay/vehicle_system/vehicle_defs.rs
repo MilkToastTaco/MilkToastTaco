@@ -187,6 +187,12 @@ pub struct VehicleDef {
     pub insurance: InsuranceSpec,
     /// Legal road status + extras (`<compliance .../>`). No gameplay yet.
     pub compliance: ComplianceSpec,
+    /// Preview art reference (`image="..."` on `<vehicle>`; "" = none).
+    /// Either a path relative to `game/assets/2D/vehicles_full/` (e.g.
+    /// `toyota/toyota_hilux_1983_dualcab_stock1.png`) or a bare stem that
+    /// the UI fuzzy-matches against that dir. Merged through `extends`
+    /// (child wins, like name/category).
+    pub image: String,
     pub source: String,
 }
 
@@ -228,6 +234,7 @@ struct RawVehicle {
     year_raw: Option<String>,
     family: String,
     description: Option<String>,
+    image: Option<String>,
     blocks: HashMap<String, SpecMap>,
     cargo: SpecMap,
     damage_weights: SpecMap,
@@ -463,6 +470,7 @@ fn parse_raw_vehicle_el(
             year_raw: opt("year"),
             family: family.trim().to_string(),
             description,
+            image: opt("image"),
             blocks,
             cargo: el
                 .children()
@@ -527,6 +535,7 @@ fn merged_raw(raw: &RawVehicle, base: Option<&RawVehicle>) -> RawVehicle {
                     .description
                     .clone()
                     .or_else(|| b.description.clone()),
+                image: raw.image.clone().or_else(|| b.image.clone()),
                 blocks,
                 cargo,
                 damage_weights: damage,
@@ -664,6 +673,7 @@ fn def_from_merged(
         year: parse_year(m.year_raw.as_deref(), &m.source, &m.id, warn),
         family: m.family.clone(),
         description: m.description.clone().unwrap_or_default(),
+        image: m.image.clone().unwrap_or_default(),
         extends_base,
         cargo: m.cargo.clone(),
         damage_weights: m.damage_weights.clone(),
@@ -1144,6 +1154,33 @@ mod tests {
         assert_eq!(def.insurance.insured_value, 0.0);
         assert!(def.compliance.roadworthy);
         assert_eq!(def.compliance.seats, 0);
+    }
+
+    #[test]
+    fn image_attr_parses_and_inherits_through_extends() {
+        let (warn, _) = quiet_warn();
+        let base_xml = r#"<vehicle id="base_car" name="Base" category="cars" image="toyota/base_stock.png" />"#;
+        let child_xml = r#"<vehicle id="child_car" extends="base_car" name="Child" category="cars" />"#;
+        let own_xml = r#"<vehicle id="own_car" extends="base_car" name="Own" category="cars" image="hummer/own.png" />"#;
+        let plain_xml = r#"<vehicle id="test_car" name="Plain" category="cars" />"#;
+        let parse = |xml: &str, source: &str| {
+            let doc = roxmltree::Document::parse(xml).expect("parses");
+            parse_raw_vehicle_el(doc.root_element(), source, "fam", &warn).expect("raw")
+        };
+        let (_, base_raw) = parse(base_xml, "base.xml");
+        let (_, child_raw) = parse(child_xml, "child.xml");
+        let (_, own_raw) = parse(own_xml, "own.xml");
+        let parts = PartRegistry::new(warn.clone());
+        // No image stated -> empty string (UI falls back to matching/placeholder).
+        let (plain, _) = def_from_xml(plain_xml);
+        assert_eq!(plain.image, "");
+        // Child without image inherits the base ref; child-stated wins.
+        let merged = merged_raw(&child_raw, Some(&base_raw));
+        let child = def_from_merged(&merged, Some("base_car".to_string()), &parts, &warn);
+        assert_eq!(child.image, "toyota/base_stock.png");
+        let merged_own = merged_raw(&own_raw, Some(&base_raw));
+        let own = def_from_merged(&merged_own, Some("base_car".to_string()), &parts, &warn);
+        assert_eq!(own.image, "hummer/own.png");
     }
 
     #[test]

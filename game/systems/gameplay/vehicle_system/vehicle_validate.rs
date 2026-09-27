@@ -422,7 +422,7 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                 ));
             }
             for attr in v.attributes() {
-                if !["id", "extends", "name", "category", "year"].contains(&attr.name()) {
+                if !["id", "extends", "name", "category", "year", "image"].contains(&attr.name()) {
                     issues.push(ValidationIssue::warning(
                         &file,
                         format!("vehicle '{vid}' has unknown attribute '{}'", attr.name()),

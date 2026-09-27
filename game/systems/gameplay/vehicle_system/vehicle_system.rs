@@ -224,6 +224,11 @@ impl VehicleSystem {
             "year": d.year,
             "family": d.family,
             "description": d.description,
+            // Preview art ref (`image="..."` on `<vehicle>`; "" = none).
+            // The configurator resolves it against
+            // `game/assets/2D/vehicles_full/`, falling back to filename
+            // matching and finally the placeholder.
+            "image": d.image,
             "mass_kg": phys.mass_kg,
             "top_speed_kmh": (phys.top_speed_ms * 3.6 * 10.0).round() / 10.0,
             "fuel_capacity": fuel_spec.capacity,

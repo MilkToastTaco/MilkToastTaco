@@ -133,6 +133,13 @@ struct GameApp {
     /// Last "Test Renderer" launch note (also mirrored to `status_message`).
     /// Stays separate so the Drive bay can show it after navigation.
     renderer_status: String,
+    /// Vehicle preview art: resolved once at startup
+    /// (`game/assets/2D/vehicles_full/`), decoded on demand and cached
+    /// per def id. `None` = art dir missing (previews show a text note).
+    preview_dir: Option<PathBuf>,
+    /// `def id -> (texture, art file)`. No path = placeholder fallback.
+    vehicle_textures: HashMap<String, (egui::TextureHandle, Option<PathBuf>)>,
+    placeholder_texture: Option<egui::TextureHandle>,
 }
 
 /// Locate the game root (the dir containing main_config.xml + saves/).
@@ -194,6 +201,191 @@ fn find_launcher_binary() -> Option<PathBuf> {
     None
 }
 
+// ---------------------------------------------------------------------------
+// Vehicle preview art (`game/assets/2D/vehicles_full/`).
+//
+// Resolution order per vehicle:
+// 1. explicit `image="..."` attr from the def (`list_defs` -> "image"): a
+//    path relative to the preview dir, or a bare stem to search for.
+// 2. filename auto-match: first PNG whose stem contains the normalized
+//    def id (e.g. def `hummer_h3_2006` -> `hummer_h3_2006_stock.png`).
+// 3. the `no_image_placeholder_image1.png` fallback (or any
+//    `*placeholder*.png` in the tree).
+// New art = new files, no code changes; vehicles without art show the
+// placeholder so the lineup never breaks.
+// ---------------------------------------------------------------------------
+
+/// Supported preview image extensions (checked in this order).
+const PREVIEW_EXTS: &[&str] = &["png", "jpg", "jpeg"];
+
+/// Locate `game/assets/2D/vehicles_full/` (tries `2D` then `2d` since the
+/// folder has been referenced both ways). `None` = not found.
+fn vehicle_preview_dir() -> Option<PathBuf> {
+    let root = game_root();
+    for seg in ["2D", "2d"] {
+        let dir = root
+            .join("game")
+            .join("assets")
+            .join(seg)
+            .join("vehicles_full");
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    None
+}
+
+/// Normalize an id/stem for fuzzy matching: lowercase, `-` -> `_`.
+fn normalize_vehicle_key(s: &str) -> String {
+    s.trim().to_lowercase().replace('-', "_")
+}
+
+/// Recursively collect image files under `dir` (sorted by path for
+/// deterministic picks).
+fn collect_preview_images(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let entries = match std::fs::read_dir(&d) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.is_file()
+                && path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| PREVIEW_EXTS.contains(&e.to_lowercase().as_str()))
+                    .unwrap_or(false)
+            {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Resolve the explicit `image="..."` attr: a relative path under the
+/// preview dir first, then a bare-stem search (`image="foo"` matches
+/// `toyota/foo_stock.png`), with or without extension.
+fn resolve_explicit_image(dir: &Path, attr: &str) -> Option<PathBuf> {
+    let attr = attr.trim().replace('\\', "/");
+    if attr.is_empty() {
+        return None;
+    }
+    // Direct relative path (with extension).
+    let direct = dir.join(&attr);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    // Extensionless relative path: try each supported extension.
+    if !attr.contains('.') {
+        for ext in PREVIEW_EXTS {
+            let with_ext = dir.join(format!("{attr}.{ext}"));
+            if with_ext.is_file() {
+                return Some(with_ext);
+            }
+        }
+    }
+    // Bare stem (no directory part): search the whole art tree.
+    let stem = normalize_vehicle_key(
+        Path::new(&attr)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&attr),
+    );
+    if stem.is_empty() {
+        return None;
+    }
+    let mut hits: Vec<PathBuf> = collect_preview_images(dir)
+        .into_iter()
+        .filter(|p| {
+            p.file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| normalize_vehicle_key(s).contains(&stem))
+                .unwrap_or(false)
+        })
+        .collect();
+    hits.sort_by_key(|p| p.to_string_lossy().len());
+    hits.into_iter().next()
+}
+
+/// Auto-match by def id: exact stem == id, then stem starts with id, then
+/// stem contains id (each tier picks the shortest path = least-specific
+/// variant, e.g. `_stock1` over `_offroad_spec_extreme1`).
+fn find_vehicle_image_path(dir: &Path, def_id: &str, _family: &str) -> Option<PathBuf> {
+    let want = normalize_vehicle_key(def_id);
+    if want.is_empty() {
+        return None;
+    }
+    let images = collect_preview_images(dir);
+    let stem_of = |p: &PathBuf| {
+        p.file_stem()
+            .and_then(|s| s.to_str())
+            .map(normalize_vehicle_key)
+            .unwrap_or_default()
+    };
+    for tier in 0..3 {
+        let mut hits: Vec<&PathBuf> = images
+            .iter()
+            .filter(|p| {
+                let stem = stem_of(p);
+                match tier {
+                    0 => stem == want,
+                    1 => stem.starts_with(&want),
+                    _ => stem.contains(&want),
+                }
+            })
+            .collect();
+        if !hits.is_empty() {
+            hits.sort_by_key(|p| p.to_string_lossy().len());
+            return Some((*hits[0]).clone());
+        }
+    }
+    None
+}
+
+/// Placeholder art: the checked-in `no_image_placeholder_image1.png`,
+/// else any `*placeholder*.png` in the tree.
+fn placeholder_image_path(dir: &Path) -> Option<PathBuf> {
+    let direct = dir.join("no_image_placeholder_image1.png");
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let mut hits: Vec<PathBuf> = collect_preview_images(dir)
+        .into_iter()
+        .filter(|p| {
+            p.file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_lowercase().contains("placeholder"))
+                .unwrap_or(false)
+        })
+        .collect();
+    hits.sort();
+    hits.into_iter().next()
+}
+
+/// Decode an image file into an egui texture. `tex_name` must be unique
+/// per file (egui caches by name; reusing one name would show stale art).
+fn load_preview_texture(
+    ctx: &egui::Context,
+    tex_name: &str,
+    path: &Path,
+) -> Option<egui::TextureHandle> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    if size[0] == 0 || size[1] == 0 {
+        return None;
+    }
+    let color =
+        egui::ColorImage::from_rgba_unmultiplied(size, img.as_flat_samples().as_slice());
+    Some(ctx.load_texture(tex_name, color, egui::TextureOptions::LINEAR))
+}
+
 impl GameApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // Global 15% UI scale-up for readability (fonts, widgets,
@@ -230,6 +422,9 @@ impl GameApp {
             pending_quit: false,
             console: DevConsole::new(),
             renderer_status: String::new(),
+            preview_dir: vehicle_preview_dir(),
+            vehicle_textures: HashMap::new(),
+            placeholder_texture: None,
         }
     }
 
@@ -314,6 +509,105 @@ impl GameApp {
         self.system
             .def(def_id)
             .and_then(|d| d.part_key(block))
+    }
+
+    /// Placeholder texture (lazy-loaded + cached). `None` when the art
+    /// dir or placeholder file is missing.
+    fn placeholder_tex(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        if let Some(tex) = &self.placeholder_texture {
+            return Some(tex.clone());
+        }
+        let dir = self.preview_dir.clone()?;
+        let path = placeholder_image_path(&dir)?;
+        let tex = load_preview_texture(ctx, "vehicle-preview-placeholder", &path)?;
+        self.placeholder_texture = Some(tex.clone());
+        Some(tex)
+    }
+
+    /// Preview texture for a def: explicit `image` attr first, then
+    /// filename auto-match. Cached per def id. Returns `(texture, art
+    /// file)` — `art file` is `None` when the placeholder (or nothing)
+    /// is shown, so callers can caption accordingly.
+    fn texture_for_vehicle(
+        &mut self,
+        ctx: &egui::Context,
+        def_id: &str,
+        family: &str,
+        image_attr: &str,
+    ) -> (Option<egui::TextureHandle>, Option<PathBuf>) {
+        if let Some((tex, path)) = self.vehicle_textures.get(def_id) {
+            return (Some(tex.clone()), path.clone());
+        }
+        let dir = match self.preview_dir.clone() {
+            Some(d) => d,
+            None => return (None, None),
+        };
+        let path = if image_attr.trim().is_empty() {
+            find_vehicle_image_path(&dir, def_id, family)
+        } else {
+            resolve_explicit_image(&dir, image_attr)
+                .or_else(|| find_vehicle_image_path(&dir, def_id, family))
+        };
+        let Some(path) = path else {
+            return (self.placeholder_tex(ctx), None);
+        };
+        let tex_name = format!("vehicle-preview-{def_id}");
+        match load_preview_texture(ctx, &tex_name, &path) {
+            Some(tex) => {
+                self.vehicle_textures
+                    .insert(def_id.to_string(), (tex.clone(), Some(path.clone())));
+                (Some(tex), Some(path))
+            }
+            None => (self.placeholder_tex(ctx), None),
+        }
+    }
+
+    /// Big centered preview for the showcase hero: keeps aspect, fits a
+    /// 420x230 box, with a caption naming the art file (or noting the
+    /// placeholder fallback so missing art is visible, not silent).
+    fn show_vehicle_preview(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        def_id: &str,
+        family: &str,
+        image_attr: &str,
+    ) {
+        const MAX_W: f32 = 420.0;
+        const MAX_H: f32 = 230.0;
+        let (tex, art_path) = self.texture_for_vehicle(ctx, def_id, family, image_attr);
+        let Some(tex) = tex else {
+            ui.label(
+                egui::RichText::new("No preview art (assets dir missing).")
+                    .small()
+                    .weak()
+                    .italics(),
+            );
+            return;
+        };
+        let size = tex.size_vec2();
+        let scale = ((MAX_W / size.x).min(MAX_H / size.y)).max(0.05);
+        let caption = match art_path {
+            Some(path) => {
+                let rel = self
+                    .preview_dir
+                    .clone()
+                    .and_then(|d| path.strip_prefix(d).ok().map(|p| p.to_path_buf()))
+                    .unwrap_or(path);
+                rel.to_string_lossy().replace('\\', "/")
+            }
+            None => "No preview art yet — placeholder.".to_string(),
+        };
+        ui.vertical_centered(|ui| {
+            ui.image((tex.id(), egui::Vec2::new(size.x * scale, size.y * scale)));
+            ui.label(
+                egui::RichText::new(caption)
+                    .small()
+                    .weak()
+                    .monospace()
+                    .italics(),
+            );
+        });
     }
 
     /// Re-spawn the launcher and flag the game window for closing.
@@ -1023,11 +1317,36 @@ impl GameApp {
                     .max_height(lineup_h)
                     .min_scrolled_height(lineup_h)
                     .show(ui, |ui| {
+                        // Owned rows: `texture_for_vehicle` needs `&mut self`
+                        // (texture cache), which would clash with the
+                        // `filtered_defs()` borrow — so copy the card fields.
+                        let rows: Vec<(String, String, String, String, String)> = self
+                            .filtered_defs()
+                            .iter()
+                            .map(|d| {
+                                (
+                                    Self::str_field(d, "id"),
+                                    Self::str_field(d, "name"),
+                                    Self::str_field(d, "family"),
+                                    Self::str_field(d, "year"),
+                                    d.get("image")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("")
+                                        .to_string(),
+                                )
+                            })
+                            .collect();
                         let mut pick: Option<String> = None;
-                        for d in self.filtered_defs() {
-                            let id = Self::str_field(d, "id");
-                            let name = Self::str_field(d, "name");
-                            let is_sel = self.selected_def.as_deref() == Some(&id);
+                        for (id, name, family, year, image_attr) in &rows {
+                            let is_sel = self.selected_def.as_deref() == Some(id.as_str());
+                            // Real art only in the lineup (placeholder would
+                            // flood every card); the hero names the fallback.
+                            let (thumb, art) =
+                                self.texture_for_vehicle(ctx, id, family, image_attr);
+                            let thumb = match (thumb, art) {
+                                (Some(t), Some(_)) => Some(t),
+                                _ => None,
+                            };
                             let card = egui::Frame::group(ui.style())
                                 .fill(if is_sel {
                                     egui::Color32::from_rgb(62, 46, 20)
@@ -1037,6 +1356,16 @@ impl GameApp {
                                 .show(ui, |ui| {
                                     ui.set_min_width(207.0);
                                     ui.horizontal(|ui| {
+                                        if let Some(thumb) = &thumb {
+                                            let size = thumb.size_vec2();
+                                            let h = 44.0;
+                                            let w =
+                                                (size.x / size.y * h).clamp(8.0, 88.0);
+                                            ui.image((
+                                                thumb.id(),
+                                                egui::Vec2::new(w, h),
+                                            ));
+                                        }
                                         ui.label(
                                             egui::RichText::new(if is_sel { "●" } else { "○" })
                                                 .color(if is_sel {
@@ -1046,13 +1375,11 @@ impl GameApp {
                                                 }),
                                         );
                                         ui.vertical(|ui| {
-                                            ui.label(egui::RichText::new(&name).strong().small());
+                                            ui.label(egui::RichText::new(name).strong().small());
                                             ui.label(
                                                 egui::RichText::new(format!(
                                                     "{} · {} · {}",
-                                                    id,
-                                                    Self::str_field(d, "family"),
-                                                    Self::str_field(d, "year"),
+                                                    id, family, year,
                                                 ))
                                                 .small()
                                                 .weak()
@@ -1114,6 +1441,25 @@ impl GameApp {
                             ui.label(egui::RichText::new(desc).small().italics());
                         }
                     }
+                });
+                ui.add_space(4.0);
+
+                ui.label(egui::RichText::new("PREVIEW").small().heading());
+                ui.group(|ui| {
+                    // Owned copies first: `show_vehicle_preview` takes
+                    // `&mut self` (texture cache) after the `summary`
+                    // borrow ends.
+                    let family = summary
+                        .get("family")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let image_attr = summary
+                        .get("image")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    self.show_vehicle_preview(ctx, ui, &def_id, &family, &image_attr);
                 });
                 ui.add_space(4.0);
 
@@ -1198,7 +1544,6 @@ impl GameApp {
                     });
             });
         });
-        let _ = ctx;
     }
 
     /// One subsystem option row: stock value + dropdown of fitting catalog parts.
@@ -1351,5 +1696,71 @@ mod launch_info_tests {
     fn windowed_flag_opts_out_of_fullscreen() {
         let info = info_from(&["--windowed"]);
         assert!(info.windowed);
+    }
+}
+
+#[cfg(test)]
+mod vehicle_preview_tests {
+    use super::*;
+
+    fn art_dir() -> PathBuf {
+        // CARGO_MANIFEST_DIR is `<root>/game`; art lives one level down.
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let upper = manifest.join("assets").join("2D").join("vehicles_full");
+        if upper.is_dir() {
+            return upper;
+        }
+        manifest.join("assets").join("2d").join("vehicles_full")
+    }
+
+    #[test]
+    fn preview_dir_and_placeholder_exist() {
+        let dir = art_dir();
+        assert!(dir.is_dir(), "missing {}", dir.display());
+        assert!(placeholder_image_path(&dir).is_some());
+    }
+
+    #[test]
+    fn normalize_vehicle_key_folds_case_and_dashes() {
+        assert_eq!(normalize_vehicle_key("Hummer-H3_2006 "), "hummer_h3_2006");
+    }
+
+    #[test]
+    fn auto_match_finds_stock_variant() {
+        let dir = art_dir();
+        let hit =
+            find_vehicle_image_path(&dir, "hummer_h3_2006", "hummer").expect("hummer art");
+        assert_eq!(
+            hit.file_name().and_then(|s| s.to_str()),
+            Some("hummer_h3_2006_stock.png")
+        );
+        // Unknown ids match nothing (caller shows the placeholder).
+        assert!(find_vehicle_image_path(&dir, "sim_sedan", "sim_sedan").is_none());
+    }
+
+    #[test]
+    fn explicit_attr_resolves_relative_path_and_stem() {
+        let dir = art_dir();
+        let rel = resolve_explicit_image(&dir, "toyota/toyota_hilux_1983_dualcab_stock1.png")
+            .expect("relative path");
+        assert!(rel.is_file());
+        let stem =
+            resolve_explicit_image(&dir, "suzuki_carry_stock_1993").expect("stem");
+        assert!(stem.is_file());
+        assert!(resolve_explicit_image(&dir, "no_such_art_xyz").is_none());
+    }
+
+    #[test]
+    fn checked_in_art_decodes() {
+        let dir = art_dir();
+        let images = collect_preview_images(&dir);
+        assert!(!images.is_empty(), "no preview art found");
+        for img in images {
+            assert!(
+                image::open(&img).is_ok(),
+                "undecodable preview: {}",
+                img.display()
+            );
+        }
     }
 }

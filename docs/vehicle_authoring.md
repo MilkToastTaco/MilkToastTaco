@@ -98,6 +98,25 @@ from the base; stated attributes/blocks override per-attribute. Chains
 allowed (`2024` extends `2020` extends `2012`); cycles and missing targets
 are validator errors. Parts support `extends=` the same way (specs merge).
 
+## Preview art (`image=` + `game/assets/2D/vehicles_full/`)
+
+The Vehicle Configurator shows a preview per vehicle — hero image in the
+showcase plus a thumbnail in the lineup. Resolution order per vehicle:
+
+1. **Explicit `image="..."`** on `<vehicle>` (inherits through `extends=`,
+   child wins): a path relative to `game/assets/2D/vehicles_full/`
+   (`image="toyota/toyota_hilux_1983_dualcab_stock1.png"`) or a bare stem
+   to search for (`image="hummer_h3_2006_stock"`).
+2. **Filename auto-match**: first PNG whose stem contains the def id, so
+   `<vehicle id="hummer_h3_2006" ...>` finds
+   `hummer/hummer_h3_2006_stock.png` with no attribute at all.
+3. **Placeholder**: `no_image_placeholder_image1.png` — vehicles without
+   art show this (with a caption) instead of breaking the layout.
+
+So: drop a PNG in the right family folder and most vehicles need no XML
+change; use `image=` only to pin an exact variant (e.g. which Troopy spec
+photo represents the def).
+
 ## Economy, insurance & compliance blocks (future-proof)
 
 Every vehicle also carries three meta blocks for future shop, ownership

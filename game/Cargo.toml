@@ -22,3 +22,4 @@ serde_json = { workspace = true }
 chrono = { workspace = true }
 roxmltree = { workspace = true }
 eframe = { workspace = true }
+image = { workspace = true } # Decode vehicle preview PNGs for egui textures
