@@ -13,7 +13,7 @@
 //! `default.xml` and restart (hot reload comes later).
 
 use crate::map_data::{MapData, MapRoad, default_map_path, list_map_files};
-use crate::roads::{RoadSpline, sample_spline};
+use crate::roads::{RoadSpline, sample_spline, splines_from_map, stamp_network, RoadTile, RoadTexture};
 use crate::scene::RendererArgs;
 use bevy::camera::Projection;
 use bevy::input::mouse::MouseWheel;
@@ -22,6 +22,10 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+
+// Marker component for live preview road tiles (distinct from final RoadTile)
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewRoadTile;
 
 // Editor on/off. Driving ([`crate::drive`]), camera follow and Esc-quit
 // ([`crate::scene`]) all yield while this is active.
@@ -53,6 +57,10 @@ pub struct EditorState {
     pub status: String,
     // True between press and release of a point drag.
     pub dragging: bool,
+    // Track last modification time for hot reload
+    pub last_modified: Option<std::time::SystemTime>,
+    // Track whether the map has unsaved changes
+    pub unsaved_changes: bool,
 }
 
 impl Default for EditorState {
@@ -65,6 +73,8 @@ impl Default for EditorState {
             tool: EditorTool::Select,
             status: String::new(),
             dragging: false,
+            last_modified: None,
+            unsaved_changes: false,
         }
     }
 }
@@ -99,6 +109,8 @@ impl Plugin for MapEditorPlugin {
                     editor_gizmo_system,
                 ),
             )
+            .add_systems(Update, live_road_preview_system)
+            .add_systems(Update, hot_reload_system)
             .add_systems(EguiPrimaryContextPass, editor_ui_system);
     }
 }
@@ -112,6 +124,12 @@ fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, ar
     }
     if let Some(path) = default_map_path() {
         if path.is_file() {
+            // Store initial modification time for hot reload
+            if let Ok(metadata) = std::fs::metadata(&path) {
+                if let Ok(modified) = metadata.modified() {
+                    state.last_modified = Some(modified);
+                }
+            }
             match MapData::load_from_file(&path) {
                 Ok(map) => {
                     let n = map.roads.len();
@@ -120,6 +138,7 @@ fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, ar
                     state.map = map;
                     state.selected_road = None;
                     state.selected_point = None;
+                    state.unsaved_changes = false;
                 }
                 Err(e) => {
                     state.status = format!("Could not load default map: {e}");
@@ -278,6 +297,7 @@ fn editor_pointer_system(
             if let Some((name, len)) = removed {
                 state.selected_point = None;
                 state.status = format!("Deleted point {pi} of '{name}' ({len} left)");
+                state.unsaved_changes = true;
             }
         }
     }
@@ -309,6 +329,7 @@ fn editor_pointer_system(
                     if let Some(road) = state.map.roads.get_mut(ri) {
                         if let Some(pt) = road.points.get_mut(pi) {
                             *pt = world;
+                            state.unsaved_changes = true;
                         }
                     }
                 }
@@ -337,6 +358,7 @@ fn editor_pointer_system(
                 if let Some((name, len)) = appended {
                     state.selected_point = Some(len - 1);
                     state.status = format!("'{name}': {len} points");
+                    state.unsaved_changes = true;
                 }
             }
             // Right-click undoes the last point of the selected road.
@@ -350,6 +372,7 @@ fn editor_pointer_system(
                     if let Some((name, len)) = undone {
                         state.selected_point = len.checked_sub(1);
                         state.status = format!("'{name}': {len} points");
+                        state.unsaved_changes = true;
                     }
                 }
             }
@@ -410,6 +433,135 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
     }
 }
 
+// Live road preview: stamp actual road tiles while editing so you can see
+// the rendered road as you draw, not just the spline gizmos.
+fn live_road_preview_system(
+    mode: Res<EditorMode>,
+    state: Res<EditorState>,
+    road_texture: Option<Res<RoadTexture>>,
+    mut commands: Commands,
+    preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+) {
+    // Clear preview tiles when editor is closed
+    if !mode.active {
+        for entity in preview_tiles.iter() {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+
+    // Get the road texture handle
+    let handle = match road_texture {
+        Some(rt) => rt.handle.clone(),
+        None => return, // No texture loaded, can't preview
+    };
+
+    // Convert editor map to splines (only roads with 2+ points)
+    let splines = splines_from_map(&state.map);
+    if splines.is_empty() {
+        // No renderable roads, clear any existing preview tiles
+        for entity in preview_tiles.iter() {
+            commands.entity(entity).despawn();
+        }
+        return;
+    }
+
+    // Clear old preview tiles every frame to keep preview in sync with editor state
+    for entity in preview_tiles.iter() {
+        commands.entity(entity).despawn();
+    }
+
+    // Stamp new preview tiles with the PreviewRoadTile marker
+    for road in &splines {
+        let line = sample_spline(road);
+        for frame in crate::roads::tile_frames(&line, road.closed) {
+            let (center, rotation) = crate::roads::sprite_placement(&frame);
+            commands.spawn((
+                PreviewRoadTile,
+                Sprite {
+                    image: handle.clone(),
+                    custom_size: Some(crate::roads::TEXTURE_SIZE * crate::roads::ROAD_SCALE),
+                    ..default()
+                },
+                Transform::from_xyz(center.x, center.y, crate::roads::ROAD_Z).with_rotation(rotation),
+            ));
+        }
+    }
+}
+
+// Hot reload: watch for changes to the loaded map file and reload roads
+// when the file is modified (e.g., saved from the editor or external editor).
+fn hot_reload_system(
+    mode: Res<EditorMode>,
+    mut state: ResMut<EditorState>,
+    mut commands: Commands,
+    road_tiles: Query<Entity, With<RoadTile>>,
+    preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+    road_texture: Option<Res<RoadTexture>>,
+) {
+    // Skip hot reload while editor is open (live preview handles that)
+    if mode.active {
+        return;
+    }
+
+    // Only check the default map file
+    let Some(path) = default_map_path() else {
+        return;
+    };
+
+    if !path.is_file() {
+        return;
+    }
+
+    // Check file modification time
+    let current_modified = match std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+    {
+        Ok(time) => time,
+        Err(_) => return,
+    };
+
+    // Compare with last known modification time
+    let should_reload = match state.last_modified {
+        Some(last) => current_modified != last,
+        None => true, // First time seeing the file
+    };
+
+    if !should_reload {
+        return;
+    }
+
+    // Update modification time
+    state.last_modified = Some(current_modified);
+
+    // Reload the map
+    match MapData::load_from_file(&path) {
+        Ok(map) => {
+            // Clear existing road tiles and preview tiles
+            for entity in road_tiles.iter() {
+                commands.entity(entity).despawn();
+            }
+            for entity in preview_tiles.iter() {
+                commands.entity(entity).despawn();
+            }
+
+            // Stamp new roads if texture is available
+            if let Some(rt) = road_texture.as_ref() {
+                let splines = splines_from_map(&map);
+                let tiles = stamp_network(&mut commands, &rt.handle, &splines);
+                bevy::log::info!("Hot reload: restamped {} tiles from {}", tiles, path.display());
+            }
+
+            // Update editor state (in case user opens editor later)
+            state.map = map;
+            state.unsaved_changes = false;
+        }
+        Err(e) => {
+            bevy::log::warn!("Hot reload failed: {e}");
+        }
+    }
+}
+
 // Left panel: tools, road list + per-road settings, selected-point nudging,
 // save/load, and the controls cheat-sheet. Hidden unless editing (the
 // overlay owns the always-visible `Editor` entry button).
@@ -461,6 +613,7 @@ fn editor_ui_system(
                     state.map.roads.push(MapRoad::new(format!("road_{}", i + 1)));
                     state.selected_road = Some(i);
                     state.selected_point = None;
+                    state.unsaved_changes = true;
                 }
             });
             egui::ScrollArea::vertical()
@@ -474,6 +627,7 @@ fn editor_ui_system(
                     let selected_id = state.selected_road;
                     let mut pick: Option<usize> = None;
                     let mut delete_road: Option<usize> = None;
+                    let mut changed = false;
                     for (ri, road) in state.map.roads.iter_mut().enumerate() {
                         let selected = selected_id == Some(ri);
                         ui.horizontal(|ui| {
@@ -490,9 +644,13 @@ fn editor_ui_system(
                         if selected {
                             ui.horizontal(|ui| {
                                 ui.label("name");
-                                ui.text_edit_singleline(&mut road.name);
+                                if ui.text_edit_singleline(&mut road.name).changed() {
+                                    changed = true;
+                                }
                             });
-                            ui.checkbox(&mut road.closed, "Closed loop ⟳");
+                            if ui.checkbox(&mut road.closed, "Closed loop ⟳").changed() {
+                                changed = true;
+                            }
                         }
                     }
                     if let Some(ri) = pick {
@@ -504,9 +662,18 @@ fn editor_ui_system(
                         state.selected_road = None;
                         state.selected_point = None;
                         state.status = format!("Deleted road {ri}");
+                        state.unsaved_changes = true;
+                    }
+                    if changed {
+                        state.unsaved_changes = true;
                     }
                 });
             ui.separator();
+
+            // --- unsaved changes indicator ---
+            if state.unsaved_changes {
+                ui.small(egui::RichText::new("⚠ Unsaved changes").color(egui::Color32::YELLOW));
+            }
 
             // --- selected point: precise numeric nudge ---
             if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
@@ -520,11 +687,20 @@ fn editor_ui_system(
                     ui.horizontal(|ui| {
                         ui.label(format!("Point {pi} of '{}'", state.map.roads[ri].name));
                         let pt = &mut state.map.roads[ri].points[pi];
-                        ui.add(egui::DragValue::new(&mut pt.x).speed(5.0).prefix("x "));
-                        ui.add(egui::DragValue::new(&mut pt.y).speed(5.0).prefix("y "));
+                        let mut changed = false;
+                        if ui.add(egui::DragValue::new(&mut pt.x).speed(5.0).prefix("x ")).changed() {
+                            changed = true;
+                        }
+                        if ui.add(egui::DragValue::new(&mut pt.y).speed(5.0).prefix("y ")).changed() {
+                            changed = true;
+                        }
                         if ui.small_button("Delete (Del)").clicked() {
                             state.map.roads[ri].points.remove(pi);
                             state.selected_point = None;
+                            state.unsaved_changes = true;
+                        }
+                        if changed {
+                            state.unsaved_changes = true;
                         }
                     });
                     ui.separator();
@@ -539,7 +715,7 @@ fn editor_ui_system(
             });
             ui.horizontal(|ui| {
                 if ui.button("💾 Save").clicked() {
-                    state.status = save_map(&state);
+                    state.status = save_map(&mut state);
                 }
                 if ui.button("📂 Load").clicked() {
                     load_map(&mut state);
@@ -607,7 +783,7 @@ fn editor_tool_keys_system(
 
 // Save the working map under `data/maps/<file_name>` (sanitized to a bare
 // file name so the editor can never write outside the maps dir).
-fn save_map(state: &EditorState) -> String {
+fn save_map(state: &mut EditorState) -> String {
     let Some(dir) = crate::map_data::discover_maps_dir() else {
         return "No data/maps/ dir found — is the checkout intact?".to_string();
     };
@@ -616,12 +792,19 @@ fn save_map(state: &EditorState) -> String {
     map.name = sanitized_stem(&state.file_name).to_string();
     let path = dir.join(sanitized_file_name(&state.file_name));
     match map.save_to_file(&path) {
-        Ok(()) => format!(
-            "Saved {} ({} roads, {} points). Restart to drive it (as default.xml).",
-            path.display(),
-            map.roads.len(),
-            map.point_count()
-        ),
+        Ok(()) => {
+            // Update modification time for hot reload
+            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
+                state.last_modified = Some(modified);
+            }
+            state.unsaved_changes = false;
+            format!(
+                "Saved {} ({} roads, {} points). Changes will be hot-reloaded when you close the editor.",
+                path.display(),
+                map.roads.len(),
+                map.point_count()
+            )
+        }
         Err(e) => format!("Save failed: {e}"),
     }
 }

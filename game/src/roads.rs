@@ -65,6 +65,18 @@ pub struct RoadSpline {
     pub closed: bool,
 }
 
+// Marker on every stamped road sprite, so hot reload / live preview can
+// despawn exactly the road layer (ground dots, truck, markers untouched).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RoadTile;
+
+// Shared handle for the road texture, inserted at startup when the file
+// exists. The editor's live preview reuses it (no reload from disk).
+#[derive(Resource, Debug, Clone)]
+pub struct RoadTexture {
+    pub handle: Handle<Image>,
+}
+
 // One stamped tile: spline position + tangent angle (`atan2`, world XY).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileFrame {
@@ -90,22 +102,14 @@ fn demo_roads() -> Vec<RoadSpline> {
 
 // The roads the game actually stamps: `data/maps/default.xml` when it
 // loads and holds stampable roads (2+ points each), else the demo oval.
-// The Map Editor writes that file — so saving as `default.xml` + restart
-// is already the full round trip (hot reload comes later).
+// The Map Editor writes that file — and its live preview restamps the
+// working map directly, so no restart is needed to drive what you draw.
 pub fn active_roads() -> Vec<RoadSpline> {
     if let Some(path) = crate::map_data::default_map_path() {
         if path.is_file() {
             match crate::map_data::MapData::load_from_file(&path) {
                 Ok(map) => {
-                    let roads: Vec<RoadSpline> = map
-                        .roads
-                        .iter()
-                        .filter(|r| r.points.len() >= 2)
-                        .map(|r| RoadSpline {
-                            points: r.points.clone(),
-                            closed: r.closed,
-                        })
-                        .collect();
+                    let roads = splines_from_map(&map);
                     if !roads.is_empty() {
                         bevy::log::info!(
                             "roads: loaded {} roads from {}",
@@ -126,6 +130,19 @@ pub fn active_roads() -> Vec<RoadSpline> {
         }
     }
     demo_roads()
+}
+
+// Editor working map → stampable splines: roads with fewer than 2 points
+// are work-in-progress (shown as gizmos, never stamped).
+pub fn splines_from_map(map: &crate::map_data::MapData) -> Vec<RoadSpline> {
+    map.roads
+        .iter()
+        .filter(|r| r.points.len() >= 2)
+        .map(|r| RoadSpline {
+            points: r.points.clone(),
+            closed: r.closed,
+        })
+        .collect()
 }
 
 // Bevy plugin: stamps the demo network once at startup. Missing texture
@@ -159,12 +176,29 @@ fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
         return;
     }
     let handle: Handle<Image> = asset_server.load(ROAD_TEXTURE);
+    commands.insert_resource(RoadTexture {
+        handle: handle.clone(),
+    });
+    let roads = active_roads();
+    let tiles = stamp_network(&mut commands, &handle, &roads);
+    bevy::log::info!("roads: stamped {tiles} tiles across {} roads", roads.len());
+}
+
+// Stamp tile sprites for `roads` (each tagged [`RoadTile`]). Pure
+// spawning — callers own when (startup, hot reload, live preview).
+// Returns the tile count for logging / tests.
+pub fn stamp_network(
+    commands: &mut Commands,
+    handle: &Handle<Image>,
+    roads: &[RoadSpline],
+) -> usize {
     let mut count = 0;
-    for road in active_roads() {
-        let line = sample_spline(&road);
+    for road in roads {
+        let line = sample_spline(road);
         for frame in tile_frames(&line, road.closed) {
             let (center, rotation) = sprite_placement(&frame);
             commands.spawn((
+                RoadTile,
                 Sprite {
                     image: handle.clone(),
                     custom_size: Some(TEXTURE_SIZE * ROAD_SCALE),
@@ -175,7 +209,16 @@ fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
             count += 1;
         }
     }
-    bevy::log::info!("roads: stamped {count} tiles");
+    count
+}
+
+/// Despawn every [`RoadTile`] entity. The editor's live preview and hot
+/// reload call this before [`stamp_network`] to clear the old road layer
+/// without touching ground dots, the truck, or any other entity.
+pub fn despawn_road_tiles(commands: &mut Commands, tiles: impl IntoIterator<Item = Entity>) {
+    for entity in tiles {
+        commands.entity(entity).despawn();
+    }
 }
 
 // --- pure spline math (unit-tested, no window needed) ------------------------
@@ -424,7 +467,54 @@ mod roads_tests {
     }
 
     #[test]
-    fn active_roads_are_stampable() {
+    fn stamp_network_spawns_one_sprite_per_frame() {
+        // Headless restamp round trip: spawn into an empty App, count only
+        // the tagged road layer (ground/truck entities would not match).
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins);
+        let roads = demo_roads();
+        let want: usize = roads
+            .iter()
+            .map(|r| tile_frames(&sample_spline(r), r.closed).len())
+            .sum();
+        assert!(want > 0);
+        app.add_systems(Startup, move |mut commands: Commands| {
+            stamp_network(&mut commands, &Handle::<Image>::default(), &roads);
+        });
+        app.update();
+        let got = app
+            .world_mut()
+            .query_filtered::<Entity, With<RoadTile>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn splines_from_map_skips_stubs() {
+        let map = crate::map_data::MapData {
+            name: "m".to_string(),
+            roads: vec![
+                crate::map_data::MapRoad {
+                    name: "stub".to_string(),
+                    closed: false,
+                    points: vec![Vec2::new(1.0, 2.0)],
+                },
+                crate::map_data::MapRoad {
+                    name: "real".to_string(),
+                    closed: true,
+                    points: vec![Vec2::new(0.0, 0.0), Vec2::new(9.0, 9.0)],
+                },
+            ],
+        };
+        let splines = splines_from_map(&map);
+        assert_eq!(splines.len(), 1);
+        assert_eq!(splines[0].points.len(), 2);
+        assert!(splines[0].closed);
+    }
+
+    #[test]
+    fn active_roads_always_have_2_plus_points() {
         // Whatever the source (default.xml or the demo fallback), the game
         // only ever stamps roads with 2+ points.
         for road in active_roads() {
