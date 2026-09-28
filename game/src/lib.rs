@@ -21,6 +21,8 @@ use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 
 pub mod drive;
+pub mod map_data;
+pub mod map_editor;
 pub mod overlay;
 pub mod roads;
 pub mod scene;
@@ -35,6 +37,7 @@ pub mod vehicle_system;
 
 // Re-export the pieces integrators reach for most often.
 pub use drive::{DriveInput, DriveParams, DriveState, PlayerTruck};
+pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
 pub use overlay::OverlayPlugin;
 pub use roads::RoadsPlugin;
 pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
@@ -83,11 +86,17 @@ pub fn run() {
             // selected vehicle's art + scale on frame one.
             VehiclesPlugin,
             // Placeholder spline roads (decor only — missing texture just
-            // means no roads, never a broken game).
+            // means no roads, never a broken game). Stamps
+            // `data/maps/default.xml` when present, else the demo oval.
             RoadsPlugin,
             ScenePlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),
+            // In-game Map Editor (`E` toggles — driving/camera/Esc all
+            // yield while it is open). After `EguiPlugin` (its panel lives
+            // in the egui pass), before the overlay so the top bar can
+            // offer the entry button.
+            MapEditorPlugin,
             OverlayPlugin,
         ))
         .run();

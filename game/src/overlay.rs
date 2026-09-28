@@ -8,6 +8,7 @@
 //! composites over the live 2D scene in the same window.
 
 use crate::drive::DriveState;
+use crate::map_editor::EditorMode;
 use crate::scene::RendererArgs;
 use crate::vehicles::{CurrentVehicle, SwitchVehicle, VehicleCatalog};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -33,6 +34,7 @@ fn overlay_ui_system(
     args: Res<RendererArgs>,
     catalog: Option<Res<VehicleCatalog>>,
     current: Option<Res<CurrentVehicle>>,
+    editor: Option<ResMut<EditorMode>>,
     diagnostics: Res<DiagnosticsStore>,
     keys: Res<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
@@ -61,7 +63,10 @@ fn overlay_ui_system(
         .unwrap_or_else(|| "Ram 2500".to_string());
     let catalog_len = catalog.as_ref().map(|c| c.len()).unwrap_or(0);
 
-    // Slim session bar: brand + mode left, vehicle menu + close right.
+    // Slim session bar: brand + mode left, editor + vehicle menu + close right.
+    // The editor toggle is deferred through a flag: the panel closure can
+    // only borrow the `ResMut`, so the flip applies after the panel.
+    let mut toggle_editor = false;
     egui::Panel::top("mtt_session_bar").show(&mut viewport_ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(
@@ -79,6 +84,23 @@ fn overlay_ui_system(
                 if ui.small_button("❌ Close").clicked() {
                     exit.write(AppExit::Success);
                 }
+                // Map Editor entry: top-bar button mirrors the `E` key.
+                // Missing only when MapEditorPlugin isn't registered (never
+                // in the real game — and never a panic, just no button).
+                if let Some(editor) = editor.as_ref() {
+                    let label = if editor.active {
+                        "▾ Editor (E)"
+                    } else {
+                        "▸ Editor (E)"
+                    };
+                    if ui
+                        .small_button(label)
+                        .on_hover_text("Draw road splines — driving pauses while editing")
+                        .clicked()
+                    {
+                        toggle_editor = true;
+                    }
+                }
                 let btn = if *menu_open {
                     "▾ Vehicles"
                 } else {
@@ -94,6 +116,12 @@ fn overlay_ui_system(
             });
         });
     });
+    // Deferred editor flip (see above): apply outside the panel borrow.
+    if toggle_editor {
+        if let Some(mut editor) = editor {
+            editor.active = !editor.active;
+        }
+    }
 
     // Vehicle switcher: scrollable roster with per-vehicle feel + art state.
     if *menu_open {
@@ -217,7 +245,7 @@ fn overlay_ui_system(
                         .monospace(),
                 );
                 ui.label(
-                    egui::RichText::new("WASD/arrows drive · V vehicles · R reset · Esc quit")
+                    egui::RichText::new("WASD/arrows drive · V vehicles · E editor · R reset · Esc quit")
                         .small()
                         .weak(),
                 );

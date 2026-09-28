@@ -88,6 +88,46 @@ fn demo_roads() -> Vec<RoadSpline> {
     }]
 }
 
+// The roads the game actually stamps: `data/maps/default.xml` when it
+// loads and holds stampable roads (2+ points each), else the demo oval.
+// The Map Editor writes that file — so saving as `default.xml` + restart
+// is already the full round trip (hot reload comes later).
+pub fn active_roads() -> Vec<RoadSpline> {
+    if let Some(path) = crate::map_data::default_map_path() {
+        if path.is_file() {
+            match crate::map_data::MapData::load_from_file(&path) {
+                Ok(map) => {
+                    let roads: Vec<RoadSpline> = map
+                        .roads
+                        .iter()
+                        .filter(|r| r.points.len() >= 2)
+                        .map(|r| RoadSpline {
+                            points: r.points.clone(),
+                            closed: r.closed,
+                        })
+                        .collect();
+                    if !roads.is_empty() {
+                        bevy::log::info!(
+                            "roads: loaded {} roads from {}",
+                            roads.len(),
+                            path.display()
+                        );
+                        return roads;
+                    }
+                    bevy::log::warn!(
+                        "roads: {} has no stampable roads, using demo oval",
+                        path.display()
+                    );
+                }
+                Err(e) => {
+                    bevy::log::warn!("roads: {e}, using demo oval");
+                }
+            }
+        }
+    }
+    demo_roads()
+}
+
 // Bevy plugin: stamps the demo network once at startup. Missing texture
 // file = warn + no roads (decor must never break the game).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +160,7 @@ fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
     }
     let handle: Handle<Image> = asset_server.load(ROAD_TEXTURE);
     let mut count = 0;
-    for road in demo_roads() {
+    for road in active_roads() {
         let line = sample_spline(&road);
         for frame in tile_frames(&line, road.closed) {
             let (center, rotation) = sprite_placement(&frame);
@@ -378,8 +418,20 @@ mod roads_tests {
         assert_eq!(roads.len(), 1);
         let line = sample_spline(&roads[0]);
         let frames = tile_frames(&line, roads[0].closed);
-        // ~8.2 km oval stamped every ~49 px → ~169 overlapping tiles.
-        assert!((130..=210).contains(&frames.len()), "tiles: {}", frames.len());
+        // ~8.2 km oval stamped every ~36.5 px (TILE_DENSITY 8 deep) → ~225
+        // overlapping tiles.
+        assert!((200..=250).contains(&frames.len()), "tiles: {}", frames.len());
+    }
+
+    #[test]
+    fn active_roads_are_stampable() {
+        // Whatever the source (default.xml or the demo fallback), the game
+        // only ever stamps roads with 2+ points.
+        for road in active_roads() {
+            assert!(road.points.len() >= 2);
+            let frames = tile_frames(&sample_spline(&road), road.closed);
+            assert!(!frames.is_empty());
+        }
     }
 
     #[test]

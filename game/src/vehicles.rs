@@ -448,12 +448,14 @@ mod vehicles_tests {
         let catalog = build_catalog(&test_assets_dir());
         let args = RendererArgs {
             vehicle_file: "2D/vehicles_full/suzuki_carry_stock_1993.png".to_string(),
+            ..RendererArgs::default()
         };
         let (i, entry) = pick_initial(&catalog, &args);
         assert_eq!(catalog.entries[i].id, entry.id);
         // Unknown stems fall back to the Ram default, never panic.
         let missing = RendererArgs {
             vehicle_file: "2D/vehicles_full/does_not_exist.png".to_string(),
+            ..RendererArgs::default()
         };
         let (_, fallback) = pick_initial(&catalog, &missing);
         assert_eq!(fallback.id, "dodge_ram_2500");

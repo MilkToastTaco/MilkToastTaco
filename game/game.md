@@ -14,12 +14,20 @@
 - Top-down driving: `src/drive.rs` (arcade physics, pure + tested),
   `src/scene.rs` (follow camera, truck sprite, ground), `src/overlay.rs`
   (session bar + vehicle menu + speed/hdg/pos/vehicle readout + FPS).
-- Placeholder roads: `src/roads.rs` tiles the 2-lane texture along a
-  hardcoded Catmull-Rom oval (pure + tested; predefined roads replace it).
+- Map Editor: `src/map_editor.rs` + `src/map_data.rs` — press `E` (or the
+  top-bar `Editor` button, or launch with `--editor`) to pause driving and
+  draw road splines in-world (Draw clicks append points, Select drags them,
+  `1`/`2` switch tools, WASD/arrows pan, wheel zooms, Del deletes a point,
+  Esc closes the editor). Saves to `data/maps/*.xml`.
+- Roads: `src/roads.rs` tiles the 2-lane texture along Catmull-Rom splines
+  (pure + tested) and stamps `data/maps/default.xml` when it parses —
+  saving the editor map as `default.xml` + restart is the full round trip.
+  Missing texture/file = no roads, never a broken game.
 - Art lives once at the repo root (`assets/` — 2D, 3D, logos); the game
   keeps no per-crate copy and resolves it at startup.
-- Controls: WASD/arrows drive, V vehicles, R resets to the spawn marker,
-  Esc quits.
+- Controls: WASD/arrows drive, V vehicles, E map editor, R resets to the
+  spawn marker, Esc quits (closes the editor first when open).
+  `cargo run -p mtt_game -- --editor` opens straight into the editor.
 - The eframe/egui UI era (configurator, systems, detached-renderer
   protocol) is archived under `archive/game_eframe/` — systems get
   re-imagined here as the driving game grows, not ported blindly.

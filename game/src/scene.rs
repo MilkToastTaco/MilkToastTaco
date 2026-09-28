@@ -47,19 +47,22 @@ const DOT_EXTENT: f32 = 4000.0;
 pub struct RendererArgs {
     // Asset path under the root `assets/`, e.g. `2D/vehicles_full/<stem>.png`.
     pub vehicle_file: String,
+    // Open straight into the Map Editor (`--editor`).
+    pub editor: bool,
 }
 
 impl Default for RendererArgs {
     fn default() -> Self {
         RendererArgs {
             vehicle_file: DEFAULT_VEHICLE_FILE.to_string(),
+            editor: false,
         }
     }
 }
 
 impl RendererArgs {
-    // Read `--vehicle <stem>` from the process args. Anything else is
-    // ignored (Bevy takes its own flags too — no strict parsing here).
+    // Read `--vehicle <stem>` / `--editor` from the process args. Anything
+    // else is ignored (Bevy takes its own flags too — no strict parsing).
     pub fn from_args(args: &[String]) -> Self {
         let mut out = RendererArgs::default();
         let mut iter = args.iter().skip(1);
@@ -77,6 +80,8 @@ impl RendererArgs {
                         out.vehicle_file = format!("2D/vehicles_full/{clean}.png");
                     }
                 }
+            } else if arg == "--editor" {
+                out.editor = true;
             }
         }
         out
@@ -229,12 +234,17 @@ fn setup_scene(
 }
 
 // Keep the camera glued to the truck with light smoothing (fast follow,
-// no laggy rubber-banding).
+// no laggy rubber-banding). Paused while the Map Editor owns the camera
+// (it pans/zooms freely — see `map_editor::editor_camera_system`).
 fn follow_camera_system(
     time: Res<Time>,
     state: Res<DriveState>,
+    mode: Option<Res<crate::map_editor::EditorMode>>,
     mut query: Query<&mut Transform, (With<Camera>, Without<PlayerTruck>)>,
 ) {
+    if mode.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
     let t = 1.0 - (-8.0 * time.delta_secs()).exp();
     for mut transform in &mut query {
         transform.translation.x += (state.pos.x - transform.translation.x) * t;
@@ -242,14 +252,24 @@ fn follow_camera_system(
     }
 }
 
-// Esc quits the renderer window (same as the overlay ❌ Close button).
+// Esc quits the renderer window (same as the overlay ❌ Close button) —
+// unless the Map Editor is open, where it just closes the editor first
+// (unsaved work is kept in memory, nothing is lost).
 fn quit_on_esc_system(
     keys: Res<ButtonInput<KeyCode>>,
+    mode: Option<ResMut<crate::map_editor::EditorMode>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if keys.just_pressed(KeyCode::Escape) {
-        exit.write(AppExit::Success);
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
     }
+    if let Some(mut mode) = mode {
+        if mode.active {
+            mode.active = false;
+            return;
+        }
+    }
+    exit.write(AppExit::Success);
 }
 
 #[cfg(test)]
@@ -284,6 +304,15 @@ mod scene_tests {
             RendererArgs::from_args(&args),
             RendererArgs::default()
         );
+    }
+
+    #[test]
+    fn editor_flag_opens_in_editor() {
+        let args = vec!["mtt_game".to_string(), "--editor".to_string()];
+        let parsed = RendererArgs::from_args(&args);
+        assert!(parsed.editor);
+        assert_eq!(parsed.vehicle_file, DEFAULT_VEHICLE_FILE);
+        assert!(!RendererArgs::default().editor);
     }
 
     #[test]

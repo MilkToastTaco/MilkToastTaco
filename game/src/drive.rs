@@ -267,13 +267,19 @@ impl Plugin for DrivePlugin {
     }
 }
 
-// Read the keyboard, step the physics, handle the R reset key.
+// Read the keyboard, step the physics, handle the R reset key. Paused
+// while the Map Editor is open (its WASD pans the camera instead —
+// driving straight into your fresh spline would be rude).
 fn drive_truck_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     params: Res<DriveParams>,
     mut state: ResMut<DriveState>,
+    mode: Option<Res<crate::map_editor::EditorMode>>,
 ) {
+    if mode.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
     if keys.just_pressed(KeyCode::KeyR) {
         *state = DriveState::default();
         return;
