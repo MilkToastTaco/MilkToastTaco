@@ -88,6 +88,16 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "grip_ramp_speed",
             "high_speed_fade",
             "fade",
+            "max_steer_angle_deg",
+            "steer_lock_deg",
+            "max_steer_deg",
+            "steer_angle_deg",
+            "steer_speed_deg_s",
+            "steer_speed",
+            "rack_speed",
+            "steer_return_deg_s",
+            "steer_return_speed",
+            "return_speed",
             "sprite_scale",
             "scale",
             "sprite_rotation_deg",
@@ -620,6 +630,42 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                             &file,
                             format!(
                                 "vehicle '{vid}' <{tag}> has high_speed_fade outside 0.0-0.9"
+                            ),
+                        ));
+                    }
+                    let bad_lock = [
+                        "max_steer_angle_deg",
+                        "steer_lock_deg",
+                        "max_steer_deg",
+                        "steer_angle_deg",
+                    ]
+                    .iter()
+                    .filter_map(|k| num_attr(a, k))
+                    .any(|m| !(10.0..=50.0).contains(&m));
+                    if bad_lock {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has max_steer_angle_deg outside 10-50"
+                            ),
+                        ));
+                    }
+                    let bad_rack = [
+                        "steer_speed_deg_s",
+                        "steer_speed",
+                        "rack_speed",
+                        "steer_return_deg_s",
+                        "steer_return_speed",
+                        "return_speed",
+                    ]
+                    .iter()
+                    .filter_map(|k| num_attr(a, k))
+                    .any(|m| !(30.0..=1080.0).contains(&m));
+                    if bad_rack {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has steer rack speed outside 30-1080 deg/s"
                             ),
                         ));
                     }

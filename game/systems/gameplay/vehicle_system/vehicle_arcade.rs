@@ -9,15 +9,18 @@
 //! <arcade max_forward="460" max_reverse="150" accel="340" brake="620"
 //!         rolling_drag="60" speed_drag="1.8" turn_rate="2.8"
 //!         steer_deadband="40" grip_ramp="120" high_speed_fade="0.35"
+//!         max_steer_angle_deg="35" steer_speed_deg_s="180"
+//!         steer_return_deg_s="270"
 //!         sprite_scale="1.0" sprite_rotation_deg="-180" />
 //! ```
 //!
 //! - `<drive .../>` is accepted as an alias (merged; `<arcade>` wins).
 //! - Every attribute is optional. Missing values fall back to the
 //!   [`DriveParams`](crate::drive::DriveParams)-compatible defaults below,
-//!   or — when the whole block is absent — are derived from `<physics>`
-//!   (`mass_kg`, `top_speed_kmh`, `accel_ms2`, `brake_ms2`) so old files
-//!   keep driving sensibly with zero edits.
+//!   or — when the whole block is absent — are derived from the sim itself:
+//!   straight-line pace from `<physics>`, acceleration from rated engine
+//!   power (HP, boost included) over mass, steering from mass + category.
+//!   Old files keep driving sensibly with zero edits.
 //! - `image="..."` on `<vehicle>` names the top-down art under
 //!   `assets/2D/vehicles_full/`; anything missing falls back to
 //!   [`DEFAULT_TOPDOWN_ART`] (the Ram 2500 top-down, the only guaranteed
@@ -25,11 +28,21 @@
 //!
 //! Units are arcade pixels: `max_forward`/`max_reverse`/`accel`/`brake`/
 //! `rolling_drag` in px/s and px/s^2, `speed_drag` in 1/s, `turn_rate` in
-//! rad/s, `steer_deadband`/`grip_ramp` in px/s. See `game/src/drive.rs` for
-//! the exact integration semantics.
+//! rad/s, `steer_deadband`/`grip_ramp` in px/s. Steering angles and rack
+//! speeds are authored in **degrees** (`*_deg*`) and resolved to radians
+//! for the driving model. See `game/src/drive.rs` for the exact
+//! integration semantics.
 
 use super::vehicle_defs::VehicleDef;
 use super::vehicle_spec::{SpecMap, get_f};
+use super::vehicle_turbo::effective_power_kw;
+
+/// Reference power-to-weight (kW per kg): a runabout at this ratio gets the
+/// baseline 340 px/s² launch. Calibrated so the Sim Sedan (the long-time
+/// reference car, 100 kW / 1320 kg) keeps its historic ~409 launch —
+/// everything else scales off real engine power (boost included) over
+/// real mass.
+pub const PTW_REF_KW_PER_KG: f64 = 0.063;
 
 /// Fallback top-down art (relative to the root `assets/` dir) when a
 /// vehicle states no `image="..."` or the file is missing on disk.
@@ -53,6 +66,12 @@ pub struct ArcadeSpec {
     pub grip_ramp: f32,
     /// 0..1 fraction of turn lost at top speed. Default 0.35.
     pub high_speed_fade: f32,
+    /// Road-wheel angle at full lock, rad. Default 35°.
+    pub max_steer_angle: f32,
+    /// Rack speed winding toward more lock, rad/s. Default 180°/s.
+    pub steer_speed: f32,
+    /// Rack speed unwinding toward less lock, rad/s. Default 270°/s.
+    pub steer_return_speed: f32,
     /// Sprite multiplier over the base 180x80 truck size. Default 1.0.
     pub sprite_scale: f32,
     /// Extra yaw (degrees) added to the art-facing offset. Default -180
@@ -73,6 +92,9 @@ impl Default for ArcadeSpec {
             steer_deadband: 40.0,
             grip_ramp: 120.0,
             high_speed_fade: 0.35,
+            max_steer_angle: 35.0_f32.to_radians(),
+            steer_speed: 180.0_f32.to_radians(),
+            steer_return_speed: 270.0_f32.to_radians(),
             sprite_scale: 1.0,
             sprite_rotation_deg: -180.0,
         }
@@ -128,6 +150,34 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
                 .clamp(1.0, 1000.0) as f32,
             high_speed_fade: pick(&a, &["high_speed_fade", "fade"], d.high_speed_fade as f64)
                 .clamp(0.0, 0.9) as f32,
+            // Steering is authored in degrees (human-friendly) and resolved
+            // to radians for the driving model.
+            max_steer_angle: (pick(
+                &a,
+                &[
+                    "max_steer_angle_deg",
+                    "steer_lock_deg",
+                    "max_steer_deg",
+                    "steer_angle_deg",
+                ],
+                d.max_steer_angle.to_degrees() as f64,
+            )
+            .clamp(10.0, 50.0) as f32)
+                .to_radians(),
+            steer_speed: (pick(
+                &a,
+                &["steer_speed_deg_s", "steer_speed", "rack_speed"],
+                d.steer_speed.to_degrees() as f64,
+            )
+            .clamp(30.0, 720.0) as f32)
+                .to_radians(),
+            steer_return_speed: (pick(
+                &a,
+                &["steer_return_deg_s", "steer_return_speed", "return_speed"],
+                d.steer_return_speed.to_degrees() as f64,
+            )
+            .clamp(30.0, 1080.0) as f32)
+                .to_radians(),
             sprite_scale: pick(&a, &["sprite_scale", "scale"], d.sprite_scale as f64)
                 .clamp(0.2, 4.0) as f32,
             sprite_rotation_deg: pick(
@@ -140,23 +190,27 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
     derive_from_physics(def)
 }
 
-/// Derive sensible arcade tuning from `<physics>` when no `<arcade>` block
-/// is stated. Baseline is the Ram-2500-ish default scaled by the sim's own
-/// numbers: top speed scales the straight-line pace, accel/brake scale the
-/// longitudinal feel, mass damps the yaw.
+/// Derive sensible arcade tuning from the sim itself when no `<arcade>`
+/// block is stated. Baseline is the Ram-2500-ish default scaled by real
+/// numbers: top speed scales the straight-line pace, **rated engine power
+/// (boost included) over mass** scales the launch (a heavy truck with a
+/// big mill out-pulls a light car with a moped engine — and vice versa),
+/// brakes scale the stopping, mass damps the yaw and slows the rack.
 fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
     let p = def.block("physics");
     let top_kmh = get_f(&p, "top_speed_kmh", 150.0).clamp(5.0, 400.0);
-    let accel_ms2 = get_f(&p, "accel_ms2", 5.0).clamp(0.5, 20.0);
     let brake_ms2 = get_f(&p, "brake_ms2", 10.0).clamp(1.0, 25.0);
     let mass_kg = get_f(&p, "mass_kg", 1500.0).clamp(300.0, 30000.0);
     let d = ArcadeSpec::default();
     let pace_scale = (top_kmh / 150.0).clamp(0.5, 1.5);
     let mass_damp = (1500.0 / mass_kg).clamp(0.5, 1.4);
+    let power_kw = effective_power_kw(def).max(0.0);
+    let ptw_scale = (power_kw / mass_kg / PTW_REF_KW_PER_KG).clamp(0.35, 1.8);
+    let (lock_deg, rack_deg_s, return_deg_s) = steering_for(mass_kg, &def.category);
     ArcadeSpec {
         max_forward: (d.max_forward * pace_scale as f32).clamp(200.0, 650.0),
         max_reverse: (d.max_reverse * pace_scale as f32).clamp(80.0, 180.0),
-        accel: (d.accel * (accel_ms2 / 5.0) as f32).clamp(120.0, 620.0),
+        accel: (d.accel * ptw_scale as f32).clamp(120.0, 620.0),
         brake: (d.brake * (brake_ms2 / 10.0) as f32).clamp(250.0, 900.0),
         rolling_drag: d.rolling_drag,
         speed_drag: d.speed_drag,
@@ -164,9 +218,42 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
         steer_deadband: d.steer_deadband,
         grip_ramp: d.grip_ramp,
         high_speed_fade: d.high_speed_fade,
+        max_steer_angle: (lock_deg as f32).to_radians(),
+        steer_speed: (rack_deg_s as f32).to_radians(),
+        steer_return_speed: (return_deg_s as f32).to_radians(),
         sprite_scale: sprite_scale_for(def),
         sprite_rotation_deg: d.sprite_rotation_deg,
     }
+}
+
+/// Steering-rack heuristic when no `<arcade>` steering is stated:
+/// `(full-lock degrees, wind-on °/s, unwind °/s)`. Heavy rigs get less
+/// lock and a lazier rack; light runabouts get more of both. Explicit
+/// attributes always win.
+fn steering_for(mass_kg: f64, category: &str) -> (f64, f64, f64) {
+    let max_deg = if category.to_lowercase().contains("tractor") {
+        32.0
+    } else if mass_kg >= 8000.0 {
+        28.0
+    } else if mass_kg >= 3000.0 {
+        30.0
+    } else if mass_kg <= 900.0 {
+        38.0
+    } else {
+        35.0
+    };
+    let speed_deg_s = if mass_kg >= 8000.0 {
+        120.0
+    } else if mass_kg >= 3000.0 {
+        150.0
+    } else if mass_kg >= 2000.0 {
+        170.0
+    } else if mass_kg >= 1300.0 {
+        200.0
+    } else {
+        240.0
+    };
+    (max_deg, speed_deg_s, speed_deg_s * 1.5)
 }
 
 /// Heuristic sprite size when no `<arcade sprite_scale>` is stated:
@@ -258,6 +345,20 @@ mod tests {
         assert_eq!(d.turn_rate, 2.8);
         assert_eq!(d.grip_ramp, 120.0);
         assert_eq!(d.high_speed_fade, 0.35);
+        assert!((d.max_steer_angle.to_degrees() - 35.0).abs() < 1e-4);
+        assert!((d.steer_speed.to_degrees() - 180.0).abs() < 1e-3);
+        assert!((d.steer_return_speed.to_degrees() - 270.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn explicit_steering_degrees_reach_the_rack() {
+        let def = def_with_arcade(
+            "max_steer_angle_deg=\"28\" steer_speed_deg_s=\"120\" steer_return_deg_s=\"200\"",
+        );
+        let s = arcade_spec(&def);
+        assert!((s.max_steer_angle.to_degrees() - 28.0).abs() < 1e-3);
+        assert!((s.steer_speed.to_degrees() - 120.0).abs() < 1e-2);
+        assert!((s.steer_return_speed.to_degrees() - 200.0).abs() < 1e-2);
     }
 
     #[test]
@@ -320,10 +421,28 @@ mod tests {
         def.blocks
             .insert("physics".to_string(), parse_spec_element(el, &[]));
         let s = arcade_spec(&def);
-        // Heavy + slow: capped pace, damped yaw, bigger sprite.
+        // Heavy + slow: capped pace, damped yaw, bigger sprite, less lock
+        // with a lazier rack. (No engine block: power falls back to the
+        // floor, so launch clamps at the minimum.)
         assert!(s.max_forward < 460.0, "got {}", s.max_forward);
         assert!(s.turn_rate < 2.8, "got {}", s.turn_rate);
         assert!(s.sprite_scale > 1.0, "got {}", s.sprite_scale);
+        assert_eq!(s.accel, 120.0);
+        assert!((s.max_steer_angle.to_degrees() - 28.0).abs() < 1e-4);
+        assert!((s.steer_speed.to_degrees() - 120.0).abs() < 1e-2);
+        assert!((s.steer_return_speed.to_degrees() - 180.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn steering_heuristic_spans_light_to_heavy() {
+        // Kei runabout: lots of lock, quick rack. Hauler: less of both.
+        let (light_lock, light_speed, light_ret) = steering_for(750.0, "trucks");
+        let (heavy_lock, heavy_speed, heavy_ret) = steering_for(9000.0, "trucks");
+        assert_eq!(light_lock, 38.0);
+        assert_eq!(heavy_lock, 28.0);
+        assert!(light_speed > heavy_speed);
+        assert_eq!(light_ret, light_speed * 1.5);
+        assert_eq!(heavy_ret, heavy_speed * 1.5);
     }
 
     #[test]

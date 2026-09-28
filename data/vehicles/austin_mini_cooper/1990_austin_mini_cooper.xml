@@ -11,13 +11,19 @@
          steer_deadband (px/s) = no steering below this pace;
          grip_ramp (px/s) = pace where steering reaches full bite;
          high_speed_fade (0-0.9) = turn lost at top speed;
+         steering: max_steer_angle_deg = full lock,
+         steer_speed_deg_s = rack wind-on, steer_return_deg_s = unwind
+         (wheels ramp through 0-5-...-lock, never snap);
          sprite_scale = art size multiplier;
          sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
-         art like the Ram top-down). Missing attrs derive from
+         art like the Ram top-down). Unstated accel derives from rated
+         engine power over mass; other missing attrs derive from
          <physics>; missing art falls back to the Ram top-down. -->
-    <arcade max_forward="429" max_reverse="142" accel="238" brake="558"
+    <arcade max_forward="429" max_reverse="142" accel="445" brake="558"
             rolling_drag="60" speed_drag="1.8" turn_rate="3.92"
             steer_deadband="40" grip_ramp="96" high_speed_fade="0.35"
+            max_steer_angle_deg="38" steer_speed_deg_s="240"
+            steer_return_deg_s="360"
             sprite_scale="0.8" sprite_rotation_deg="-180" />
 
     <engine part="austin/a_series_1275" />

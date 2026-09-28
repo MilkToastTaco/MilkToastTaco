@@ -139,7 +139,8 @@ fn overlay_ui_system(
                                         ui.label(
                                             egui::RichText::new(format!(
                                                 "{} · {} · {:.0} kg · {:.0} km/h sim · \
-                                                 accel {:.0} · brake {:.0} · turn {:.1} rad/s",
+                                                 accel {:.0} · brake {:.0} · turn {:.1} rad/s · \
+                                                 lock {:.0}° @ {:.0}°/s",
                                                 entry.id,
                                                 entry.category,
                                                 entry.mass_kg,
@@ -147,6 +148,8 @@ fn overlay_ui_system(
                                                 entry.params.accel,
                                                 entry.params.brake,
                                                 entry.params.turn_rate,
+                                                entry.params.max_steer_angle.to_degrees(),
+                                                entry.params.steer_speed.to_degrees(),
                                             ))
                                             .small()
                                             .weak()
@@ -318,6 +321,7 @@ mod overlay_tests {
             pos: Vec2::new(10.0, -20.0),
             heading: 0.0,
             speed: 100.0,
+            ..Default::default()
         };
         let args = RendererArgs::default();
         let (catalog, current) = catalog_with_ram();

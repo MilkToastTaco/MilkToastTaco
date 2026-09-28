@@ -128,10 +128,19 @@ resolution + `<physics>` derivation fallback in
 `<drive>` is accepted as an alias (`<arcade>` wins per-attribute); the
 block merges through `extends=` like everything else.
 
+Steering is a physical rack, not a switch: the road-wheel angle ramps
+toward `input × lock` at wind-on speed and unwinds (spring-assisted,
+faster) toward center on release, and yaw follows the live wheel angle —
+so turn-in and centering glide through 0° → 5° → … → lock instead of
+snapping. Grip builds with pace (`grip_ramp`: responsive when crawling)
+then fades near the top (`high_speed_fade`: calm at a gallop).
+
 ```xml
-<arcade max_forward="491" max_reverse="162" accel="272" brake="496"
+<arcade max_forward="491" max_reverse="162" accel="484" brake="496"
         rolling_drag="60" speed_drag="1.8" turn_rate="1.4"
         steer_deadband="40" grip_ramp="156" high_speed_fade="0.35"
+        max_steer_angle_deg="30" steer_speed_deg_s="150"
+        steer_return_deg_s="225"
         sprite_scale="1.15" sprite_rotation_deg="-180" />
 ```
 
@@ -139,7 +148,10 @@ block merges through `extends=` like everything else.
 |---|---|---|
 | `max_forward` / `max_speed` / `max_fwd` | Top forward speed, px/s | `> 0` |
 | `max_reverse` / `max_rev` / `reverse_speed` | Top reverse speed, px/s (applied negated) | `> 0` |
-| `accel` / `acceleration` | Throttle acceleration, px/s² | `> 0` |
+| `accel` / `acceleration` | Throttle acceleration, px/s². Unstated = derived from **rated engine power (boost included) over mass** (`PTW_REF_KW_PER_KG` in `vehicle_arcade.rs`, calibrated so the Sim Sedan keeps its historic launch) — a big mill in a heavy truck out-pulls a moped engine in a light car | `> 0` |
+| `max_steer_angle_deg` / `steer_lock_deg` / `max_steer_deg` / `steer_angle_deg` | Road-wheel angle at full lock, degrees | `10`–`50` |
+| `steer_speed_deg_s` / `steer_speed` / `rack_speed` | Rack wind-on speed (toward more lock), °/s | `30`–`720` |
+| `steer_return_deg_s` / `steer_return_speed` / `return_speed` | Rack unwind speed (toward center, spring-assisted), °/s | `30`–`1080` |
 | `brake` / `braking` | Braking against current motion, px/s² | `> 0` |
 | `rolling_drag` / `drag` | Constant coast-down, px/s² | `>= 0` |
 | `speed_drag` | Speed-proportional coast-down, 1/s | `>= 0` |

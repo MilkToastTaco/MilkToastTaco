@@ -9,6 +9,11 @@
 //! - World units are pixels, Y-up. `heading` is radians, `0.0` = facing +X,
 //!   positive = counter-clockwise. `speed` is signed px/s along the heading
 //!   (negative = reversing).
+//! - Steering is a physical rack, not a switch: `steer_angle` (rad, + = left)
+//!   ramps toward `input * max_steer_angle` at `steer_speed` and unwinds at
+//!   `steer_return_speed`. Yaw follows the live wheel angle and scales with
+//!   pace (grippy when crawling via `grip_ramp`, calmer at a gallop via
+//!   `high_speed_fade`).
 //! - The Ram 2500 art faces `-X` (nose on the left of the PNG), so the
 //!   scene renders it with a fixed [`SPRITE_BASE_ROTATION`] offset of `-PI`
 //!   — i.e. entity rotation = `heading - PI`. Art changes that face a
@@ -54,11 +59,23 @@ pub struct DriveParams {
     pub grip_ramp: f32,
     // 0..1 fraction of turn lost at top speed (high-speed stability).
     pub high_speed_fade: f32,
+    // Road-wheel angle at full lock, rad. The wheels ramp toward
+    // `input * max_steer_angle` instead of snapping there (see
+    // `steer_speed`); yaw scales with the live angle, so turn-in is
+    // progressive: 0° → 5° → … → lock, never 0° → lock in one frame.
+    pub max_steer_angle: f32,
+    // How fast the wheels wind toward *more* lock, rad/s.
+    pub steer_speed: f32,
+    // How fast the wheels unwind toward *less* lock, rad/s. Faster than
+    // `steer_speed` (centering is spring-assisted): releasing the keys
+    // glides back through 25° → 15° → 5° → 0° instead of snapping center.
+    pub steer_return_speed: f32,
 }
 
 impl Default for DriveParams {
     // Ram-2500-ish arcade feel: brisk but weighty, tighter than a semi,
-    // lazier than a hatchback.
+    // lazier than a hatchback. Full lock (~35°) in ~0.19 s, back to
+    // center in ~0.13 s.
     fn default() -> Self {
         DriveParams {
             max_forward: 460.0,
@@ -71,6 +88,9 @@ impl Default for DriveParams {
             steer_deadband: 40.0,
             grip_ramp: 120.0,
             high_speed_fade: 0.35,
+            max_steer_angle: 35.0_f32.to_radians(),
+            steer_speed: 180.0_f32.to_radians(),
+            steer_return_speed: 270.0_f32.to_radians(),
         }
     }
 }
@@ -109,6 +129,21 @@ pub struct DriveState {
     pub pos: Vec2,
     pub heading: f32,
     pub speed: f32,
+    // Live road-wheel angle, rad, signed (+ = left). Ramps toward the
+    // driver's intent each frame (`steer_speed` winding on,
+    // `steer_return_speed` unwinding) — this is what makes turn-in and
+    // centering gradual instead of instant.
+    pub steer_angle: f32,
+}
+
+// Move `current` toward `target` by at most `max_step` (no overshoot).
+fn move_toward(current: f32, target: f32, max_step: f32) -> f32 {
+    let diff = target - current;
+    if diff.abs() <= max_step {
+        target
+    } else {
+        current + max_step * diff.signum()
+    }
 }
 
 impl DriveState {
@@ -148,18 +183,39 @@ impl DriveState {
             }
         }
 
-        // --- Lateral: arcade yaw, scaled by speed ---
-        // No turn at a standstill (deadband), reduced twitch at pace, and
-        // reversed steering while reversing (like a real car in reverse).
-        // `grip_ramp` / `high_speed_fade` are per-vehicle XML knobs.
+        // --- Steering rack: wheels ramp toward the driver's intent ---
+        // Full-left input targets +lock, full-right targets −lock, release
+        // targets center. Unwinding (toward less deflection, spring-assisted)
+        // is faster than winding on — so both turn-in AND centering glide
+        // through intermediate angles instead of snapping.
+        let max_lock = params.max_steer_angle.max(0.05);
+        let target = steer * max_lock;
+        let unwinding = target.abs() < self.steer_angle.abs();
+        let rack_rate = if unwinding {
+            params.steer_return_speed
+        } else {
+            params.steer_speed
+        }
+        .max(0.0);
+        self.steer_angle = move_toward(self.steer_angle, target, rack_rate * dt)
+            .clamp(-max_lock, max_lock);
+
+        // --- Lateral: yaw from the LIVE wheel angle, scaled by speed ---
+        // No turn at a standstill (deadband); grip builds with pace
+        // (`grip_ramp`: responsive when crawling) then fades near the top
+        // (`high_speed_fade`: calm at a gallop). Reversed steering while
+        // reversing (like a real car in reverse). Because yaw follows the
+        // wheel angle — not the raw input — a half-wound rack yaws half as
+        // hard, and residual lock keeps biting briefly after release.
         let pace = self.speed.abs();
         if pace > params.steer_deadband {
             let ramp = params.grip_ramp.max(1.0);
             let fade = params.high_speed_fade.clamp(0.0, 0.9);
             let top = params.max_forward.max(1.0);
             let grip = (pace / ramp).min(1.0) * (1.0 - fade * (pace / top).min(1.0));
+            let lock_frac = self.steer_angle / max_lock;
             let direction = if self.speed >= 0.0 { 1.0 } else { -1.0 };
-            self.heading += steer * params.turn_rate * grip * direction * dt;
+            self.heading += lock_frac * params.turn_rate * grip * direction * dt;
         }
 
         // --- Integrate position along the (possibly new) heading ---
@@ -349,11 +405,133 @@ mod drive_tests {
     }
 
     #[test]
+    fn steering_winds_gradually_not_instant() {
+        // One frame of full lock must only *start* the rack moving —
+        // 0° → ~3°, never 0° → 35°.
+        let mut s = DriveState::default();
+        let full_lock = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        s.step(full_lock, &params(), 1.0 / 60.0);
+        let max = params().max_steer_angle;
+        assert!(s.steer_angle > 0.0, "rack didn't move: {}", s.steer_angle);
+        assert!(
+            s.steer_angle < max,
+            "rack snapped to lock: {} >= {max}",
+            s.steer_angle
+        );
+    }
+
+    #[test]
+    fn steering_reaches_full_lock_when_held() {
+        let mut s = DriveState::default();
+        let full_lock = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        s.step(full_lock, &params(), 1.0);
+        assert!(
+            (s.steer_angle - params().max_steer_angle).abs() < 1e-4,
+            "angle: {}",
+            s.steer_angle
+        );
+    }
+
+    #[test]
+    fn steering_unwinds_gradually_on_release() {
+        // Park the rack at full lock, release, and watch it glide home
+        // through intermediate angles instead of snapping to center.
+        let mut s = DriveState {
+            steer_angle: params().max_steer_angle,
+            ..Default::default()
+        };
+        let release = DriveInput::default();
+        s.step(release, &params(), 1.0 / 60.0);
+        assert!(
+            s.steer_angle > 0.0 && s.steer_angle < params().max_steer_angle,
+            "angle: {}",
+            s.steer_angle
+        );
+        s.step(release, &params(), 1.0);
+        assert_eq!(s.steer_angle, 0.0);
+    }
+
+    #[test]
+    fn centering_beats_winding() {
+        // Spring-assisted return is faster than winding on: fewer frames
+        // lock → center than center → lock.
+        fn frames_to(mut s: DriveState, input: DriveInput, done: impl Fn(f32) -> bool) -> u32 {
+            let p = params();
+            for i in 1..=600 {
+                s.step(input, &p, 1.0 / 60.0);
+                if done(s.steer_angle) {
+                    return i;
+                }
+            }
+            panic!("rack never arrived");
+        }
+        let lock = params().max_steer_angle;
+        let wind = frames_to(
+            DriveState::default(),
+            DriveInput {
+                throttle: 0.0,
+                steer: 1.0,
+            },
+            |a| a >= lock,
+        );
+        let unwind = frames_to(
+            DriveState {
+                steer_angle: lock,
+                ..Default::default()
+            },
+            DriveInput::default(),
+            |a| a <= 0.0,
+        );
+        assert!(unwind < wind, "wind {wind} vs unwind {unwind}");
+    }
+
+    #[test]
+    fn residual_lock_still_yaws_after_release() {
+        // Yaw follows the *wheels*, not the fingers: with the rack still
+        // half-wound and zero input, a moving truck keeps turning.
+        let mut s = DriveState {
+            speed: 200.0,
+            steer_angle: params().max_steer_angle * 0.5,
+            ..Default::default()
+        };
+        // Frame-sized step: the spring only unwinds part-way, so the
+        // leftover lock still bites.
+        s.step(DriveInput::default(), &params(), 1.0 / 60.0);
+        assert!(s.steer_angle > 0.0, "rack snapped: {}", s.steer_angle);
+        assert!(s.heading > 0.0, "heading: {}", s.heading);
+    }
+
+    #[test]
+    fn sustained_lock_turns_hard() {
+        // Held lock at pace produces a serious yaw rate (sanity: the new
+        // rack preserves the old arcade eagerness once wound up).
+        let mut s = DriveState {
+            speed: 400.0,
+            ..Default::default()
+        };
+        let hold = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        for _ in 0..30 {
+            s.step(hold, &params(), 1.0 / 60.0);
+        }
+        assert!(s.heading > 0.3, "heading: {}", s.heading);
+    }
+
+    #[test]
     fn zero_dt_is_a_noop() {
         let mut s = DriveState {
             pos: Vec2::new(3.0, 4.0),
             heading: 1.0,
             speed: 100.0,
+            ..Default::default()
         };
         let before = s;
         s.step(gas(), &params(), 0.0);

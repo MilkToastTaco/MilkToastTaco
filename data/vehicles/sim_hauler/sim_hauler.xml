@@ -12,13 +12,19 @@
          steer_deadband (px/s) = no steering below this pace;
          grip_ramp (px/s) = pace where steering reaches full bite;
          high_speed_fade (0-0.9) = turn lost at top speed;
+         steering: max_steer_angle_deg = full lock,
+         steer_speed_deg_s = rack wind-on, steer_return_deg_s = unwind
+         (wheels ramp through 0-5-...-lock, never snap);
          sprite_scale = art size multiplier;
          sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
-         art like the Ram top-down). Missing attrs derive from
+         art like the Ram top-down). Unstated accel derives from rated
+         engine power over mass; other missing attrs derive from
          <physics>; missing art falls back to the Ram top-down. -->
-    <arcade max_forward="368" max_reverse="121" accel="170" brake="434"
+    <arcade max_forward="368" max_reverse="121" accel="228" brake="434"
             rolling_drag="60" speed_drag="1.8" turn_rate="1.4"
             steer_deadband="40" grip_ramp="156" high_speed_fade="0.35"
+            max_steer_angle_deg="28" steer_speed_deg_s="120"
+            steer_return_deg_s="180"
             sprite_scale="1.4" sprite_rotation_deg="-180" />
 
     <!-- Simulator physics: ratings are COMPUTED (redline derives). -->
