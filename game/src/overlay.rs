@@ -1,13 +1,15 @@
 //! Minimal egui overlay on top of the Bevy 2D view (`overlay`).
 //!
-//! Thin MTT chrome only: a slim session bar (brand + mode pill + ❌ Close)
-//! and a bottom status bar (live speed/heading/position + FPS + controls
-//! hint). No side panels — the freeroam world stays fully visible. Runs in
-//! the [`EguiPrimaryContextPass`] schedule so it composites over the live
-//! 2D scene in the same window.
+//! Thin MTT chrome: a slim session bar (brand + mode pill + vehicle button
+//! + ❌ Close), a bottom status bar (live speed/heading/position + current
+//! vehicle + FPS + controls hint), and the vehicle switcher window (`V` or
+//! the top-bar button). No side panels otherwise — the freeroam world stays
+//! fully visible. Runs in the [`EguiPrimaryContextPass`] schedule so it
+//! composites over the live 2D scene in the same window.
 
 use crate::drive::DriveState;
 use crate::scene::RendererArgs;
+use crate::vehicles::{CurrentVehicle, SwitchVehicle, VehicleCatalog};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -23,16 +25,24 @@ impl Plugin for OverlayPlugin {
     }
 }
 
-// Per-frame UI pass: session bar on top, live drive readout along the
-// bottom. Returns `Result` — a missing egui context (e.g. headless test)
-// fails the system, never the app.
+// Per-frame UI pass: session bar on top, vehicle window center, live drive
+// readout along the bottom. Returns `Result` — a missing egui context
+// (e.g. headless test) fails the system, never the app.
 fn overlay_ui_system(
     state: Res<DriveState>,
     args: Res<RendererArgs>,
+    catalog: Option<Res<VehicleCatalog>>,
+    current: Option<Res<CurrentVehicle>>,
     diagnostics: Res<DiagnosticsStore>,
+    keys: Res<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
+    mut switch: MessageWriter<SwitchVehicle>,
     mut contexts: EguiContexts,
+    mut menu_open: Local<bool>,
 ) -> Result {
+    if keys.just_pressed(KeyCode::KeyV) {
+        *menu_open = !*menu_open;
+    }
     let ctx = contexts.ctx_mut()?;
     // Root Ui on the background layer: panels anchor to it, and the 2D
     // scene shows through everywhere the panels don't cover.
@@ -44,7 +54,14 @@ fn overlay_ui_system(
             .max_rect(ctx.viewport_rect()),
     );
 
-    // Slim session bar: brand dot + mode pill left, close pinned right.
+    let current_name = current
+        .as_ref()
+        .and_then(|c| catalog.as_ref()?.get(&c.id))
+        .map(|e| e.name.clone())
+        .unwrap_or_else(|| "Ram 2500".to_string());
+    let catalog_len = catalog.as_ref().map(|c| c.len()).unwrap_or(0);
+
+    // Slim session bar: brand + mode left, vehicle menu + close right.
     egui::Panel::top("mtt_session_bar").show(&mut viewport_ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(
@@ -62,14 +79,133 @@ fn overlay_ui_system(
                 if ui.small_button("❌ Close").clicked() {
                     exit.write(AppExit::Success);
                 }
+                let btn = if *menu_open {
+                    "▾ Vehicles"
+                } else {
+                    "▸ Vehicles"
+                };
+                if ui
+                    .small_button(format!("{btn} · {current_name} ({catalog_len})"))
+                    .on_hover_text("Switch vehicle (V)")
+                    .clicked()
+                {
+                    *menu_open = !*menu_open;
+                }
             });
         });
     });
 
+    // Vehicle switcher: scrollable roster with per-vehicle feel + art state.
+    if *menu_open {
+        let mut close = false;
+        let mut want: Option<String> = None;
+        egui::Window::new(format!("Vehicles ({catalog_len}) — V to close"))
+            .id("mtt_vehicle_menu".into())
+            .default_size([420.0, 380.0])
+            .show(ctx, |ui| {
+                ui.small("WASD/arrows drive · switching keeps position, zeroes speed.");
+                ui.separator();
+                match (catalog.as_ref(), current.as_ref()) {
+                    (Some(catalog), Some(current)) => {
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            for entry in &catalog.entries {
+                                let is_current = entry.id == current.id;
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.strong(&entry.name);
+                                            if is_current {
+                                                ui.label(
+                                                    egui::RichText::new("● current")
+                                                        .small()
+                                                        .color(egui::Color32::from_rgb(
+                                                            120, 220, 130,
+                                                        )),
+                                                );
+                                            }
+                                            if entry.uses_fallback_art {
+                                                ui.label(
+                                                    egui::RichText::new("ram art")
+                                                        .small()
+                                                        .weak(),
+                                                )
+                                                .on_hover_text(
+                                                    "No top-down art for this \
+                                                     vehicle yet — driving on \
+                                                     the Ram 2500 fallback sprite.",
+                                                );
+                                            }
+                                        });
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{} · {} · {:.0} kg · {:.0} km/h sim · \
+                                                 accel {:.0} · brake {:.0} · turn {:.1} rad/s",
+                                                entry.id,
+                                                entry.category,
+                                                entry.mass_kg,
+                                                entry.top_speed_kmh,
+                                                entry.params.accel,
+                                                entry.params.brake,
+                                                entry.params.turn_rate,
+                                            ))
+                                            .small()
+                                            .weak()
+                                            .monospace(),
+                                        );
+                                        if !entry.description.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(&entry.description)
+                                                    .small()
+                                                    .weak(),
+                                            );
+                                        }
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if is_current {
+                                                ui.add_enabled(
+                                                    false,
+                                                    egui::Button::new("Driving"),
+                                                );
+                                            } else if ui.button("Drive →").clicked() {
+                                                want = Some(entry.id.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.separator();
+                            }
+                        });
+                    }
+                    _ => {
+                        ui.label("Vehicle catalog still loading…");
+                    }
+                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("Close (V)").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if let Some(id) = want {
+            switch.write(SwitchVehicle(id));
+        }
+        if close {
+            *menu_open = false;
+        }
+    }
+
     // Status bar: live drive readout left, FPS + hints right.
     egui::Panel::bottom("mtt_status_bar").show(&mut viewport_ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(drive_text(&state, &args)).monospace());
+            ui.label(egui::RichText::new(drive_text(
+                &state,
+                &args,
+                catalog.as_deref(),
+                current.as_deref(),
+            ))
+            .monospace());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(fps_text(&diagnostics))
@@ -78,7 +214,7 @@ fn overlay_ui_system(
                         .monospace(),
                 );
                 ui.label(
-                    egui::RichText::new("WASD/arrows drive · R reset · Esc quit")
+                    egui::RichText::new("WASD/arrows drive · V vehicles · R reset · Esc quit")
                         .small()
                         .weak(),
                 );
@@ -89,23 +225,49 @@ fn overlay_ui_system(
 }
 
 // One-line drive readout: speed (arcade km/h + raw px/s), compass-ish
-// heading in degrees, world position, and the art file actually loaded
-// (so a `--vehicle` miss shows up here instead of failing silently).
-fn drive_text(state: &DriveState, args: &RendererArgs) -> String {
-    let file = args
-        .vehicle_file
-        .rsplit('/')
-        .next()
-        .unwrap_or(&args.vehicle_file);
+// heading in degrees, world position, current vehicle (+ fallback marker)
+// and the art file actually loaded (so a miss shows up here instead of
+// failing silently).
+fn drive_text(
+    state: &DriveState,
+    args: &RendererArgs,
+    catalog: Option<&VehicleCatalog>,
+    current: Option<&CurrentVehicle>,
+) -> String {
+    let (vehicle_label, file) = match (catalog, current) {
+        (Some(catalog), Some(current)) => match catalog.get(&current.id) {
+            Some(e) => {
+                let f = e
+                    .asset_file
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&e.asset_file);
+                let fallback = if e.uses_fallback_art { " [ram art]" } else { "" };
+                (format!("{}{}", e.name, fallback), f.to_string())
+            }
+            None => ("?".to_string(), fallback_file(args)),
+        },
+        _ => ("?".to_string(), fallback_file(args)),
+    };
     format!(
-        "{:.0} km/h ({:.0} px/s) · hdg {:03.0}° · x {:+.0} y {:+.0} · {}",
+        "{:.0} km/h ({:.0} px/s) · hdg {:03.0}° · x {:+.0} y {:+.0} · {} · {}",
         state.speed_kmh(),
         state.speed,
         state.heading.to_degrees().rem_euclid(360.0),
         state.pos.x,
         state.pos.y,
+        vehicle_label,
         file,
     )
+}
+
+fn fallback_file(args: &RendererArgs) -> String {
+    args
+        .vehicle_file
+        .rsplit('/')
+        .next()
+        .unwrap_or(&args.vehicle_file)
+        .to_string()
 }
 
 // Human FPS readout for the status bar ("—" until diagnostics warm up).
@@ -120,22 +282,63 @@ fn fps_text(diagnostics: &DiagnosticsStore) -> String {
 #[cfg(test)]
 mod overlay_tests {
     use super::*;
+    use crate::drive::DriveParams;
+
+    fn catalog_with_ram() -> (VehicleCatalog, CurrentVehicle) {
+        let entry = crate::vehicles::VehicleEntry {
+            id: "dodge_ram_2500".to_string(),
+            name: "Dodge Ram 2500".to_string(),
+            category: "trucks".to_string(),
+            family: "dodge_ram_2500".to_string(),
+            year: Some(2018),
+            description: String::new(),
+            asset_file: crate::scene::DEFAULT_VEHICLE_FILE.to_string(),
+            uses_fallback_art: false,
+            params: DriveParams::default(),
+            sprite_scale: 1.0,
+            sprite_rotation_deg: -180.0,
+            top_speed_kmh: 160.0,
+            mass_kg: 3200.0,
+        };
+        (
+            VehicleCatalog {
+                entries: vec![entry],
+            },
+            CurrentVehicle {
+                id: "dodge_ram_2500".to_string(),
+                index: 0,
+                generation: 0,
+            },
+        )
+    }
 
     #[test]
-    fn drive_line_names_speed_heading_and_file() {
+    fn drive_line_names_speed_heading_vehicle_and_file() {
         let state = DriveState {
             pos: Vec2::new(10.0, -20.0),
             heading: 0.0,
             speed: 100.0,
         };
         let args = RendererArgs::default();
-        let line = drive_text(&state, &args);
+        let (catalog, current) = catalog_with_ram();
+        let line = drive_text(&state, &args, Some(&catalog), Some(&current));
         assert!(line.contains("km/h"), "line: {line}");
         assert!(line.contains("hdg"), "line: {line}");
+        assert!(line.contains("Dodge Ram 2500"), "line: {line}");
         assert!(
             line.contains("ram_2500_2025_stock_topdown.png"),
             "line: {line}"
         );
+    }
+
+    #[test]
+    fn fallback_art_is_badged_in_the_readout() {
+        let state = DriveState::default();
+        let args = RendererArgs::default();
+        let (mut catalog, current) = catalog_with_ram();
+        catalog.entries[0].uses_fallback_art = true;
+        let line = drive_text(&state, &args, Some(&catalog), Some(&current));
+        assert!(line.contains("[ram art]"), "line: {line}");
     }
 
     #[test]
@@ -145,7 +348,15 @@ mod overlay_tests {
             heading: -std::f32::consts::FRAC_PI_2,
             ..Default::default()
         };
-        let line = drive_text(&state, &RendererArgs::default());
+        let (catalog, current) = catalog_with_ram();
+        let line = drive_text(&state, &RendererArgs::default(), Some(&catalog), Some(&current));
         assert!(line.contains("hdg 270°"), "line: {line}");
+    }
+
+    #[test]
+    fn missing_catalog_never_panics() {
+        let state = DriveState::default();
+        let line = drive_text(&state, &RendererArgs::default(), None, None);
+        assert!(line.contains("km/h"), "line: {line}");
     }
 }

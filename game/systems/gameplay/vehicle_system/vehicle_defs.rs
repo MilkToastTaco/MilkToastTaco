@@ -59,6 +59,13 @@ const CLEAR_PART_REFS: &[&str] = &["none", "off", "-", "no"];
 /// they are validated and dashboard-visible, but no gameplay reads them yet.
 pub const META_BLOCKS: &[&str] = &["economy", "insurance", "compliance"];
 
+/// Arcade top-down tuning blocks (`<arcade>` + `<drive>` alias). Plain
+/// vehicle data like [`META_BLOCKS`]: never resolve `part="..."` refs.
+/// Merged into a single `blocks["arcade"]` entry (`<arcade>` wins
+/// per-attribute, `<drive>` fills gaps, child wins through `extends`).
+/// See `vehicle_arcade.rs` for semantics + `<physics>` derivation fallback.
+pub const ARCADE_BLOCKS: &[&str] = &["arcade", "drive"];
+
 /// Insurance cover classes (`<insurance type="...">`). Stored as `u8` in
 /// [`InsuranceSpec::ins_type`]; use [`insurance_label`] for the display name.
 pub const INSURANCE_DRIVER: u8 = 1;
@@ -438,6 +445,24 @@ fn parse_raw_vehicle_el(
             .unwrap_or_default();
         blocks.insert(b.to_string(), spec);
     }
+    // Arcade top-down tuning: `<drive>` alias merged first, `<arcade>`
+    // wins per-attribute. Stored as plain `blocks["arcade"]` (no part
+    // refs); empty when neither block is stated (callers derive from
+    // `<physics>` instead — see vehicle_arcade.rs).
+    {
+        let mut arcade = el
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "drive")
+            .map(|n| parse_spec_element(n, &["description"]))
+            .unwrap_or_default();
+        let over = el
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "arcade")
+            .map(|n| parse_spec_element(n, &["description"]))
+            .unwrap_or_default();
+        arcade.extend(over);
+        blocks.insert("arcade".to_string(), arcade);
+    }
     // Meta blocks (economy / insurance / compliance): plain data, no part
     // refs, merged through `extends` like cargo below.
     let mut meta = HashMap::new();
@@ -512,6 +537,13 @@ fn merged_raw(raw: &RawVehicle, base: Option<&RawVehicle>) -> RawVehicle {
                 };
                 blocks.insert(name.to_string(), merged);
             }
+            // Arcade tuning merges per-attribute like cargo: a facelift
+            // tweaks one knob (e.g. turn_rate) while inheriting the rest.
+            // (`blocks["arcade"]` already holds `<drive>`+`<arcade>` merged
+            // per file — see parse_raw_vehicle_el.)
+            let mut arcade_merged = b.blocks.get("arcade").cloned().unwrap_or_default();
+            arcade_merged.extend(raw.blocks.get("arcade").cloned().unwrap_or_default());
+            blocks.insert("arcade".to_string(), arcade_merged);
             let mut damage = b.damage_weights.clone();
             damage.extend(raw.damage_weights.clone());
             let mut cargo = b.cargo.clone();
@@ -689,6 +721,19 @@ fn def_from_merged(
         def.blocks.insert(block.to_string(), spec);
         def.part_keys.insert(block.to_string(), key);
     }
+    // Arcade tuning: plain data, no part refs — copy the merged
+    // `<drive>`+`<arcade>` map straight through (empty = derive from
+    // `<physics>` at use time; see vehicle_arcade.rs).
+    def.blocks.insert(
+        "arcade".to_string(),
+        m.blocks.get("arcade").cloned().unwrap_or_default(),
+    );
+    // Keep the `<drive>` alias visible too so dashboards can echo the
+    // author's original spelling when only the alias was stated.
+    def.blocks.insert(
+        "drive".to_string(),
+        m.blocks.get("drive").cloned().unwrap_or_default(),
+    );
     enforce_fitment(&mut def, parts, warn);
     def
 }

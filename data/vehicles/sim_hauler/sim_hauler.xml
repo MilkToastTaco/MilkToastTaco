@@ -3,6 +3,24 @@
 <vehicle id="sim_hauler" name="Sim Hauler 6x4" category="trucks" year="2019">
     <description>Heavy hauler for mass/physics edge cases.</description>
     <physics mass_kg="8200" top_speed_kmh="120" accel_ms2="2.5" brake_ms2="7.0" drag="0.6" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         max_forward/max_reverse = top speeds, px/s;
+         accel/brake = throttle/braking, px/s^2;
+         rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;
+         turn_rate (rad/s) = yaw at full lock;
+         steer_deadband (px/s) = no steering below this pace;
+         grip_ramp (px/s) = pace where steering reaches full bite;
+         high_speed_fade (0-0.9) = turn lost at top speed;
+         sprite_scale = art size multiplier;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
+         art like the Ram top-down). Missing attrs derive from
+         <physics>; missing art falls back to the Ram top-down. -->
+    <arcade max_forward="368" max_reverse="121" accel="170" brake="434"
+            rolling_drag="60" speed_drag="1.8" turn_rate="1.4"
+            steer_deadband="40" grip_ramp="156" high_speed_fade="0.35"
+            sprite_scale="1.4" sprite_rotation_deg="-180" />
+
     <!-- Simulator physics: ratings are COMPUTED (redline derives). -->
     <engine displacement_cc="12000" cylinders="6" compression_ratio="17.5"
             fuel_type="diesel" boost_ratio="2.6" />

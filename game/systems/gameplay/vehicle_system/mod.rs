@@ -30,6 +30,8 @@
 //! - [`vehicle_turbo`] — boost scaling + fuel penalty
 //! - [`vehicle_transmission`] — gearbox spec + gear estimate
 //! - [`vehicle_physics`] — v1 arcade kinematics
+//! - [`vehicle_arcade`] — top-down `<arcade>` tuning + art fallback bridge
+//!   into the Bevy freeroam driving model (`game/src/drive.rs`)
 //! - [`vehicle_fuel`] — tank math
 //! - [`vehicle_damage`] — weighted condition
 //! - [`vehicle_controller`] — input clamping + steering
@@ -49,6 +51,7 @@
 //!   mid-tick; here [`vehicle_system::VehicleSystem::set_cargo_weight`]
 //!   supplies the lookup (defaults to unladen).
 
+pub mod vehicle_arcade;
 pub mod vehicle_brakes;
 pub mod vehicle_controller;
 pub mod vehicle_damage;

@@ -117,12 +117,12 @@ pub fn is_starved(fuel_l: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gameplay::vehicle_system::vehicle_parts::PartRegistry;
-    use crate::gameplay::vehicle_system::vehicle_defs::VehicleDefs;
+    use crate::vehicle_system::vehicle_parts::PartRegistry;
+    use crate::vehicle_system::vehicle_defs::VehicleDefs;
     use std::sync::Arc;
 
     fn def_from_xml(xml: &str) -> VehicleDef {
-        let warn: crate::gameplay::vehicle_system::vehicle_parts::WarnSink =
+        let warn: crate::vehicle_system::vehicle_parts::WarnSink =
             Arc::new(|_: String| {});
         let parts = PartRegistry::new(warn.clone());
         let mut defs = VehicleDefs::new(warn);

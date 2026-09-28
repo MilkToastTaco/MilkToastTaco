@@ -10,6 +10,24 @@
 <vehicle id="sim_sedan" name="Sim Sedan" category="cars" year="1998">
     <description>Light runabout used for sim v1 testing.</description>
     <physics mass_kg="1320" top_speed_kmh="185" accel_ms2="6.0" brake_ms2="12.0" drag="0.35" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         max_forward/max_reverse = top speeds, px/s;
+         accel/brake = throttle/braking, px/s^2;
+         rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;
+         turn_rate (rad/s) = yaw at full lock;
+         steer_deadband (px/s) = no steering below this pace;
+         grip_ramp (px/s) = pace where steering reaches full bite;
+         high_speed_fade (0-0.9) = turn lost at top speed;
+         sprite_scale = art size multiplier;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
+         art like the Ram top-down). Missing attrs derive from
+         <physics>; missing art falls back to the Ram top-down. -->
+    <arcade max_forward="567" max_reverse="180" accel="408" brake="744"
+            rolling_drag="60" speed_drag="1.8" turn_rate="3.18"
+            steer_deadband="40" grip_ramp="106" high_speed_fade="0.45"
+            sprite_scale="1.0" sprite_rotation_deg="-180" />
+
     <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md).
          Explicit redline: family sedan valvetrain, not piston-speed. -->
     <engine displacement_cc="2000" cylinders="4" compression_ratio="10.5"

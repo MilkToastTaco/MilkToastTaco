@@ -3,9 +3,28 @@
     2018 Dodge Ram 1500 — light-duty petrol Ram, separate family from
     dodge_ram_2500 (HD diesel). Parts under data/vehicle_parts/dodge/.
 -->
-<vehicle id="2018_dodge_ram_1500" name="Dodge Ram 1500 2018" category="trucks" year="2018">
+<vehicle id="2018_dodge_ram_1500"
+          image="ram/ram_2500_2025_stock_topdown.png" name="Dodge Ram 1500 2018" category="trucks" year="2018">
     <description>Half-ton petrol Ram. Hemi V8, 8-speed, coil-sprung rear.</description>
     <physics mass_kg="2350" top_speed_kmh="175" accel_ms2="5.5" brake_ms2="10.0" drag="0.43" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         max_forward/max_reverse = top speeds, px/s;
+         accel/brake = throttle/braking, px/s^2;
+         rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;
+         turn_rate (rad/s) = yaw at full lock;
+         steer_deadband (px/s) = no steering below this pace;
+         grip_ramp (px/s) = pace where steering reaches full bite;
+         high_speed_fade (0-0.9) = turn lost at top speed;
+         sprite_scale = art size multiplier;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
+         art like the Ram top-down). Missing attrs derive from
+         <physics>; missing art falls back to the Ram top-down. -->
+    <arcade max_forward="537" max_reverse="177" accel="374" brake="620"
+            rolling_drag="60" speed_drag="1.8" turn_rate="1.79"
+            steer_deadband="40" grip_ramp="156" high_speed_fade="0.45"
+            sprite_scale="1.0" sprite_rotation_deg="-180" />
+
     <engine part="dodge/hemi_5_7" />
     <fuel capacity_l="98" type="petrol" usage_l_per_100km="13.2" />
     <transmission part="dodge/8HP70" />

@@ -14,7 +14,8 @@ one vehicle doc, make it this one.
    `physics`, `engine`, `fuel`, `transmission`, `drivetrain`, `differential`,
    `wheels`, `tires`, `suspension`, `steering`, `brakes`, `electrical`,
    `turbo`, `starter`, `crankshaft`, `injectors`, `pistons`, `radiator`,
-   `damage_weights`. Copy the closest sibling model and change
+   `damage_weights`, plus `arcade` (top-down driving feel — see below).
+   Copy the closest sibling model and change
    what differs (or use `extends=` — see below).
 4. **Reference parts, don't paste stats**: `<engine part="volvo/D13B" />`
    instead of inline numbers. Inline attributes still work and override the
@@ -116,6 +117,46 @@ showcase plus a thumbnail in the lineup. Resolution order per vehicle:
 So: drop a PNG in the right family folder and most vehicles need no XML
 change; use `image=` only to pin an exact variant (e.g. which Troopy spec
 photo represents the def).
+
+## Arcade top-down tuning (`<arcade>` — the freeroam driving feel)
+
+The Bevy game (`mtt_game`) drives every `data/vehicles/` def top-down, so
+each vehicle also carries one optional `<arcade>` block with the driving
+physics (units are arcade pixels; full semantics in `game/src/drive.rs`,
+resolution + `<physics>` derivation fallback in
+`game/systems/gameplay/vehicle_system/vehicle_arcade.rs`).
+`<drive>` is accepted as an alias (`<arcade>` wins per-attribute); the
+block merges through `extends=` like everything else.
+
+```xml
+<arcade max_forward="491" max_reverse="162" accel="272" brake="496"
+        rolling_drag="60" speed_drag="1.8" turn_rate="1.4"
+        steer_deadband="40" grip_ramp="156" high_speed_fade="0.35"
+        sprite_scale="1.15" sprite_rotation_deg="-180" />
+```
+
+| attr | meaning | rules |
+|---|---|---|
+| `max_forward` / `max_speed` / `max_fwd` | Top forward speed, px/s | `> 0` |
+| `max_reverse` / `max_rev` / `reverse_speed` | Top reverse speed, px/s (applied negated) | `> 0` |
+| `accel` / `acceleration` | Throttle acceleration, px/s² | `> 0` |
+| `brake` / `braking` | Braking against current motion, px/s² | `> 0` |
+| `rolling_drag` / `drag` | Constant coast-down, px/s² | `>= 0` |
+| `speed_drag` | Speed-proportional coast-down, 1/s | `>= 0` |
+| `turn_rate` / `turn_speed` / `yaw_rate` | Max yaw at full lock, rad/s | `0.1`–`8.0` |
+| `steer_deadband` / `deadband` | No steering below this pace, px/s | `>= 0` |
+| `grip_ramp` / `grip_ramp_speed` | Pace where steering reaches full bite, px/s (lower = twitchier at parking speeds) | `1`–`1000` |
+| `high_speed_fade` / `fade` | Fraction of turn lost at top speed (high-speed stability) | `0.0`–`0.9` |
+| `sprite_scale` / `scale` | Art size multiplier over the 180×80 base | `0.2`–`4.0` |
+| `sprite_rotation_deg` / `rotation_deg` | Art yaw offset (`-180` = nose-at-minus-X art like the Ram top-down) | free number |
+
+Omit the whole block (or any attribute) and the game derives sensible
+values from `<physics>` (`mass_kg`, `top_speed_kmh`, `accel_ms2`,
+`brake_ms2`) — light + powerful reads zippy, heavy reads barge-like — so
+old files drive fine with zero edits. Stated art resolves under
+`assets/2D/vehicles_full/`; anything missing falls back to the Ram 2500
+top-down (`ram/ram_2500_2025_stock_topdown.png`), badged as `ram art` in
+the in-game vehicle menu so gaps are visible, not silent.
 
 ## Economy, insurance & compliance blocks (future-proof)
 

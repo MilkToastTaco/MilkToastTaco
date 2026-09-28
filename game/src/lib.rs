@@ -1,14 +1,19 @@
 //! mtt_game library root.
 //!
+//! mtt_game library root.
+//!
 //! The game owns its own OS window + event loop (Bevy 2D top-down driving),
 //! with a minimal MTT readout drawn *on top of* the world via `bevy_egui`.
-//! The driving world (follow camera, Ram 2500 truck sprite, arcade physics
-//! in [`drive`]) lives in [`scene`]; the overlay lives in [`overlay`].
+//! The driving world (follow camera, vehicle sprite, arcade physics in
+//! [`drive`]) lives in [`scene`]; the drivable roster (real
+//! `data/vehicles/` defs + per-vehicle arcade tuning + art fallback) lives
+//! in [`vehicles`]; the overlay lives in [`overlay`].
 //!
 //! Launched from the `mtt_launcher` (which passes `--mode=`/`--profile=`/
 //! `--save=` like before — accepted and ignored for now, save wiring comes
 //! later), or directly via `cargo run -p mtt_game`. `--vehicle <stem>`
-//! picks the truck art for test-driving other rigs.
+//! picks the starting vehicle (catalog id or art stem); `V` in-game opens
+//! the vehicle switcher.
 //!
 //! [`run`] composes everything for the thin `src/main.rs` binary entry.
 
@@ -18,11 +23,20 @@ use bevy::prelude::*;
 pub mod drive;
 pub mod overlay;
 pub mod scene;
+pub mod vehicles;
+
+// The data-driven vehicle sim lives under `game/systems/` (see
+// `game/systems/gameplay/vehicle_system/`). It is wired here so the Bevy
+// game can list real `data/vehicles/` defs, derive per-vehicle arcade
+// tuning + art, and offer in-game switching — no hardcoded truck.
+#[path = "../systems/gameplay/vehicle_system/mod.rs"]
+pub mod vehicle_system;
 
 // Re-export the pieces integrators reach for most often.
 pub use drive::{DriveInput, DriveParams, DriveState, PlayerTruck};
 pub use overlay::OverlayPlugin;
 pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
+pub use vehicles::{CurrentVehicle, VehicleCatalog, VehicleEntry, VehiclesPlugin};
 
 // Entry point shared by the binary: 2D Bevy window (titled as the game) +
 // frame-time diagnostics (feeds the overlay FPS readout) + driving world +
@@ -63,6 +77,9 @@ pub fn run() {
         .insert_resource(args)
         .add_plugins((
             drive::DrivePlugin,
+            // Catalog before the scene so the truck sprite spawns with the
+            // selected vehicle's art + scale on frame one.
+            VehiclesPlugin,
             ScenePlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),

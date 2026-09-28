@@ -3,6 +3,24 @@
 <vehicle id="sim_tractor" name="Sim Tractor" category="tractors" year="2015">
     <description>Slow field tractor; good for low-speed tick checks.</description>
     <physics mass_kg="4800" top_speed_kmh="42" accel_ms2="2.0" brake_ms2="6.0" drag="0.8" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         max_forward/max_reverse = top speeds, px/s;
+         accel/brake = throttle/braking, px/s^2;
+         rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;
+         turn_rate (rad/s) = yaw at full lock;
+         steer_deadband (px/s) = no steering below this pace;
+         grip_ramp (px/s) = pace where steering reaches full bite;
+         high_speed_fade (0-0.9) = turn lost at top speed;
+         sprite_scale = art size multiplier;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
+         art like the Ram top-down). Missing attrs derive from
+         <physics>; missing art falls back to the Ram top-down. -->
+    <arcade max_forward="230" max_reverse="80" accel="136" brake="372"
+            rolling_drag="60" speed_drag="1.8" turn_rate="1.4"
+            steer_deadband="40" grip_ramp="156" high_speed_fade="0.25"
+            sprite_scale="1.15" sprite_rotation_deg="-180" />
+
     <!-- Simulator physics: ratings are COMPUTED. Small turbo diesel. -->
     <engine displacement_cc="3300" cylinders="4" compression_ratio="17.0"
             fuel_type="diesel" boost_ratio="2.2" redline_rpm="2400" />

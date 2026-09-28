@@ -26,6 +26,11 @@ pub const SPRITE_BASE_ROTATION: f32 = -PI;
 pub const PX_S_TO_KMH: f32 = 0.15;
 
 // Arcade tuning knobs. One resource per game window (single truck).
+//
+// Every field is data-driven: vehicle XML files under `data/vehicles/`
+// carry an optional `<arcade .../>` block (see `vehicle_arcade.rs`) that
+// overrides these per vehicle; missing values fall back to the defaults
+// below or derive from the sim `<physics>` block.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct DriveParams {
     // Top forward speed, px/s.
@@ -44,6 +49,11 @@ pub struct DriveParams {
     pub turn_rate: f32,
     // Speed below which steering fades out completely, px/s.
     pub steer_deadband: f32,
+    // Speed (px/s) where steering grip saturates. Lower = twitchy at
+    // parking speeds, higher = lazier low-speed turn-in.
+    pub grip_ramp: f32,
+    // 0..1 fraction of turn lost at top speed (high-speed stability).
+    pub high_speed_fade: f32,
 }
 
 impl Default for DriveParams {
@@ -59,6 +69,8 @@ impl Default for DriveParams {
             speed_drag: 1.8,
             turn_rate: 2.8,
             steer_deadband: 40.0,
+            grip_ramp: 120.0,
+            high_speed_fade: 0.35,
         }
     }
 }
@@ -139,10 +151,13 @@ impl DriveState {
         // --- Lateral: arcade yaw, scaled by speed ---
         // No turn at a standstill (deadband), reduced twitch at pace, and
         // reversed steering while reversing (like a real car in reverse).
+        // `grip_ramp` / `high_speed_fade` are per-vehicle XML knobs.
         let pace = self.speed.abs();
         if pace > params.steer_deadband {
-            let grip = (pace / 120.0).min(1.0)
-                * (1.0 - 0.35 * (pace / params.max_forward).min(1.0));
+            let ramp = params.grip_ramp.max(1.0);
+            let fade = params.high_speed_fade.clamp(0.0, 0.9);
+            let top = params.max_forward.max(1.0);
+            let grip = (pace / ramp).min(1.0) * (1.0 - fade * (pace / top).min(1.0));
             let direction = if self.speed >= 0.0 { 1.0 } else { -1.0 };
             self.heading += steer * params.turn_rate * grip * direction * dt;
         }
@@ -154,6 +169,26 @@ impl DriveState {
     // Cosmetic dashboard conversion (overlay readout only).
     pub fn speed_kmh(&self) -> f32 {
         self.speed * PX_S_TO_KMH
+    }
+}
+
+// Per-vehicle sprite tuning (set by the vehicle catalog on switch).
+// `scale` multiplies the base truck size; `base_rotation` is added to the
+// physics heading (default [`SPRITE_BASE_ROTATION`], correct for the
+// nose-at-minus-X top-down art; side-view art can state its own offset
+// via `<arcade sprite_rotation_deg="...">`).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct DriveVisual {
+    pub scale: f32,
+    pub base_rotation: f32,
+}
+
+impl Default for DriveVisual {
+    fn default() -> Self {
+        DriveVisual {
+            scale: 1.0,
+            base_rotation: SPRITE_BASE_ROTATION,
+        }
     }
 }
 
@@ -171,6 +206,7 @@ impl Plugin for DrivePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DriveState>()
             .init_resource::<DriveParams>()
+            .init_resource::<DriveVisual>()
             .add_systems(Update, (drive_truck_system, sync_truck_transform_system).chain());
     }
 }
@@ -194,16 +230,17 @@ fn drive_truck_system(
 }
 
 // Push the physics state into the sprite transform (position + yaw with
-// the art-facing offset). Runs after [`drive_truck_system`] (chained).
+// the per-vehicle art-facing offset). Runs after [`drive_truck_system`]
+// (chained).
 fn sync_truck_transform_system(
     state: Res<DriveState>,
+    visual: Res<DriveVisual>,
     mut query: Query<&mut Transform, With<PlayerTruck>>,
 ) {
     for mut transform in &mut query {
         transform.translation.x = state.pos.x;
         transform.translation.y = state.pos.y;
-        transform.rotation =
-            Quat::from_rotation_z(state.heading + SPRITE_BASE_ROTATION);
+        transform.rotation = Quat::from_rotation_z(state.heading + visual.base_rotation);
     }
 }
 

@@ -2,6 +2,24 @@
 <vehicle id="2026_kubota_rtv_xg850_sidekick" name="Kubota RTV-XG850 Sidekick 2026" category="utv" year="2026">
     <description>Utility vehicle designed for performance and off-road versatility.</description>
     <physics mass_kg="799" top_speed_kmh="64" accel_ms2="3.5" brake_ms2="8.0" drag="0.5" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         max_forward/max_reverse = top speeds, px/s;
+         accel/brake = throttle/braking, px/s^2;
+         rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;
+         turn_rate (rad/s) = yaw at full lock;
+         steer_deadband (px/s) = no steering below this pace;
+         grip_ramp (px/s) = pace where steering reaches full bite;
+         high_speed_fade (0-0.9) = turn lost at top speed;
+         sprite_scale = art size multiplier;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
+         art like the Ram top-down). Missing attrs derive from
+         <physics>; missing art falls back to the Ram top-down. -->
+    <arcade max_forward="230" max_reverse="80" accel="238" brake="496"
+            rolling_drag="60" speed_drag="1.8" turn_rate="3.92"
+            steer_deadband="40" grip_ramp="96" high_speed_fade="0.25"
+            sprite_scale="0.8" sprite_rotation_deg="-180" />
+
     <engine part="kubota/kubota_851cc" />
     <fuel capacity_l="32" type="petrol" usage_l_per_100km="8.5" />
     <drivetrain layout="4x4" efficiency="0.85" />

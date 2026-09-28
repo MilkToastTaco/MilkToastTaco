@@ -10,12 +10,14 @@
 //! reference — on a perfectly uniform field you couldn't tell you were
 //! moving while the camera tracks the truck.
 //!
-//! Vehicle selection arrives via the [`RendererArgs`] resource (parsed from
-//! `--vehicle <stem>` in [`crate::run`]): `<stem>` maps to
-//! `assets/2D/vehicles_full/<stem>.png`, falling back to
-//! [`DEFAULT_VEHICLE_FILE`] when the flag is absent. Unknown stems fall
-//! back the same way (the overlay names the file actually loaded, so a
-//! miss is visible, not silent).
+//! Vehicle selection arrives via the [`crate::vehicles::VehicleCatalog`] +
+//! [`crate::vehicles::CurrentVehicle`] resources (built at startup from
+//! real `data/vehicles/` defs — art + per-vehicle `<arcade>` tuning, with
+//! missing art falling back to [`DEFAULT_VEHICLE_FILE`]). The legacy
+//! [`RendererArgs`] `--vehicle <stem>` flag still picks the *starting*
+//! vehicle (matched against catalog ids/art); in-game switching happens
+//! through the overlay vehicle menu (`V`). The overlay names the vehicle +
+//! file actually loaded, so a miss is visible, not silent.
 
 use crate::drive::{DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
 use bevy::prelude::*;
@@ -142,12 +144,30 @@ impl Plugin for ScenePlugin {
 }
 
 // One-shot world setup: follow camera, ground dots, spawn marker, shadow
-// plate + truck sprite.
+// plate + truck sprite. The sprite uses the catalog-selected vehicle when
+// the catalog is ready (normal path — `VehiclesPlugin` runs before this),
+// otherwise the `--vehicle` file / Ram fallback (headless tests, bare
+// `ScenePlugin` use).
 fn setup_scene(
     mut commands: Commands,
     args: Res<RendererArgs>,
     asset_server: Res<AssetServer>,
+    catalog: Option<Res<crate::vehicles::VehicleCatalog>>,
+    current: Option<Res<crate::vehicles::CurrentVehicle>>,
 ) {
+    let (vehicle_file, sprite_size) = match (catalog.as_ref(), current.as_ref()) {
+        (Some(catalog), Some(current)) if !catalog.is_empty() => {
+            let entry = catalog
+                .get(&current.id)
+                .or_else(|| catalog.entries.get(current.index))
+                .or_else(|| catalog.entries.first());
+            match entry {
+                Some(e) => (e.asset_file.clone(), TRUCK_SIZE * e.sprite_scale),
+                None => (args.vehicle_file.clone(), TRUCK_SIZE),
+            }
+        }
+        _ => (args.vehicle_file.clone(), TRUCK_SIZE),
+    };
     // 2D camera at the origin (follow system keeps it glued to the truck).
     commands.spawn((Camera2d::default(), Transform::from_xyz(0.0, 0.0, 999.0)));
 
@@ -192,12 +212,14 @@ fn setup_scene(
     ));
 
     // The truck itself. A missing file logs a Bevy asset error and leaves
-    // the plate visible — degraded, never a crash.
+    // the plate visible — degraded, never a crash. (The catalog resolves
+    // every entry to an on-disk file or the Ram fallback, so misses only
+    // happen on the bare-`ScenePlugin` path.)
     commands.spawn((
         Sprite {
-            image: asset_server.load(&args.vehicle_file),
+            image: asset_server.load(&vehicle_file),
             color: Color::WHITE,
-            custom_size: Some(TRUCK_SIZE),
+            custom_size: Some(sprite_size),
             ..default()
         },
         Transform::from_xyz(0.0, 0.0, 2.0)

@@ -22,7 +22,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::vehicle_defs::PART_BLOCKS;
-use super::vehicle_defs::{INSURANCE_AGRICULTURE, INSURANCE_DRIVER, META_BLOCKS};
+use super::vehicle_defs::{
+    ARCADE_BLOCKS, INSURANCE_AGRICULTURE, INSURANCE_DRIVER, META_BLOCKS,
+};
 use super::vehicle_parts::PART_TYPES;
 
 /// One validator finding.
@@ -61,6 +63,37 @@ impl ValidationIssue {
 /// reference itself; anything else unknown is a probable typo).
 pub fn known_attrs(block: &str) -> &'static [&'static str] {
     match block {
+        "arcade" | "drive" => &[
+            "max_forward",
+            "max_speed",
+            "max_fwd",
+            "max_reverse",
+            "max_rev",
+            "reverse_speed",
+            "accel",
+            "acceleration",
+            "accel_px_s2",
+            "brake",
+            "braking",
+            "brake_px_s2",
+            "rolling_drag",
+            "drag",
+            "speed_drag",
+            "turn_rate",
+            "turn_speed",
+            "yaw_rate",
+            "steer_deadband",
+            "deadband",
+            "grip_ramp",
+            "grip_ramp_speed",
+            "high_speed_fade",
+            "fade",
+            "sprite_scale",
+            "scale",
+            "sprite_rotation_deg",
+            "rotation_deg",
+            "sprite_rotation",
+        ],
         "physics" => &["mass_kg", "top_speed_kmh", "accel_ms2", "brake_ms2", "drag", "part"],
         "engine" => &[
             "power_kw",
@@ -449,6 +482,7 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                     && tag != "damage_weights"
                     && !PART_BLOCKS.contains(&tag.as_str())
                     && !META_BLOCKS.contains(&tag.as_str())
+                    && !ARCADE_BLOCKS.contains(&tag.as_str())
                 {
                     issues.push(ValidationIssue::warning(
                         &file,
@@ -553,6 +587,54 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                         &file,
                         format!("vehicle '{vid}' has non-positive top_speed_kmh"),
                     ));
+                }
+            }
+            for tag in ["arcade", "drive"] {
+                if let Some(a) = block(tag) {
+                    let bad_fwd = ["max_forward", "max_speed", "max_fwd"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| m <= 0.0);
+                    if bad_fwd {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!("vehicle '{vid}' <{tag}> has non-positive max_forward"),
+                        ));
+                    }
+                    let bad_turn = ["turn_rate", "turn_speed", "yaw_rate"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| !(0.1..=8.0).contains(&m));
+                    if bad_turn {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!("vehicle '{vid}' <{tag}> has turn_rate outside 0.1-8.0 rad/s"),
+                        ));
+                    }
+                    let bad_fade = ["high_speed_fade", "fade"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| !(0.0..=0.9).contains(&m));
+                    if bad_fade {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has high_speed_fade outside 0.0-0.9"
+                            ),
+                        ));
+                    }
+                    let bad_scale = ["sprite_scale", "scale"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| !(0.2..=4.0).contains(&m));
+                    if bad_scale {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has sprite_scale outside 0.2-4.0"
+                            ),
+                        ));
+                    }
                 }
             }
             if let Some(f) = block("fuel") {

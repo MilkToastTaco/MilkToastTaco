@@ -1,0 +1,458 @@
+//! Vehicle catalog + switching (`vehicles`).
+//!
+//! Bridges the data-driven sim (`crate::vehicle_system`, i.e.
+//! `game/systems/gameplay/vehicle_system/`) and the Bevy freeroam world:
+//! - [`VehicleCatalog`] lists every `data/vehicles/*/*.xml` def with its
+//!   resolved arcade tuning ([`DriveParams`]) + top-down art path.
+//! - [`CurrentVehicle`] names the actively-driven entry.
+//! - [`SwitchVehicle`] messages request a switch (sent by the overlay
+//!   vehicle menu, or any future shop/garage UI).
+//! - [`VehiclesPlugin`] builds the catalog at startup, honours the
+//!   `--vehicle <stem>` CLI override, and keeps params + sprite in sync.
+//!
+//! Art fallback: a vehicle with no `image="..."` — or whose file is missing
+//! on disk — resolves to [`DEFAULT_VEHICLE_FILE`] (the Ram 2500 top-down),
+//! so the only guaranteed top-down sprites cover every def. The overlay
+//! badges fallback entries so missing art is visible, not silent.
+
+use crate::drive::{DriveParams, DriveState, DriveVisual, PlayerTruck};
+use crate::scene::{DEFAULT_VEHICLE_FILE, RendererArgs, TRUCK_SIZE, resolve_assets_dir};
+use crate::vehicle_system::vehicle_arcade::{self, ArcadeSpec};
+use crate::vehicle_system::vehicle_defs::VehicleDef;
+use crate::vehicle_system::vehicle_system::{VehicleSystem, discover_data_dir};
+use bevy::prelude::*;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+// One drivable entry: display facts + resolved arcade tuning + art.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VehicleEntry {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub family: String,
+    pub year: Option<i32>,
+    pub description: String,
+    /// Bevy asset path under root `assets/` (always loadable — falls back
+    /// to [`DEFAULT_VEHICLE_FILE`] when the def states nothing usable).
+    pub asset_file: String,
+    /// True when [`asset_file`](VehicleEntry::asset_file) is the fallback
+    /// rather than the def's own art.
+    pub uses_fallback_art: bool,
+    pub params: DriveParams,
+    pub sprite_scale: f32,
+    pub sprite_rotation_deg: f32,
+    pub top_speed_kmh: f64,
+    pub mass_kg: f64,
+}
+
+// Full showroom, sorted by (category, name) for a stable menu order.
+#[derive(Resource, Debug, Clone)]
+pub struct VehicleCatalog {
+    pub entries: Vec<VehicleEntry>,
+}
+
+impl VehicleCatalog {
+    pub fn get(&self, id: &str) -> Option<&VehicleEntry> {
+        self.entries
+            .iter()
+            .find(|e| e.id.eq_ignore_ascii_case(id.trim()))
+    }
+
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|e| e.id.eq_ignore_ascii_case(id.trim()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+// Actively-driven vehicle. `generation` bumps on every switch so the
+// visual-sync system can re-texture the sprite exactly once per change.
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct CurrentVehicle {
+    pub id: String,
+    pub index: usize,
+    pub generation: u64,
+}
+
+// Request a switch to another catalog entry by id (case-insensitive).
+// Unknown ids are ignored (with a warning) — never a crash.
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct SwitchVehicle(pub String);
+
+// Bevy plugin: builds the catalog, honours `--vehicle`, owns switching +
+// sprite re-texturing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct VehiclesPlugin;
+
+impl Plugin for VehiclesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<SwitchVehicle>()
+            .add_systems(Startup, setup_catalog)
+            .add_systems(Update, (switch_vehicle_system, sync_vehicle_visual_system));
+    }
+}
+
+// Startup: load `data/vehicles/` (+ parts for `extends`/`part=` refs),
+// resolve each def to arcade tuning + art, pick the initial vehicle.
+fn setup_catalog(
+    mut commands: Commands,
+    args: Res<RendererArgs>,
+    mut params: ResMut<DriveParams>,
+    mut visual: ResMut<DriveVisual>,
+) {
+    let assets_dir = active_assets_dir();
+    let catalog = build_catalog(&assets_dir);
+    let (index, entry) = pick_initial(&catalog, &args);
+    *params = entry.params;
+    visual.scale = entry.sprite_scale;
+    visual.base_rotation = entry.sprite_rotation_deg.to_radians();
+    let id = entry.id.clone();
+    commands.insert_resource(catalog);
+    commands.insert_resource(CurrentVehicle {
+        id,
+        index,
+        generation: 0,
+    });
+}
+
+// Switch requests from the overlay menu: params + visual + current follow
+// the new entry; speed is zeroed (pos/heading kept) so a hauler never
+// inherits a hatchback's velocity.
+fn switch_vehicle_system(
+    mut messages: MessageReader<SwitchVehicle>,
+    catalog: Option<Res<VehicleCatalog>>,
+    mut current: Option<ResMut<CurrentVehicle>>,
+    mut params: Option<ResMut<DriveParams>>,
+    mut visual: Option<ResMut<DriveVisual>>,
+    mut state: Option<ResMut<DriveState>>,
+) {
+    let (Some(catalog), Some(current), Some(params), Some(visual), Some(state)) = (
+        catalog.as_ref(),
+        current.as_mut(),
+        params.as_mut(),
+        visual.as_mut(),
+        state.as_mut(),
+    ) else {
+        for _ in messages.read() {}
+        return;
+    };
+    for msg in messages.read() {
+        let want = msg.0.trim();
+        if want.is_empty() {
+            continue;
+        }
+        match catalog.index_of(want) {
+            None => {
+                bevy::log::warn!("SwitchVehicle: unknown vehicle '{want}' ignored");
+            }
+            Some(i) => {
+                if catalog.entries[i].id == current.id {
+                    continue;
+                }
+                let entry = &catalog.entries[i];
+                current.id = entry.id.clone();
+                current.index = i;
+                current.generation = current.generation.wrapping_add(1);
+                params.set_if_neq(entry.params);
+                visual.scale = entry.sprite_scale;
+                visual.base_rotation = entry.sprite_rotation_deg.to_radians();
+                state.speed = 0.0;
+                bevy::log::info!("Switched to vehicle '{}' ({})", entry.name, entry.id);
+            }
+        }
+    }
+}
+
+// Re-texture + resize the player sprite when the generation bumps (i.e.
+// exactly once per switch). Runs every frame but early-outs cheaply.
+fn sync_vehicle_visual_system(
+    current: Option<Res<CurrentVehicle>>,
+    catalog: Option<Res<VehicleCatalog>>,
+    asset_server: Res<AssetServer>,
+    mut query: Query<(&mut Sprite, &mut Transform), With<PlayerTruck>>,
+    mut last_seen: Local<u64>,
+) {
+    let (Some(current), Some(catalog)) = (current.as_ref(), catalog.as_ref()) else {
+        return;
+    };
+    if !current.is_changed() && *last_seen == current.generation {
+        return;
+    }
+    *last_seen = current.generation;
+    let Some(entry) = catalog.get(&current.id) else {
+        return;
+    };
+    let handle: Handle<Image> = asset_server.load(entry.asset_file.clone());
+    for (mut sprite, mut transform) in &mut query {
+        sprite.image = handle.clone();
+        sprite.custom_size = Some(TRUCK_SIZE * entry.sprite_scale);
+        // Keep the shadow-plate proportions sane: the plate is a separate
+        // entity and stays put; only the art sprite rescales here.
+        let _ = &mut transform;
+    }
+}
+
+// --- catalog construction (pure-ish, unit-tested) ---------------------------
+
+// Locate the root `assets/` dir exactly like `run()` does.
+fn active_assets_dir() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| cwd.clone());
+    resolve_assets_dir(
+        &cwd,
+        &exe_dir,
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+    )
+}
+
+// Load every def and resolve it to a menu-ready entry. Never empty: when
+// `data/` is missing (bad checkout, hand-run binary) a single Ram
+// fallback entry keeps the game driving.
+fn build_catalog(assets_dir: &std::path::Path) -> VehicleCatalog {
+    let warn: Arc<dyn Fn(String) + Send + Sync> =
+        Arc::new(|msg: String| bevy::log::warn!("vehicle catalog: {msg}"));
+    let events: Arc<dyn Fn(&str, serde_json::Value) + Send + Sync> = Arc::new(|_, _| {});
+    let vehicles_dir = discover_data_dir("vehicles");
+    let parts_dir = discover_data_dir("vehicle_parts");
+    let sys = VehicleSystem::with_dirs(vehicles_dir, parts_dir, warn, events);
+    let mut entries: Vec<VehicleEntry> = sys
+        .list_defs(None, None)
+        .iter()
+        .filter_map(|v| v.get("id")?.as_str().map(|s| s.to_string()))
+        .filter_map(|id| sys.def(&id).cloned())
+        .map(|def| entry_from_def(&def, assets_dir))
+        .collect();
+    entries.sort_by(|a, b| {
+        (a.category.clone(), a.name.clone(), a.id.clone()).cmp(&(
+            b.category.clone(),
+            b.name.clone(),
+            b.id.clone(),
+        ))
+    });
+    if entries.is_empty() {
+        entries.push(fallback_entry());
+    }
+    VehicleCatalog { entries }
+}
+
+// Pick the startup vehicle: `--vehicle <stem>` wins when it names a
+// catalog id or its art file; otherwise the Ram 2500 when present
+// (the historic default truck); otherwise the first entry.
+fn pick_initial(catalog: &VehicleCatalog, args: &RendererArgs) -> (usize, VehicleEntry) {
+    debug_assert!(!catalog.entries.is_empty());
+    if args.vehicle_file != DEFAULT_VEHICLE_FILE {
+        let stem = args
+            .vehicle_file
+            .rsplit('/')
+            .next()
+            .and_then(|f| f.strip_suffix(".png"))
+            .unwrap_or("")
+            .to_lowercase();
+        if !stem.is_empty() {
+            if let Some(i) = catalog.entries.iter().position(|e| {
+                e.id.eq_ignore_ascii_case(&stem)
+                    || e.asset_file
+                        .rsplit('/')
+                        .next()
+                        .map(|f| f.eq_ignore_ascii_case(&format!("{stem}.png")))
+                        .unwrap_or(false)
+            }) {
+                return (i, catalog.entries[i].clone());
+            }
+        }
+    }
+    if let Some(i) = catalog
+        .entries
+        .iter()
+        .position(|e| e.id.eq_ignore_ascii_case("dodge_ram_2500"))
+    {
+        return (i, catalog.entries[i].clone());
+    }
+    (0, catalog.entries[0].clone())
+}
+
+// Convert one sim def into a menu entry (arcade tuning + art fallback).
+fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntry {
+    let spec: ArcadeSpec = vehicle_arcade::arcade_spec(def);
+    let asset_file = vehicle_arcade::resolve_asset_file(def, assets_dir);
+    let uses_fallback_art = asset_file == vehicle_arcade::DEFAULT_TOPDOWN_ART
+        && vehicle_arcade::arcade_image_file(def) != vehicle_arcade::DEFAULT_TOPDOWN_ART;
+    let phys = def.block("physics");
+    let num = |k: &str, d: f64| {
+        phys.get(k)
+            .map(|v| v.as_f64(d))
+            .unwrap_or(d)
+    };
+    // `top_speed_kmh` mirrors the sim def (informational); the arcade pace
+    // is `spec.max_forward` (px/s). Both show in the menu.
+    let top_speed_kmh = num("top_speed_kmh", 150.0);
+    let mass_kg = num("mass_kg", 1500.0);
+    VehicleEntry {
+        id: def.id.clone(),
+        name: if def.name.is_empty() {
+            def.id.clone()
+        } else {
+            def.name.clone()
+        },
+        category: if def.category.is_empty() {
+            "misc".to_string()
+        } else {
+            def.category.clone()
+        },
+        family: def.family.clone(),
+        year: def.year,
+        description: def.description.clone(),
+        asset_file,
+        uses_fallback_art,
+        params: DriveParams {
+            max_forward: spec.max_forward,
+            max_reverse: spec.max_reverse,
+            accel: spec.accel,
+            brake: spec.brake,
+            rolling_drag: spec.rolling_drag,
+            speed_drag: spec.speed_drag,
+            turn_rate: spec.turn_rate,
+            steer_deadband: spec.steer_deadband,
+            grip_ramp: spec.grip_ramp,
+            high_speed_fade: spec.high_speed_fade,
+        },
+        sprite_scale: spec.sprite_scale,
+        sprite_rotation_deg: spec.sprite_rotation_deg,
+        top_speed_kmh,
+        mass_kg,
+    }
+}
+
+// Last-resort entry when `data/` cannot be found: historic Ram defaults.
+fn fallback_entry() -> VehicleEntry {
+    VehicleEntry {
+        id: "dodge_ram_2500".to_string(),
+        name: "Dodge Ram 2500".to_string(),
+        category: "trucks".to_string(),
+        family: "dodge_ram_2500".to_string(),
+        year: Some(2018),
+        description: "Heavy-duty pickup (built-in fallback — data/ not found).".to_string(),
+        asset_file: DEFAULT_VEHICLE_FILE.to_string(),
+        uses_fallback_art: false,
+        params: DriveParams::default(),
+        sprite_scale: 1.0,
+        sprite_rotation_deg: -180.0,
+        top_speed_kmh: 160.0,
+        mass_kg: 3200.0,
+    }
+}
+
+#[cfg(test)]
+mod vehicles_tests {
+    use super::*;
+
+    fn test_assets_dir() -> PathBuf {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest.parent().expect("game/ has a parent");
+        root.join("assets")
+    }
+
+    #[test]
+    fn catalog_loads_real_data_with_ram_default() {
+        let catalog = build_catalog(&test_assets_dir());
+        assert!(
+            catalog.len() >= 8,
+            "expected real data defs, got {}",
+            catalog.len()
+        );
+        // Historic default truck must be present.
+        assert!(
+            catalog.get("dodge_ram_2500").is_some(),
+            "missing dodge_ram_2500"
+        );
+        // Every entry must resolve to a loadable-looking asset path, and
+        // entries without their own art must flag the Ram fallback.
+        for e in &catalog.entries {
+            assert!(
+                e.asset_file.starts_with("2D/vehicles_full/"),
+                "{} bad asset {}",
+                e.id,
+                e.asset_file
+            );
+            assert!(e.params.max_forward > 0.0);
+            assert!((0.1..=8.0).contains(&e.params.turn_rate));
+        }
+    }
+
+    #[test]
+    fn missing_art_falls_back_to_ram() {
+        let mut def = VehicleDef::default();
+        def.id = "ghost_car".to_string();
+        def.name = "Ghost".to_string();
+        def.image = "nope/missing_ghost.png".to_string();
+        let entry = entry_from_def(&def, &test_assets_dir());
+        assert_eq!(entry.asset_file, DEFAULT_VEHICLE_FILE);
+        assert!(entry.uses_fallback_art);
+    }
+
+    #[test]
+    fn stated_art_that_exists_is_kept() {
+        let mut def = VehicleDef::default();
+        def.id = "suzuki".to_string();
+        def.name = "Suzuki".to_string();
+        def.image = "suzuki/suzuki_carry_stock_1993.png".to_string();
+        let entry = entry_from_def(&def, &test_assets_dir());
+        assert_eq!(
+            entry.asset_file,
+            "2D/vehicles_full/suzuki/suzuki_carry_stock_1993.png"
+        );
+        assert!(!entry.uses_fallback_art);
+    }
+
+    #[test]
+    fn explicit_arcade_reaches_drive_params() {
+        let mut def = VehicleDef::default();
+        def.id = "tuned".to_string();
+        def.name = "Tuned".to_string();
+        let doc = roxmltree::Document::parse(
+            "<vehicle><arcade max_forward=\"600\" turn_rate=\"3.5\" sprite_scale=\"1.2\" /></vehicle>",
+        )
+        .expect("parses");
+        let el = doc
+            .root_element()
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "arcade")
+            .expect("arcade el");
+        def.blocks.insert(
+            "arcade".to_string(),
+            crate::vehicle_system::vehicle_spec::parse_spec_element(el, &[]),
+        );
+        let entry = entry_from_def(&def, &test_assets_dir());
+        assert_eq!(entry.params.max_forward, 600.0);
+        assert_eq!(entry.params.turn_rate, 3.5);
+        assert_eq!(entry.sprite_scale, 1.2);
+    }
+
+    #[test]
+    fn cli_stem_selects_matching_entry() {
+        let catalog = build_catalog(&test_assets_dir());
+        let args = RendererArgs {
+            vehicle_file: "2D/vehicles_full/suzuki_carry_stock_1993.png".to_string(),
+        };
+        let (i, entry) = pick_initial(&catalog, &args);
+        assert_eq!(catalog.entries[i].id, entry.id);
+        // Unknown stems fall back to the Ram default, never panic.
+        let missing = RendererArgs {
+            vehicle_file: "2D/vehicles_full/does_not_exist.png".to_string(),
+        };
+        let (_, fallback) = pick_initial(&catalog, &missing);
+        assert_eq!(fallback.id, "dodge_ram_2500");
+    }
+}

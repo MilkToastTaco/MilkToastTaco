@@ -8,6 +8,24 @@
 <vehicle id="2018_ford_f150" name="Ford F-150 2018" category="trucks" year="2018">
     <description>Half-ton petrol pickup. Coyote V8, 10-speed, short bed.</description>
     <physics mass_kg="2250" top_speed_kmh="180" accel_ms2="5.8" brake_ms2="10.0" drag="0.42" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         max_forward/max_reverse = top speeds, px/s;
+         accel/brake = throttle/braking, px/s^2;
+         rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;
+         turn_rate (rad/s) = yaw at full lock;
+         steer_deadband (px/s) = no steering below this pace;
+         grip_ramp (px/s) = pace where steering reaches full bite;
+         high_speed_fade (0-0.9) = turn lost at top speed;
+         sprite_scale = art size multiplier;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X
+         art like the Ram top-down). Missing attrs derive from
+         <physics>; missing art falls back to the Ram top-down. -->
+    <arcade max_forward="552" max_reverse="180" accel="394" brake="620"
+            rolling_drag="60" speed_drag="1.8" turn_rate="1.87"
+            steer_deadband="40" grip_ramp="156" high_speed_fade="0.45"
+            sprite_scale="1.0" sprite_rotation_deg="-180" />
+
     <engine part="ford/coyote_5_0" />
     <fuel capacity_l="87" type="petrol" usage_l_per_100km="12.8" />
     <transmission part="ford/10R80" />
