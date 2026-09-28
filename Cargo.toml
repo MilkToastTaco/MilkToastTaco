@@ -3,8 +3,9 @@
 # Virtual manifest: no package here, just shared config for the members.
 # - `launcher/` — mtt_launcher, the main entry point (egui launcher).
 # - `game/`     — mtt_game, the Rust game instance spawned by the launcher.
-# - `renderer/` — mtt_renderer, the standalone Bevy 3D window (egui overlay
-#   via bevy_egui, spawned detached from the game UI's "Test Renderer").
+# - `renderer/` — mtt_renderer, the standalone Bevy 2D window (top-down
+#   freeroam + minimal egui overlay via bevy_egui, spawned detached from
+#   the game UI's "Test Renderer" / "Test drive" buttons).
 #
 # `archive/engine/native/` is intentionally NOT a member: it's the archived
 # Python-era native module, kept buildable standalone via its own Cargo.toml.
@@ -32,5 +33,5 @@ image = "0.24" # Decode embedded logo PNG for egui texture (launcher)
 chrono = { version = "0.4", features = ["alloc"] }
 roxmltree = "0.20"
 bevy = "=0.19.0"
-# egui-on-3D overlay for the renderer (support table: 0.40–0.42 ↔ bevy 0.19).
+# egui overlay for the renderer (support table: 0.40–0.42 ↔ bevy 0.19).
 bevy_egui = "0.42"

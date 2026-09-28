@@ -2,16 +2,22 @@
 //!
 //! The egui game UI never runs Bevy in-process (two event loops / two
 //! windows in one thread end in tears). Instead [`launch_renderer`] spawns
-//! the `mtt_renderer` binary (owned by the standalone `renderer/` crate,
-//! where Bevy owns the window and `bevy_egui` draws the MTT chrome on top
-//! of the 3D) as a detached child process: prebuilt binary first
-//! (workspace `target/` wins, legacy `game/target/` fallback),
-//! `cargo run -p mtt_renderer` fallback so the button still works on a
-//! fresh checkout with no `target/` yet.
+//! the `mtt_renderer` binary (owned by the standalone `renderer/` crate —
+//! Bevy 2D top-down freeroam with a minimal MTT overlay) as a detached
+//! child process: prebuilt binary first (workspace `target/` wins, legacy
+//! `game/target/` fallback), `cargo run -p mtt_renderer` fallback so the
+//! button still works on a fresh checkout with no `target/` yet.
+//!
+//! Game → renderer instructions travel as CLI args (see the sibling
+//! [`renderer_protocol`] module: [`RendererLaunchOptions`] builds them).
+//! [`launch_renderer_with_options`] is the vehicle-aware entry point the
+//! Drive bay uses to test-drive the selected rig's art; plain
+//! [`launch_renderer`] keeps the old default-truck behaviour.
 //!
 //! Path probing is split into the pure [`renderer_candidates`] helper so it
 //! stays unit-testable without touching the real filesystem layout.
 
+use crate::renderer::renderer_protocol::RendererLaunchOptions;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -91,17 +97,30 @@ pub fn find_renderer_binary() -> Option<PathBuf> {
 // success so callers can (optionally) track it; errors carry a human
 // message for the status bar.
 pub fn launch_renderer() -> io::Result<Child> {
+    launch_renderer_with_options(&RendererLaunchOptions::default())
+}
+
+// Spawn the renderer with game-chosen options (e.g. the selected rig's
+// art via `--vehicle <stem>`). Same detached semantics as
+// [`launch_renderer`]; unknown stems are the renderer's problem (it falls
+// back to the default truck and names the miss in its overlay).
+pub fn launch_renderer_with_options(opts: &RendererLaunchOptions) -> io::Result<Child> {
     let root = game_root();
-    // Fast path: a prebuilt binary — just spawn it detached.
+    let extra = opts.args();
+    // Fast path: a prebuilt binary — just spawn it detached with the args.
     if let Some(exe) = renderer_candidates(&root).into_iter().find(|p| p.is_file()) {
-        return Command::new(&exe).current_dir(&root).spawn();
+        return Command::new(&exe).args(&extra).current_dir(&root).spawn();
     }
     // Slow path: no binary yet — build+run via cargo in the background.
-    // `cargo` must be on PATH (it is for every dev checkout).
-    Command::new("cargo")
-        .args(["run", "-p", RENDERER_PACKAGE])
-        .current_dir(&root)
-        .spawn()
+    // `cargo` must be on PATH (it is for every dev checkout). Renderer
+    // args travel after a `--` separator so cargo doesn't eat them.
+    let mut cmd = Command::new("cargo");
+    cmd.args(["run", "-p", RENDERER_PACKAGE])
+        .current_dir(&root);
+    if !extra.is_empty() {
+        cmd.arg("--").args(&extra);
+    }
+    cmd.spawn()
 }
 
 #[cfg(test)]

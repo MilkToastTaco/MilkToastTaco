@@ -635,15 +635,15 @@ impl GameApp {
         }
     }
 
-    /// Spawn the standalone Bevy renderer (`mtt_renderer` binary) as a
-    /// detached process so its window opens alongside the egui UI.
-    /// Never blocks: both windows stay usable. Reports back via
+    /// Spawn the standalone Bevy 2D renderer (`mtt_renderer` binary) as a
+    /// detached process so its top-down freeroam window opens alongside the
+    /// egui UI. Never blocks: both windows stay usable. Reports back via
     /// `renderer_status` + the shared status bar.
     fn launch_test_renderer(&mut self) {
         match renderer_sys::launch_renderer() {
             Ok(_) => {
                 self.renderer_status =
-                    "Renderer launching… (spinning-cube demo window)".to_string();
+                    "Renderer launching… (top-down freeroam window)".to_string();
                 self.status_message = self.renderer_status.clone();
             }
             Err(e) => {
@@ -651,6 +651,61 @@ impl GameApp {
                 self.status_message = self.renderer_status.clone();
             }
         }
+    }
+
+    /// Spawn the renderer test-driving the currently selected vehicle: its
+    /// preview art stem travels as `--vehicle` (see
+    /// `game/systems/renderer/renderer_protocol.rs`). Falls back to the
+    /// default truck when the rig has no art yet.
+    fn launch_test_drive(&mut self, ctx: &egui::Context) {
+        let stem = self.selected_vehicle_art_stem(ctx);
+        let opts = renderer_sys::RendererLaunchOptions::default();
+        let opts = match &stem {
+            Some(s) => opts.with_vehicle(s),
+            None => opts,
+        };
+        match renderer_sys::launch_renderer_with_options(&opts) {
+            Ok(_) => {
+                self.renderer_status = match stem {
+                    Some(s) => format!(
+                        "Renderer launching… (test-driving {} — art stem `{}`)",
+                        self.selected_def.as_deref().unwrap_or("?"),
+                        s,
+                    ),
+                    None => "Renderer launching… (default truck — no art yet for this rig)."
+                        .to_string(),
+                };
+                self.status_message = self.renderer_status.clone();
+            }
+            Err(e) => {
+                self.renderer_status = format!("Could not launch renderer: {}", e);
+                self.status_message = self.renderer_status.clone();
+            }
+        }
+    }
+
+    /// Bare art stem (no extension) for the selected vehicle's preview art,
+    /// e.g. `ram_2500_2025_stock_topdown`. Warms the texture cache as a
+    /// side effect. `None` = no art (renderer falls back to its default).
+    fn selected_vehicle_art_stem(&mut self, ctx: &egui::Context) -> Option<String> {
+        let def_id = self.selected_def.clone()?;
+        let summary = self
+            .defs
+            .iter()
+            .find(|d| d.get("id").and_then(|v| v.as_str()) == Some(&def_id))?
+            .clone();
+        let family = summary
+            .get("family")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let image_attr = summary
+            .get("image")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let (_, art_path) = self.texture_for_vehicle(ctx, &def_id, family, image_attr);
+        let path = art_path?;
+        let stem = path.file_stem()?.to_str()?;
+        renderer_sys::sanitize_vehicle_stem(stem)
     }
 
     fn spawn_test(&mut self) {
@@ -1150,12 +1205,12 @@ impl GameApp {
                     self.goto(GameView::VehicleConfigurator, "Vehicle Configurator opened.");
                 }
             });
-            // Renderer bay (live): opens the standalone Bevy demo window.
+            // Renderer bay (live): opens the standalone Bevy 2D freeroam window.
             ui.group(|ui| {
                 ui.set_min_width(207.0);
-                ui.label(egui::RichText::new("🧊 Renderer").strong());
+                ui.label(egui::RichText::new("🚚 Renderer").strong());
                 ui.label(
-                    egui::RichText::new("Bevy 3D foundation — spinning-cube demo in its own window.")
+                    egui::RichText::new("Bevy 2D top-down freeroam — drive the Ram 2500 in its own window.")
                         .small()
                         .weak(),
                 );
@@ -1220,25 +1275,44 @@ impl GameApp {
         ui.group(|ui| {
             ui.heading("🗺 Drive");
             ui.label(
-                egui::RichText::new("The open road arrives here — still paving it.")
+                egui::RichText::new("The open road arrives here — the 2D freeroam test is the first paved stretch.")
                     .small()
                     .weak()
                     .italics(),
             );
         });
         ui.add_space(8.0);
-        // Bevy renderer foundation: demo window spawns as its own process
-        // so the egui UI never blocks. Full Drive scene docks here later.
+        // Bevy 2D renderer: freeroam window spawns as its own process so
+        // the egui UI never blocks. Test-drive uses the selected rig's art.
         ui.group(|ui| {
             ui.label(egui::RichText::new("RENDERER").small().heading());
             ui.label(
-                egui::RichText::new("Bevy 3D foundation — spinning-cube demo.")
+                egui::RichText::new("Bevy 2D top-down freeroam — WASD/arrows, R resets, Esc quits.")
                     .small()
                     .weak(),
             );
             ui.add_space(4.0);
+            // `show_drive` only gets `ui`, but the art-stem lookup warms
+            // the egui texture cache, so borrow the context from the Ui.
+            let ctx = ui.ctx().clone();
+            let selected = self.selected_def.clone().unwrap_or_else(|| "—".to_string());
+            ui.label(
+                egui::RichText::new(format!("Selected rig: {}", selected))
+                    .small()
+                    .monospace(),
+            );
+            ui.add_space(2.0);
             if ui
-                .add_sized([220.0, 37.0], egui::Button::new("🧪 Test Renderer"))
+                .add_sized(
+                    [220.0, 37.0],
+                    egui::Button::new("🚚 Test drive selected rig"),
+                )
+                .clicked()
+            {
+                self.launch_test_drive(&ctx);
+            }
+            if ui
+                .add_sized([220.0, 30.0], egui::Button::new("🧪 Test Renderer"))
                 .clicked()
             {
                 self.launch_test_renderer();

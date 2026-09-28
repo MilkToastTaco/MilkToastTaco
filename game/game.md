@@ -13,7 +13,8 @@
   subsystem block (`compatible_parts`), `Spawn test` preview.
   Selections are preview-only for now (no economy/save wiring yet).
 - **Test Renderer** (dashboard card + Drive bay): spawns the standalone
-  `renderer/` crate (`mtt_renderer` binary) as a detached window — Bevy 3D
-  with the MTT egui chrome overlaid on top (see `docs/renderer.md`).
+  `renderer/` crate (`mtt_renderer` binary) as a detached window — Bevy 2D
+  top-down freeroam with a minimal MTT overlay (see `docs/renderer.md`).
+  The Drive bay can test-drive the selected rig's art (`--vehicle`).
   Game-side wiring is pure std (`game/systems/renderer/`); no Bevy in
   `mtt_game` (it breaks doctest linking).

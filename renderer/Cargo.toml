@@ -2,7 +2,7 @@
 name = "mtt_renderer"
 version = "0.1.0"
 edition = "2021"
-description = "Milk Toast Taco — standalone Bevy 3D renderer (egui overlay via bevy_egui)."
+description = "Milk Toast Taco — standalone Bevy 2D renderer (top-down freeroam + egui overlay via bevy_egui)."
 
 [[bin]]
 name = "mtt_renderer"

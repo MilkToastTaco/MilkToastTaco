@@ -1,0 +1,334 @@
+//! Arcade top-down driving model (`renderer_drive`).
+//!
+//! Pure math + Bevy glue for the 2D freeroam test. The interesting part —
+//! [`DriveState::step`] — is dependency-free (plain `Vec2` in, new state
+//! out) so it stays unit-testable without opening a window. The [`DrivePlugin`]
+//! below only wires keyboard input into that math each frame.
+//!
+//! Conventions:
+//! - World units are pixels, Y-up. `heading` is radians, `0.0` = facing +X,
+//!   positive = counter-clockwise. `speed` is signed px/s along the heading
+//!   (negative = reversing).
+//! - The Ram 2500 art faces `-X` (nose on the left of the PNG), so the
+//!   scene renders it with a fixed [`SPRITE_BASE_ROTATION`] offset of `-PI`
+//!   — i.e. entity rotation = `heading - PI`. Art changes that face a
+//!   different way only need that constant touched, never the physics.
+
+use bevy::prelude::*;
+use std::f32::consts::PI;
+
+// Fixed yaw added to the physics heading so the sprite art (nose at -X)
+// points along the direction of travel. Entity rotation = heading + this.
+pub const SPRITE_BASE_ROTATION: f32 = -PI;
+
+// Display scale: arcade px/s -> dashboard-ish km/h for the overlay readout.
+// Purely cosmetic (documented here so the overlay + tests agree).
+pub const PX_S_TO_KMH: f32 = 0.15;
+
+// Arcade tuning knobs. One resource per renderer window (single truck).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct DriveParams {
+    // Top forward speed, px/s.
+    pub max_forward: f32,
+    // Top reverse speed, px/s (positive number, applied negated).
+    pub max_reverse: f32,
+    // Throttle acceleration, px/s^2.
+    pub accel: f32,
+    // Braking (pushing against the current motion), px/s^2.
+    pub brake: f32,
+    // Constant rolling decay toward 0 with no input, px/s^2.
+    pub rolling_drag: f32,
+    // Speed-proportional drag with no input, 1/s.
+    pub speed_drag: f32,
+    // Max yaw rate at full steer, rad/s.
+    pub turn_rate: f32,
+    // Speed below which steering fades out completely, px/s.
+    pub steer_deadband: f32,
+}
+
+impl Default for DriveParams {
+    // Ram-2500-ish arcade feel: brisk but weighty, tighter than a semi,
+    // lazier than a hatchback.
+    fn default() -> Self {
+        DriveParams {
+            max_forward: 460.0,
+            max_reverse: 150.0,
+            accel: 340.0,
+            brake: 620.0,
+            rolling_drag: 60.0,
+            speed_drag: 1.8,
+            turn_rate: 2.8,
+            steer_deadband: 40.0,
+        }
+    }
+}
+
+// Normalized driver intent for one frame: both axes in `[-1.0, 1.0]`.
+// `throttle`: +1 = full gas, -1 = full brake/reverse.
+// `steer`: +1 = full left, -1 = full right.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct DriveInput {
+    pub throttle: f32,
+    pub steer: f32,
+}
+
+impl DriveInput {
+    // Snapshot the keyboard into a normalized input. WASD + arrows both
+    // work; opposing keys cancel out.
+    pub fn from_keys(keys: &ButtonInput<KeyCode>) -> Self {
+        let down = |c: KeyCode| keys.pressed(c);
+        let fwd = down(KeyCode::KeyW) || down(KeyCode::ArrowUp);
+        let back = down(KeyCode::KeyS) || down(KeyCode::ArrowDown);
+        let left = down(KeyCode::KeyA) || down(KeyCode::ArrowLeft);
+        let right = down(KeyCode::KeyD) || down(KeyCode::ArrowRight);
+        DriveInput {
+            throttle: (fwd as i8 - back as i8) as f32,
+            steer: (left as i8 - right as i8) as f32,
+        }
+    }
+}
+
+// The truck's kinematic state. A `Resource` (not a component) because the
+// freeroam test runs exactly one truck per renderer window; the scene
+// syncs this into the sprite transform each frame, and the overlay reads
+// it for the speed/position readout.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct DriveState {
+    pub pos: Vec2,
+    pub heading: f32,
+    pub speed: f32,
+}
+
+impl DriveState {
+    // Advance the state by `dt` seconds. Pure: no Bevy systems involved,
+    // so the whole driving feel is covered by the unit tests below.
+    pub fn step(&mut self, input: DriveInput, params: &DriveParams, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        let throttle = input.throttle.clamp(-1.0, 1.0);
+        let steer = input.steer.clamp(-1.0, 1.0);
+
+        // --- Longitudinal: throttle / brake / coast ---
+        if throttle > 0.0 {
+            if self.speed < 0.0 {
+                // Rolling backwards while flooring it: brake first.
+                self.speed = (self.speed + params.brake * throttle * dt).min(0.0);
+            } else {
+                self.speed =
+                    (self.speed + params.accel * throttle * dt).min(params.max_forward);
+            }
+        } else if throttle < 0.0 {
+            if self.speed > 0.0 {
+                // Rolling forwards while holding S: brake toward standstill.
+                self.speed = (self.speed + params.brake * throttle * dt).max(0.0);
+            } else {
+                self.speed =
+                    (self.speed + params.accel * throttle * dt).max(-params.max_reverse);
+            }
+        } else {
+            // Coasting: constant + proportional decay toward exactly 0.
+            let decay = params.rolling_drag + params.speed_drag * self.speed.abs();
+            if self.speed > 0.0 {
+                self.speed = (self.speed - decay * dt).max(0.0);
+            } else {
+                self.speed = (self.speed + decay * dt).min(0.0);
+            }
+        }
+
+        // --- Lateral: arcade yaw, scaled by speed ---
+        // No turn at a standstill (deadband), reduced twitch at pace, and
+        // reversed steering while reversing (like a real car in reverse).
+        let pace = self.speed.abs();
+        if pace > params.steer_deadband {
+            let grip = (pace / 120.0).min(1.0)
+                * (1.0 - 0.35 * (pace / params.max_forward).min(1.0));
+            let direction = if self.speed >= 0.0 { 1.0 } else { -1.0 };
+            self.heading += steer * params.turn_rate * grip * direction * dt;
+        }
+
+        // --- Integrate position along the (possibly new) heading ---
+        self.pos += Vec2::new(self.heading.cos(), self.heading.sin()) * self.speed * dt;
+    }
+
+    // Cosmetic dashboard conversion (overlay readout only).
+    pub fn speed_kmh(&self) -> f32 {
+        self.speed * PX_S_TO_KMH
+    }
+}
+
+// Marker for the player truck sprite so the sync system can find it.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerTruck;
+
+// Bevy plugin: owns the [`DriveState`] + [`DriveParams`] resources and the
+// per-frame keyboard -> physics -> sprite-transform chain. The scene plugin
+// (camera, ground, sprite) lives in `renderer_scene`; this one only drives.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DrivePlugin;
+
+impl Plugin for DrivePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<DriveState>()
+            .init_resource::<DriveParams>()
+            .add_systems(Update, (drive_truck_system, sync_truck_transform_system).chain());
+    }
+}
+
+// Read the keyboard, step the physics, handle the R reset key.
+fn drive_truck_system(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    params: Res<DriveParams>,
+    mut state: ResMut<DriveState>,
+) {
+    if keys.just_pressed(KeyCode::KeyR) {
+        *state = DriveState::default();
+        return;
+    }
+    state.step(
+        DriveInput::from_keys(&keys),
+        &params,
+        time.delta_secs(),
+    );
+}
+
+// Push the physics state into the sprite transform (position + yaw with
+// the art-facing offset). Runs after [`drive_truck_system`] (chained).
+fn sync_truck_transform_system(
+    state: Res<DriveState>,
+    mut query: Query<&mut Transform, With<PlayerTruck>>,
+) {
+    for mut transform in &mut query {
+        transform.translation.x = state.pos.x;
+        transform.translation.y = state.pos.y;
+        transform.rotation =
+            Quat::from_rotation_z(state.heading + SPRITE_BASE_ROTATION);
+    }
+}
+
+#[cfg(test)]
+mod renderer_drive_tests {
+    use super::*;
+
+    fn params() -> DriveParams {
+        DriveParams::default()
+    }
+
+    fn gas() -> DriveInput {
+        DriveInput {
+            throttle: 1.0,
+            steer: 0.0,
+        }
+    }
+
+    #[test]
+    fn accelerates_forward_up_to_max() {
+        let mut s = DriveState::default();
+        s.step(gas(), &params(), 10.0);
+        assert!((s.speed - params().max_forward).abs() < 1e-4);
+        assert!(s.pos.x > 0.0);
+    }
+
+    #[test]
+    fn brakes_before_reversing_direction() {
+        // Rolling backwards + full gas must brake toward 0, never jump
+        // straight to forward motion in one step.
+        let mut s = DriveState {
+            speed: -50.0,
+            ..Default::default()
+        };
+        s.step(gas(), &params(), 0.05);
+        assert!(s.speed > -50.0 && s.speed <= 0.0);
+    }
+
+    #[test]
+    fn reverse_caps_at_max_reverse() {
+        let mut s = DriveState::default();
+        let rev = DriveInput {
+            throttle: -1.0,
+            steer: 0.0,
+        };
+        s.step(rev, &params(), 10.0);
+        assert!((s.speed + params().max_reverse).abs() < 1e-4);
+    }
+
+    #[test]
+    fn coasts_to_a_stop() {
+        let mut s = DriveState {
+            speed: 200.0,
+            ..Default::default()
+        };
+        let coast = DriveInput::default();
+        s.step(coast, &params(), 10.0);
+        assert_eq!(s.speed, 0.0);
+    }
+
+    #[test]
+    fn no_steer_at_standstill() {
+        let mut s = DriveState::default();
+        let turn = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        s.step(turn, &params(), 1.0);
+        assert!((s.heading).abs() < 1e-6);
+    }
+
+    #[test]
+    fn steers_left_when_moving_forward() {
+        let mut s = DriveState {
+            speed: 200.0,
+            ..Default::default()
+        };
+        let turn = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        // Short step: long coasts bleed speed below the steer deadband.
+        s.step(turn, &params(), 0.1);
+        assert!(s.heading > 0.0);
+    }
+
+    #[test]
+    fn steering_flips_in_reverse() {
+        // Same left input while reversing yaws the other way.
+        let mut fwd = DriveState {
+            speed: 200.0,
+            ..Default::default()
+        };
+        let mut rev = DriveState {
+            speed: -120.0,
+            ..Default::default()
+        };
+        let turn = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        fwd.step(turn, &params(), 0.1);
+        rev.step(turn, &params(), 0.1);
+        assert!(fwd.heading > 0.0);
+        assert!(rev.heading < 0.0);
+    }
+
+    #[test]
+    fn zero_dt_is_a_noop() {
+        let mut s = DriveState {
+            pos: Vec2::new(3.0, 4.0),
+            heading: 1.0,
+            speed: 100.0,
+        };
+        let before = s;
+        s.step(gas(), &params(), 0.0);
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn kmh_scale_is_documented() {
+        let s = DriveState {
+            speed: 200.0,
+            ..Default::default()
+        };
+        assert!((s.speed_kmh() - 200.0 * PX_S_TO_KMH).abs() < 1e-6);
+    }
+}
