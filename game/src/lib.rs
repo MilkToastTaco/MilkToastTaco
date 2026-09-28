@@ -1,24 +1,72 @@
 //! mtt_game library root.
 //!
-//! System implementations live under `game/systems/` per
-//! `game/systems/systems_rules.md` (one folder per large system,
-//! files prefixed with the system name, no nesting below that).
-//! This file only wires those directories into the Rust module tree
-//! via explicit `#[path]` attributes so the on-disk layout requested
-//! in `systems/` stays canonical.
+//! The game owns its own OS window + event loop (Bevy 2D top-down driving),
+//! with a minimal MTT readout drawn *on top of* the world via `bevy_egui`.
+//! The driving world (follow camera, Ram 2500 truck sprite, arcade physics
+//! in [`drive`]) lives in [`scene`]; the overlay lives in [`overlay`].
+//!
+//! Launched from the `mtt_launcher` (which passes `--mode=`/`--profile=`/
+//! `--save=` like before — accepted and ignored for now, save wiring comes
+//! later), or directly via `cargo run -p mtt_game`. `--vehicle <stem>`
+//! picks the truck art for test-driving other rigs.
+//!
+//! [`run`] composes everything for the thin `src/main.rs` binary entry.
 
-// Engine system: `game/systems/engine/`.
-#[path = "../systems/engine/mod.rs"]
-pub mod engine;
+use bevy::asset::AssetPlugin;
+use bevy::prelude::*;
 
-// Gameplay systems: `game/systems/gameplay/` (one folder per large
-// system below it, e.g. `gameplay/vehicle_system/`).
-#[path = "../systems/gameplay/mod.rs"]
-pub mod gameplay;
+pub mod drive;
+pub mod overlay;
+pub mod scene;
 
-// Renderer system: `game/systems/renderer/` (game-side half of the Bevy
-// 2D top-down freeroam renderer: launch protocol/options + process
-// launcher for the egui "Test Renderer" / "Test drive" buttons — the
-// renderer runs as its own window/process, never in-process).
-#[path = "../systems/renderer/mod.rs"]
-pub mod renderer;
+// Re-export the pieces integrators reach for most often.
+pub use drive::{DriveInput, DriveParams, DriveState, PlayerTruck};
+pub use overlay::OverlayPlugin;
+pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
+
+// Entry point shared by the binary: 2D Bevy window (titled as the game) +
+// frame-time diagnostics (feeds the overlay FPS readout) + driving world +
+// minimal egui overlay. Blocking — `main` is the only caller.
+pub fn run() {
+    // `--vehicle <stem>` selects the truck art; everything else on the
+    // command line is the launcher's business (or ignored).
+    let args = RendererArgs::from_args(&std::env::args().collect::<Vec<_>>());
+    // The `assets/` dir is resolved to an absolute path (see
+    // `resolve_assets_dir`): a bare relative path would silently miss from
+    // every CWD the game actually launches with (workspace root via cargo
+    // or the launcher, `target/debug/` by hand) and leave the truck
+    // invisible.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| cwd.clone());
+    let assets_dir = resolve_assets_dir(
+        &cwd,
+        &exe_dir,
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+    );
+    App::new()
+        .add_plugins(DefaultPlugins
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "Milk Toast Taco".to_string(),
+                    ..default()
+                }),
+                ..default()
+            })
+            .set(AssetPlugin {
+                file_path: assets_dir.to_string_lossy().into_owned(),
+                ..default()
+            }))
+        .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
+        .insert_resource(args)
+        .add_plugins((
+            drive::DrivePlugin,
+            ScenePlugin,
+            // `EguiPlugin` must come before the overlay that uses it.
+            bevy_egui::EguiPlugin::default(),
+            OverlayPlugin,
+        ))
+        .run();
+}

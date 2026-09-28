@@ -1,4 +1,4 @@
-//! Arcade top-down driving model (`renderer_drive`).
+//! Arcade top-down driving model (`drive`).
 //!
 //! Pure math + Bevy glue for the 2D freeroam test. The interesting part —
 //! [`DriveState::step`] — is dependency-free (plain `Vec2` in, new state
@@ -25,7 +25,7 @@ pub const SPRITE_BASE_ROTATION: f32 = -PI;
 // Purely cosmetic (documented here so the overlay + tests agree).
 pub const PX_S_TO_KMH: f32 = 0.15;
 
-// Arcade tuning knobs. One resource per renderer window (single truck).
+// Arcade tuning knobs. One resource per game window (single truck).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct DriveParams {
     // Top forward speed, px/s.
@@ -89,7 +89,7 @@ impl DriveInput {
 }
 
 // The truck's kinematic state. A `Resource` (not a component) because the
-// freeroam test runs exactly one truck per renderer window; the scene
+// freeroam test runs exactly one truck per game window; the scene
 // syncs this into the sprite transform each frame, and the overlay reads
 // it for the speed/position readout.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
@@ -163,7 +163,7 @@ pub struct PlayerTruck;
 
 // Bevy plugin: owns the [`DriveState`] + [`DriveParams`] resources and the
 // per-frame keyboard -> physics -> sprite-transform chain. The scene plugin
-// (camera, ground, sprite) lives in `renderer_scene`; this one only drives.
+// (camera, ground, sprite) lives in `scene`; this one only drives.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DrivePlugin;
 
@@ -208,7 +208,7 @@ fn sync_truck_transform_system(
 }
 
 #[cfg(test)]
-mod renderer_drive_tests {
+mod drive_tests {
     use super::*;
 
     fn params() -> DriveParams {

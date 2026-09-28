@@ -1,0 +1,71 @@
+# MTT Game (Bevy 2D top-down driving + egui overlay)
+
+The game is a **Bevy 2D window**: top-down driving world with a minimal MTT
+readout drawn **on top of the view** via `bevy_egui` — one window, one event
+loop, live 2D behind live UI.
+
+The world (for now) is a flat-background freeroam lot with a drivable Ram
+2500 (top-down art): arcade throttle/brake/steering, follow camera, R to
+reset. This crate used to be the experimental `renderer/` — it got promoted
+to the game when the eframe UI era was archived to `archive/game_eframe/`.
+
+## Crate & layout
+
+- `game/` — package `mtt_game`, the only place Bevy code lives:
+  - `src/lib.rs` — [`run()`](..//game/src/lib.rs): `DefaultPlugins` +
+    frame-time diagnostics + driving world + `EguiPlugin` + overlay.
+    Parses `--vehicle <stem>` into the `RendererArgs` resource.
+  - `src/drive.rs` — arcade driving model (`DrivePlugin`):
+    `DriveState` / `DriveParams` resources, `DriveInput::from_keys`
+    (WASD + arrows), pure `DriveState::step` physics (unit-tested,
+    window-free), R-reset, sprite-transform sync.
+  - `src/scene.rs` — driving world (`ScenePlugin`): `Camera2d` follow
+    cam, Ram 2500 sprite from `game/assets/vehicles/`, shadow plate
+    (missing-art fallback), faint motion-reference dots on the flat
+    ground, spawn marker, Esc-to-quit.
+  - `src/overlay.rs` — minimal overlay (`OverlayPlugin`): session bar +
+    bottom status bar with live speed/heading/position, art filename, and
+    FPS. No side panels.
+  - `assets/vehicles/ram_2500_2025_stock_topdown.png` — truck art (the
+    original authoring sources live on under
+    `archive/game_eframe/assets/2D/`).
+  - `assets/logos/MilkToastTacoLogo2.png` — logo embedded by the launcher
+    (`include_bytes!("../../game/assets/logos/…")` — keep this path
+    stable or update `launcher/src/main.rs` with it).
+
+## Launch paths
+
+| Path | Command |
+|---|---|
+| Launcher (normal) | `cargo run` → save select → spawns `target/{debug,release}/mtt_game(.exe)` with `--mode=`/`--profile=`/`--save=` |
+| Direct (default truck) | `cargo run -p mtt_game` |
+| Direct (other art) | `cargo run -p mtt_game -- --vehicle <stem>` |
+| Binary | `target/{debug,release}/mtt_game(.exe)` |
+
+## Controls (freeroam)
+
+- W/↑ gas, S/↓ brake & reverse, A/D or ←/→ steer (flips in reverse).
+- R resets to the orange spawn marker, Esc (or ❌ Close) quits.
+- Status bar shows arcade km/h + raw px/s, heading, position, art file.
+
+## Conventions (Bevy 0.19 + bevy_egui 0.42)
+
+- UI systems run in `EguiPrimaryContextPass` and return `Result`
+  (`contexts.ctx_mut()?` fails the system, never the app).
+- egui 0.36 panels: `egui::Panel::top/bottom(id).show(&mut viewport_ui, …)`
+  where `viewport_ui` is a background-layer `Ui` (see `overlay.rs`).
+- Window close: `MessageWriter<AppExit>` (0.19 renamed events → messages).
+- Sprite art faces −X (nose left in the PNG) → entity yaw is
+  `heading + SPRITE_BASE_ROTATION` (−π); see `drive.rs`.
+- `assets/` is resolved to an absolute `AssetPlugin::file_path` at startup
+  (`resolve_assets_dir` in `scene.rs`): Bevy resolves a bare `"assets"`
+  relative to the CWD, which is the workspace root on every real launch
+  path — without this the truck loads nothing and stays invisible.
+
+## Next steps
+
+- Richer ground (tiles/roads) behind the same overlay once art lands.
+- Save/profile/mode wiring (launcher already passes the args).
+- Re-imagine archived systems (vehicles, time, bank, radio) as driving-game
+  systems — port ideas, not code, unless it earns its place.
+- Mirror fuller game chrome (nav, session card) into the overlay.

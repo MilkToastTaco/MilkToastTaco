@@ -1,9 +1,9 @@
-//! Freeroam 2D scene (`renderer_scene`).
+//! Freeroam 2D driving world (`scene`).
 //!
 //! [`ScenePlugin`] builds the whole visible test world: a flat-background
 //! 2D camera that follows the truck, the Ram 2500 sprite (loaded from the
-//! renderer's own `assets/` dir so Bevy's `AssetServer` stays idiomatic),
-//! a dark base plate under the truck (doubles as the missing-art fallback —
+//! game's own `assets/` dir so Bevy's `AssetServer` stays idiomatic), a
+//! dark base plate under the truck (doubles as the missing-art fallback —
 //! if the PNG is gone you still see a truck-shaped dot driving around),
 //! and a sparse field of faint world-anchored dots. The background itself
 //! is one flat color (per the brief), so the dots exist purely as motion
@@ -15,18 +15,16 @@
 //! `assets/vehicles/<stem>.png`, falling back to [`DEFAULT_VEHICLE_FILE`]
 //! when the flag is absent. Unknown stems fall back the same way (the
 //! overlay names the file actually loaded, so a miss is visible, not
-//! silent) — this is the first step of the game→renderer link described in
-//! `game/systems/renderer/renderer_protocol.rs`: the game UI will pass the
-//! selected vehicle's art stem here.
+//! silent).
 
-use crate::renderer_drive::{DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
+use crate::drive::{DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 
-// Asset path (under `renderer/assets/`) used when no `--vehicle` is given
-// or the requested stem has no matching PNG. Source of truth for the art
-// is `game/assets/2D/vehicles_full/ram/` — the copy here is deliberate so
-// the renderer stays runnable on its own (`cargo run -p mtt_renderer`).
+// Asset path (under `game/assets/`) used when no `--vehicle` is given
+// or the requested stem has no matching PNG. The art lives in the game
+// itself now (`game/assets/vehicles/`); the original authoring sources
+// are archived under `archive/game_eframe/assets/2D/`.
 pub const DEFAULT_VEHICLE_FILE: &str =
     "vehicles/ram_2500_2025_stock_topdown.png";
 
@@ -43,10 +41,10 @@ pub const GROUND_COLOR: (u8, u8, u8) = (26, 30, 26);
 const DOT_SPACING: f32 = 400.0;
 const DOT_EXTENT: f32 = 4000.0;
 
-// Parsed renderer launch options (one per window).
+// Parsed game launch options (one per window).
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct RendererArgs {
-    // Asset path under `renderer/assets/`, e.g. `vehicles/<stem>.png`.
+    // Asset path under `game/assets/`, e.g. `vehicles/<stem>.png`.
     pub vehicle_file: String,
 }
 
@@ -83,35 +81,35 @@ impl RendererArgs {
     }
 }
 
-// Locate the renderer's `assets/` dir at startup.
+// Locate the game's `assets/` dir at startup.
 //
 // Why this exists: Bevy resolves `AssetPlugin::file_path` relative to the
-// *current working directory*, but the renderer is spawned all kinds of
-// ways — `cargo run -p mtt_renderer` (CWD = workspace root), detached from
-// the game UI (CWD = game root), or double-clicked from `target/debug/`.
-// In every one of those cases CWD is *not* `renderer/`, so a bare
-// `"assets"` path silently loads nothing (the truck sprite stays
-// invisible — only the shadow plate shows). Pointing the plugin at the
-// absolute dir found here fixes every launch path at once.
+// *current working directory*, but the game is launched all kinds of ways
+// — `cargo run -p mtt_game` or the launcher (CWD = workspace root), or the
+// binary by hand from `target/debug/`. In every one of those cases CWD is
+// *not* `game/`, so a bare `"assets"` path silently loads nothing (the
+// truck sprite stays invisible — only the shadow plate shows). Pointing
+// the plugin at the absolute dir found here fixes every launch path at
+// once.
 //
-// Search order: `renderer/assets` walking up from the CWD first (covers
-// cargo + game-UI launches), then walking up from the exe dir (covers
-// running the binary directly), then the compile-time manifest dir
-// (covers dev checkouts no matter the CWD). Last resort is the manifest
-// path even if it doesn't exist, so asset errors still name a real
-// source-tree location instead of nowhere.
+// Search order: `game/assets` walking up from the CWD first (covers cargo
+// + launcher spawns), then walking up from the exe dir (covers running the
+// binary directly), then the compile-time manifest dir (covers dev
+// checkouts no matter the CWD). Last resort is the manifest path even if
+// it doesn't exist, so asset errors still name a real source-tree location
+// instead of nowhere.
 pub fn resolve_assets_dir(cwd: &Path, exe_dir: &Path, manifest_dir: &Path) -> PathBuf {
     for start in [cwd, exe_dir] {
         let mut cur = start.to_path_buf();
         loop {
-            let candidate = cur.join("renderer").join("assets");
+            let candidate = cur.join("game").join("assets");
             if candidate.is_dir() {
                 return candidate;
             }
-            // Also accept being *inside* `renderer/` already (CWD or exe
+            // Also accept being *inside* `game/` already (CWD or exe
             // placed there directly): `assets` sitting right here wins.
             let direct = cur.join("assets");
-            if cur.ends_with("renderer") && direct.is_dir() {
+            if cur.ends_with("game") && direct.is_dir() {
                 return direct;
             }
             if !cur.pop() {
@@ -233,7 +231,7 @@ fn quit_on_esc_system(
 }
 
 #[cfg(test)]
-mod renderer_scene_tests {
+mod scene_tests {
     use super::*;
 
     #[test]
@@ -247,7 +245,7 @@ mod renderer_scene_tests {
     #[test]
     fn vehicle_flag_maps_stem_to_asset_path() {
         let args = vec![
-            "mtt_renderer".to_string(),
+            "mtt_game".to_string(),
             "--vehicle".to_string(),
             "ram_2500_2025_stock_topdown".to_string(),
         ];
@@ -259,7 +257,7 @@ mod renderer_scene_tests {
 
     #[test]
     fn missing_flag_value_keeps_default() {
-        let args = vec!["mtt_renderer".to_string(), "--vehicle".to_string()];
+        let args = vec!["mtt_game".to_string(), "--vehicle".to_string()];
         assert_eq!(
             RendererArgs::from_args(&args),
             RendererArgs::default()
@@ -269,7 +267,7 @@ mod renderer_scene_tests {
     #[test]
     fn unrelated_flags_are_ignored() {
         let args = vec![
-            "mtt_renderer".to_string(),
+            "mtt_game".to_string(),
             "--mesh".to_string(),
             "cube".to_string(),
         ];
@@ -281,10 +279,10 @@ mod renderer_scene_tests {
 
     #[test]
     fn path_separators_are_stripped_from_stem() {
-        // Guards `cargo run -p mtt_renderer -- --vehicle ../../secret`
+        // Guards `cargo run -p mtt_game -- --vehicle ../../secret`
         // style escapes: the stem can never leave `assets/vehicles/`.
         let args = vec![
-            "mtt_renderer".to_string(),
+            "mtt_game".to_string(),
             "--vehicle".to_string(),
             "../secret".to_string(),
         ];
@@ -298,24 +296,23 @@ mod renderer_scene_tests {
     fn default_art_file_exists_in_manifest_assets() {
         // The default truck must actually be on disk where the AssetServer
         // will look — otherwise the sprite is silently invisible (only the
-        // shadow plate shows). Catches the `game/assets/` source copy and
-        // the `renderer/assets/` runtime copy drifting apart.
+        // shadow plate shows). Catches the runtime art copy going missing.
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
             .join(DEFAULT_VEHICLE_FILE);
         assert!(
             path.is_file(),
-            "missing truck art: {} (re-copy from game/assets/2D/vehicles_full/ram/)",
+            "missing truck art: {} (originals archived under archive/game_eframe/assets/2D/vehicles_full/ram/)",
             path.display()
         );
     }
 
     #[test]
-    fn resolves_renderer_assets_from_workspace_root() {
-        // `cargo run -p mtt_renderer` / game-UI launches: CWD is the game
-        // root, exe sits in target/debug — both must find renderer/assets.
+    fn resolves_game_assets_from_workspace_root() {
+        // `cargo run -p mtt_game` / launcher spawns: CWD is the workspace
+        // root, exe sits in target/debug — both must find game/assets.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let root = manifest.parent().expect("renderer/ has a parent");
+        let root = manifest.parent().expect("game/ has a parent");
         let exe_dir = root.join("target").join("debug");
         assert_eq!(
             resolve_assets_dir(root, &exe_dir, manifest),
@@ -324,8 +321,8 @@ mod renderer_scene_tests {
     }
 
     #[test]
-    fn resolves_assets_from_inside_renderer_dir() {
-        // Hand-run with CWD = renderer/ itself.
+    fn resolves_assets_from_inside_game_dir() {
+        // Hand-run with CWD = game/ itself.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         assert_eq!(
             resolve_assets_dir(manifest, manifest, manifest),

@@ -1,4 +1,4 @@
-//! Minimal egui overlay on top of the Bevy 2D view (`renderer_overlay`).
+//! Minimal egui overlay on top of the Bevy 2D view (`overlay`).
 //!
 //! Thin MTT chrome only: a slim session bar (brand + mode pill + ❌ Close)
 //! and a bottom status bar (live speed/heading/position + FPS + controls
@@ -6,8 +6,8 @@
 //! the [`EguiPrimaryContextPass`] schedule so it composites over the live
 //! 2D scene in the same window.
 
-use crate::renderer_drive::DriveState;
-use crate::renderer_scene::RendererArgs;
+use crate::drive::DriveState;
+use crate::scene::RendererArgs;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -15,9 +15,9 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 // Bevy plugin that owns the overlay (requires `EguiPlugin`, added in
 // [`crate::run`] before this one — it provides the egui context).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct RendererOverlayPlugin;
+pub struct OverlayPlugin;
 
-impl Plugin for RendererOverlayPlugin {
+impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(EguiPrimaryContextPass, overlay_ui_system);
     }
@@ -53,7 +53,7 @@ fn overlay_ui_system(
                     .color(egui::Color32::from_rgb(255, 180, 50)),
             );
             ui.label(
-                egui::RichText::new("renderer · top-down freeroam")
+                egui::RichText::new("mtt · top-down freeroam")
                     .small()
                     .weak()
                     .monospace(),
@@ -118,7 +118,7 @@ fn fps_text(diagnostics: &DiagnosticsStore) -> String {
 }
 
 #[cfg(test)]
-mod renderer_overlay_tests {
+mod overlay_tests {
     use super::*;
 
     #[test]

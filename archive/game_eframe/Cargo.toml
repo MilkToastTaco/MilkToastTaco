@@ -1,0 +1,25 @@
+[package]
+name = "mtt_game"
+version = "0.1.0"
+edition = "2021"
+description = "Milk Toast Taco — Rust game instance (egui, launched from launcher/)."
+
+[[bin]]
+name = "mtt_game"
+path = "src/main.rs"
+
+[lib]
+name = "mtt_game"
+path = "src/lib.rs"
+
+# NOTE: no Bevy here on purpose — the renderer is its own `renderer/`
+# crate (Bevy + bevy_egui break `cargo test --doc` linking when combined
+# with eframe in one lib). The game UI only *spawns* the renderer binary
+# (see `systems/renderer/renderer_launcher.rs`, pure std).
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+roxmltree = { workspace = true }
+eframe = { workspace = true }
+image = { workspace = true } # Decode vehicle preview PNGs for egui textures
