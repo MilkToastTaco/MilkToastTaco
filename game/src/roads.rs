@@ -52,7 +52,7 @@ pub fn scaled_tile_len() -> f32 {
 // TILE_DENSITY` px, so neighbours overlap. Straight stamps on a curving
 // spline leave wedge gaps on the outside of each bend — overlapping ~6
 // deep buries those wedges (overdraw is cheap, gaps are ugly).
-pub const TILE_DENSITY: usize = 6;
+pub const TILE_DENSITY: usize = 8;
 // Road sprites sit above the ground dots (z 0.0) and below the truck (2.0).
 pub const ROAD_Z: f32 = 0.25;
 // Dense samples per spline segment for the arc-length walk.
@@ -194,9 +194,10 @@ pub fn sample_spline(road: &RoadSpline) -> Vec<Vec2> {
     out
 }
 
-// Walk the polyline by arc length, emitting one frame per tile length.
-// Closed loops distribute whole tiles evenly so the seam spacing stays
-// uniform around the loop; open roads butt-joint from the start.
+// Walk the polyline by arc length, emitting frames every tile length /
+// TILE_DENSITY (neighbours overlap to hide curve wedges). Closed loops
+// distribute whole steps evenly so the spacing stays uniform around the
+// loop; open roads stamp from the start.
 pub fn tile_frames(line: &[Vec2], closed: bool) -> Vec<TileFrame> {
     if line.len() < 2 {
         return Vec::new();
@@ -209,7 +210,7 @@ pub fn tile_frames(line: &[Vec2], closed: bool) -> Vec<TileFrame> {
     if total <= 0.0 {
         return Vec::new();
     }
-    let step = scaled_tile_len();
+    let step = scaled_tile_len() / TILE_DENSITY.max(1) as f32;
     let distances: Vec<f32> = if closed {
         let n = usize::max(1, (total / step).round() as usize);
         (0..n).map(|k| k as f32 * total / n as f32).collect()
@@ -291,13 +292,13 @@ mod roads_tests {
     }
 
     #[test]
-    fn open_road_tiles_butt_joint_from_the_start() {
-        // 3000 px straight at the scaled step (~292.2 px): 10 whole tiles,
-        // evenly spaced, all pointing +X.
+    fn open_road_tiles_stamp_evenly_from_the_start() {
+        // 3000 px straight at the dense step (~48.7 px): ~61 overlapping
+        // tiles, evenly spaced, all pointing +X.
         let line = vec![Vec2::new(0.0, 0.0), Vec2::new(3000.0, 0.0)];
         let frames = tile_frames(&line, false);
-        let step = scaled_tile_len();
-        assert_eq!(frames.len(), 10);
+        let step = scaled_tile_len() / TILE_DENSITY as f32;
+        assert_eq!(frames.len(), (3000.0 / step).floor() as usize);
         assert!((frames[0].pos.x - step * 0.5).abs() < 1.0);
         for w in frames.windows(2) {
             assert!((w[1].pos.x - w[0].pos.x - step).abs() < 1.0);
@@ -306,15 +307,23 @@ mod roads_tests {
     }
 
     #[test]
-    fn short_stub_still_gets_one_tile() {
+    fn short_stub_gets_covering_tiles() {
+        // 100 px stub at ~49 px steps: two tiles, both centered on the stub
+        // (never stamped past the ends).
         let line = vec![Vec2::new(0.0, 5.0), Vec2::new(100.0, 5.0)];
         let frames = tile_frames(&line, false);
-        assert_eq!(frames.len(), 1);
+        assert_eq!(frames.len(), 2);
+        for f in &frames {
+            assert!((0.0..=100.0).contains(&f.pos.x), "x: {}", f.pos.x);
+            assert!((f.pos.y - 5.0).abs() < 1e-3);
+        }
     }
 
     #[test]
     fn closed_square_loops_whole_tiles() {
-        // 4×1000 px square: 4000 px loop → round(4000/292.2) = 14 tiles.
+        // Loop tiles = round(measured loop length / step): Catmull-Rom
+        // rounds the square's corners, so derive the count from the
+        // sampled polyline instead of the 4000 px control perimeter.
         let road = RoadSpline {
             points: vec![
                 Vec2::new(0.0, 0.0),
@@ -326,7 +335,9 @@ mod roads_tests {
         };
         let line = sample_spline(&road);
         assert!((line.first().expect("sampled") - line.last().expect("sampled")).length() < 1e-3);
-        assert_eq!(tile_frames(&line, true).len(), 14);
+        let total: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let step = scaled_tile_len() / TILE_DENSITY as f32;
+        assert_eq!(tile_frames(&line, true).len(), (total / step).round() as usize);
     }
 
     #[test]
@@ -367,8 +378,8 @@ mod roads_tests {
         assert_eq!(roads.len(), 1);
         let line = sample_spline(&roads[0]);
         let frames = tile_frames(&line, roads[0].closed);
-        // ~8.2 km oval at ~292 px tiles → ~28 tiles hugging the loop.
-        assert!((22..=34).contains(&frames.len()), "tiles: {}", frames.len());
+        // ~8.2 km oval stamped every ~49 px → ~169 overlapping tiles.
+        assert!((130..=210).contains(&frames.len()), "tiles: {}", frames.len());
     }
 
     #[test]
