@@ -12,21 +12,20 @@
 //!
 //! Vehicle selection arrives via the [`RendererArgs`] resource (parsed from
 //! `--vehicle <stem>` in [`crate::run`]): `<stem>` maps to
-//! `assets/vehicles/<stem>.png`, falling back to [`DEFAULT_VEHICLE_FILE`]
-//! when the flag is absent. Unknown stems fall back the same way (the
-//! overlay names the file actually loaded, so a miss is visible, not
-//! silent).
+//! `assets/2D/vehicles_full/<stem>.png`, falling back to
+//! [`DEFAULT_VEHICLE_FILE`] when the flag is absent. Unknown stems fall
+//! back the same way (the overlay names the file actually loaded, so a
+//! miss is visible, not silent).
 
 use crate::drive::{DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 
-// Asset path (under `game/assets/`) used when no `--vehicle` is given
-// or the requested stem has no matching PNG. The art lives in the game
-// itself now (`game/assets/vehicles/`); the original authoring sources
-// are archived under `archive/game_eframe/assets/2D/`.
+// Asset path (under the root `assets/` dir — the single art source for
+// the whole project) used when no `--vehicle` is given or the requested
+// stem has no matching PNG.
 pub const DEFAULT_VEHICLE_FILE: &str =
-    "vehicles/ram_2500_2025_stock_topdown.png";
+    "2D/vehicles_full/ram/ram_2500_2025_stock_topdown.png";
 
 // Arcade display size of the truck sprite, px. The art is 1476x652
 // (~2.26:1 pickup seen from above, nose at -X), so 180x80 keeps its
@@ -44,7 +43,7 @@ const DOT_EXTENT: f32 = 4000.0;
 // Parsed game launch options (one per window).
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct RendererArgs {
-    // Asset path under `game/assets/`, e.g. `vehicles/<stem>.png`.
+    // Asset path under the root `assets/`, e.g. `2D/vehicles_full/<stem>.png`.
     pub vehicle_file: String,
 }
 
@@ -59,20 +58,21 @@ impl Default for RendererArgs {
 impl RendererArgs {
     // Read `--vehicle <stem>` from the process args. Anything else is
     // ignored (Bevy takes its own flags too — no strict parsing here).
-    pub fn from_args(args: &[String]) -> Self {        let mut out = RendererArgs::default();
+    pub fn from_args(args: &[String]) -> Self {
+        let mut out = RendererArgs::default();
         let mut iter = args.iter().skip(1);
         while let Some(arg) = iter.next() {
             if arg == "--vehicle" {
                 if let Some(stem) = iter.next() {
                     // Sanitize to a bare asset stem (letters, digits, `_`,
-                    // `-` only) so the flag can never escape
-                    // `assets/vehicles/` no matter what is passed.
+                    // `-` only) so the flag can never escape the root
+                    // `assets/` dir no matter what is passed.
                     let clean: String = stem
                         .chars()
                         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
                         .collect();
                     if !clean.is_empty() {
-                        out.vehicle_file = format!("vehicles/{clean}.png");
+                        out.vehicle_file = format!("2D/vehicles_full/{clean}.png");
                     }
                 }
             }
@@ -81,43 +81,43 @@ impl RendererArgs {
     }
 }
 
-// Locate the game's `assets/` dir at startup.
+// Locate the root `assets/` dir at startup (the single art source for the
+// whole project — the game keeps no per-crate copy).
 //
 // Why this exists: Bevy resolves `AssetPlugin::file_path` relative to the
 // *current working directory*, but the game is launched all kinds of ways
 // — `cargo run -p mtt_game` or the launcher (CWD = workspace root), or the
 // binary by hand from `target/debug/`. In every one of those cases CWD is
-// *not* `game/`, so a bare `"assets"` path silently loads nothing (the
-// truck sprite stays invisible — only the shadow plate shows). Pointing
-// the plugin at the absolute dir found here fixes every launch path at
-// once.
+// *not* an `assets/` parent, so a bare `"assets"` path silently loads
+// nothing (the truck sprite stays invisible — only the shadow plate
+// shows). Pointing the plugin at the absolute dir found here fixes every
+// launch path at once.
 //
-// Search order: `game/assets` walking up from the CWD first (covers cargo
-// + launcher spawns), then walking up from the exe dir (covers running the
-// binary directly), then the compile-time manifest dir (covers dev
-// checkouts no matter the CWD). Last resort is the manifest path even if
-// it doesn't exist, so asset errors still name a real source-tree location
-// instead of nowhere.
+// Search order: an `assets/` dir walking up from the CWD first (covers
+// cargo + launcher spawns), then walking up from the exe dir (covers
+// running the binary directly), then the compile-time manifest dir's
+// parent (covers dev checkouts no matter the CWD — `<root>/game` maps to
+// `<root>/assets`). Last resort is that parent path even if it doesn't
+// exist, so asset errors still name a real source-tree location instead of
+// nowhere.
 pub fn resolve_assets_dir(cwd: &Path, exe_dir: &Path, manifest_dir: &Path) -> PathBuf {
     for start in [cwd, exe_dir] {
         let mut cur = start.to_path_buf();
         loop {
-            let candidate = cur.join("game").join("assets");
+            let candidate = cur.join("assets");
             if candidate.is_dir() {
                 return candidate;
-            }
-            // Also accept being *inside* `game/` already (CWD or exe
-            // placed there directly): `assets` sitting right here wins.
-            let direct = cur.join("assets");
-            if cur.ends_with("game") && direct.is_dir() {
-                return direct;
             }
             if !cur.pop() {
                 break;
             }
         }
     }
-    let manifest_assets = manifest_dir.join("assets");
+    // Manifest fallback: `<root>/game` maps to `<root>/assets`.
+    let manifest_assets = manifest_dir
+        .parent()
+        .map(|p| p.join("assets"))
+        .unwrap_or_else(|| manifest_dir.join("assets"));
     if manifest_assets.is_dir() {
         return manifest_assets;
     }
@@ -251,7 +251,7 @@ mod scene_tests {
         ];
         assert_eq!(
             RendererArgs::from_args(&args).vehicle_file,
-            "vehicles/ram_2500_2025_stock_topdown.png"
+            "2D/vehicles_full/ram_2500_2025_stock_topdown.png"
         );
     }
 
@@ -280,65 +280,65 @@ mod scene_tests {
     #[test]
     fn path_separators_are_stripped_from_stem() {
         // Guards `cargo run -p mtt_game -- --vehicle ../../secret`
-        // style escapes: the stem can never leave `assets/vehicles/`.
+        // style escapes: the stem can never leave `assets/2D/vehicles_full/`.
         let args = vec![
             "mtt_game".to_string(),
             "--vehicle".to_string(),
             "../secret".to_string(),
         ];
         let got = RendererArgs::from_args(&args).vehicle_file;
-        assert!(got.starts_with("vehicles/"));
+        assert!(got.starts_with("2D/vehicles_full/"));
         assert!(!got.contains(".."));
-        assert_eq!(got.chars().filter(|c| *c == '/').count(), 1);
+        assert_eq!(got.chars().filter(|c| *c == '/').count(), 2);
     }
 
     #[test]
-    fn default_art_file_exists_in_manifest_assets() {
+    fn default_art_file_exists_in_root_assets() {
         // The default truck must actually be on disk where the AssetServer
         // will look — otherwise the sprite is silently invisible (only the
-        // shadow plate shows). Catches the runtime art copy going missing.
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets")
-            .join(DEFAULT_VEHICLE_FILE);
-        assert!(
-            path.is_file(),
-            "missing truck art: {} (originals archived under archive/game_eframe/assets/2D/vehicles_full/ram/)",
-            path.display()
-        );
+        // shadow plate shows). The root `assets/` dir is the single art
+        // source, so this fails the moment it goes missing.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("game/ has a parent");
+        let path = root.join("assets").join(DEFAULT_VEHICLE_FILE);
+        assert!(path.is_file(), "missing truck art: {}", path.display());
     }
 
     #[test]
-    fn resolves_game_assets_from_workspace_root() {
+    fn resolves_root_assets_from_workspace_root() {
         // `cargo run -p mtt_game` / launcher spawns: CWD is the workspace
-        // root, exe sits in target/debug — both must find game/assets.
+        // root, exe sits in target/debug — both must find root assets/.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = manifest.parent().expect("game/ has a parent");
         let exe_dir = root.join("target").join("debug");
         assert_eq!(
             resolve_assets_dir(root, &exe_dir, manifest),
-            manifest.join("assets")
+            root.join("assets")
         );
     }
 
     #[test]
     fn resolves_assets_from_inside_game_dir() {
-        // Hand-run with CWD = game/ itself.
+        // Hand-run with CWD = game/ itself: walk-up finds root assets/.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest.parent().expect("game/ has a parent");
         assert_eq!(
             resolve_assets_dir(manifest, manifest, manifest),
-            manifest.join("assets")
+            root.join("assets")
         );
     }
 
     #[test]
     fn falls_back_to_manifest_dir_when_nothing_found() {
-        // Unknown layout: still return the manifest path so asset errors
-        // name a real source-tree location instead of nowhere.
+        // Unknown layout: still return the manifest-adjacent path so asset
+        // errors name a real source-tree location instead of nowhere.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let nowhere = Path::new("/definitely/not/a/game/root");
-        assert_eq!(
-            resolve_assets_dir(nowhere, nowhere, manifest),
-            manifest.join("assets")
-        );
+        let expect = manifest
+            .parent()
+            .map(|p| p.join("assets"))
+            .unwrap_or_else(|| manifest.join("assets"));
+        assert_eq!(resolve_assets_dir(nowhere, nowhere, manifest), expect);
     }
 }

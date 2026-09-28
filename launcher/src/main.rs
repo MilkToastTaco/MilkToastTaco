@@ -1447,7 +1447,7 @@ fn save_main_config(config: &MainConfig) -> std::io::Result<()> {
 ///
 /// Embedded at compile time so the launcher works regardless of working dir.
 fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let bytes = include_bytes!("../../game/assets/logos/MilkToastTacoLogo2.png");
+    let bytes = include_bytes!("../../assets/logos/MilkToastTacoLogo2.png");
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     let color_image =

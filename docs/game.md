@@ -20,18 +20,20 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
     (WASD + arrows), pure `DriveState::step` physics (unit-tested,
     window-free), R-reset, sprite-transform sync.
   - `src/scene.rs` — driving world (`ScenePlugin`): `Camera2d` follow
-    cam, Ram 2500 sprite from `game/assets/vehicles/`, shadow plate
+    cam, Ram 2500 sprite from the root `assets/` dir, shadow plate
     (missing-art fallback), faint motion-reference dots on the flat
     ground, spawn marker, Esc-to-quit.
   - `src/overlay.rs` — minimal overlay (`OverlayPlugin`): session bar +
     bottom status bar with live speed/heading/position, art filename, and
     FPS. No side panels.
-  - `assets/vehicles/ram_2500_2025_stock_topdown.png` — truck art (the
-    original authoring sources live on under
-    `archive/game_eframe/assets/2D/`).
+- `assets/` (repo root) — the single art source for the whole project,
+  no per-crate copies:
+  - `assets/2D/vehicles_full/` — top-down rig art (e.g.
+    `ram/ram_2500_2025_stock_topdown.png`; the pre-root originals live on
+    under `archive/game_eframe/assets/2D/`).
   - `assets/logos/MilkToastTacoLogo2.png` — logo embedded by the launcher
-    (`include_bytes!("../../game/assets/logos/…")` — keep this path
-    stable or update `launcher/src/main.rs` with it).
+    (`include_bytes!("../../assets/logos/…")` — keep this path stable or
+    update `launcher/src/main.rs` with it).
 
 ## Launch paths
 
