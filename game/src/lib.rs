@@ -22,6 +22,7 @@ use bevy::prelude::*;
 
 pub mod drive;
 pub mod overlay;
+pub mod roads;
 pub mod scene;
 pub mod vehicles;
 
@@ -35,6 +36,7 @@ pub mod vehicle_system;
 // Re-export the pieces integrators reach for most often.
 pub use drive::{DriveInput, DriveParams, DriveState, PlayerTruck};
 pub use overlay::OverlayPlugin;
+pub use roads::RoadsPlugin;
 pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
 pub use vehicles::{CurrentVehicle, VehicleCatalog, VehicleEntry, VehiclesPlugin};
 
@@ -80,6 +82,9 @@ pub fn run() {
             // Catalog before the scene so the truck sprite spawns with the
             // selected vehicle's art + scale on frame one.
             VehiclesPlugin,
+            // Placeholder spline roads (decor only — missing texture just
+            // means no roads, never a broken game).
+            RoadsPlugin,
             ScenePlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),

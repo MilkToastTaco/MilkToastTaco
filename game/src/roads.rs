@@ -1,0 +1,382 @@
+//! Placeholder spline roads (`roads`).
+//!
+//! Tiles the 2-lane road texture along Catmull-Rom splines: the spline is
+//! sampled into a dense polyline, walked by arc length, and one sprite is
+//! stamped per tile length, rotated so the texture's road axis follows the
+//! tangent.
+//!
+//! DELIBERATELY minimal — predefined roads will replace all of this, so:
+//! - the splines are hardcoded below ([`demo_roads`]: one oval loop);
+//! - no intersections, no banking, no LOD, no culling;
+//! - butt joints show a faint seam (the tile's top/bottom asphalt noise is
+//!   not matched, and nothing blends it).
+//!
+//! Texture facts (`2D/world/textures/road/`
+//! `2lane_narrow_sealed_road1_double_lines.png`, 1105×1461): the road band
+//! is 201 px wide at x 608–808 (band center +155.5 px from image center),
+//! runs the full tile height along image +Y, and sits on transparency — so
+//! sprites load the whole file and are shifted so the *band*, not the image
+//! center, sits on the spline. 201 px fits two ~80 px-wide vehicles.
+
+use crate::scene::resolve_assets_dir;
+use bevy::prelude::*;
+use std::f32::consts::PI;
+use std::path::PathBuf;
+
+// Road tile art (under the root `assets/` dir).
+pub const ROAD_TEXTURE: &str =
+    "2D/world/textures/road/2lane_narrow_sealed_road1_double_lines.png";
+// Tile length along the spline, px (= texture height at scale 1).
+pub const TILE_LEN: f32 = 1461.0;
+// Native texture size, px (1105×1461 per the PNG header).
+pub const TEXTURE_SIZE: Vec2 = Vec2::new(1105.0, 1461.0);
+// Band center relative to image center, px (band x 608–808 of 1105 wide).
+pub const BAND_OFFSET_X: f32 = 155.5;
+// Presentation tuning (user eyeball, Oct 2026): tiles render at 20% —
+// the 1461 px stamps dwarfed the 180 px trucks. NOTE: this shrinks the
+// road band to ~40 px too, so two 80 px-wide vehicles no longer fit side
+// by side; if the road reads as a footpath, raise toward 0.85 (band
+// ~171 px, still snug for two lanes) and say the word.
+// Extra roll applied after the tangent alignment below (+90°): tiles were
+// reading lengthways on screen. If the road now reads as ladder-rungs,
+// the original tangent math was right — set back to 0.0 and the real fix
+// is shorter tiles hugging the curve, not rotation.
+pub const ROAD_SCALE: f32 = 0.2;
+pub const TILE_ROTATION_OFFSET: f32 = PI / 2.0;
+
+// Effective tile length after presentation scale.
+pub fn scaled_tile_len() -> f32 {
+    TILE_LEN * ROAD_SCALE
+}
+// Stamping density: tiles are stamped every `scaled_tile_len() /
+// TILE_DENSITY` px, so neighbours overlap. Straight stamps on a curving
+// spline leave wedge gaps on the outside of each bend — overlapping ~6
+// deep buries those wedges (overdraw is cheap, gaps are ugly).
+pub const TILE_DENSITY: usize = 6;
+// Road sprites sit above the ground dots (z 0.0) and below the truck (2.0).
+pub const ROAD_Z: f32 = 0.25;
+// Dense samples per spline segment for the arc-length walk.
+const SAMPLES_PER_SEGMENT: usize = 48;
+
+// One road: control points + whether it loops back on itself.
+#[derive(Debug, Clone)]
+pub struct RoadSpline {
+    pub points: Vec<Vec2>,
+    pub closed: bool,
+}
+
+// One stamped tile: spline position + tangent angle (`atan2`, world XY).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TileFrame {
+    pub pos: Vec2,
+    pub angle: f32,
+}
+
+// Placeholder network until predefined roads land: a single oval loop
+// around the spawn marker worth driving to.
+fn demo_roads() -> Vec<RoadSpline> {
+    let (rx, rz) = (1500.0, 1100.0);
+    let points = (0..8)
+        .map(|i| {
+            let a = i as f32 / 8.0 * 2.0 * PI;
+            Vec2::new(a.cos() * rx, a.sin() * rz)
+        })
+        .collect();
+    vec![RoadSpline {
+        points,
+        closed: true,
+    }]
+}
+
+// Bevy plugin: stamps the demo network once at startup. Missing texture
+// file = warn + no roads (decor must never break the game).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RoadsPlugin;
+
+impl Plugin for RoadsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, spawn_roads);
+    }
+}
+
+fn active_assets_dir() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| cwd.clone());
+    resolve_assets_dir(
+        &cwd,
+        &exe_dir,
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+    )
+}
+
+fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let probe = active_assets_dir().join(ROAD_TEXTURE.replace('/', std::path::MAIN_SEPARATOR_STR));
+    if !probe.is_file() {
+        bevy::log::warn!("roads: texture missing at {}, skipping roads", probe.display());
+        return;
+    }
+    let handle: Handle<Image> = asset_server.load(ROAD_TEXTURE);
+    let mut count = 0;
+    for road in demo_roads() {
+        let line = sample_spline(&road);
+        for frame in tile_frames(&line, road.closed) {
+            let (center, rotation) = sprite_placement(&frame);
+            commands.spawn((
+                Sprite {
+                    image: handle.clone(),
+                    custom_size: Some(TEXTURE_SIZE * ROAD_SCALE),
+                    ..default()
+                },
+                Transform::from_xyz(center.x, center.y, ROAD_Z).with_rotation(rotation),
+            ));
+            count += 1;
+        }
+    }
+    bevy::log::info!("roads: stamped {count} tiles");
+}
+
+// --- pure spline math (unit-tested, no window needed) ------------------------
+
+// Standard Catmull-Rom through p1→p2, shaped by p0/p3, t in 0..1.
+pub fn catmull_rom(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f32) -> Vec2 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    0.5 * ((2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+}
+
+// Dense polyline through the spline (endpoints included). Too few points
+// for a segment count yields just the control polygon back.
+pub fn sample_spline(road: &RoadSpline) -> Vec<Vec2> {
+    let n = road.points.len();
+    if n < 2 {
+        return road.points.clone();
+    }
+    let segments: Vec<(Vec2, Vec2, Vec2, Vec2)> = if road.closed {
+        (0..n)
+            .map(|i| {
+                (
+                    road.points[(i + n - 1) % n],
+                    road.points[i],
+                    road.points[(i + 1) % n],
+                    road.points[(i + 2) % n],
+                )
+            })
+            .collect()
+    } else {
+        (0..n - 1)
+            .map(|i| {
+                (
+                    road.points[i.saturating_sub(1)],
+                    road.points[i],
+                    road.points[i + 1],
+                    road.points[usize::min(i + 2, n - 1)],
+                )
+            })
+            .collect()
+    };
+    let mut out = Vec::with_capacity(segments.len() * SAMPLES_PER_SEGMENT + 1);
+    for (p0, p1, p2, p3) in &segments {
+        for k in 0..SAMPLES_PER_SEGMENT {
+            out.push(catmull_rom(*p0, *p1, *p2, *p3, k as f32 / SAMPLES_PER_SEGMENT as f32));
+        }
+    }
+    out.push(if road.closed {
+        road.points[0]
+    } else {
+        road.points[n - 1]
+    });
+    out
+}
+
+// Walk the polyline by arc length, emitting one frame per tile length.
+// Closed loops distribute whole tiles evenly so the seam spacing stays
+// uniform around the loop; open roads butt-joint from the start.
+pub fn tile_frames(line: &[Vec2], closed: bool) -> Vec<TileFrame> {
+    if line.len() < 2 {
+        return Vec::new();
+    }
+    let mut cum = vec![0.0f32];
+    for w in line.windows(2) {
+        cum.push(cum.last().expect("non-empty") + w[0].distance(w[1]));
+    }
+    let total = *cum.last().expect("non-empty");
+    if total <= 0.0 {
+        return Vec::new();
+    }
+    let step = scaled_tile_len();
+    let distances: Vec<f32> = if closed {
+        let n = usize::max(1, (total / step).round() as usize);
+        (0..n).map(|k| k as f32 * total / n as f32).collect()
+    } else {
+        let n = usize::max(1, (total / step).floor() as usize);
+        (0..n).map(|k| (k as f32 + 0.5) * step).collect()
+    };
+    distances
+        .into_iter()
+        .filter_map(|d| frame_at(line, &cum, total, d, closed))
+        .collect()
+}
+
+// Interpolate position + tangent at arc distance `d`.
+fn frame_at(line: &[Vec2], cum: &[f32], total: f32, d: f32, closed: bool) -> Option<TileFrame> {
+    let d = if closed {
+        d.rem_euclid(total)
+    } else {
+        d.clamp(0.0, total)
+    };
+    let i = cum.partition_point(|c| *c <= d).saturating_sub(1).min(line.len() - 2);
+    let span = (cum[i + 1] - cum[i]).max(1e-6);
+    let t = ((d - cum[i]) / span).clamp(0.0, 1.0);
+    let pos = line[i].lerp(line[i + 1], t);
+    let dir = (line[i + 1] - line[i]).normalize_or_zero();
+    if dir == Vec2::ZERO {
+        return None;
+    }
+    Some(TileFrame {
+        pos,
+        angle: dir.y.atan2(dir.x),
+    })
+}
+
+// Sprite center + rotation for a frame: rotate so image +Y (the road axis)
+// follows the tangent (plus [`TILE_ROTATION_OFFSET`]), then shift so the
+// road *band* (offset +X in image space, scaled with the sprite) sits on
+// the spline point.
+pub fn sprite_placement(frame: &TileFrame) -> (Vec2, Quat) {
+    let rotation = Quat::from_rotation_z(frame.angle - PI / 2.0 + TILE_ROTATION_OFFSET);
+    let offset = rotation * Vec3::new(BAND_OFFSET_X * ROAD_SCALE, 0.0, 0.0);
+    (
+        frame.pos - Vec2::new(offset.x, offset.y),
+        rotation,
+    )
+}
+
+#[cfg(test)]
+mod roads_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn catmull_hits_its_endpoints() {
+        let (p0, p1, p2, p3) = (
+            Vec2::new(-1.0, 0.0),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(2.0, 0.0),
+        );
+        assert!((catmull_rom(p0, p1, p2, p3, 0.0) - p1).length() < 1e-5);
+        assert!((catmull_rom(p0, p1, p2, p3, 1.0) - p2).length() < 1e-5);
+    }
+
+    #[test]
+    fn straight_control_line_stays_straight() {
+        let road = RoadSpline {
+            points: vec![Vec2::new(0.0, 0.0), Vec2::new(1000.0, 0.0)],
+            closed: false,
+        };
+        for p in sample_spline(&road) {
+            assert!(p.y.abs() < 1e-3, "y: {}", p.y);
+        }
+    }
+
+    #[test]
+    fn scaled_tile_len_matches_user_scale() {
+        assert!((scaled_tile_len() - TILE_LEN * ROAD_SCALE).abs() < 1e-4);
+    }
+
+    #[test]
+    fn open_road_tiles_butt_joint_from_the_start() {
+        // 3000 px straight at the scaled step (~292.2 px): 10 whole tiles,
+        // evenly spaced, all pointing +X.
+        let line = vec![Vec2::new(0.0, 0.0), Vec2::new(3000.0, 0.0)];
+        let frames = tile_frames(&line, false);
+        let step = scaled_tile_len();
+        assert_eq!(frames.len(), 10);
+        assert!((frames[0].pos.x - step * 0.5).abs() < 1.0);
+        for w in frames.windows(2) {
+            assert!((w[1].pos.x - w[0].pos.x - step).abs() < 1.0);
+        }
+        assert!(frames[0].angle.abs() < 1e-4);
+    }
+
+    #[test]
+    fn short_stub_still_gets_one_tile() {
+        let line = vec![Vec2::new(0.0, 5.0), Vec2::new(100.0, 5.0)];
+        let frames = tile_frames(&line, false);
+        assert_eq!(frames.len(), 1);
+    }
+
+    #[test]
+    fn closed_square_loops_whole_tiles() {
+        // 4×1000 px square: 4000 px loop → round(4000/292.2) = 14 tiles.
+        let road = RoadSpline {
+            points: vec![
+                Vec2::new(0.0, 0.0),
+                Vec2::new(1000.0, 0.0),
+                Vec2::new(1000.0, 1000.0),
+                Vec2::new(0.0, 1000.0),
+            ],
+            closed: true,
+        };
+        let line = sample_spline(&road);
+        assert!((line.first().expect("sampled") - line.last().expect("sampled")).length() < 1e-3);
+        assert_eq!(tile_frames(&line, true).len(), 14);
+    }
+
+    #[test]
+    fn sprite_centers_the_band_on_eastbound_road() {
+        // Tangent +X with the +90° presentation roll: identity rotation
+        // (image up stays up), sprite center shifted −X by the *scaled*
+        // band offset so the band sits on the point.
+        let frame = TileFrame {
+            pos: Vec2::new(100.0, 50.0),
+            angle: 0.0,
+        };
+        let (center, rotation) = sprite_placement(&frame);
+        let want = BAND_OFFSET_X * ROAD_SCALE;
+        assert!((center.x - (100.0 - want)).abs() < 1e-3);
+        assert!((center.y - 50.0).abs() < 1e-3);
+        assert!((rotation * Vec3::Y - Vec3::Y).length() < 1e-5);
+    }
+
+    #[test]
+    fn sprite_points_image_up_along_northbound_road() {
+        // Tangent +Y with the +90° roll: quarter-turn rotation, image up
+        // maps to world −X, band offset swings onto −Y.
+        let frame = TileFrame {
+            pos: Vec2::ZERO,
+            angle: PI / 2.0,
+        };
+        let (center, rotation) = sprite_placement(&frame);
+        let want = BAND_OFFSET_X * ROAD_SCALE;
+        assert!(center.x.abs() < 1e-3);
+        assert!((center.y + want).abs() < 1e-3);
+        let up = rotation * Vec3::Y;
+        assert!((up.x + 1.0).abs() < 1e-5 && up.y.abs() < 1e-5);
+    }
+
+    #[test]
+    fn demo_loop_is_sane() {
+        let roads = demo_roads();
+        assert_eq!(roads.len(), 1);
+        let line = sample_spline(&roads[0]);
+        let frames = tile_frames(&line, roads[0].closed);
+        // ~8.2 km oval at ~292 px tiles → ~28 tiles hugging the loop.
+        assert!((22..=34).contains(&frames.len()), "tiles: {}", frames.len());
+    }
+
+    #[test]
+    fn road_texture_exists_in_root_assets() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("game/ has a parent");
+        let path = root.join("assets").join(ROAD_TEXTURE);
+        assert!(path.is_file(), "missing road art: {}", path.display());
+    }
+}

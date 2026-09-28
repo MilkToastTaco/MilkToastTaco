@@ -14,6 +14,8 @@
 - Top-down driving: `src/drive.rs` (arcade physics, pure + tested),
   `src/scene.rs` (follow camera, truck sprite, ground), `src/overlay.rs`
   (session bar + vehicle menu + speed/hdg/pos/vehicle readout + FPS).
+- Placeholder roads: `src/roads.rs` tiles the 2-lane texture along a
+  hardcoded Catmull-Rom oval (pure + tested; predefined roads replace it).
 - Art lives once at the repo root (`assets/` — 2D, 3D, logos); the game
   keeps no per-crate copy and resolves it at startup.
 - Controls: WASD/arrows drive, V vehicles, R resets to the spawn marker,
