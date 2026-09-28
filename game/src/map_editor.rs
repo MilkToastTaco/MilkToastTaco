@@ -464,6 +464,7 @@ fn editor_ui_system(
                 }
             });
             egui::ScrollArea::vertical()
+                .id_salt("mtt_editor_roads")
                 .max_height(220.0)
                 .show(ui, |ui| {
                     // Deferred like the overlay menu: the loop borrows the
@@ -554,7 +555,7 @@ fn editor_ui_system(
             let files = list_map_files();
             if !files.is_empty() {
                 ui.small("Saved maps:");
-                egui::ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("mtt_editor_maps").max_height(90.0).show(ui, |ui| {
                     for f in files {
                         let label = f
                             .file_name()
