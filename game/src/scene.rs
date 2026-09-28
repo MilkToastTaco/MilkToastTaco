@@ -330,8 +330,45 @@ mod scene_tests {
     }
 
     #[test]
-    fn falls_back_to_manifest_dir_when_nothing_found() {
-        // Unknown layout: still return the manifest-adjacent path so asset
+    fn default_truck_loads_through_asset_server_headless() {
+        // End-to-end of the runtime path (minus the window): resolve the
+        // dir exactly like `run()` does, boot a headless App with that
+        // `AssetPlugin` base, and load the default truck. If this fails,
+        // the in-game sprite is invisible — and the assertion + Bevy's
+        // error log say exactly why (wrong base dir vs. missing loader).
+        use bevy::asset::{AssetPlugin, LoadState};
+        use bevy::image::ImagePlugin;
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest.parent().expect("game/ has a parent");
+        let assets_dir =
+            resolve_assets_dir(root, &root.join("target").join("debug"), manifest);
+        let mut app = App::new();
+        app.add_plugins((
+            bevy::MinimalPlugins,
+            AssetPlugin {
+                file_path: assets_dir.to_string_lossy().into_owned(),
+                ..default()
+            },
+            ImagePlugin::default(),
+        ));
+        let server = app.world().resource::<AssetServer>().clone();
+        let handle: Handle<Image> = server.load(DEFAULT_VEHICLE_FILE);
+        for _ in 0..240 {
+            app.update();
+            if matches!(server.load_state(&handle), LoadState::Loaded) {
+                break;
+            }
+        }
+        assert!(
+            matches!(server.load_state(&handle), LoadState::Loaded),
+            "default truck failed to load (state {:?}) from base {}",
+            server.load_state(&handle),
+            assets_dir.display()
+        );
+    }
+
+    #[test]
+    fn falls_back_to_manifest_dir_when_nothing_found() {        // Unknown layout: still return the manifest-adjacent path so asset
         // errors name a real source-tree location instead of nowhere.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let nowhere = Path::new("/definitely/not/a/game/root");
