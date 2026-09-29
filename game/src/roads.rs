@@ -52,7 +52,7 @@ pub fn scaled_tile_len() -> f32 {
 // TILE_DENSITY` px, so neighbours overlap. Straight stamps on a curving
 // spline leave wedge gaps on the outside of each bend — overlapping ~6
 // deep buries those wedges (overdraw is cheap, gaps are ugly).
-pub const TILE_DENSITY: usize = 8;
+pub const TILE_DENSITY: usize = 12;
 // Road sprites sit above the ground dots (z 0.0) and below the truck (2.0).
 pub const ROAD_Z: f32 = 0.25;
 // Dense samples per spline segment for the arc-length walk.

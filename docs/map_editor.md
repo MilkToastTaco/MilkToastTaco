@@ -4,8 +4,9 @@ In-game road drawing for Milk Toast Taco. Press `E` (or the top-bar
 `Editor` button, or launch with `cargo run -p mtt_game -- --editor`) and
 driving pauses: draw spline control points straight onto the world, drag
 them around, save to `data/maps/*.xml`. The game stamps
-`data/maps/default.xml` at startup — so saving as `default.xml` and
-restarting is already the full draw → drive round trip.
+`data/maps/default.xml` at startup — and closing the editor restamps it
+live, so saving as `default.xml` and leaving the editor is the full
+draw → drive round trip (no restart).
 
 ## Controls
 
@@ -15,15 +16,24 @@ restarting is already the full draw → drive round trip.
 | `1` / `2` | Select/move tool / Draw tool |
 | Draw: left-click | Append a control point (new road auto-created when none selected) |
 | Draw: right-click | Undo last point of the selected road |
+| Draw: ghost line | Live segment from the last point to the cursor — what you see is what you get |
 | Select: click + drag | Grab a control point and move it |
-| `Del` | Delete the selected point |
-| WASD / arrows | Pan camera (zooms-aware speed) |
-| Mouse wheel | Zoom (0.1×–8×, restored to 1× on exit) |
-| `Esc` | Close editor first (work kept in memory), quit when closed |
-| Point `x`/`y` drag-values | Precise numeric nudge of the selected point |
+| Select: right-drag / any-tool middle-drag | Pan the camera (no keyboard needed) |
+| `Del` / `Backspace` | Delete the selected point |
+| `Ctrl+Z` / Undo button | Undo last map change (50-deep history) |
+| `Ctrl+S` | Save to the current filename |
+| WASD / arrows | Pan camera (zooms-aware speed; yields while typing) |
+| Mouse wheel | Zoom about the cursor (0.1×–8×, restored to 1× on exit; yields over panels) |
+| `Esc` | First press drops the selection, second closes the editor, third quits |
+| Point `x`/`y` drag-values | Precise numeric nudge of the selected point (undoable per gesture) |
 
 Typing in any text field (road name, filename) wins over `E`/`1`/`2`/`Del`
-— the editor checks `EguiWantsInput` before stealing keys.
+— the editor checks live egui focus before stealing keys.
+
+Clicks on panel chrome never reach the world canvas: the pointer system
+runs chained *after* the panel layout in the same egui pass and tests the
+live context, so clicking Save with Draw armed stamps nothing behind the
+button.
 
 ## Panel (left side, while editing)
 
@@ -31,8 +41,10 @@ Typing in any text field (road name, filename) wins over `E`/`1`/`2`/`Del`
   `+ New road`, per-road delete. Selected road previews orange, the rest
   pale yellow; control points draw as circles (selected = green).
 - **Map file**: filename box (sanitized to a bare `*.xml` — the editor can
-  never write outside `data/maps/`), Save / Load / Clear, one-click list
-  of saved maps, status line.
+  never write outside `data/maps/`), Save / Load / **Set active** (copies
+  the working map to `default.xml` so it becomes the driven world) /
+  Clear (two-step confirm), one-click list of saved maps, status line,
+  live cursor coordinates, unsaved indicator.
 - Saves are atomic (tmp + rename) so a crash mid-save never corrupts a map.
 
 ## File format (`data/maps/<name>.xml`)
@@ -54,8 +66,15 @@ Typing in any text field (road name, filename) wins over `E`/`1`/`2`/`Del`
 ## Wiring notes (for future work)
 
 - `src/roads.rs::active_roads()` prefers `default.xml`, falls back to the
-  demo oval. Hot reload (restamp without restart) is the obvious next step.
-- `EditorMode` is a public resource: driving (`drive.rs`), camera follow
-  and Esc-quit (`scene.rs`) all early-out while `active`.
+  demo oval. Hot reload is live: while driving with the editor closed,
+  `default.xml` mtime is watched and the base road layer restamps on
+  change; while editing, a version-gated preview (restamps only when the
+  working map's generation changes) shows the working map, and the base
+  layer is hidden so deleted roads can't ghost underneath.
+- `EditorMode` / `EditorState` are public resources: driving (`drive.rs`),
+  camera follow and Esc-quit (`scene.rs`) all yield while `active`.
+  `EditorState::generation` + `begin_change`/`touch`/`undo` are the mutation
+  API — always go through them so preview, history and the unsaved flag
+  stay in sync.
 - `src/map_data.rs` is Bevy-free (pure XML + `Vec2`) so the format stays
   unit-tested without a window.

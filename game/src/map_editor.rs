@@ -3,14 +3,17 @@
 //! Press `E` (or the top-bar `Editor` button) to pause driving and edit
 //! road splines directly in the world: `Draw` clicks append control points
 //! to the selected road, `Select` clicks grab a point and drag it around.
-//! Camera pans with WASD/arrows and zooms with the wheel while editing.
+//! Camera pans with WASD/arrows (or middle/right-drag) and zooms with the
+//! wheel about the cursor while editing.
 //! Maps save to / load from `data/maps/*.xml` via [`crate::map_data`].
 //!
 //! The editor coexists with the driving world on purpose: the same spline
-//! math ([`crate::roads::sample_spline`]) renders the preview gizmos, and
-//! [`crate::roads::RoadsPlugin`] stamps `data/maps/default.xml` at startup
-//! — so what you draw is what you drive as soon as you save as
-//! `default.xml` and restart (hot reload comes later).
+//! math ([`crate::roads::sample_spline`]) renders the preview gizmos, and a
+//! live preview stamps real road tiles from the working map as you draw.
+//! Opening the editor hides the driving road layer (so deleted roads can't
+//! ghost underneath the preview); closing restamps it from `default.xml`.
+//! While driving with the editor closed, `default.xml` is hot-reloaded when
+//! it changes on disk — no restart needed anywhere in the loop.
 
 use crate::map_data::{MapData, MapRoad, default_map_path, list_map_files};
 use crate::roads::{RoadSpline, sample_spline, splines_from_map, stamp_network, RoadTile, RoadTexture};
@@ -61,6 +64,21 @@ pub struct EditorState {
     pub last_modified: Option<std::time::SystemTime>,
     // Track whether the map has unsaved changes
     pub unsaved_changes: bool,
+    // Bumped on every working-map mutation. The live preview restamps only
+    // when this changes (not every frame), so big maps don't churn hundreds
+    // of sprite spawns per second.
+    pub generation: u64,
+    // Undo stack: snapshots of `map` taken before each structural change
+    // (append/delete/drag-start/new-road/clear/load). Capped to keep memory
+    // flat; Ctrl+Z pops one.
+    pub history: Vec<MapData>,
+    // World-space cursor (updated by the pointer system when the pointer is
+    // over the canvas, `None` when it is over egui chrome). Drives the
+    // draw-tool ghost preview in [`editor_gizmo_system`].
+    pub cursor_world: Option<Vec2>,
+    // Two-step confirm for the destructive `Clear map` button: first click
+    // arms it, second click clears.
+    pub clear_armed: bool,
 }
 
 impl Default for EditorState {
@@ -75,7 +93,59 @@ impl Default for EditorState {
             dragging: false,
             last_modified: None,
             unsaved_changes: false,
+            generation: 0,
+            history: Vec::new(),
+            cursor_world: None,
+            clear_armed: false,
         }
+    }
+}
+
+impl EditorState {
+    // Hard cap for the undo stack (whole-map clones; 50 hand-drawn maps is
+    // still small next to one road texture).
+    const HISTORY_CAP: usize = 50;
+
+    // Snapshot `map` for a later Ctrl+Z. Call BEFORE mutating, once per
+    // gesture (drag-start, not every drag frame).
+    fn begin_change(&mut self) {
+        self.history.push(self.map.clone());
+        if self.history.len() > Self::HISTORY_CAP {
+            let drop = self.history.len() - Self::HISTORY_CAP;
+            self.history.drain(..drop);
+        }
+        self.clear_armed = false;
+    }
+
+    // Mark the map mutated (preview refresh + unsaved flag). Call AFTER
+    // mutating, including per-frame drag moves (which skip `begin_change`).
+    fn touch(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.unsaved_changes = true;
+        self.clear_armed = false;
+    }
+
+    // Pop one undo snapshot. Returns false when the stack is empty.
+    fn undo(&mut self) -> bool {
+        let Some(prev) = self.history.pop() else {
+            return false;
+        };
+        self.map = prev;
+        // Selections may dangle after a restore — clamp them.
+        if let Some(ri) = self.selected_road {
+            if ri >= self.map.roads.len() {
+                self.selected_road = None;
+                self.selected_point = None;
+            } else if let Some(pi) = self.selected_point {
+                if pi >= self.map.roads[ri].points.len() {
+                    self.selected_point = None;
+                }
+            }
+        }
+        self.generation = self.generation.wrapping_add(1);
+        self.unsaved_changes = true;
+        self.clear_armed = false;
+        true
     }
 }
 
@@ -105,13 +175,20 @@ impl Plugin for MapEditorPlugin {
                     toggle_editor_system,
                     editor_tool_keys_system,
                     editor_camera_system,
-                    editor_pointer_system,
+                    editor_transition_system,
                     editor_gizmo_system,
                 ),
             )
-            .add_systems(Update, live_road_preview_system)
             .add_systems(Update, hot_reload_system)
-            .add_systems(EguiPrimaryContextPass, editor_ui_system);
+            // Pointer + UI live in the egui pass, chained so world clicks are
+            // tested against the SAME frame's panel layout: clicking Save
+            // (or any panel button) with the Draw tool armed must never stamp
+            // a point behind the UI. Running the pointer in `Update` (before
+            // egui lays out) left a one-frame gap where `over_ui` was stale.
+            .add_systems(
+                EguiPrimaryContextPass,
+                (editor_ui_system, editor_pointer_system, live_road_preview_system).chain(),
+            );
     }
 }
 
@@ -167,20 +244,27 @@ fn toggle_editor_system(
     mode.active = !mode.active;
 }
 
-// Editor camera: WASD/arrows pan, wheel zooms (about the screen center —
-// cheap and predictable). Pan speed scales with zoom so one key-tap moves
-// a similar screen distance at any zoom. Entering the editor frames the
-// map centroid; leaving restores scale 1 so driving looks untouched.
+// Editor camera: WASD/arrows pan, wheel zooms about the cursor (so the
+// world point under the mouse stays put), middle-drag or right-drag (in
+// Select) pans for mouse-first users. Pan speed scales with zoom so one
+// key-tap moves a similar screen distance at any zoom. Entering the editor
+// frames the map centroid; leaving restores scale 1 so driving looks
+// untouched. Keyboard pan yields while typing in a text field, and the
+// wheel yields while the pointer is over egui chrome (so scrolling the
+// road list never zooms the world behind it).
+#[allow(clippy::too_many_arguments)]
 fn editor_camera_system(
     time: Res<Time>,
     mode: Res<EditorMode>,
     keys: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<(&Camera, &GlobalTransform, &mut Transform, &mut Projection), With<Camera>>,
     state: Res<EditorState>,
+    wants: Option<Res<EguiWantsInput>>,
     mut was_active: Local<bool>,
 ) {
-    let Ok((mut transform, mut projection)) = cameras.single_mut() else {
+    let Ok((camera, cam_xform, mut transform, mut projection)) = cameras.single_mut() else {
         return;
     };
     let Projection::Orthographic(proj) = projection.as_mut() else {
@@ -208,17 +292,47 @@ fn editor_camera_system(
         - (down(KeyCode::KeyA) || down(KeyCode::ArrowLeft)) as i8;
     let y = (down(KeyCode::KeyW) || down(KeyCode::ArrowUp)) as i8
         - (down(KeyCode::KeyS) || down(KeyCode::ArrowDown)) as i8;
-    if x != 0 || y != 0 {
+    // Typing a road name with 'a'/'d' in it must not pan the world.
+    let typing = wants
+        .as_ref()
+        .is_some_and(|w| w.wants_keyboard_input());
+    if (x != 0 || y != 0) && !typing {
         let speed = 700.0 * proj.scale;
         transform.translation.x += x as f32 * speed * time.delta_secs();
         transform.translation.y += y as f32 * speed * time.delta_secs();
     }
+    // Wheel over egui chrome belongs to egui (road-list scrolling) — never
+    // the world zoom behind the panel.
+    let over_ui = wants
+        .as_ref()
+        .is_some_and(|w| w.wants_pointer_input() || w.is_pointer_over_area());
     let mut zoom = 0.0;
     for ev in wheel.read() {
         zoom += ev.y;
     }
-    if zoom != 0.0 {
-        proj.scale = (proj.scale * (1.0 - 0.12 * zoom).exp()).clamp(0.1, 8.0);
+    if zoom != 0.0 && !over_ui {
+        let old_scale = proj.scale;
+        let new_scale = (old_scale * (1.0 - 0.12 * zoom).exp()).clamp(0.1, 8.0);
+        // Zoom about the cursor: keep the world point under the mouse fixed
+        // so drawing stays where you point while zooming in on detail.
+        if let Ok(window) = windows.single() {
+            if let Some(cursor) = window.cursor_position() {
+                if let Ok(before) = camera.viewport_to_world_2d(cam_xform, cursor) {
+                    proj.scale = new_scale;
+                    if let Ok(after) = camera.viewport_to_world_2d(cam_xform, cursor) {
+                        let delta = before - after;
+                        transform.translation.x += delta.x;
+                        transform.translation.y += delta.y;
+                    }
+                } else {
+                    proj.scale = new_scale;
+                }
+            } else {
+                proj.scale = new_scale;
+            }
+        } else {
+            proj.scale = new_scale;
+        }
     }
 }
 
@@ -239,8 +353,13 @@ fn map_centroid(map: &MapData) -> Vec2 {
     }
 }
 
-// Mouse interaction on the world canvas. Skipped while egui owns the
-// pointer (clicking panel buttons must not stamp points underneath).
+// Mouse interaction on the world canvas. Runs in `EguiPrimaryContextPass`
+// AFTER [`editor_ui_system`] (see the plugin chain) and tests the pointer
+// against the SAME frame's egui layout via the live context — clicking
+// panel buttons with the Draw tool armed must never stamp points behind
+// the UI. (The old `Update`-schedule version read the previous frame's
+// `EguiWantsInput`, leaving a one-frame gap exactly where button clicks
+// land.)
 #[allow(clippy::too_many_arguments)]
 fn editor_pointer_system(
     mode: Res<EditorMode>,
@@ -249,30 +368,38 @@ fn editor_pointer_system(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform, &Projection)>,
-    wants: Option<Res<EguiWantsInput>>,
+    mut camera_moves: Query<&mut Transform, With<Camera>>,
+    mut contexts: EguiContexts,
+    mut pan_anchor: Local<Option<Vec2>>,
 ) {
     if !mode.active {
         state.dragging = false;
+        state.cursor_world = None;
         return;
     }
-    let over_ui = wants.as_ref().is_some_and(|w| {
-        // Either hovering egui chrome or mid-drag on a widget (slider,
-        // text field): world clicks stay out of both.
-        w.wants_pointer_input() || w.is_pointer_over_area() || w.is_using_pointer()
-    });
-    let typing = wants
-        .as_ref()
-        .is_some_and(|w| w.wants_keyboard_input());
+    // Same-frame egui truth (headless = no context = canvas owns input).
+    // NOTE: egui 0.36 method names carry the `egui_` prefix on `Context`.
+    let (over_ui, typing) = match contexts.ctx_mut() {
+        Ok(ctx) => {
+            let over = ctx.is_pointer_over_egui()
+                || ctx.egui_is_using_pointer()
+                || ctx.egui_wants_pointer_input();
+            (over, ctx.egui_wants_keyboard_input())
+        }
+        Err(_) => (false, false),
+    };
     let Ok(window) = windows.single() else {
         return;
     };
     let Some(cursor) = window.cursor_position() else {
+        state.cursor_world = None;
         return;
     };
     let Some((camera, cam_xform, projection)) = cameras.iter().next() else {
         return;
     };
     let Ok(world) = camera.viewport_to_world_2d(cam_xform, cursor) else {
+        state.cursor_world = None;
         return;
     };
     let ortho_scale = match projection {
@@ -280,11 +407,31 @@ fn editor_pointer_system(
         _ => 1.0,
     };
 
-    // `Delete` drops the selected point (never while naming a road).
-    // Values are pulled out of the road borrow before touching the rest
-    // of `state` (one `ResMut`, one mutable borrow at a time).
-    if !typing && keys.just_pressed(KeyCode::Delete) {
+    // --- global shortcuts (need the typing guard from the live context) ---
+    if !typing {
+        let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+        if ctrl && keys.just_pressed(KeyCode::KeyZ) {
+            if state.undo() {
+                state.status = format!(
+                    "Undone ({} roads, {} points)",
+                    state.map.roads.len(),
+                    state.map.point_count()
+                );
+            } else {
+                state.status = "Nothing to undo.".to_string();
+            }
+            return;
+        }
+        if ctrl && keys.just_pressed(KeyCode::KeyS) {
+            state.status = save_map(&mut state);
+            return;
+        }
+    }
+
+    // `Delete`/`Backspace` drops the selected point (never while naming).
+    if !typing && (keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace)) {
         if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
+            state.begin_change();
             let removed = state.map.roads.get_mut(ri).and_then(|road| {
                 if pi < road.points.len() {
                     let name = road.name.clone();
@@ -297,12 +444,45 @@ fn editor_pointer_system(
             if let Some((name, len)) = removed {
                 state.selected_point = None;
                 state.status = format!("Deleted point {pi} of '{name}' ({len} left)");
-                state.unsaved_changes = true;
+                state.touch();
+            } else {
+                // Nothing removed — drop the spare snapshot again.
+                state.history.pop();
             }
         }
     }
+
+    // Track the canvas cursor for the draw-tool ghost line. Over UI the
+    // stored value freezes (the gizmo ghost hides behind the panel anyway).
+    if !over_ui {
+        state.cursor_world = Some(world);
+    }
+
+    // --- camera pan by mouse drag: middle button always, right button in
+    // Select (right in Draw keeps its undo-point job). Screen-space delta
+    // scaled back to world units so the ground sticks to the cursor.
+    let pan_button = mouse.pressed(MouseButton::Middle)
+        || (state.tool == EditorTool::Select && mouse.pressed(MouseButton::Right));
+    if pan_button && !over_ui {
+        if let Some(prev) = *pan_anchor {
+            let dx = (cursor.x - prev.x) * ortho_scale;
+            // Screen Y runs down, world Y runs up.
+            let dy = (cursor.y - prev.y) * ortho_scale;
+            if let Ok(mut t) = camera_moves.single_mut() {
+                t.translation.x -= dx;
+                t.translation.y += dy;
+            }
+        }
+        *pan_anchor = Some(cursor);
+        // While panning, world clicks stay out (no accidental selects).
+        return;
+    }
+    *pan_anchor = None;
+
     if over_ui {
         // Releasing over a panel still ends a drag (no stuck points).
+        // Presses that START over chrome never reach the match below, so a
+        // Save click with Draw armed stamps nothing behind the button.
         if !mouse.pressed(MouseButton::Left) {
             state.dragging = false;
         }
@@ -314,6 +494,7 @@ fn editor_pointer_system(
             if mouse.just_pressed(MouseButton::Left) {
                 match nearest_point(&state.map, world, EditorState::grab_radius(ortho_scale)) {
                     Some((ri, pi)) => {
+                        state.begin_change();
                         state.selected_road = Some(ri);
                         state.selected_point = Some(pi);
                         state.dragging = true;
@@ -329,6 +510,10 @@ fn editor_pointer_system(
                     if let Some(road) = state.map.roads.get_mut(ri) {
                         if let Some(pt) = road.points.get_mut(pi) {
                             *pt = world;
+                            // Drag moves refresh the preview + unsaved flag
+                            // without pushing an undo snapshot per frame
+                            // (the snapshot was taken on grab above).
+                            state.generation = state.generation.wrapping_add(1);
                             state.unsaved_changes = true;
                         }
                     }
@@ -341,6 +526,7 @@ fn editor_pointer_system(
         EditorTool::Draw => {
             state.dragging = false;
             if mouse.just_pressed(MouseButton::Left) {
+                state.begin_change();
                 let ri = match state.selected_road {
                     Some(i) if i < state.map.roads.len() => i,
                     _ => {
@@ -358,12 +544,15 @@ fn editor_pointer_system(
                 if let Some((name, len)) = appended {
                     state.selected_point = Some(len - 1);
                     state.status = format!("'{name}': {len} points");
-                    state.unsaved_changes = true;
+                    state.touch();
+                } else {
+                    state.history.pop();
                 }
             }
             // Right-click undoes the last point of the selected road.
             if mouse.just_pressed(MouseButton::Right) {
                 if let Some(ri) = state.selected_road {
+                    state.begin_change();
                     let undone = state.map.roads.get_mut(ri).and_then(|road| {
                         road.points
                             .pop()
@@ -372,7 +561,9 @@ fn editor_pointer_system(
                     if let Some((name, len)) = undone {
                         state.selected_point = len.checked_sub(1);
                         state.status = format!("'{name}': {len} points");
-                        state.unsaved_changes = true;
+                        state.touch();
+                    } else {
+                        state.history.pop();
                     }
                 }
             }
@@ -397,7 +588,9 @@ fn nearest_point(map: &MapData, world: Vec2, radius: f32) -> Option<(usize, usiz
 
 // Preview rendering: every road's sampled spline as gizmo lines (selected
 // road glows orange), control points as circles (selected point green).
-// Only while editing — the driving view stays exactly as it was.
+// In Draw mode a ghost segment runs from the last point to the cursor so
+// you can see the next segment before committing it. Only while editing —
+// the driving view stays exactly as it was.
 fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmos: Gizmos) {
     if !mode.active {
         return;
@@ -430,48 +623,121 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
             };
             gizmos.circle_2d(Isometry2d::from_translation(*p), radius, color);
         }
+        // Draw-tool ghost: dashed-feel segment from the last placed point
+        // to the live cursor, plus a cursor dot.
+        if selected && state.tool == EditorTool::Draw {
+            if let (Some(cursor), Some(last)) = (state.cursor_world, road.points.last()) {
+                gizmos.line_2d(*last, cursor, Color::srgba_u8(255, 180, 50, 160));
+                gizmos.circle_2d(
+                    Isometry2d::from_translation(cursor),
+                    8.0,
+                    Color::srgba_u8(255, 180, 50, 200),
+                );
+            }
+        }
     }
 }
 
+// Editor open/close edges: the base road layer ([`RoadTile`], stamped at
+// startup from `default.xml`) and the live preview ([`PreviewRoadTile`],
+// stamped from the working map) are NEVER visible together — that overlap
+// is what left "deleted" roads visibly sticking around (the preview
+// updated, the stale base layer underneath did not).
+//
+// - Opening: despawn the base layer, work purely on the preview.
+// - Closing: despawn the preview, restamp the base from disk
+//   (`default.xml` or the demo fallback) so driving matches the last save.
+//   Unsaved work stays in `EditorState.map` for the next open.
+fn editor_transition_system(
+    mode: Res<EditorMode>,
+    mut state: ResMut<EditorState>,
+    mut commands: Commands,
+    road_tiles: Query<Entity, With<RoadTile>>,
+    preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+    road_texture: Option<Res<RoadTexture>>,
+    mut was_active: Local<bool>,
+) {
+    if mode.active == *was_active {
+        return;
+    }
+    if mode.active {
+        // Entering: hide the driving roads, the preview takes over.
+        for entity in road_tiles.iter() {
+            commands.entity(entity).despawn();
+        }
+        state.clear_armed = false;
+        state.dragging = false;
+        state.status = format!(
+            "Editing {} ({} roads, {} points) — driving roads hidden, preview live.",
+            state.file_name,
+            state.map.roads.len(),
+            state.map.point_count()
+        );
+    } else {
+        // Leaving: drop the preview, bring the saved world back.
+        for entity in preview_tiles.iter() {
+            commands.entity(entity).despawn();
+        }
+        if let Some(rt) = road_texture.as_ref() {
+            let roads = crate::roads::active_roads();
+            let tiles = crate::roads::stamp_network(&mut commands, &rt.handle, &roads);
+            bevy::log::info!("editor closed: restamped {tiles} tiles across {} roads", roads.len());
+        }
+        state.dragging = false;
+        state.cursor_world = None;
+        state.clear_armed = false;
+        // Park on Select so a stale Draw tool can't surprise the next open.
+        state.tool = EditorTool::Select;
+    }
+    *was_active = mode.active;
+}
+
 // Live road preview: stamp actual road tiles while editing so you can see
-// the rendered road as you draw, not just the spline gizmos.
+// the rendered road as you draw, not just the spline gizmos. Restamps ONLY
+// when the working map changed (`generation`) or the editor toggled — the
+// old every-frame despawn/respawn churned hundreds of sprite spawns per
+// second and flickered on big maps.
 fn live_road_preview_system(
     mode: Res<EditorMode>,
     state: Res<EditorState>,
     road_texture: Option<Res<RoadTexture>>,
     mut commands: Commands,
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+    mut last_key: Local<(bool, u64)>,
 ) {
-    // Clear preview tiles when editor is closed
-    if !mode.active {
-        for entity in preview_tiles.iter() {
-            commands.entity(entity).despawn();
-        }
+    let key = (mode.active, state.generation);
+    if *last_key == key {
         return;
     }
-
-    // Get the road texture handle
+    // Texture loads async — don't record the key until a stamp actually
+    // ran, or the preview would never appear once the texture arrives.
     let handle = match road_texture {
         Some(rt) => rt.handle.clone(),
-        None => return, // No texture loaded, can't preview
-    };
-
-    // Convert editor map to splines (only roads with 2+ points)
-    let splines = splines_from_map(&state.map);
-    if splines.is_empty() {
-        // No renderable roads, clear any existing preview tiles
-        for entity in preview_tiles.iter() {
-            commands.entity(entity).despawn();
+        None => {
+            if !mode.active {
+                for entity in preview_tiles.iter() {
+                    commands.entity(entity).despawn();
+                }
+                *last_key = key;
+            }
+            return;
         }
-        return;
-    }
-
-    // Clear old preview tiles every frame to keep preview in sync with editor state
+    };
     for entity in preview_tiles.iter() {
         commands.entity(entity).despawn();
     }
+    *last_key = key;
+    if !mode.active {
+        return;
+    }
 
-    // Stamp new preview tiles with the PreviewRoadTile marker
+    // Convert editor map to splines (only roads with 2+ points).
+    let splines = splines_from_map(&state.map);
+    if splines.is_empty() {
+        return;
+    }
+
+    // Stamp new preview tiles with the PreviewRoadTile marker.
     for road in &splines {
         let line = sample_spline(road);
         for frame in crate::roads::tile_frames(&line, road.closed) {
@@ -489,8 +755,10 @@ fn live_road_preview_system(
     }
 }
 
-// Hot reload: watch for changes to the loaded map file and reload roads
-// when the file is modified (e.g., saved from the editor or external editor).
+// Hot reload: while driving (editor closed), watch `default.xml` and
+// restamp the base road layer when it changes — external edits, or a save
+// from another session, show up without a restart. While editing, the live
+// preview owns the view and this stays out.
 fn hot_reload_system(
     mode: Res<EditorMode>,
     mut state: ResMut<EditorState>,
@@ -537,7 +805,9 @@ fn hot_reload_system(
     // Reload the map
     match MapData::load_from_file(&path) {
         Ok(map) => {
-            // Clear existing road tiles and preview tiles
+            // Clear existing road tiles and preview tiles (stale previews
+            // must never survive a restamp — that was the "deleted roads
+            // stick around" ghost).
             for entity in road_tiles.iter() {
                 commands.entity(entity).despawn();
             }
@@ -552,8 +822,14 @@ fn hot_reload_system(
                 bevy::log::info!("Hot reload: restamped {} tiles from {}", tiles, path.display());
             }
 
-            // Update editor state (in case user opens editor later)
+            // Update editor state (in case user opens editor later).
+            // The generation bump forces the preview to restamp on next
+            // open even though the map was replaced under it.
             state.map = map;
+            state.selected_road = None;
+            state.selected_point = None;
+            state.history.clear();
+            state.generation = state.generation.wrapping_add(1);
             state.unsaved_changes = false;
         }
         Err(e) => {
@@ -565,10 +841,20 @@ fn hot_reload_system(
 // Left panel: tools, road list + per-road settings, selected-point nudging,
 // save/load, and the controls cheat-sheet. Hidden unless editing (the
 // overlay owns the always-visible `Editor` entry button).
+//
+// NOTE: panels hang off a root `Ui` on the background layer (egui 0.36
+// `Panel::show` takes `&mut Ui`, not the context — same trick as the
+// overlay). The pointer system runs chained AFTER this in the same
+// `EguiPrimaryContextPass` and reads the live context
+// (`is_pointer_over_egui` et al.), so clicks on these panels never leak
+// through to the world canvas. Don't move the pointer back to `Update`
+// without retesting click-through with the Draw tool armed.
 fn editor_ui_system(
     mode: Res<EditorMode>,
     mut state: ResMut<EditorState>,
     mut contexts: EguiContexts,
+    mut nudge_active: Local<bool>,
+    mut nudge_pre: Local<Option<(usize, usize, Vec2)>>,
 ) {
     if !mode.active {
         return;
@@ -576,9 +862,10 @@ fn editor_ui_system(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    // Same root-Ui trick as the overlay: egui 0.36 panels hang off a
-    // parent `Ui` (background layer), not the raw context — the 2D scene
-    // shows through everywhere the panel doesn't cover.
+    let is_default_file =
+        sanitized_file_name(&state.file_name) == crate::map_data::DEFAULT_MAP_FILE;
+    // Root `Ui` on the background layer (see NOTE above): panels anchor to
+    // it and the 2D scene shows through everywhere else.
     let mut root_ui = egui::Ui::new(
         ctx.clone(),
         "mtt_editor_root".into(),
@@ -590,7 +877,7 @@ fn editor_ui_system(
         .default_size(300.0)
         .show(&mut root_ui, |ui| {
             ui.heading("Map Editor");
-            ui.small("Draw roads as splines — what you save as default.xml is what you drive next launch.");
+            ui.small("What you draw is previewed live as real road — Save as default.xml to keep it for driving.");
             ui.separator();
 
             // --- tools ---
@@ -598,10 +885,24 @@ fn editor_ui_system(
                 ui.label("Tool:");
                 ui.selectable_value(&mut state.tool, EditorTool::Select, "Select/move (1)");
                 ui.selectable_value(&mut state.tool, EditorTool::Draw, "Draw (2)");
+                // Undo lives next to the tools (Ctrl+Z works too).
+                let can_undo = !state.history.is_empty();
+                if ui
+                    .add_enabled(can_undo, egui::Button::new("↩ Undo"))
+                    .on_hover_text("Undo last change (Ctrl+Z)")
+                    .clicked()
+                    && state.undo()
+                {
+                    state.status = format!(
+                        "Undone ({} roads, {} points)",
+                        state.map.roads.len(),
+                        state.map.point_count()
+                    );
+                }
             });
             ui.small(match state.tool {
-                EditorTool::Select => "Click a point to grab it, drag to move. Del deletes it.",
-                EditorTool::Draw => "Click the map to append points. Right-click undoes one.",
+                EditorTool::Select => "Click a point to grab it, drag to move. Del deletes it. Right/middle-drag pans.",
+                EditorTool::Draw => "Click the map to append points. Right-click undoes one. Middle-drag pans.",
             });
             ui.separator();
 
@@ -609,11 +910,12 @@ fn editor_ui_system(
             ui.horizontal(|ui| {
                 ui.heading(format!("Roads ({})", state.map.roads.len()));
                 if ui.small_button("+ New road").clicked() {
+                    state.begin_change();
                     let i = state.map.roads.len();
                     state.map.roads.push(MapRoad::new(format!("road_{}", i + 1)));
                     state.selected_road = Some(i);
                     state.selected_point = None;
-                    state.unsaved_changes = true;
+                    state.touch();
                 }
             });
             egui::ScrollArea::vertical()
@@ -627,7 +929,10 @@ fn editor_ui_system(
                     let selected_id = state.selected_road;
                     let mut pick: Option<usize> = None;
                     let mut delete_road: Option<usize> = None;
-                    let mut changed = false;
+                    // `touched` = geometry-affecting change (restamp the
+                    // preview); renames only flag unsaved, never restamp.
+                    let mut touched = false;
+                    let mut renamed = false;
                     for (ri, road) in state.map.roads.iter_mut().enumerate() {
                         let selected = selected_id == Some(ri);
                         ui.horizontal(|ui| {
@@ -645,11 +950,11 @@ fn editor_ui_system(
                             ui.horizontal(|ui| {
                                 ui.label("name");
                                 if ui.text_edit_singleline(&mut road.name).changed() {
-                                    changed = true;
+                                    renamed = true;
                                 }
                             });
                             if ui.checkbox(&mut road.closed, "Closed loop ⟳").changed() {
-                                changed = true;
+                                touched = true;
                             }
                         }
                     }
@@ -658,13 +963,15 @@ fn editor_ui_system(
                         state.selected_point = None;
                     }
                     if let Some(ri) = delete_road {
+                        state.begin_change();
                         state.map.roads.remove(ri);
                         state.selected_road = None;
                         state.selected_point = None;
                         state.status = format!("Deleted road {ri}");
-                        state.unsaved_changes = true;
-                    }
-                    if changed {
+                        state.touch();
+                    } else if touched {
+                        state.touch();
+                    } else if renamed {
                         state.unsaved_changes = true;
                     }
                 });
@@ -684,25 +991,63 @@ fn editor_ui_system(
                     .and_then(|r| r.points.get(pi))
                     .is_some();
                 if point_ok {
+                    // Deferred like the road list: borrow the point for the
+                    // widgets, apply structural ops afterwards.
+                    let mut nudge_touched = false;
+                    let mut delete_point = false;
+                    let road_name = state.map.roads[ri].name.clone();
+                    // Stash the pre-gesture value while idle so the first
+                    // changed frame can snapshot a true "before" for undo
+                    // (egui mutates in place — snapshotting after `changed`
+                    // would store the already-moved point).
+                    if !*nudge_active {
+                        *nudge_pre = Some((ri, pi, state.map.roads[ri].points[pi]));
+                    }
                     ui.horizontal(|ui| {
-                        ui.label(format!("Point {pi} of '{}'", state.map.roads[ri].name));
+                        ui.label(format!("Point {pi} of '{road_name}'"));
                         let pt = &mut state.map.roads[ri].points[pi];
-                        let mut changed = false;
                         if ui.add(egui::DragValue::new(&mut pt.x).speed(5.0).prefix("x ")).changed() {
-                            changed = true;
+                            nudge_touched = true;
                         }
                         if ui.add(egui::DragValue::new(&mut pt.y).speed(5.0).prefix("y ")).changed() {
-                            changed = true;
+                            nudge_touched = true;
                         }
                         if ui.small_button("Delete (Del)").clicked() {
-                            state.map.roads[ri].points.remove(pi);
-                            state.selected_point = None;
-                            state.unsaved_changes = true;
-                        }
-                        if changed {
-                            state.unsaved_changes = true;
+                            delete_point = true;
                         }
                     });
+                    // One undo snapshot per nudge gesture (first changed
+                    // frame), then flag-only updates while it keeps moving.
+                    if nudge_touched {
+                        if !*nudge_active {
+                            // Repair the snapshot: begin_change clones the
+                            // already-mutated map, so restore the stashed
+                            // pre-drag point inside it.
+                            if let Some((sri, spi, old)) = *nudge_pre {
+                                state.begin_change();
+                                if let Some(snap) = state.history.last_mut() {
+                                    if let Some(r) = snap.roads.get_mut(sri) {
+                                        if let Some(p) = r.points.get_mut(spi) {
+                                            *p = old;
+                                        }
+                                    }
+                                }
+                            } else {
+                                state.begin_change();
+                            }
+                            *nudge_active = true;
+                        }
+                        state.generation = state.generation.wrapping_add(1);
+                        state.unsaved_changes = true;
+                    } else {
+                        *nudge_active = false;
+                    }
+                    if delete_point {
+                        state.begin_change();
+                        state.map.roads[ri].points.remove(pi);
+                        state.selected_point = None;
+                        state.touch();
+                    }
                     ui.separator();
                 }
             }
@@ -714,19 +1059,49 @@ fn editor_ui_system(
                 ui.text_edit_singleline(&mut state.file_name);
             });
             ui.horizontal(|ui| {
-                if ui.button("💾 Save").clicked() {
+                if ui.button("💾 Save").on_hover_text("Save (Ctrl+S)").clicked() {
                     state.status = save_map(&mut state);
                 }
                 if ui.button("📂 Load").clicked() {
                     load_map(&mut state);
                 }
-                if ui.small_button("Clear map").clicked() {
-                    state.map = MapData::new(sanitized_stem(&state.file_name));
-                    state.selected_road = None;
-                    state.selected_point = None;
-                    state.status = "Cleared (unsaved — Save to keep it).".to_string();
+                // Driving stamps default.xml: saving under another name
+                // keeps the file but won't change the driven world until it
+                // is copied over. One click does exactly that.
+                if !is_default_file
+                    && ui
+                        .small_button("Set active")
+                        .on_hover_text(
+                            "Copy this map to default.xml so it is what you drive + what loads next launch",
+                        )
+                        .clicked()
+                {
+                    state.status = save_copy_as_default(&mut state);
+                }
+                // Two-step confirm: a misclick must never wipe a session.
+                if state.clear_armed {
+                    if ui
+                        .small_button(egui::RichText::new("Sure? Clear map").color(egui::Color32::RED))
+                        .clicked()
+                    {
+                        state.begin_change();
+                        state.map = MapData::new(sanitized_stem(&state.file_name));
+                        state.selected_road = None;
+                        state.selected_point = None;
+                        state.status = "Cleared (unsaved — Save to keep it).".to_string();
+                        state.touch();
+                    }
+                } else if ui.small_button("Clear map").clicked() {
+                    state.clear_armed = true;
+                    state.status = "Clear the whole map? Click \"Sure?\" to confirm.".to_string();
                 }
             });
+            if !is_default_file {
+                ui.small(
+                    egui::RichText::new("Heads up: only default.xml is driven + hot-reloaded — use Set active.")
+                        .weak(),
+                );
+            }
             // Existing maps, one click to load.
             let files = list_map_files();
             if !files.is_empty() {
@@ -748,11 +1123,22 @@ fn editor_ui_system(
                 ui.small(egui::RichText::new(&state.status).weak());
             }
             ui.separator();
-            ui.small("WASD/arrows pan · wheel zoom · E closes editor · Esc quits editor first");
+            // Live cursor readout (world px) + map stats.
+            match state.cursor_world {
+                Some(c) => {
+                    ui.small(format!("cursor x {:+.0} y {:+.0}", c.x, c.y));
+                }
+                None => {
+                    ui.small("cursor —");
+                }
+            }
+            ui.small("WASD/arrows pan · wheel zooms at cursor · middle/right-drag pans · E closes · Esc deselects, then closes");
+            ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point");
             ui.small(format!(
-                "{} roads · {} points",
+                "{} roads · {} points{}",
                 state.map.roads.len(),
-                state.map.point_count()
+                state.map.point_count(),
+                if state.unsaved_changes { " · ⚠ unsaved" } else { "" },
             ));
         });
 }
@@ -782,7 +1168,10 @@ fn editor_tool_keys_system(
 }
 
 // Save the working map under `data/maps/<file_name>` (sanitized to a bare
-// file name so the editor can never write outside the maps dir).
+// file name so the editor can never write outside the maps dir). The live
+// preview already shows the working map, so no restamp is needed — but the
+// modification time is recorded so hot reload doesn't redundantly restamp
+// on close.
 fn save_map(state: &mut EditorState) -> String {
     let Some(dir) = crate::map_data::discover_maps_dir() else {
         return "No data/maps/ dir found — is the checkout intact?".to_string();
@@ -798,8 +1187,14 @@ fn save_map(state: &mut EditorState) -> String {
                 state.last_modified = Some(modified);
             }
             state.unsaved_changes = false;
+            state.clear_armed = false;
+            let live = if sanitized_file_name(&state.file_name) == crate::map_data::DEFAULT_MAP_FILE {
+                "Live on close: driving restamps default.xml when you leave the editor."
+            } else {
+                "Tip: only default.xml is driven — use Set active to drive this map."
+            };
             format!(
-                "Saved {} ({} roads, {} points). Changes will be hot-reloaded when you close the editor.",
+                "Saved {} ({} roads, {} points). {live}",
                 path.display(),
                 map.roads.len(),
                 map.point_count()
@@ -809,8 +1204,35 @@ fn save_map(state: &mut EditorState) -> String {
     }
 }
 
+// Copy the working map over `data/maps/default.xml` so it becomes the
+// driven + hot-reloaded world (and what loads next launch). The edited
+// file stays selected — default.xml is just the published copy.
+fn save_copy_as_default(state: &mut EditorState) -> String {
+    let Some(dir) = crate::map_data::discover_maps_dir() else {
+        return "No data/maps/ dir found.".to_string();
+    };
+    let mut map = state.map.clone();
+    map.name = "default".to_string();
+    let path = dir.join(crate::map_data::DEFAULT_MAP_FILE);
+    match map.save_to_file(&path) {
+        Ok(()) => {
+            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
+                state.last_modified = Some(modified);
+            }
+            state.unsaved_changes = false;
+            state.clear_armed = false;
+            format!(
+                "Set active: copied {} roads to default.xml — driving restamps it on close.",
+                map.roads.len(),
+            )
+        }
+        Err(e) => format!("Set active failed: {e}"),
+    }
+}
+
 // Load `data/maps/<file_name>` into the working map (missing/corrupt file
 // = status message, never a wiped workspace — the current map is kept).
+// Undoable: the replaced map is pushed to history first.
 fn load_map(state: &mut EditorState) {
     let Some(dir) = crate::map_data::discover_maps_dir() else {
         state.status = "No data/maps/ dir found.".to_string();
@@ -819,6 +1241,7 @@ fn load_map(state: &mut EditorState) {
     let path = dir.join(sanitized_file_name(&state.file_name));
     match MapData::load_from_file(&path) {
         Ok(map) => {
+            state.begin_change();
             state.status = format!(
                 "Loaded {} ({} roads, {} points)",
                 path.display(),
@@ -828,6 +1251,14 @@ fn load_map(state: &mut EditorState) {
             state.map = map;
             state.selected_road = None;
             state.selected_point = None;
+            // Undo restores the pre-load work (the snapshot pushed above is
+            // kept on purpose).
+            if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
+                state.last_modified = Some(modified);
+            }
+            state.unsaved_changes = false;
+            state.clear_armed = false;
+            state.generation = state.generation.wrapping_add(1);
         }
         Err(e) => {
             state.status = format!("Load failed: {e}");
@@ -918,5 +1349,68 @@ mod map_editor_tests {
         assert_eq!(sanitize_for_test("my town!"), "mytown.xml");
         assert_eq!(sanitize_for_test(""), "map.xml");
         assert_eq!(sanitize_for_test("ring.xml"), "ring.xml");
+    }
+
+    #[test]
+    fn touch_bumps_generation_and_flags_unsaved() {
+        let mut s = EditorState::default();
+        assert_eq!(s.generation, 0);
+        assert!(!s.unsaved_changes);
+        s.touch();
+        assert_eq!(s.generation, 1);
+        assert!(s.unsaved_changes);
+    }
+
+    #[test]
+    fn undo_restores_pre_change_map() {
+        let mut s = EditorState::default();
+        s.map = two_road_map();
+        s.begin_change();
+        s.map.roads.pop();
+        s.touch();
+        assert_eq!(s.map.roads.len(), 1);
+        assert!(s.undo());
+        assert_eq!(s.map, two_road_map());
+        // Empty stack: nothing left to undo.
+        assert!(!s.undo());
+    }
+
+    #[test]
+    fn undo_clamps_dangling_selection() {
+        let mut s = EditorState::default();
+        s.map = two_road_map();
+        // Select a road that only exists AFTER the change, then undo:
+        // the restored map is shorter, so the selection must drop.
+        s.begin_change();
+        s.map.roads.push(MapRoad::new("c"));
+        s.selected_road = Some(2);
+        s.selected_point = Some(0);
+        s.touch();
+        assert!(s.undo());
+        assert_eq!(s.map, two_road_map());
+        assert_eq!(s.selected_road, None);
+        assert_eq!(s.selected_point, None);
+    }
+
+    #[test]
+    fn undo_of_empty_map_clears_selection() {
+        let mut s = EditorState::default();
+        s.map = two_road_map();
+        s.selected_road = Some(5); // already dangling
+        s.selected_point = Some(0);
+        s.begin_change();
+        s.touch();
+        assert!(s.undo());
+        assert_eq!(s.selected_road, None);
+        assert_eq!(s.selected_point, None);
+    }
+
+    #[test]
+    fn history_is_capped() {
+        let mut s = EditorState::default();
+        for _ in 0..(EditorState::HISTORY_CAP + 10) {
+            s.begin_change();
+        }
+        assert_eq!(s.history.len(), EditorState::HISTORY_CAP);
     }
 }

@@ -16,9 +16,13 @@
   (session bar + vehicle menu + speed/hdg/pos/vehicle readout + FPS).
 - Map Editor: `src/map_editor.rs` + `src/map_data.rs` — press `E` (or the
   top-bar `Editor` button, or launch with `--editor`) to pause driving and
-  draw road splines in-world (Draw clicks append points, Select drags them,
-  `1`/`2` switch tools, WASD/arrows pan, wheel zooms, Del deletes a point,
-  Esc closes the editor). Saves to `data/maps/*.xml`.
+  draw road splines in-world (Draw clicks append points with a live ghost
+  preview, Select drags them, `1`/`2` switch tools, WASD/arrows or
+  middle/right-drag pan, wheel zooms at the cursor, Del deletes a point,
+  Ctrl+Z undoes, Ctrl+S saves, Esc deselects then closes). Panel clicks
+  never leak through to the canvas. Saves to `data/maps/*.xml`; closing
+  the editor restamps `default.xml` live so you drive what you drew —
+  no restart. `Set active` publishes any file to `default.xml`.
 - Roads: `src/roads.rs` tiles the 2-lane texture along Catmull-Rom splines
   (pure + tested) and stamps `data/maps/default.xml` when it parses —
   saving the editor map as `default.xml` + restart is the full round trip.

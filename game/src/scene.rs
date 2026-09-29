@@ -253,11 +253,13 @@ fn follow_camera_system(
 }
 
 // Esc quits the renderer window (same as the overlay ❌ Close button) —
-// unless the Map Editor is open, where it just closes the editor first
-// (unsaved work is kept in memory, nothing is lost).
+// unless the Map Editor is open, where the first press only drops the
+// current selection/drag (cheap undo for a misclick) and the second press
+// closes the editor. Unsaved work is kept in memory either way.
 fn quit_on_esc_system(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Option<ResMut<crate::map_editor::EditorMode>>,
+    editor: Option<ResMut<crate::map_editor::EditorState>>,
     mut exit: MessageWriter<AppExit>,
 ) {
     if !keys.just_pressed(KeyCode::Escape) {
@@ -265,6 +267,17 @@ fn quit_on_esc_system(
     }
     if let Some(mut mode) = mode {
         if mode.active {
+            if let Some(mut editor) = editor {
+                if editor.selected_point.is_some() || editor.dragging {
+                    editor.selected_point = None;
+                    editor.dragging = false;
+                    return;
+                }
+                if editor.selected_road.is_some() {
+                    editor.selected_road = None;
+                    return;
+                }
+            }
             mode.active = false;
             return;
         }
