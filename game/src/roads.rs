@@ -44,7 +44,7 @@ pub const BAND_OFFSET_X: f32 = 155.5;
 pub const ROAD_SCALE: f32 = 0.2;
 pub const TILE_ROTATION_OFFSET: f32 = PI / 2.0;
 
-// Effective tile length after presentation scale.
+// Effective tile length after presentation scale.+
 pub fn scaled_tile_len() -> f32 {
     TILE_LEN * ROAD_SCALE
 }
@@ -492,21 +492,19 @@ mod roads_tests {
 
     #[test]
     fn splines_from_map_skips_stubs() {
-        let map = crate::map_data::MapData {
-            name: "m".to_string(),
-            roads: vec![
-                crate::map_data::MapRoad {
-                    name: "stub".to_string(),
-                    closed: false,
-                    points: vec![Vec2::new(1.0, 2.0)],
-                },
-                crate::map_data::MapRoad {
-                    name: "real".to_string(),
-                    closed: true,
-                    points: vec![Vec2::new(0.0, 0.0), Vec2::new(9.0, 9.0)],
-                },
-            ],
-        };
+        let mut map = crate::map_data::MapData::new("m");
+        map.roads = vec![
+            crate::map_data::MapRoad {
+                name: "stub".to_string(),
+                closed: false,
+                points: vec![Vec2::new(1.0, 2.0)],
+            },
+            crate::map_data::MapRoad {
+                name: "real".to_string(),
+                closed: true,
+                points: vec![Vec2::new(0.0, 0.0), Vec2::new(9.0, 9.0)],
+            },
+        ];
         let splines = splines_from_map(&map);
         assert_eq!(splines.len(), 1);
         assert_eq!(splines[0].points.len(), 2);

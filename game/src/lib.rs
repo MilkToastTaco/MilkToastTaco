@@ -26,6 +26,7 @@ pub mod map_editor;
 pub mod overlay;
 pub mod roads;
 pub mod scene;
+pub mod terrain;
 pub mod vehicles;
 
 // The data-driven vehicle sim lives under `game/systems/` (see
@@ -89,6 +90,9 @@ pub fn run() {
             // means no roads, never a broken game). Stamps
             // `data/maps/default.xml` when present, else the demo oval.
             RoadsPlugin,
+            // Painted terrain dabs + ground base color from the same file
+            // (missing file = default green, never a broken game).
+            terrain::TerrainPlugin,
             ScenePlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),

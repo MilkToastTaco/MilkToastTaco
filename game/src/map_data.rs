@@ -1,26 +1,39 @@
 //! Map file format (`map_data`).
 //!
 //! Pure data + XML for the in-game Map Editor: a named map holding road
-//! splines as plain control points. No Bevy here so the format stays
+//! splines as plain control points, a ground base color, a terrain-paint
+//! palette (solid colors for now, real textures later), and the painted
+//! dabs referencing that palette. No Bevy here so the format stays
 //! unit-testable without opening a window.
 //!
 //! File layout (`data/maps/<name>.xml`):
 //! ```xml
 //! <map name="demo" version="1">
+//!   <ground color="#4B983B" />
+//!   <terrain name="dirt" color="#7A5C3E" layer="0.1" />
 //!   <road name="ring" closed="true">
 //!     <point x="1500.0" y="0.0" />
 //!   </road>
+//!   <dab terrain="dirt" x="10.0" y="20.0" radius="80.0" />
 //! </map>
 //! ```
 //!
 //! Conventions (match the rest of `data/`):
 //! - World units are pixels, Y-up (same space as [`crate::roads`]).
 //! - `closed="true"` loops the spline; anything else (or missing) is open.
-//! - Parsing is lenient: bad `<point>` rows are skipped, unknown elements
-//!   are ignored, missing names fall back to defaults. Only a broken root
-//!   (`<map>`) or unparseable XML is an error.
+//! - Colors are `#RRGGBB` hex (a missing `#` is tolerated); unparseable
+//!   colors fall back to the palette/ground defaults, never an error.
+//! - `layer` is the sprite Z of the painted dab: below the road Z it tints
+//!   the ground under the roads, above it it paints over them (dirt on the
+//!   asphalt, for example).
+//! - Parsing is lenient: bad `<point>`/`<dab>`/`<terrain>` rows are
+//!   skipped, unknown elements are ignored, missing names fall back to
+//!   defaults. Only a broken root (`<map>`) or unparseable XML is an error.
 //! - Only roads with 2+ points can be stamped by [`crate::roads`]; shorter
 //!   ones are kept so the editor can show a work-in-progress road.
+//! - Dabs reference palette entries by name, so recolouring (or re-layering)
+//!   a terrain updates every dab painted with it, and deleting a palette
+//!   entry merely hides its dabs until an entry with that name returns.
 
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
@@ -31,6 +44,15 @@ use std::path::{Path, PathBuf};
 pub const MAP_FORMAT_VERSION: u32 = 1;
 // File the game stamps at startup when present (`data/maps/default.xml`).
 pub const DEFAULT_MAP_FILE: &str = "default.xml";
+// Default ground base color: fresh grass green (`#4B983B`).
+pub const DEFAULT_GROUND_COLOR: [u8; 3] = [0x4B, 0x98, 0x3B];
+// Default Z for a fresh terrain palette entry: above the ground dots, below
+// the road tiles (see `crate::roads::ROAD_Z`), so paint tints the ground
+// without covering the roads unless the user raises it.
+pub const DEFAULT_TERRAIN_LAYER: f32 = 0.1;
+// Hard cap for painted dabs per map (keeps saves + restamps bounded; the
+// editor warns instead of growing past it).
+pub const MAX_DABS: usize = 8000;
 
 // One editable road: control points + loop flag. `closed` roads wrap the
 // Catmull-Rom spline through the last point back to the first.
@@ -51,24 +73,80 @@ impl MapRoad {
     }
 }
 
-// One saved map: a name plus its roads in draw order.
+// One terrain-paint palette entry: a solid color (real textures later) plus
+// the sprite Z its dabs stamp at. Dabs reference entries by `name`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrainDef {
+    pub name: String,
+    pub color: [u8; 3],
+    pub layer: f32,
+}
+
+impl TerrainDef {
+    pub fn new(name: impl Into<String>, color: [u8; 3], layer: f32) -> Self {
+        TerrainDef {
+            name: name.into(),
+            color,
+            layer,
+        }
+    }
+}
+
+// One painted brush dab: a disc of `radius` at `pos`, coloured/layered via
+// its palette entry. Stored per-dab (not per-stroke) so strokes stay simple
+// to append, undo and render.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerrainDab {
+    pub terrain: String,
+    pub pos: Vec2,
+    pub radius: f32,
+}
+
+// One saved map: a name, its ground color, its paint palette, its roads in
+// draw order, and its painted dabs in paint order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapData {
     pub name: String,
+    pub ground_color: [u8; 3],
+    pub terrains: Vec<TerrainDef>,
     pub roads: Vec<MapRoad>,
+    pub dabs: Vec<TerrainDab>,
 }
 
 impl MapData {
     pub fn new(name: impl Into<String>) -> Self {
+        // Fresh maps start with grass matching the ground plus a dirt for
+        // roadsides — painting works with one click, no setup needed.
         MapData {
             name: name.into(),
+            ground_color: DEFAULT_GROUND_COLOR,
+            terrains: vec![
+                TerrainDef::new("grass", DEFAULT_GROUND_COLOR, DEFAULT_TERRAIN_LAYER),
+                TerrainDef::new("dirt", [0x7A, 0x5C, 0x3E], DEFAULT_TERRAIN_LAYER),
+            ],
             roads: Vec::new(),
+            dabs: Vec::new(),
         }
     }
 
     // Total control points across all roads (status-bar bookkeeping).
     pub fn point_count(&self) -> usize {
         self.roads.iter().map(|r| r.points.len()).sum()
+    }
+
+    // Total painted dabs (status-bar bookkeeping).
+    pub fn dab_count(&self) -> usize {
+        self.dabs.len()
+    }
+
+    // Dabs painted with the named palette entry (palette UI bookkeeping).
+    pub fn terrain_dab_count(&self, terrain: &str) -> usize {
+        self.dabs.iter().filter(|d| d.terrain == terrain).count()
+    }
+
+    // Palette lookup by name (dabs reference entries by name).
+    pub fn terrain_by_name(&self, terrain: &str) -> Option<&TerrainDef> {
+        self.terrains.iter().find(|t| t.name == terrain)
     }
 
     // Serialize to the `<map>` XML string (always includes the header).
@@ -79,6 +157,15 @@ impl MapData {
             escape_attr(&self.name),
             MAP_FORMAT_VERSION
         ));
+        out.push_str(&format!("  <ground color=\"{}\" />\n", hex_of(self.ground_color)));
+        for terrain in &self.terrains {
+            out.push_str(&format!(
+                "  <terrain name=\"{}\" color=\"{}\" layer=\"{}\" />\n",
+                escape_attr(&terrain.name),
+                hex_of(terrain.color),
+                terrain.layer
+            ));
+        }
         for road in &self.roads {
             out.push_str(&format!(
                 "  <road name=\"{}\" closed=\"{}\">\n",
@@ -90,12 +177,22 @@ impl MapData {
             }
             out.push_str("  </road>\n");
         }
+        for dab in &self.dabs {
+            out.push_str(&format!(
+                "  <dab terrain=\"{}\" x=\"{}\" y=\"{}\" radius=\"{}\" />\n",
+                escape_attr(&dab.terrain),
+                dab.pos.x,
+                dab.pos.y,
+                dab.radius
+            ));
+        }
         out.push_str("</map>\n");
         out
     }
 
     // Parse a `<map>` document. `Err` only on unparseable XML or a wrong
-    // root element; everything inside is best-effort (bad points skipped).
+    // root element; everything inside is best-effort (bad points / dabs /
+    // palette rows skipped, unknown elements ignored).
     pub fn from_xml_str(xml: &str) -> Result<Self, String> {
         let doc = roxmltree::Document::parse(xml).map_err(|e| format!("bad map XML: {e}"))?;
         let root = doc.root_element();
@@ -109,49 +206,109 @@ impl MapData {
             .attribute("name")
             .unwrap_or("untitled")
             .to_string();
-        let mut map = MapData::new(name);
-        for road_el in root
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "road")
-        {
-            let road_name = road_el
-                // Stable fallback so unnamed roads still list/select OK
-                // (renamed below when empty).
-                .attribute("name")
-                .unwrap_or("road")
-                .to_string();
-            let closed = road_el
-                .attribute("closed")
-                .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
-                .unwrap_or(false);
-            let mut road = MapRoad {
-                name: if road_name.is_empty() {
-                    format!("road_{}", map.roads.len() + 1)
-                } else {
-                    road_name
-                },
-                closed,
-                points: Vec::new(),
-            };
-            for pt in road_el
-                .children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "point")
-            {
-                match (pt.attribute("x"), pt.attribute("y")) {
-                    (Some(xs), Some(ys)) => match (xs.parse::<f32>(), ys.parse::<f32>()) {
-                        (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => {
-                            road.points.push(Vec2::new(x, y));
-                        }
-                        // Non-numeric / infinite coords: skip the row, keep
-                        // the rest of the road (one corrupt point must not
-                        // eat a whole hand-drawn loop).
-                        _ => continue,
-                    },
-                    // Missing coords: same skip policy as bad numbers.
-                    _ => continue,
+        // Start blank (NOT `new`, which seeds a starter palette): a file
+        // with no palette rows means "no palette", and the editor decides
+        // what to offer — the format must round-trip exactly what is there.
+        let mut map = MapData {
+            name,
+            ground_color: DEFAULT_GROUND_COLOR,
+            terrains: Vec::new(),
+            roads: Vec::new(),
+            dabs: Vec::new(),
+        };
+        for el in root.children().filter(|n| n.is_element()) {
+            match el.tag_name().name() {
+                "ground" => {
+                    if let Some(c) = el.attribute("color").and_then(parse_hex_color) {
+                        map.ground_color = c;
+                    }
                 }
+                "terrain" => {
+                    let raw = el.attribute("name").unwrap_or("terrain").to_string();
+                    let tname = if raw.is_empty() {
+                        format!("terrain_{}", map.terrains.len() + 1)
+                    } else {
+                        raw
+                    };
+                    let color = el
+                        .attribute("color")
+                        .and_then(parse_hex_color)
+                        .unwrap_or(DEFAULT_GROUND_COLOR);
+                    let layer = el
+                        .attribute("layer")
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(DEFAULT_TERRAIN_LAYER);
+                    map.terrains.push(TerrainDef::new(tname, color, layer));
+                }
+                "road" => {
+                    let road_name = el
+                        // Stable fallback so unnamed roads still list/select
+                        // OK (renamed below when empty).
+                        .attribute("name")
+                        .unwrap_or("road")
+                        .to_string();
+                    let closed = el
+                        .attribute("closed")
+                        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+                        .unwrap_or(false);
+                    let mut road = MapRoad {
+                        name: if road_name.is_empty() {
+                            format!("road_{}", map.roads.len() + 1)
+                        } else {
+                            road_name
+                        },
+                        closed,
+                        points: Vec::new(),
+                    };
+                    for pt in el
+                        .children()
+                        .filter(|n| n.is_element() && n.tag_name().name() == "point")
+                    {
+                        match (pt.attribute("x"), pt.attribute("y")) {
+                            (Some(xs), Some(ys)) => match (xs.parse::<f32>(), ys.parse::<f32>()) {
+                                (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => {
+                                    road.points.push(Vec2::new(x, y));
+                                }
+                                // Non-numeric / infinite coords: skip the row,
+                                // keep the rest of the road (one corrupt point
+                                // must not eat a whole hand-drawn loop).
+                                _ => continue,
+                            },
+                            // Missing coords: same skip policy as bad numbers.
+                            _ => continue,
+                        }
+                    }
+                    map.roads.push(road);
+                }
+                "dab" => {
+                    // Orphaned dabs (palette entry missing) are KEPT: re-adding
+                    // an entry with that name revives them.
+                    match (
+                        el.attribute("terrain"),
+                        el.attribute("x"),
+                        el.attribute("y"),
+                        el.attribute("radius"),
+                    ) {
+                        (Some(t), Some(xs), Some(ys), Some(rs)) => {
+                            match (xs.parse::<f32>(), ys.parse::<f32>(), rs.parse::<f32>()) {
+                                (Ok(x), Ok(y), Ok(r))
+                                    if x.is_finite() && y.is_finite() && r.is_finite() && r > 0.0 =>
+                                {
+                                    map.dabs.push(TerrainDab {
+                                        terrain: t.to_string(),
+                                        pos: Vec2::new(x, y),
+                                        radius: r,
+                                    });
+                                }
+                                _ => continue,
+                            }
+                        }
+                        _ => continue,
+                    }
+                }
+                _ => continue,
             }
-            map.roads.push(road);
         }
         Ok(map)
     }
@@ -202,6 +359,24 @@ fn escape_attr(s: &str) -> String {
     out
 }
 
+// `#RRGGBB` (leading `#` optional, case-insensitive) → `[r, g, b]`.
+// Anything else is `None` (callers fall back, never error).
+fn parse_hex_color(raw: &str) -> Option<[u8; 3]> {
+    let s = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
+    if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
+// `[r, g, b]` → `#RRGGBB` for the `color="..."` attributes.
+fn hex_of(color: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2])
+}
+
 // Locate the `data/maps/` dir: walk up from the CWD first (covers cargo +
 // launcher spawns), then the compile-time manifest sibling
 // (`game/../data/maps`, covers hand-run binaries from anywhere).
@@ -233,6 +408,22 @@ pub fn default_map_path() -> Option<PathBuf> {
     discover_maps_dir().map(|d| d.join(DEFAULT_MAP_FILE))
 }
 
+// Ground base color the game actually shows: `default.xml` when it loads,
+// else the default green. Missing/unreadable file = default, never an error.
+pub fn active_ground_color() -> [u8; 3] {
+    if let Some(path) = default_map_path() {
+        if path.is_file() {
+            match MapData::load_from_file(&path) {
+                Ok(map) => return map.ground_color,
+                Err(e) => {
+                    bevy::log::warn!("ground: {e}, using default green");
+                }
+            }
+        }
+    }
+    DEFAULT_GROUND_COLOR
+}
+
 // Saved maps sorted by file name (for the editor load menu). Missing dir
 // = empty list, never an error.
 pub fn list_map_files() -> Vec<PathBuf> {
@@ -261,6 +452,11 @@ mod map_data_tests {
     fn sample_map() -> MapData {
         MapData {
             name: "test & \"town\"".to_string(),
+            ground_color: [0x4B, 0x98, 0x3B],
+            terrains: vec![
+                TerrainDef::new("grass", [0x4B, 0x98, 0x3B], 0.1),
+                TerrainDef::new("dirt & dust", [0x7A, 0x5C, 0x3E], 0.5),
+            ],
             roads: vec![
                 MapRoad {
                     name: "main".to_string(),
@@ -275,6 +471,18 @@ mod map_data_tests {
                         Vec2::new(1000.0, 0.0),
                         Vec2::new(1000.0, 1000.0),
                     ],
+                },
+            ],
+            dabs: vec![
+                TerrainDab {
+                    terrain: "dirt & dust".to_string(),
+                    pos: Vec2::new(10.0, 20.0),
+                    radius: 80.0,
+                },
+                TerrainDab {
+                    terrain: "ghost".to_string(),
+                    pos: Vec2::new(-5.0, 0.0),
+                    radius: 40.0,
                 },
             ],
         }
@@ -327,6 +535,67 @@ mod map_data_tests {
     fn wrong_root_is_an_error() {
         assert!(MapData::from_xml_str("<roads></roads>").is_err());
         assert!(MapData::from_xml_str("not xml at all <").is_err());
+    }
+
+    #[test]
+    fn hex_colors_parse_leniently() {
+        assert_eq!(parse_hex_color("#4B983B"), Some([0x4B, 0x98, 0x3B]));
+        assert_eq!(parse_hex_color("4b983b"), Some([0x4B, 0x98, 0x3B]));
+        assert_eq!(parse_hex_color("#4B983B"), parse_hex_color("4b983b"));
+        assert_eq!(hex_of([0x4B, 0x98, 0x3B]), "#4B983B");
+        assert_eq!(parse_hex_color("#FFF"), None);
+        assert_eq!(parse_hex_color("not a color"), None);
+        assert_eq!(parse_hex_color("#GGGGGG"), None);
+        assert_eq!(parse_hex_color(""), None);
+    }
+
+    #[test]
+    fn missing_ground_and_palette_fall_back() {
+        // Old files (roads only) load with the default green + empty palette.
+        let map = MapData::from_xml_str("<map name=\"old\"><road name=\"r\"><point x=\"1\" y=\"2\"/></road></map>")
+            .expect("parses");
+        assert_eq!(map.ground_color, DEFAULT_GROUND_COLOR);
+        assert!(map.terrains.is_empty());
+        assert!(map.dabs.is_empty());
+        assert_eq!(map.roads.len(), 1);
+    }
+
+    #[test]
+    fn corrupt_terrain_rows_are_skipped_not_fatal() {
+        let xml = "<map name=\"m\">\
+            <ground color=\"bogus\" />\
+            <terrain name=\"ok\" color=\"#112233\" layer=\"0.3\" />\
+            <terrain name=\"bad-color\" color=\"nope\" />\
+            <terrain name=\"bad-layer\" color=\"#112233\" layer=\"inf\" />\
+            <terrain name=\"\" color=\"#112233\" />\
+            <dab terrain=\"ok\" x=\"1\" y=\"2\" radius=\"10\" />\
+            <dab terrain=\"ok\" x=\"oops\" y=\"2\" radius=\"10\" />\
+            <dab terrain=\"ok\" x=\"1\" y=\"2\" radius=\"-5\" />\
+            <dab terrain=\"ok\" x=\"1\" y=\"2\" />\
+            <dab x=\"1\" y=\"2\" radius=\"10\" />\
+            </map>";
+        let map = MapData::from_xml_str(xml).expect("parses");
+        // Bad ground color keeps the default green.
+        assert_eq!(map.ground_color, DEFAULT_GROUND_COLOR);
+        // bad-color falls back to green, bad-layer to the default layer,
+        // empty name gets a stable fallback — none of them kill the load.
+        assert_eq!(map.terrains.len(), 4);
+        assert_eq!(map.terrains[0], TerrainDef::new("ok", [0x11, 0x22, 0x33], 0.3));
+        assert_eq!(map.terrains[1].color, DEFAULT_GROUND_COLOR);
+        assert_eq!(map.terrains[2].layer, DEFAULT_TERRAIN_LAYER);
+        assert_eq!(map.terrains[3].name, "terrain_4");
+        // Exactly one good dab survives.
+        assert_eq!(map.dabs.len(), 1);
+        assert_eq!(map.dabs[0].pos, Vec2::new(1.0, 2.0));
+    }
+
+    #[test]
+    fn new_maps_seed_a_starter_palette() {
+        let map = MapData::new("blank");
+        assert_eq!(map.ground_color, DEFAULT_GROUND_COLOR);
+        assert!(map.terrain_by_name("grass").is_some());
+        assert!(map.terrain_by_name("dirt").is_some());
+        assert_eq!(map.dab_count(), 0);
     }
 
     #[test]

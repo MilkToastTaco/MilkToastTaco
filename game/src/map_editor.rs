@@ -1,27 +1,35 @@
 //! In-game Map Editor (`map_editor`).
 //!
 //! Press `E` (or the top-bar `Editor` button) to pause driving and edit
-//! road splines directly in the world: `Draw` clicks append control points
-//! to the selected road, `Select` clicks grab a point and drag it around.
-//! Camera pans with WASD/arrows (or middle/right-drag) and zooms with the
-//! wheel about the cursor while editing.
+//! the world directly: `Draw` clicks append road control points to the
+//! selected road, `Select` clicks grab a point and drag it around, `Paint`
+//! stamps terrain dabs from the palette with a live brush. Camera pans with
+//! WASD/arrows (or middle/right-drag) and zooms with the wheel about the
+//! cursor while editing (in Paint the wheel sizes the brush instead — hold
+//! Ctrl to zoom there).
 //! Maps save to / load from `data/maps/*.xml` via [`crate::map_data`].
 //!
 //! The editor coexists with the driving world on purpose: the same spline
 //! math ([`crate::roads::sample_spline`]) renders the preview gizmos, and a
-//! live preview stamps real road tiles from the working map as you draw.
-//! Opening the editor hides the driving road layer (so deleted roads can't
-//! ghost underneath the preview); closing restamps it from `default.xml`.
-//! While driving with the editor closed, `default.xml` is hot-reloaded when
-//! it changes on disk — no restart needed anywhere in the loop.
+//! live preview stamps real road tiles + terrain dabs from the working map
+//! as you draw. Opening the editor hides the driving layers (so deleted
+//! things can't ghost underneath the preview); closing restamps them from
+//! `default.xml`. While driving with the editor closed, `default.xml` is
+//! hot-reloaded when it changes on disk — no restart needed anywhere.
 
-use crate::map_data::{MapData, MapRoad, default_map_path, list_map_files};
+use crate::map_data::{
+    MapData, MapRoad, TerrainDab, TerrainDef, default_map_path, list_map_files,
+};
 use crate::roads::{RoadSpline, sample_spline, splines_from_map, stamp_network, RoadTile, RoadTexture};
 use crate::scene::RendererArgs;
+use crate::terrain::{
+    PreviewTerrainTile, TerrainLayer, TerrainRenderCache, TerrainTile, stamp_dabs,
+};
 use bevy::camera::Projection;
 use bevy::input::mouse::MouseWheel;
 use bevy::math::Isometry2d;
 use bevy::prelude::*;
+use bevy::sprite_render::ColorMaterial;
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -46,7 +54,15 @@ pub enum EditorTool {
     // Every click appends a control point to the selected road
     // (creating one when none is selected). Right-click drops the last.
     Draw,
+    // Drag paints terrain dabs from the active palette entry with a round
+    // brush. Wheel sizes the brush (Ctrl+wheel still zooms).
+    Paint,
 }
+
+// Brush size limits, px radius (slider + wheel clamp).
+pub const MIN_BRUSH_RADIUS: f32 = 8.0;
+pub const MAX_BRUSH_RADIUS: f32 = 600.0;
+pub const DEFAULT_BRUSH_RADIUS: f32 = 80.0;
 
 // All editor working state. `map` starts as `data/maps/default.xml` when it
 // exists so the editor opens on the same roads the game is stamping.
@@ -79,6 +95,11 @@ pub struct EditorState {
     // Two-step confirm for the destructive `Clear map` button: first click
     // arms it, second click clears.
     pub clear_armed: bool,
+    // Paint-tool brush radius, px (wheel or slider; clamped).
+    pub brush_radius: f32,
+    // Paint-tool palette selection: index into `map.terrains` (falls back
+    // to entry 0 when out of range, `None` resolves when empty).
+    pub active_terrain: Option<usize>,
 }
 
 impl Default for EditorState {
@@ -97,6 +118,8 @@ impl Default for EditorState {
             history: Vec::new(),
             cursor_world: None,
             clear_armed: false,
+            brush_radius: DEFAULT_BRUSH_RADIUS,
+            active_terrain: None,
         }
     }
 }
@@ -211,7 +234,11 @@ fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, ar
                 Ok(map) => {
                     let n = map.roads.len();
                     let pts = map.point_count();
-                    state.status = format!("Loaded {} ({} roads, {} points)", path.display(), n, pts);
+                    let dabs = map.dab_count();
+                    state.status = format!(
+                        "Loaded {} ({n} roads, {pts} points, {dabs} dabs)",
+                        path.display()
+                    );
                     state.map = map;
                     state.selected_road = None;
                     state.selected_point = None;
@@ -302,15 +329,18 @@ fn editor_camera_system(
         transform.translation.y += y as f32 * speed * time.delta_secs();
     }
     // Wheel over egui chrome belongs to egui (road-list scrolling) — never
-    // the world zoom behind the panel.
+    // the world zoom behind the panel. In Paint the wheel sizes the brush
+    // instead (the pointer system owns it) — hold Ctrl to zoom there.
     let over_ui = wants
         .as_ref()
         .is_some_and(|w| w.wants_pointer_input() || w.is_pointer_over_area());
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let brush_mode = state.tool == EditorTool::Paint && !ctrl;
     let mut zoom = 0.0;
     for ev in wheel.read() {
         zoom += ev.y;
     }
-    if zoom != 0.0 && !over_ui {
+    if zoom != 0.0 && !over_ui && !brush_mode {
         let old_scale = proj.scale;
         let new_scale = (old_scale * (1.0 - 0.12 * zoom).exp()).clamp(0.1, 8.0);
         // Zoom about the cursor: keep the world point under the mouse fixed
@@ -366,15 +396,18 @@ fn editor_pointer_system(
     mut state: ResMut<EditorState>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: MessageReader<MouseWheel>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform, &Projection)>,
     mut camera_moves: Query<&mut Transform, With<Camera>>,
     mut contexts: EguiContexts,
     mut pan_anchor: Local<Option<Vec2>>,
+    mut paint_last: Local<Option<Vec2>>,
 ) {
     if !mode.active {
         state.dragging = false;
         state.cursor_world = None;
+        *paint_last = None;
         return;
     }
     // Same-frame egui truth (headless = no context = canvas owns input).
@@ -413,9 +446,10 @@ fn editor_pointer_system(
         if ctrl && keys.just_pressed(KeyCode::KeyZ) {
             if state.undo() {
                 state.status = format!(
-                    "Undone ({} roads, {} points)",
+                    "Undone ({} roads, {} points, {} dabs)",
                     state.map.roads.len(),
-                    state.map.point_count()
+                    state.map.point_count(),
+                    state.map.dab_count(),
                 );
             } else {
                 state.status = "Nothing to undo.".to_string();
@@ -452,17 +486,35 @@ fn editor_pointer_system(
         }
     }
 
-    // Track the canvas cursor for the draw-tool ghost line. Over UI the
-    // stored value freezes (the gizmo ghost hides behind the panel anyway).
+    // Track the canvas cursor for the tool ghost previews. Over UI the
+    // stored value freezes (gizmos hide behind the panel anyway).
     if !over_ui {
         state.cursor_world = Some(world);
     }
 
-    // --- camera pan by mouse drag: middle button always, right button in
-    // Select (right in Draw keeps its undo-point job). Screen-space delta
-    // scaled back to world units so the ground sticks to the cursor.
+    // --- Paint brush sizing: wheel in Paint mode (Ctrl+wheel still zooms
+    // via the camera system, which yields the wheel here in that case).
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    if state.tool == EditorTool::Paint && !ctrl {
+        let mut wheel_delta = 0.0;
+        for ev in wheel.read() {
+            wheel_delta += ev.y;
+        }
+        if wheel_delta != 0.0 && !over_ui {
+            state.brush_radius =
+                clamp_brush_radius(state.brush_radius * (1.0 + 0.12 * wheel_delta));
+        }
+    } else {
+        // Not our wheel to own — drain nothing; the camera reads its own
+        // cursor over the same broadcast events.
+        wheel.clear();
+    }
+
+    // --- camera pan by mouse drag: middle button always, right button
+    // everywhere except Draw (right there undoes the last point). Screen
+    // deltas scale back to world units so the ground sticks to the cursor.
     let pan_button = mouse.pressed(MouseButton::Middle)
-        || (state.tool == EditorTool::Select && mouse.pressed(MouseButton::Right));
+        || (state.tool != EditorTool::Draw && mouse.pressed(MouseButton::Right));
     if pan_button && !over_ui {
         if let Some(prev) = *pan_anchor {
             let dx = (cursor.x - prev.x) * ortho_scale;
@@ -568,6 +620,73 @@ fn editor_pointer_system(
                 }
             }
         }
+        EditorTool::Paint => {
+            state.dragging = false;
+            // Release ends the stroke (next press snapshots again).
+            if !mouse.pressed(MouseButton::Left) {
+                *paint_last = None;
+                return;
+            }
+            let Some(entry) = active_terrain_def(&state.map, state.active_terrain) else {
+                if mouse.just_pressed(MouseButton::Left) {
+                    state.status = "No terrain in the palette — add one below first.".to_string();
+                }
+                *paint_last = None;
+                return;
+            };
+            let terrain_name = entry.name.clone();
+            let radius = clamp_brush_radius(state.brush_radius);
+            // One undo snapshot per stroke (press), flag-only dabs after.
+            let stroke_start = mouse.just_pressed(MouseButton::Left);
+            if stroke_start {
+                if state.map.dabs.len() >= crate::map_data::MAX_DABS {
+                    state.status = format!(
+                        "Dab limit reached ({}). Delete some paint or raise it in code.",
+                        crate::map_data::MAX_DABS
+                    );
+                    return;
+                }
+                state.begin_change();
+            }
+            let anchor = (*paint_last).unwrap_or(world);
+            let mut targets = vec![world];
+            if !stroke_start {
+                // Interpolate from the last STAMPED dab so slow drags still
+                // accumulate into a solid trail.
+                let trail = stroke_points(anchor, world, (radius * 0.35).max(4.0));
+                if trail.is_empty() {
+                    return;
+                }
+                targets = trail;
+            }
+            let mut stamped = 0;
+            for pos in targets {
+                if state.map.dabs.len() >= crate::map_data::MAX_DABS {
+                    state.status = format!(
+                        "Dab limit reached ({}). Stopping this stroke.",
+                        crate::map_data::MAX_DABS
+                    );
+                    break;
+                }
+                state.map.dabs.push(TerrainDab {
+                    terrain: terrain_name.clone(),
+                    pos,
+                    radius,
+                });
+                *paint_last = Some(pos);
+                stamped += 1;
+            }
+            if stamped > 0 {
+                // Dabs refresh the preview + unsaved flag without an undo
+                // snapshot per dab (taken once at stroke start above).
+                state.generation = state.generation.wrapping_add(1);
+                state.unsaved_changes = true;
+                state.clear_armed = false;
+            } else if stroke_start {
+                // Press stamped nothing (cap hit mid-check) — drop the spare.
+                state.history.pop();
+            }
+        }
     }
 }
 
@@ -584,6 +703,39 @@ fn nearest_point(map: &MapData, world: Vec2, radius: f32) -> Option<(usize, usiz
         }
     }
     best.map(|(ri, pi, _)| (ri, pi))
+}
+
+// Clamp a brush radius to the slider/wheel range. Pure — unit-tested.
+fn clamp_brush_radius(r: f32) -> f32 {
+    if !r.is_finite() {
+        return DEFAULT_BRUSH_RADIUS;
+    }
+    r.clamp(MIN_BRUSH_RADIUS, MAX_BRUSH_RADIUS)
+}
+
+// Resolve the paint-tool palette entry: explicit selection, else entry 0,
+// else `None` (empty palette — the pointer tells the user to add one).
+// Pure — unit-tested.
+fn active_terrain_def(map: &MapData, active: Option<usize>) -> Option<&TerrainDef> {
+    if let Some(i) = active {
+        if let Some(t) = map.terrains.get(i) {
+            return Some(t);
+        }
+    }
+    map.terrains.first()
+}
+
+// Dab centers for a brush stroke segment: `from` (last stamped, exclusive)
+// toward `to` (inclusive), spaced ~`spacing` apart so dragging paints a
+// solid trail instead of dotted hops. Pure — unit-tested.
+fn stroke_points(from: Vec2, to: Vec2, spacing: f32) -> Vec<Vec2> {
+    let spacing = spacing.max(1.0);
+    let dist = from.distance(to);
+    if dist <= f32::EPSILON {
+        return Vec::new();
+    }
+    let n = (dist / spacing).floor() as usize;
+    (1..=n).map(|k| from.lerp(to, k as f32 * spacing / dist)).collect()
 }
 
 // Preview rendering: every road's sampled spline as gizmo lines (selected
@@ -636,73 +788,135 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
             }
         }
     }
+    // Paint-tool brush ghost: a see-through ring at the cursor sized to the
+    // live brush radius, tinted with the active palette color — what you see
+    // is where (and how big) the next stroke lands.
+    if state.tool == EditorTool::Paint {
+        if let Some(cursor) = state.cursor_world {
+            let radius = clamp_brush_radius(state.brush_radius);
+            let tint = active_terrain_def(&state.map, state.active_terrain)
+                .map(|t| t.color)
+                .unwrap_or([255, 180, 50]);
+            gizmos.circle_2d(
+                Isometry2d::from_translation(cursor),
+                radius,
+                Color::srgba_u8(tint[0], tint[1], tint[2], 220),
+            );
+            gizmos.circle_2d(
+                Isometry2d::from_translation(cursor),
+                6.0,
+                Color::srgba_u8(tint[0], tint[1], tint[2], 220),
+            );
+        }
+    }
 }
 
-// Editor open/close edges: the base road layer ([`RoadTile`], stamped at
-// startup from `default.xml`) and the live preview ([`PreviewRoadTile`],
-// stamped from the working map) are NEVER visible together — that overlap
-// is what left "deleted" roads visibly sticking around (the preview
-// updated, the stale base layer underneath did not).
+// Editor open/close edges: the base layers ([`RoadTile`] roads +
+// [`TerrainTile`](crate::terrain::TerrainTile) dabs, stamped at startup
+// from `default.xml`) and the live preview layers (stamped from the working
+// map) are NEVER visible together — that overlap is what left "deleted"
+// things visibly sticking around (the preview updated, the stale base layer
+// underneath did not).
 //
-// - Opening: despawn the base layer, work purely on the preview.
-// - Closing: despawn the preview, restamp the base from disk
-//   (`default.xml` or the demo fallback) so driving matches the last save.
+// - Opening: despawn the base layers, work purely on the preview.
+// - Closing: despawn the previews, restamp the base from disk
+//   (`default.xml` or the fallbacks) so driving matches the last save.
 //   Unsaved work stays in `EditorState.map` for the next open.
+#[allow(clippy::too_many_arguments)]
 fn editor_transition_system(
     mode: Res<EditorMode>,
     mut state: ResMut<EditorState>,
     mut commands: Commands,
     road_tiles: Query<Entity, With<RoadTile>>,
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+    terrain_tiles: Query<Entity, With<TerrainTile>>,
+    preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
     road_texture: Option<Res<RoadTexture>>,
+    mut terrain_cache: ResMut<TerrainRenderCache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut clear: ResMut<ClearColor>,
     mut was_active: Local<bool>,
 ) {
     if mode.active == *was_active {
         return;
     }
     if mode.active {
-        // Entering: hide the driving roads, the preview takes over.
+        // Entering: hide the driving layers, the preview takes over.
         for entity in road_tiles.iter() {
             commands.entity(entity).despawn();
         }
+        crate::terrain::despawn_base_terrain(&mut commands, terrain_tiles.iter().collect::<Vec<_>>());
         state.clear_armed = false;
         state.dragging = false;
         state.status = format!(
-            "Editing {} ({} roads, {} points) — driving roads hidden, preview live.",
+            "Editing {} ({} roads, {} points, {} dabs) — driving layers hidden, preview live.",
             state.file_name,
             state.map.roads.len(),
-            state.map.point_count()
+            state.map.point_count(),
+            state.map.dab_count(),
         );
     } else {
-        // Leaving: drop the preview, bring the saved world back.
+        // Leaving: drop the previews, bring the saved world back.
         for entity in preview_tiles.iter() {
             commands.entity(entity).despawn();
         }
+        crate::terrain::despawn_preview_terrain(
+            &mut commands,
+            preview_terrain.iter().collect::<Vec<_>>(),
+        );
         if let Some(rt) = road_texture.as_ref() {
             let roads = crate::roads::active_roads();
             let tiles = crate::roads::stamp_network(&mut commands, &rt.handle, &roads);
             bevy::log::info!("editor closed: restamped {tiles} tiles across {} roads", roads.len());
         }
+        // Restamp the painted terrain + ground color from disk (unsaved
+        // paint is kept in memory for the next open, like unsaved roads).
+        let ground = crate::map_data::active_ground_color();
+        *clear = ClearColor(Color::srgb_u8(ground[0], ground[1], ground[2]));
+        if let Some(path) = default_map_path() {
+            if path.is_file() {
+                match MapData::load_from_file(&path) {
+                    Ok(map) => {
+                        let n = stamp_dabs(
+                            &mut commands,
+                            &mut terrain_cache,
+                            &mut meshes,
+                            &mut materials,
+                            &map,
+                            TerrainLayer::Base,
+                        );
+                        bevy::log::info!("editor closed: restamped {n} terrain dabs");
+                    }
+                    Err(e) => bevy::log::warn!("editor closed: terrain restamp failed: {e}"),
+                }
+            }
+        }
         state.dragging = false;
         state.cursor_world = None;
         state.clear_armed = false;
-        // Park on Select so a stale Draw tool can't surprise the next open.
+        // Park on Select so a stale Draw/Paint tool can't surprise the next open.
         state.tool = EditorTool::Select;
     }
     *was_active = mode.active;
 }
 
-// Live road preview: stamp actual road tiles while editing so you can see
-// the rendered road as you draw, not just the spline gizmos. Restamps ONLY
+// Live preview: stamp actual road tiles + terrain dabs while editing so you
+// see the rendered world as you draw/paint, not just gizmos. Restamps ONLY
 // when the working map changed (`generation`) or the editor toggled — the
 // old every-frame despawn/respawn churned hundreds of sprite spawns per
 // second and flickered on big maps.
+#[allow(clippy::too_many_arguments)]
 fn live_road_preview_system(
     mode: Res<EditorMode>,
     state: Res<EditorState>,
     road_texture: Option<Res<RoadTexture>>,
     mut commands: Commands,
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+    preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
+    mut terrain_cache: ResMut<TerrainRenderCache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
     mut last_key: Local<(bool, u64)>,
 ) {
     let key = (mode.active, state.generation);
@@ -711,6 +925,7 @@ fn live_road_preview_system(
     }
     // Texture loads async — don't record the key until a stamp actually
     // ran, or the preview would never appear once the texture arrives.
+    // (Terrain needs no texture: it restamps regardless.)
     let handle = match road_texture {
         Some(rt) => rt.handle.clone(),
         None => {
@@ -718,6 +933,10 @@ fn live_road_preview_system(
                 for entity in preview_tiles.iter() {
                     commands.entity(entity).despawn();
                 }
+                crate::terrain::despawn_preview_terrain(
+                    &mut commands,
+                    preview_terrain.iter().collect::<Vec<_>>(),
+                );
                 *last_key = key;
             }
             return;
@@ -726,18 +945,19 @@ fn live_road_preview_system(
     for entity in preview_tiles.iter() {
         commands.entity(entity).despawn();
     }
+    crate::terrain::despawn_preview_terrain(
+        &mut commands,
+        preview_terrain.iter().collect::<Vec<_>>(),
+    );
     *last_key = key;
     if !mode.active {
         return;
     }
 
-    // Convert editor map to splines (only roads with 2+ points).
+    // Convert editor map to splines (only roads with 2+ points). Empty roads
+    // still fall through to the terrain stamp below (paint without roads is
+    // a perfectly good map).
     let splines = splines_from_map(&state.map);
-    if splines.is_empty() {
-        return;
-    }
-
-    // Stamp new preview tiles with the PreviewRoadTile marker.
     for road in &splines {
         let line = sample_spline(road);
         for frame in crate::roads::tile_frames(&line, road.closed) {
@@ -753,19 +973,37 @@ fn live_road_preview_system(
             ));
         }
     }
+
+    // Painted dabs from the working map (palette edits, layer changes and
+    // fresh strokes all flow through `generation`).
+    stamp_dabs(
+        &mut commands,
+        &mut terrain_cache,
+        &mut meshes,
+        &mut materials,
+        &state.map,
+        TerrainLayer::Preview,
+    );
 }
 
 // Hot reload: while driving (editor closed), watch `default.xml` and
-// restamp the base road layer when it changes — external edits, or a save
-// from another session, show up without a restart. While editing, the live
-// preview owns the view and this stays out.
+// restamp the base layers (roads + terrain + ground color) when it changes
+// — external edits, or a save from another session, show up without a
+// restart. While editing, the live preview owns the view and this stays out.
+#[allow(clippy::too_many_arguments)]
 fn hot_reload_system(
     mode: Res<EditorMode>,
     mut state: ResMut<EditorState>,
     mut commands: Commands,
     road_tiles: Query<Entity, With<RoadTile>>,
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+    terrain_tiles: Query<Entity, With<TerrainTile>>,
+    preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
     road_texture: Option<Res<RoadTexture>>,
+    mut terrain_cache: ResMut<TerrainRenderCache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut clear: ResMut<ClearColor>,
 ) {
     // Skip hot reload while editor is open (live preview handles that)
     if mode.active {
@@ -805,15 +1043,23 @@ fn hot_reload_system(
     // Reload the map
     match MapData::load_from_file(&path) {
         Ok(map) => {
-            // Clear existing road tiles and preview tiles (stale previews
-            // must never survive a restamp — that was the "deleted roads
-            // stick around" ghost).
+            // Clear existing base + preview tiles (stale previews must
+            // never survive a restamp — that was the "deleted roads stick
+            // around" ghost; same rule for paint).
             for entity in road_tiles.iter() {
                 commands.entity(entity).despawn();
             }
             for entity in preview_tiles.iter() {
                 commands.entity(entity).despawn();
             }
+            crate::terrain::despawn_base_terrain(
+                &mut commands,
+                terrain_tiles.iter().collect::<Vec<_>>(),
+            );
+            crate::terrain::despawn_preview_terrain(
+                &mut commands,
+                preview_terrain.iter().collect::<Vec<_>>(),
+            );
 
             // Stamp new roads if texture is available
             if let Some(rt) = road_texture.as_ref() {
@@ -822,12 +1068,28 @@ fn hot_reload_system(
                 bevy::log::info!("Hot reload: restamped {} tiles from {}", tiles, path.display());
             }
 
+            // Ground base color + painted terrain from the reloaded file.
+            let g = map.ground_color;
+            *clear = ClearColor(Color::srgb_u8(g[0], g[1], g[2]));
+            let n = stamp_dabs(
+                &mut commands,
+                &mut terrain_cache,
+                &mut meshes,
+                &mut materials,
+                &map,
+                TerrainLayer::Base,
+            );
+            bevy::log::info!("Hot reload: restamped {n} terrain dabs");
+
             // Update editor state (in case user opens editor later).
             // The generation bump forces the preview to restamp on next
             // open even though the map was replaced under it.
             state.map = map;
             state.selected_road = None;
             state.selected_point = None;
+            if state.active_terrain.is_some_and(|i| i >= state.map.terrains.len()) {
+                state.active_terrain = None;
+            }
             state.history.clear();
             state.generation = state.generation.wrapping_add(1);
             state.unsaved_changes = false;
@@ -877,7 +1139,7 @@ fn editor_ui_system(
         .default_size(300.0)
         .show(&mut root_ui, |ui| {
             ui.heading("Map Editor");
-            ui.small("What you draw is previewed live as real road — Save as default.xml to keep it for driving.");
+            ui.small("What you draw and paint is previewed live — Save as default.xml to keep it for driving.");
             ui.separator();
 
             // --- tools ---
@@ -885,6 +1147,7 @@ fn editor_ui_system(
                 ui.label("Tool:");
                 ui.selectable_value(&mut state.tool, EditorTool::Select, "Select/move (1)");
                 ui.selectable_value(&mut state.tool, EditorTool::Draw, "Draw (2)");
+                ui.selectable_value(&mut state.tool, EditorTool::Paint, "Paint (3)");
                 // Undo lives next to the tools (Ctrl+Z works too).
                 let can_undo = !state.history.is_empty();
                 if ui
@@ -894,16 +1157,39 @@ fn editor_ui_system(
                     && state.undo()
                 {
                     state.status = format!(
-                        "Undone ({} roads, {} points)",
+                        "Undone ({} roads, {} points, {} dabs)",
                         state.map.roads.len(),
-                        state.map.point_count()
+                        state.map.point_count(),
+                        state.map.dab_count(),
                     );
                 }
             });
             ui.small(match state.tool {
                 EditorTool::Select => "Click a point to grab it, drag to move. Del deletes it. Right/middle-drag pans.",
                 EditorTool::Draw => "Click the map to append points. Right-click undoes one. Middle-drag pans.",
+                EditorTool::Paint => "Drag to paint the active terrain. Wheel sizes the brush (Ctrl+wheel zooms).",
             });
+            // Brush size lives under the tools so it is one glance away
+            // while painting (wheel works too, same clamp).
+            if state.tool == EditorTool::Paint {
+                ui.horizontal(|ui| {
+                    ui.label("Brush");
+                    let mut r = clamp_brush_radius(state.brush_radius);
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut r, MIN_BRUSH_RADIUS..=MAX_BRUSH_RADIUS)
+                                .logarithmic(true)
+                                .show_value(true),
+                        )
+                        .changed()
+                    {
+                        // Slider drags are continuous: flag-only, no undo
+                        // spam (the stroke snapshots when it starts).
+                        state.brush_radius = r;
+                    }
+                    ui.small(format!("{:.0}px", state.brush_radius));
+                });
+            }
             ui.separator();
 
             // --- roads ---
@@ -981,6 +1267,146 @@ fn editor_ui_system(
             if state.unsaved_changes {
                 ui.small(egui::RichText::new("⚠ Unsaved changes").color(egui::Color32::YELLOW));
             }
+
+            // --- terrain: ground base + paint palette ---
+            ui.horizontal(|ui| {
+                ui.heading(format!("Terrain ({})", state.map.terrains.len()));
+                if ui.small_button("+ New terrain").clicked() {
+                    state.begin_change();
+                    let i = state.map.terrains.len();
+                    // New entries copy the ground color at the road layer:
+                    // visible immediately, never a surprise.
+                    let ground = state.map.ground_color;
+                    state.map.terrains.push(TerrainDef::new(
+                        format!("terrain_{}", i + 1),
+                        ground,
+                        crate::map_data::DEFAULT_TERRAIN_LAYER,
+                    ));
+                    state.active_terrain = Some(i);
+                    state.touch();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Ground");
+                let mut g = state.map.ground_color;
+                // Reborrow dance: the picker mutates a copy, the map updates
+                // only on real change (one generation bump per edit step,
+                // not per frame).
+                if ui.color_edit_button_srgb(&mut g).changed() {
+                    state.map.ground_color = g;
+                    state.generation = state.generation.wrapping_add(1);
+                    state.unsaved_changes = true;
+                    state.clear_armed = false;
+                }
+                ui.small("(base color under everything)");
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("mtt_editor_terrains")
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    let active_id = active_terrain_def(&state.map, state.active_terrain)
+                        .map(|t| t.name.clone());
+                    let mut pick: Option<usize> = None;
+                    let mut delete_terrain: Option<usize> = None;
+                    // Dab counts up front: the loop below holds a mutable
+                    // terrain borrow, so it can't query `state` per row.
+                    let dab_counts: Vec<usize> = state
+                        .map
+                        .terrains
+                        .iter()
+                        .map(|t| state.map.terrain_dab_count(&t.name))
+                        .collect();
+                    // Renames re-link dabs by name (applied after the loop —
+                    // the loop already holds a terrain borrow).
+                    let mut rename: Option<(String, String)> = None;
+                    let mut touched = false;
+                    for (ti, terrain) in state.map.terrains.iter_mut().enumerate() {
+                        let active = active_id.as_deref() == Some(terrain.name.as_str());
+                        ui.horizontal(|ui| {
+                            // Swatch doubles as the click target: painting
+                            // uses the active entry, so picking must be one
+                            // obvious click.
+                            let mut sw = terrain.color;
+                            if ui.color_edit_button_srgb(&mut sw).changed() {
+                                terrain.color = sw;
+                                touched = true;
+                            }
+                            if ui
+                                .selectable_label(
+                                    active,
+                                    format!(
+                                        "{} ({} dabs){}",
+                                        terrain.name,
+                                        dab_counts.get(ti).copied().unwrap_or(0),
+                                        if active { " ●" } else { "" },
+                                    ),
+                                )
+                                .on_hover_text("Click to paint with this terrain")
+                                .clicked()
+                            {
+                                pick = Some(ti);
+                            }
+                            if ui
+                                .small_button("🗑")
+                                .on_hover_text("Delete this terrain (its dabs hide until the name returns)")
+                                .clicked()
+                            {
+                                delete_terrain = Some(ti);
+                            }
+                        });
+                        if active {
+                            ui.horizontal(|ui| {
+                                ui.label("name");
+                                let old_name = terrain.name.clone();
+                                if ui.text_edit_singleline(&mut terrain.name).changed() {
+                                    // Keep the paint linked: dabs follow the
+                                    // rename instead of orphaning mid-typing.
+                                    rename = Some((old_name, terrain.name.clone()));
+                                    touched = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("layer")
+                                    .on_hover_text("Sprite Z of the paint. Below roads (~0.25) tints the ground; above paints over them.");
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut terrain.layer)
+                                            .speed(0.05)
+                                            .range(-1.0..=5.0),
+                                    )
+                                    .changed()
+                                {
+                                    touched = true;
+                                }
+                                ui.small(format!("(roads ~{:.2})", crate::roads::ROAD_Z));
+                            });
+                        }
+                    }
+                    if let Some(ti) = pick {
+                        state.active_terrain = Some(ti);
+                    }
+                    if let Some((old, new)) = rename {
+                        for dab in state.map.dabs.iter_mut() {
+                            if dab.terrain == old {
+                                dab.terrain = new.clone();
+                            }
+                        }
+                    }
+                    if let Some(ti) = delete_terrain {
+                        state.begin_change();
+                        state.map.terrains.remove(ti);
+                        state.active_terrain = None;
+                        state.status = format!("Deleted terrain {ti} (its dabs are hidden, not lost)");
+                        state.touch();
+                    } else if touched {
+                        // Palette color/layer/name edits refresh the preview
+                        // + unsaved flag without an undo snapshot per tick
+                        // (structural ops snapshot; continuous drags don't).
+                        state.generation = state.generation.wrapping_add(1);
+                        state.unsaved_changes = true;
+                    }
+                });
+            ui.separator();
 
             // --- selected point: precise numeric nudge ---
             if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
@@ -1132,19 +1558,21 @@ fn editor_ui_system(
                     ui.small("cursor —");
                 }
             }
-            ui.small("WASD/arrows pan · wheel zooms at cursor · middle/right-drag pans · E closes · Esc deselects, then closes");
+            ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · middle/right-drag pans · E closes · Esc deselects, then closes");
             ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point");
             ui.small(format!(
-                "{} roads · {} points{}",
+                "{} roads · {} points · {} terrains · {} dabs{}",
                 state.map.roads.len(),
                 state.map.point_count(),
+                state.map.terrains.len(),
+                state.map.dab_count(),
                 if state.unsaved_changes { " · ⚠ unsaved" } else { "" },
             ));
         });
 }
 
-// Number-key tool shortcuts (`1` select, `2` draw). Typing in a text
-// field wins over shortcuts, same rule as the `E` toggle above.
+// Number-key tool shortcuts (`1` select, `2` draw, `3` paint). Typing in a
+// text field wins over shortcuts, same rule as the `E` toggle above.
 fn editor_tool_keys_system(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Res<EditorMode>,
@@ -1154,7 +1582,10 @@ fn editor_tool_keys_system(
     if !mode.active {
         return;
     }
-    if !keys.just_pressed(KeyCode::Digit1) && !keys.just_pressed(KeyCode::Digit2) {
+    if !keys.just_pressed(KeyCode::Digit1)
+        && !keys.just_pressed(KeyCode::Digit2)
+        && !keys.just_pressed(KeyCode::Digit3)
+    {
         return;
     }
     if wants.as_ref().is_some_and(|w| w.wants_keyboard_input()) {
@@ -1162,8 +1593,10 @@ fn editor_tool_keys_system(
     }
     if keys.just_pressed(KeyCode::Digit1) {
         state.tool = EditorTool::Select;
-    } else {
+    } else if keys.just_pressed(KeyCode::Digit2) {
         state.tool = EditorTool::Draw;
+    } else {
+        state.tool = EditorTool::Paint;
     }
 }
 
@@ -1194,10 +1627,11 @@ fn save_map(state: &mut EditorState) -> String {
                 "Tip: only default.xml is driven — use Set active to drive this map."
             };
             format!(
-                "Saved {} ({} roads, {} points). {live}",
+                "Saved {} ({} roads, {} points, {} dabs). {live}",
                 path.display(),
                 map.roads.len(),
-                map.point_count()
+                map.point_count(),
+                map.dab_count(),
             )
         }
         Err(e) => format!("Save failed: {e}"),
@@ -1222,8 +1656,9 @@ fn save_copy_as_default(state: &mut EditorState) -> String {
             state.unsaved_changes = false;
             state.clear_armed = false;
             format!(
-                "Set active: copied {} roads to default.xml — driving restamps it on close.",
+                "Set active: copied {} roads + {} dabs to default.xml — driving restamps it on close.",
                 map.roads.len(),
+                map.dab_count(),
             )
         }
         Err(e) => format!("Set active failed: {e}"),
@@ -1243,14 +1678,16 @@ fn load_map(state: &mut EditorState) {
         Ok(map) => {
             state.begin_change();
             state.status = format!(
-                "Loaded {} ({} roads, {} points)",
+                "Loaded {} ({} roads, {} points, {} dabs)",
                 path.display(),
                 map.roads.len(),
-                map.point_count()
+                map.point_count(),
+                map.dab_count(),
             );
             state.map = map;
             state.selected_road = None;
             state.selected_point = None;
+            state.active_terrain = None;
             // Undo restores the pre-load work (the snapshot pushed above is
             // kept on purpose).
             if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
@@ -1302,21 +1739,20 @@ mod map_editor_tests {
     use super::*;
 
     fn two_road_map() -> MapData {
-        MapData {
-            name: "m".to_string(),
-            roads: vec![
-                MapRoad {
-                    name: "a".to_string(),
-                    closed: false,
-                    points: vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0)],
-                },
-                MapRoad {
-                    name: "b".to_string(),
-                    closed: true,
-                    points: vec![Vec2::new(500.0, 500.0)],
-                },
-            ],
-        }
+        let mut map = MapData::new("m");
+        map.roads = vec![
+            MapRoad {
+                name: "a".to_string(),
+                closed: false,
+                points: vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0)],
+            },
+            MapRoad {
+                name: "b".to_string(),
+                closed: true,
+                points: vec![Vec2::new(500.0, 500.0)],
+            },
+        ];
+        map
     }
 
     #[test]
@@ -1412,5 +1848,44 @@ mod map_editor_tests {
             s.begin_change();
         }
         assert_eq!(s.history.len(), EditorState::HISTORY_CAP);
+    }
+
+    #[test]
+    fn brush_radius_clamps_and_rejects_garbage() {
+        assert_eq!(clamp_brush_radius(80.0), 80.0);
+        assert_eq!(clamp_brush_radius(1.0), MIN_BRUSH_RADIUS);
+        assert_eq!(clamp_brush_radius(5000.0), MAX_BRUSH_RADIUS);
+        assert_eq!(clamp_brush_radius(f32::NAN), DEFAULT_BRUSH_RADIUS);
+        assert_eq!(clamp_brush_radius(f32::INFINITY), DEFAULT_BRUSH_RADIUS);
+    }
+
+    #[test]
+    fn palette_resolves_explicit_then_first_then_none() {
+        let map = MapData::new("m");
+        assert_eq!(map.terrains.len(), 2);
+        // Explicit hit.
+        assert_eq!(active_terrain_def(&map, Some(1)).map(|t| t.name.as_str()), Some("dirt"));
+        // Out-of-range falls back to entry 0 (never a dead brush).
+        assert_eq!(active_terrain_def(&map, Some(99)).map(|t| t.name.as_str()), Some("grass"));
+        assert_eq!(active_terrain_def(&map, None).map(|t| t.name.as_str()), Some("grass"));
+        // Empty palette: no brush.
+        let mut empty = MapData::new("e");
+        empty.terrains.clear();
+        assert!(active_terrain_def(&empty, None).is_none());
+        assert!(active_terrain_def(&empty, Some(0)).is_none());
+    }
+
+    #[test]
+    fn stroke_points_space_a_solid_trail() {
+        // 100 px drag at ~30 px spacing: dabs at 30/60/90 (+100 endpoint
+        // only when it lands on the grid — here 100/30 floors to 3).
+        let pts = stroke_points(Vec2::ZERO, Vec2::new(100.0, 0.0), 30.0);
+        assert_eq!(pts.len(), 3);
+        assert!((pts[0].x - 30.0).abs() < 1e-4);
+        assert!((pts[2].x - 90.0).abs() < 1e-4);
+        // Zero-length drag stamps nothing (the press already stamped one).
+        assert!(stroke_points(Vec2::ZERO, Vec2::ZERO, 30.0).is_empty());
+        // Short hop below one spacing: nothing yet (accumulates).
+        assert!(stroke_points(Vec2::ZERO, Vec2::new(5.0, 0.0), 30.0).is_empty());
     }
 }

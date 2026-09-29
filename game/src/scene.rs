@@ -34,8 +34,10 @@ pub const DEFAULT_VEHICLE_FILE: &str =
 // proportions.
 pub const TRUCK_SIZE: Vec2 = Vec2::new(180.0, 80.0);
 
-// Flat freeroam background color (dark asphalt-lot grey-green).
-pub const GROUND_COLOR: (u8, u8, u8) = (26, 30, 26);
+// Flat freeroam background color: fresh grass green (`#4B983B`). This is
+// only the fallback — the terrain system overwrites the window `ClearColor`
+// at startup from `data/maps/default.xml` (and live while editing).
+pub const GROUND_COLOR: (u8, u8, u8) = (0x4B, 0x98, 0x3B);
 
 // Motion-reference dots: spacing + half-extent, px. 400/4000 gives a
 // 21x21 field — enough that some dots are always on screen.
@@ -176,8 +178,9 @@ fn setup_scene(
     // 2D camera at the origin (follow system keeps it glued to the truck).
     commands.spawn((Camera2d::default(), Transform::from_xyz(0.0, 0.0, 999.0)));
 
-    // Faint world-anchored dots so motion reads against the flat ground.
-    let dot_color = Color::srgb_u8(58, 64, 58);
+    // Faint world-anchored dots so motion reads against the flat ground
+    // (darker grass on the green base — visible, not loud).
+    let dot_color = Color::srgb_u8(56, 116, 44);
     let mut x = -DOT_EXTENT;
     while x <= DOT_EXTENT {
         let mut y = -DOT_EXTENT;

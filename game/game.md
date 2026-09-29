@@ -14,12 +14,14 @@
 - Top-down driving: `src/drive.rs` (arcade physics, pure + tested),
   `src/scene.rs` (follow camera, truck sprite, ground), `src/overlay.rs`
   (session bar + vehicle menu + speed/hdg/pos/vehicle readout + FPS).
-- Map Editor: `src/map_editor.rs` + `src/map_data.rs` — press `E` (or the
-  top-bar `Editor` button, or launch with `--editor`) to pause driving and
-  draw road splines in-world (Draw clicks append points with a live ghost
-  preview, Select drags them, `1`/`2` switch tools, WASD/arrows or
-  middle/right-drag pan, wheel zooms at the cursor, Del deletes a point,
-  Ctrl+Z undoes, Ctrl+S saves, Esc deselects then closes). Panel clicks
+- Map Editor: `src/map_editor.rs` + `src/map_data.rs` + `src/terrain.rs` —
+  press `E` (or the top-bar `Editor` button, or launch with `--editor`) to
+  pause driving and edit the world in place: roads (Draw clicks append
+  points with a live ghost preview, Select drags them, `1`/`2` switch) and
+  terrain paint (Paint tool `3`: drag to stamp colour dabs with a
+  see-through brush ring, wheel sizes the brush, palette with color
+  pickers + per-terrain layer so paint can sit under or over the roads).
+  Ground base is grass green (`#4B983B`, editable per map). Panel clicks
   never leak through to the canvas. Saves to `data/maps/*.xml`; closing
   the editor restamps `default.xml` live so you drive what you drew —
   no restart. `Set active` publishes any file to `default.xml`.
