@@ -7,10 +7,10 @@
 //!
 //! ```xml
 //! <arcade max_forward="460" max_reverse="150" accel="340" brake="620"
-//!         rolling_drag="60" speed_drag="1.8" wheelbase_px="120"
-//!         lateral_grip="9" steer_deadband="40" grip_ramp="120"
-//!         high_speed_fade="0.35" max_steer_angle_deg="35"
-//!         steer_speed_deg_s="180" steer_return_deg_s="270"
+//!         rolling_drag="60" speed_drag="1.8" wheelbase_px="105"
+//!         lateral_grip="9" steer_deadband="30" grip_ramp="95"
+//!         high_speed_fade="0.35" max_steer_angle_deg="38"
+//!         steer_speed_deg_s="200" steer_return_deg_s="300"
 //!         sprite_scale="1.0" sprite_rotation_deg="-180" />
 //! ```
 //!
@@ -23,9 +23,10 @@
 //!   Old files keep driving sensibly with zero edits.
 //! - Legacy `turn_rate` / `turn_speed` / `yaw_rate` (rad/s max yaw) is still
 //!   accepted but no longer stored: when `wheelbase_px` is unstated it is
-//!   migrated as `wheelbase = max_forward * tan(lock) / turn_rate`
-//!   (clamped 60–300 px), so historic tuning keeps its top-speed yaw while
-//!   gaining proper low-speed geometry.
+//!   migrated as `wheelbase = max_forward * tan(lock) / (turn_rate *
+//!   LEGACY_TURN_TIGHTEN)` (clamped 60–300 px), so historic tuning gains
+//!   proper low-speed geometry with a slightly tighter circle than the old
+//!   files drew (they needed 3-point turns at intersections).
 //! - `image="..."` on `<vehicle>` names the top-down art under
 //!   `assets/2D/vehicles_full/`; anything missing falls back to
 //!   [`DEFAULT_TOPDOWN_ART`] (the Ram 2500 top-down, the only guaranteed
@@ -72,15 +73,15 @@ pub struct ArcadeSpec {
     /// Body-velocity chase rate, 1/s. Low = drifty tail.
     pub lateral_grip: f32,
     pub steer_deadband: f32,
-    /// Speed (px/s) where steering grip saturates. Default 120.
+    /// Speed (px/s) where steering grip saturates. Default 95.
     pub grip_ramp: f32,
     /// 0..1 fraction of turn lost at top speed. Default 0.35.
     pub high_speed_fade: f32,
-    /// Road-wheel angle at full lock, rad. Default 35°.
+    /// Road-wheel angle at full lock, rad. Default 38°.
     pub max_steer_angle: f32,
-    /// Rack speed winding toward more lock, rad/s. Default 180°/s.
+    /// Rack speed winding toward more lock, rad/s. Default 200°/s.
     pub steer_speed: f32,
-    /// Rack speed unwinding toward less lock, rad/s. Default 270°/s.
+    /// Rack speed unwinding toward less lock, rad/s. Default 300°/s.
     pub steer_return_speed: f32,
     /// Sprite multiplier over the base 180x80 truck size. Default 1.0.
     pub sprite_scale: f32,
@@ -98,19 +99,26 @@ impl Default for ArcadeSpec {
             brake: 620.0,
             rolling_drag: 60.0,
             speed_drag: 1.8,
-            wheelbase: 120.0,
+            wheelbase: 105.0,
             lateral_grip: 9.0,
-            steer_deadband: 40.0,
-            grip_ramp: 120.0,
+            steer_deadband: 30.0,
+            grip_ramp: 95.0,
             high_speed_fade: 0.35,
-            max_steer_angle: 35.0_f32.to_radians(),
-            steer_speed: 180.0_f32.to_radians(),
-            steer_return_speed: 270.0_f32.to_radians(),
+            max_steer_angle: 38.0_f32.to_radians(),
+            steer_speed: 200.0_f32.to_radians(),
+            steer_return_speed: 300.0_f32.to_radians(),
             sprite_scale: 1.0,
             sprite_rotation_deg: -180.0,
         }
     }
 }
+
+/// Historic `turn_rate` files stated very lazy yaw (trucks at 1.4 rad/s
+/// need a ~350 px radius — a 3-point turn at every intersection), so the
+/// migration tightens them slightly: the stated rate is scaled up by
+/// `LEGACY_TURN_TIGHTEN` before deriving the wheelbase. Explicit
+/// `wheelbase_px` always wins and is never scaled.
+pub const LEGACY_TURN_TIGHTEN: f32 = 1.15;
 
 /// First present key wins (canonical name first, then aliases).
 fn pick(map: &SpecMap, keys: &[&str], default: f64) -> f64 {
@@ -155,8 +163,9 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
             d.max_steer_angle.to_degrees() as f64,
         )
         .clamp(10.0, 50.0) as f32;
-        // Wheelbase: explicit wins; otherwise migrate legacy turn_rate so
-        // old files keep their top-speed yaw with proper geometry.
+        // Wheelbase: explicit wins; otherwise migrate legacy turn_rate to
+        // geometry (see `LEGACY_TURN_TIGHTEN` — historic rates were
+        // slightly too lazy for intersections).
         let has_wheelbase = ["wheelbase_px", "wheelbase", "base_px", "wheel_base_px"]
             .iter()
             .any(|k| a.contains_key(*k));
@@ -169,7 +178,8 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
             .clamp(60.0, 300.0) as f32
         } else {
             let legacy_turn = pick(&a, &["turn_rate", "turn_speed", "yaw_rate"], 2.8).clamp(0.1, 8.0);
-            (max_forward * max_steer_deg.to_radians().tan() / legacy_turn as f32)
+            let tightened = legacy_turn * LEGACY_TURN_TIGHTEN as f64;
+            (max_forward * max_steer_deg.to_radians().tan() / tightened as f32)
                 .clamp(60.0, 300.0)
         };
         return ArcadeSpec {
@@ -244,7 +254,7 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
     let (lock_deg, rack_deg_s, return_deg_s) = steering_for(mass_kg, &def.category);
     let scale = sprite_scale_for(def);
     // Bigger art = longer wheelbase = wider circles; heavy rigs slide more.
-    let wheelbase = (110.0 * scale).clamp(80.0, 220.0) as f32;
+    let wheelbase = (100.0 * scale).clamp(80.0, 220.0) as f32;
     let grip_mass = (1500.0 / mass_kg).clamp(0.6, 1.2);
     ArcadeSpec {
         max_forward: (d.max_forward * pace_scale as f32).clamp(200.0, 650.0),
@@ -272,15 +282,15 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
 /// attributes always win.
 fn steering_for(mass_kg: f64, category: &str) -> (f64, f64, f64) {
     let max_deg = if category.to_lowercase().contains("tractor") {
-        32.0
+        34.0
     } else if mass_kg >= 8000.0 {
-        28.0
-    } else if mass_kg >= 3000.0 {
         30.0
+    } else if mass_kg >= 3000.0 {
+        32.0
     } else if mass_kg <= 900.0 {
-        38.0
+        40.0
     } else {
-        35.0
+        38.0
     };
     let speed_deg_s = if mass_kg >= 8000.0 {
         120.0
@@ -382,13 +392,14 @@ mod tests {
     fn defaults_match_drive_params_baseline() {
         let d = ArcadeSpec::default();
         assert_eq!(d.max_forward, 460.0);
-        assert_eq!(d.wheelbase, 120.0);
+        assert_eq!(d.wheelbase, 105.0);
         assert_eq!(d.lateral_grip, 9.0);
-        assert_eq!(d.grip_ramp, 120.0);
+        assert_eq!(d.grip_ramp, 95.0);
+        assert_eq!(d.steer_deadband, 30.0);
         assert_eq!(d.high_speed_fade, 0.35);
-        assert!((d.max_steer_angle.to_degrees() - 35.0).abs() < 1e-4);
-        assert!((d.steer_speed.to_degrees() - 180.0).abs() < 1e-3);
-        assert!((d.steer_return_speed.to_degrees() - 270.0).abs() < 1e-3);
+        assert!((d.max_steer_angle.to_degrees() - 38.0).abs() < 1e-4);
+        assert!((d.steer_speed.to_degrees() - 200.0).abs() < 1e-3);
+        assert!((d.steer_return_speed.to_degrees() - 300.0).abs() < 1e-3);
     }
 
     #[test]
@@ -418,18 +429,35 @@ mod tests {
 
     #[test]
     fn legacy_turn_rate_migrates_to_wheelbase() {
-        // Old files state turn_rate (max yaw). Migration preserves top-speed
-        // yaw: wheelbase = top * tan(lock) / turn_rate.
+        // Old files state turn_rate (max yaw). Migration derives geometry
+        // with a slight tighten (see `LEGACY_TURN_TIGHTEN`): wheelbase =
+        // top * tan(lock) / (turn_rate * tighten).
         let def = def_with_arcade(
             "max_forward=\"600\" turn_rate=\"3.5\" max_steer_angle_deg=\"35\"",
         );
         let s = arcade_spec(&def);
-        let expect = 600.0 * 35.0_f32.to_radians().tan() / 3.5;
+        let expect =
+            600.0 * 35.0_f32.to_radians().tan() / (3.5 * LEGACY_TURN_TIGHTEN);
         assert!((s.wheelbase - expect).abs() < 0.5, "got {}", s.wheelbase);
         // Tighter legacy turn (small turn_rate) => longer wheelbase.
         let lazy = def_with_arcade("max_forward=\"491\" turn_rate=\"1.4\"");
         let s_lazy = arcade_spec(&lazy);
         assert!(s_lazy.wheelbase > s.wheelbase, "lazy {}", s_lazy.wheelbase);
+    }
+
+    #[test]
+    fn legacy_migration_tightens_historic_rates() {
+        // The Ram-era 1.4 rad/s barges used to need a ~350 px radius;
+        // migration now draws them ~13% tighter (never wider).
+        let def = def_with_arcade("max_forward=\"491\" turn_rate=\"1.4\"");
+        let s = arcade_spec(&def);
+        let untightened = 491.0 * 38.0_f32.to_radians().tan() / 1.4;
+        assert!(s.wheelbase < untightened, "got {}", s.wheelbase);
+        let radius = s.wheelbase / 38.0_f32.to_radians().tan();
+        assert!(
+            radius < untightened / 38.0_f32.to_radians().tan(),
+            "radius {radius}"
+        );
     }
 
     #[test]
@@ -485,11 +513,11 @@ mod tests {
         // sprite, less lock with a lazier rack. (No engine block: power
         // falls back to the floor, so launch clamps at the minimum.)
         assert!(s.max_forward < 460.0, "got {}", s.max_forward);
-        assert!(s.wheelbase > 120.0, "got {}", s.wheelbase);
+        assert!(s.wheelbase > 105.0, "got {}", s.wheelbase);
         assert!(s.lateral_grip < 9.0, "got {}", s.lateral_grip);
         assert!(s.sprite_scale > 1.0, "got {}", s.sprite_scale);
         assert_eq!(s.accel, 120.0);
-        assert!((s.max_steer_angle.to_degrees() - 28.0).abs() < 1e-4);
+        assert!((s.max_steer_angle.to_degrees() - 30.0).abs() < 1e-4);
         assert!((s.steer_speed.to_degrees() - 120.0).abs() < 1e-2);
         assert!((s.steer_return_speed.to_degrees() - 180.0).abs() < 1e-2);
     }
@@ -499,8 +527,8 @@ mod tests {
         // Kei runabout: lots of lock, quick rack. Hauler: less of both.
         let (light_lock, light_speed, light_ret) = steering_for(750.0, "trucks");
         let (heavy_lock, heavy_speed, heavy_ret) = steering_for(9000.0, "trucks");
-        assert_eq!(light_lock, 38.0);
-        assert_eq!(heavy_lock, 28.0);
+        assert_eq!(light_lock, 40.0);
+        assert_eq!(heavy_lock, 30.0);
         assert!(light_speed > heavy_speed);
         assert_eq!(light_ret, light_speed * 1.5);
         assert_eq!(heavy_ret, heavy_speed * 1.5);

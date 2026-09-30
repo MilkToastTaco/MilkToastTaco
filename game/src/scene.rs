@@ -20,8 +20,9 @@
 //! file actually loaded, so a miss is visible, not silent.
 
 use crate::avatar::AvatarMode;
-use crate::drive::{DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
+use crate::drive::{DriveParams, DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
 use crate::walk::{PlayerWalker, WALKER_BASE_ROTATION, WALKER_FILE, WALKER_SIZE, WalkState};
+use bevy::camera::Projection;
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -45,6 +46,47 @@ pub const GROUND_COLOR: (u8, u8, u8) = (0x4B, 0x98, 0x3B);
 // 21x21 field — enough that some dots are always on screen.
 const DOT_SPACING: f32 = 400.0;
 const DOT_EXTENT: f32 = 4000.0;
+
+// Speed-based camera zoom: the top-down view sits at `DRIVE_ZOOM_BASE`
+// (exactly today's framing) at a standstill and eases out toward
+// `DRIVE_ZOOM_MAX` at top speed, so fast driving sees further ahead
+// instead of out-running the screen. Larger `OrthographicProjection::scale`
+// = further out. Zooming OUT is deliberately lazy (`DRIVE_ZOOM_OUT_SMOOTH`)
+// so a quick tap of the throttle barely moves the view and sustained speed
+// takes a few seconds to reach full zoom; zooming back IN is snappier
+// (`DRIVE_ZOOM_IN_SMOOTH`) so lifting off restores detail promptly.
+pub const DRIVE_ZOOM_BASE: f32 = 1.0;
+pub const DRIVE_ZOOM_MAX: f32 = 1.8;
+pub const DRIVE_ZOOM_OUT_SMOOTH: f32 = 0.9;
+pub const DRIVE_ZOOM_IN_SMOOTH: f32 = 3.0;
+
+// Target zoom for a given pace. Pure — unit-tested below. `speed_abs` is
+// `|speed|` in px/s, `max_forward` is the vehicle's top speed (the 0..1
+// factor is pace-over-top-speed so per-vehicle tuning carries over).
+pub fn drive_zoom_target(speed_abs: f32, max_forward: f32) -> f32 {
+    let top = max_forward.max(1.0);
+    let t = (speed_abs.max(0.0) / top).clamp(0.0, 1.0);
+    DRIVE_ZOOM_BASE + (DRIVE_ZOOM_MAX - DRIVE_ZOOM_BASE) * t
+}
+
+// One exponential chase step toward `target` (per-camera `current` scale).
+// Pure — unit-tested below. Out is lazy, in is snappy (see constants).
+pub fn drive_zoom_step(current: f32, target: f32, dt: f32) -> f32 {
+    if dt <= 0.0 {
+        return current;
+    }
+    let rate = if target > current {
+        DRIVE_ZOOM_OUT_SMOOTH
+    } else {
+        DRIVE_ZOOM_IN_SMOOTH
+    };
+    let t = 1.0 - (-rate * dt).exp();
+    let next = current + (target - current) * t;
+    next.clamp(
+        DRIVE_ZOOM_BASE.min(DRIVE_ZOOM_MAX),
+        DRIVE_ZOOM_BASE.max(DRIVE_ZOOM_MAX),
+    )
+}
 
 // Parsed game launch options (one per window).
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
@@ -152,6 +194,7 @@ impl Plugin for ScenePlugin {
             Update,
             (
                 follow_camera_system,
+                speed_zoom_system,
                 sync_avatar_visibility_system,
                 quit_on_esc_system,
             ),
@@ -302,6 +345,36 @@ fn follow_camera_system(
     for mut transform in &mut query {
         transform.translation.x += (target.x - transform.translation.x) * t;
         transform.translation.y += (target.y - transform.translation.y) * t;
+    }
+}
+
+// Ease the camera zoom with driving pace (see `drive_zoom_target`): slow
+// driving keeps today's framing, fast driving sees further ahead, capped
+// at `DRIVE_ZOOM_MAX`. On foot the view relaxes back to base. Paused while
+// the Map Editor owns the camera (it zooms freely + restores scale 1 on
+// exit — see `map_editor::editor_camera_system`).
+fn speed_zoom_system(
+    time: Res<Time>,
+    car: Res<DriveState>,
+    params: Res<DriveParams>,
+    avatar: Option<Res<AvatarMode>>,
+    mode: Option<Res<crate::map_editor::EditorMode>>,
+    mut query: Query<&mut Projection, (With<Camera>, Without<PlayerTruck>, Without<PlayerWalker>)>,
+) {
+    if mode.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
+    let target = if avatar.as_ref().is_some_and(|a| a.on_foot()) {
+        DRIVE_ZOOM_BASE
+    } else {
+        drive_zoom_target(car.speed.abs(), params.max_forward)
+    };
+    let dt = time.delta_secs();
+    for mut projection in &mut query {
+        let Projection::Orthographic(proj) = projection.as_mut() else {
+            continue;
+        };
+        proj.scale = drive_zoom_step(proj.scale, target, dt);
     }
 }
 
@@ -494,5 +567,55 @@ mod scene_tests {
             .map(|p| p.join("assets"))
             .unwrap_or_else(|| manifest.join("assets"));
         assert_eq!(resolve_assets_dir(nowhere, nowhere, manifest), expect);
+    }
+
+    #[test]
+    fn zoom_sits_at_base_when_stopped() {
+        assert!((drive_zoom_target(0.0, 460.0) - DRIVE_ZOOM_BASE).abs() < 1e-6);
+    }
+
+    #[test]
+    fn zoom_hits_max_at_top_speed_and_clamps_beyond() {
+        assert!((drive_zoom_target(460.0, 460.0) - DRIVE_ZOOM_MAX).abs() < 1e-6);
+        assert!((drive_zoom_target(9999.0, 460.0) - DRIVE_ZOOM_MAX).abs() < 1e-6);
+    }
+
+    #[test]
+    fn zoom_grows_gradually_with_pace() {
+        let slow = drive_zoom_target(115.0, 460.0);
+        let mid = drive_zoom_target(230.0, 460.0);
+        let fast = drive_zoom_target(345.0, 460.0);
+        assert!(slow > DRIVE_ZOOM_BASE && mid > slow && fast > mid && fast < DRIVE_ZOOM_MAX);
+        let expect = DRIVE_ZOOM_BASE + (DRIVE_ZOOM_MAX - DRIVE_ZOOM_BASE) * 0.5;
+        assert!((mid - expect).abs() < 1e-6);
+    }
+
+    #[test]
+    fn zoom_step_eases_instead_of_snapping() {
+        // One frame toward max only covers a fraction of the gap — a quick
+        // throttle tap barely moves the view.
+        let next = drive_zoom_step(DRIVE_ZOOM_BASE, DRIVE_ZOOM_MAX, 1.0 / 60.0);
+        assert!(next > DRIVE_ZOOM_BASE, "never started: {next}");
+        assert!(
+            next < DRIVE_ZOOM_BASE + (DRIVE_ZOOM_MAX - DRIVE_ZOOM_BASE) * 0.1,
+            "snapped out too fast: {next}"
+        );
+    }
+
+    #[test]
+    fn zooming_out_is_lazier_than_zooming_in() {
+        // Same gap, same frame: easing out covers less ground than easing
+        // back in, so holding speed creeps out but lifting off recovers fast.
+        let gap = 0.4;
+        let out = drive_zoom_step(DRIVE_ZOOM_BASE, DRIVE_ZOOM_BASE + gap, 1.0 / 60.0);
+        let back =
+            drive_zoom_step(DRIVE_ZOOM_BASE + gap, DRIVE_ZOOM_BASE, 1.0 / 60.0);
+        let out_moved = out - DRIVE_ZOOM_BASE;
+        let in_moved = (DRIVE_ZOOM_BASE + gap) - back;
+        assert!(out_moved > 0.0 && in_moved > 0.0);
+        assert!(
+            out_moved < in_moved,
+            "out {out_moved} should lag in {in_moved}"
+        );
     }
 }

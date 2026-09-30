@@ -86,8 +86,11 @@ pub struct DriveParams {
 
 impl Default for DriveParams {
     // Ram-2500-ish arcade feel: brisk but weighty, tighter than a semi,
-    // lazier than a hatchback. Full lock (~35°) in ~0.19 s, back to
-    // center in ~0.13 s.
+    // lazier than a hatchback. Full lock (~38°) in ~0.19 s, back to
+    // center in ~0.14 s. Geometry (~134 px radius at full lock + full
+    // grip) turns inside a typical intersection without a 3-point shuffle,
+    // while `grip_ramp` still keeps crawl turn-in calm and `high_speed_fade`
+    // keeps the top end stable.
     fn default() -> Self {
         DriveParams {
             max_forward: 460.0,
@@ -96,14 +99,14 @@ impl Default for DriveParams {
             brake: 620.0,
             rolling_drag: 60.0,
             speed_drag: 1.8,
-            wheelbase: 120.0,
+            wheelbase: 105.0,
             lateral_grip: 9.0,
-            steer_deadband: 40.0,
-            grip_ramp: 120.0,
+            steer_deadband: 30.0,
+            grip_ramp: 95.0,
             high_speed_fade: 0.35,
-            max_steer_angle: 35.0_f32.to_radians(),
-            steer_speed: 180.0_f32.to_radians(),
-            steer_return_speed: 270.0_f32.to_radians(),
+            max_steer_angle: 38.0_f32.to_radians(),
+            steer_speed: 200.0_f32.to_radians(),
+            steer_return_speed: 300.0_f32.to_radians(),
         }
     }
 }
@@ -456,7 +459,7 @@ mod drive_tests {
     #[test]
     fn steering_winds_gradually_not_instant() {
         // One frame of full lock must only *start* the rack moving —
-        // 0° → ~3°, never 0° → 35°.
+        // 0° → ~3°, never 0° → full lock.
         let mut s = DriveState::default();
         let full_lock = DriveInput {
             throttle: 0.0,
@@ -575,6 +578,16 @@ mod drive_tests {
     }
 
     #[test]
+    fn default_geometry_turns_inside_intersections() {
+        // Full lock + full grip: tight enough for an intersection U-turn
+        // (well under the old ~171 px), never a spin on the center dot.
+        let p = params();
+        let radius = p.wheelbase / p.max_steer_angle.tan();
+        assert!(radius < 160.0, "radius {radius} still needs a 3-point turn");
+        assert!(radius > 100.0, "radius {radius} is dime-turn territory");
+    }
+
+    #[test]
     fn turning_radius_follows_wheelbase_not_dime() {
         // Bicycle geometry: radius ~= wheelbase / tan(lock). At parking
         // crawl the circle must stay larger than the truck itself —
@@ -638,10 +651,13 @@ mod drive_tests {
         let lateral = (s.vel - fwd * speed_along_nose).length();
         assert!(speed_along_nose > 0.0, "vel {s:?} went backwards");
         assert!(lateral > 1.0, "no slip angle, still center-spinning: {s:?}");
-        // Nose and velocity must roughly agree (no full drift-out).
+        // Nose and velocity must roughly agree (no full drift-out). The lean
+        // narrows toward top speed (slip ~ wheelbase/2 − speed/grip), and the
+        // tighter baseline wheelbase reads ~1.4° there — still a visible
+        // lean, just subtler than the old geometry's ~2°+.
         let slip_deg = (lateral / speed_along_nose.max(1.0)).atan().to_degrees();
         assert!(
-            (2.0..=30.0).contains(&slip_deg),
+            (1.0..=30.0).contains(&slip_deg),
             "slip {slip_deg}° should read as a lean, not a spin"
         );
     }
