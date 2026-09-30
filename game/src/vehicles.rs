@@ -166,6 +166,7 @@ fn switch_vehicle_system(
                 visual.scale = entry.sprite_scale;
                 visual.base_rotation = entry.sprite_rotation_deg.to_radians();
                 state.speed = 0.0;
+                state.vel = bevy::prelude::Vec2::ZERO;
                 bevy::log::info!("Switched to vehicle '{}' ({})", entry.name, entry.id);
             }
         }
@@ -323,7 +324,8 @@ fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntr
             brake: spec.brake,
             rolling_drag: spec.rolling_drag,
             speed_drag: spec.speed_drag,
-            turn_rate: spec.turn_rate,
+            wheelbase: spec.wheelbase,
+            lateral_grip: spec.lateral_grip,
             steer_deadband: spec.steer_deadband,
             grip_ramp: spec.grip_ramp,
             high_speed_fade: spec.high_speed_fade,
@@ -390,7 +392,8 @@ mod vehicles_tests {
                 e.asset_file
             );
             assert!(e.params.max_forward > 0.0);
-            assert!((0.1..=8.0).contains(&e.params.turn_rate));
+            assert!((60.0..=300.0).contains(&e.params.wheelbase));
+            assert!((1.0..=30.0).contains(&e.params.lateral_grip));
         }
     }
 
@@ -425,7 +428,7 @@ mod vehicles_tests {
         def.id = "tuned".to_string();
         def.name = "Tuned".to_string();
         let doc = roxmltree::Document::parse(
-            "<vehicle><arcade max_forward=\"600\" turn_rate=\"3.5\" sprite_scale=\"1.2\" /></vehicle>",
+            "<vehicle><arcade max_forward=\"600\" wheelbase_px=\"140\" lateral_grip=\"7\" sprite_scale=\"1.2\" /></vehicle>",
         )
         .expect("parses");
         let el = doc
@@ -439,7 +442,8 @@ mod vehicles_tests {
         );
         let entry = entry_from_def(&def, &test_assets_dir());
         assert_eq!(entry.params.max_forward, 600.0);
-        assert_eq!(entry.params.turn_rate, 3.5);
+        assert_eq!(entry.params.wheelbase, 140.0);
+        assert_eq!(entry.params.lateral_grip, 7.0);
         assert_eq!(entry.sprite_scale, 1.2);
     }
 

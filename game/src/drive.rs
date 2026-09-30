@@ -7,13 +7,17 @@
 //!
 //! Conventions:
 //! - World units are pixels, Y-up. `heading` is radians, `0.0` = facing +X,
-//!   positive = counter-clockwise. `speed` is signed px/s along the heading
-//!   (negative = reversing).
+//!   positive = counter-clockwise. `speed` is signed wheel/longitudinal
+//!   px/s (negative = reversing); `vel` is the actual world velocity
+//!   (lags the nose when sliding, so the tail steps out in hard turns).
 //! - Steering is a physical rack, not a switch: `steer_angle` (rad, + = left)
 //!   ramps toward `input * max_steer_angle` at `steer_speed` and unwinds at
-//!   `steer_return_speed`. Yaw follows the live wheel angle and scales with
-//!   pace (grippy when crawling via `grip_ramp`, calmer at a gallop via
-//!   `high_speed_fade`).
+//!   `steer_return_speed`. Yaw follows the kinematic bicycle model
+//!   (`speed / wheelbase * tan(steer_angle)`): constant turning radius per
+//!   lock, pivoting around the rear axle via slip-angle, not the sprite
+//!   center. `grip_ramp` keeps crawl turn-in lazy, `high_speed_fade` keeps
+//!   the top end calm, and `lateral_grip` (1/s) sets how fast the body
+//!   velocity chases the rolling target (low = drifty tail).
 //! - The Ram 2500 art faces `-X` (nose on the left of the PNG), so the
 //!   scene renders it with a fixed [`SPRITE_BASE_ROTATION`] offset of `-PI`
 //!   — i.e. entity rotation = `heading - PI`. Art changes that face a
@@ -50,8 +54,15 @@ pub struct DriveParams {
     pub rolling_drag: f32,
     // Speed-proportional drag with no input, 1/s.
     pub speed_drag: f32,
-    // Max yaw rate at full steer, rad/s.
-    pub turn_rate: f32,
+    // Wheelbase (front-to-rear axle distance), px. Sets the turning
+    // geometry: radius = wheelbase / tan(steer_angle). Long = barge-like
+    // (haulers), short = darty (kei cars). Derived from legacy `turn_rate`
+    // when unstated so old `<arcade turn_rate="...">` files keep their
+    // top-speed yaw.
+    pub wheelbase: f32,
+    // How fast the body velocity chases the rolling target, 1/s. High
+    // (~12) = kart-glued, low (~4) = loose tail that slides then grips.
+    pub lateral_grip: f32,
     // Speed below which steering fades out completely, px/s.
     pub steer_deadband: f32,
     // Speed (px/s) where steering grip saturates. Lower = twitchy at
@@ -84,7 +95,8 @@ impl Default for DriveParams {
             brake: 620.0,
             rolling_drag: 60.0,
             speed_drag: 1.8,
-            turn_rate: 2.8,
+            wheelbase: 120.0,
+            lateral_grip: 9.0,
             steer_deadband: 40.0,
             grip_ramp: 120.0,
             high_speed_fade: 0.35,
@@ -129,6 +141,10 @@ pub struct DriveState {
     pub pos: Vec2,
     pub heading: f32,
     pub speed: f32,
+    // Actual world velocity, px/s. Chases the kinematic rolling target
+    // each frame at `lateral_grip` — the lag between `vel` and the nose
+    // is what makes slides visible instead of on-rails rotation.
+    pub vel: Vec2,
     // Live road-wheel angle, rad, signed (+ = left). Ramps toward the
     // driver's intent each frame (`steer_speed` winding on,
     // `steer_return_speed` unwinding) — this is what makes turn-in and
@@ -200,26 +216,46 @@ impl DriveState {
         self.steer_angle = move_toward(self.steer_angle, target, rack_rate * dt)
             .clamp(-max_lock, max_lock);
 
-        // --- Lateral: yaw from the LIVE wheel angle, scaled by speed ---
-        // No turn at a standstill (deadband); grip builds with pace
-        // (`grip_ramp`: responsive when crawling) then fades near the top
-        // (`high_speed_fade`: calm at a gallop). Reversed steering while
-        // reversing (like a real car in reverse). Because yaw follows the
-        // wheel angle — not the raw input — a half-wound rack yaws half as
-        // hard, and residual lock keeps biting briefly after release.
+        // --- Lateral: kinematic bicycle with drift ---
+        // Yaw comes from the LIVE front-wheel angle through the wheelbase:
+        // yaw_rate = speed / L * tan(steer). Constant radius per lock
+        // (no turn-on-a-dime), pivoting around the rear axle. Sign follows
+        // `speed`, so reversing naturally counter-steers like a real car.
+        // `grip_ramp` keeps crawl turn-in lazy, `high_speed_fade` keeps the
+        // top end calm. Because yaw follows the wheel angle — not the raw
+        // input — a half-wound rack yaws half as hard, and residual lock
+        // keeps biting briefly after release.
         let pace = self.speed.abs();
+        let mut yaw_rate = 0.0;
         if pace > params.steer_deadband {
+            let base = params.wheelbase.clamp(60.0, 300.0);
             let ramp = params.grip_ramp.max(1.0);
             let fade = params.high_speed_fade.clamp(0.0, 0.9);
             let top = params.max_forward.max(1.0);
             let grip = (pace / ramp).min(1.0) * (1.0 - fade * (pace / top).min(1.0));
-            let lock_frac = self.steer_angle / max_lock;
-            let direction = if self.speed >= 0.0 { 1.0 } else { -1.0 };
-            self.heading += lock_frac * params.turn_rate * grip * direction * dt;
+            yaw_rate = self.speed / base * self.steer_angle.tan() * grip;
+            self.heading += yaw_rate * dt;
         }
 
-        // --- Integrate position along the (possibly new) heading ---
-        self.pos += Vec2::new(self.heading.cos(), self.heading.sin()) * self.speed * dt;
+        // Rolling target for the vehicle CENTER (rear-axle no-slip +
+        // rotation about it): v = speed * fwd + yaw_rate * lr * side,
+        // with lr = L/2 (mid-mounted CoG). The `yaw_rate * lr` sideways
+        // term is the slip angle — the nose points inside the velocity,
+        // so the body visibly arcs around the rear wheels instead of
+        // spinning on its center.
+        let fwd = Vec2::new(self.heading.cos(), self.heading.sin());
+        let side = Vec2::new(-fwd.y, fwd.x);
+        let lr = params.wheelbase.clamp(60.0, 300.0) * 0.5;
+        let target = fwd * self.speed + side * (yaw_rate * lr);
+        // Drift: the body chases the rolling target at `lateral_grip`.
+        // High grip ~= glued (lag ~1/grip seconds); low grip lets the
+        // tail hang out through quick transitions, then regrip.
+        let grip_rate = params.lateral_grip.clamp(1.0, 30.0);
+        let blend = 1.0 - (-grip_rate * dt).exp();
+        self.vel += (target - self.vel) * blend;
+
+        // --- Integrate position along the (sliding) body velocity ---
+        self.pos += self.vel * dt;
     }
 
     // Cosmetic dashboard conversion (overlay readout only).
@@ -515,8 +551,8 @@ mod drive_tests {
 
     #[test]
     fn sustained_lock_turns_hard() {
-        // Held lock at pace produces a serious yaw rate (sanity: the new
-        // rack preserves the old arcade eagerness once wound up).
+        // Held lock at pace produces a serious yaw rate (sanity: the
+        // bicycle keeps the old arcade eagerness once wound up).
         let mut s = DriveState {
             speed: 400.0,
             ..Default::default()
@@ -529,6 +565,122 @@ mod drive_tests {
             s.step(hold, &params(), 1.0 / 60.0);
         }
         assert!(s.heading > 0.3, "heading: {}", s.heading);
+    }
+
+    #[test]
+    fn turning_radius_follows_wheelbase_not_dime() {
+        // Bicycle geometry: radius ~= wheelbase / tan(lock). At parking
+        // crawl the circle must stay larger than the truck itself —
+        // no spinning on the center dot.
+        let mut p = params();
+        // Hold pace constant for the geometry check (no coast-down).
+        p.rolling_drag = 0.0;
+        p.speed_drag = 0.0;
+        let lock = p.max_steer_angle;
+        let expected = p.wheelbase / lock.tan();
+        assert!(expected > 100.0, "radius {expected} is dime-turn territory");
+        // Short vs long wheelbase: same lock + pace, the hauler yaws less.
+        // Pre-wound rack + frame steps so the unwind spring can't eat it.
+        let wound = |speed: f32| DriveState {
+            pos: Vec2::ZERO,
+            heading: 0.0,
+            speed,
+            vel: Vec2::new(speed, 0.0),
+            steer_angle: lock,
+        };
+        let hold = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        let mut short = wound(150.0);
+        let mut long = wound(150.0);
+        let mut p_long = p;
+        p_long.wheelbase = (p.wheelbase * 1.8).min(300.0);
+        for _ in 0..30 {
+            short.step(hold, &p, 1.0 / 60.0);
+            long.step(hold, &p_long, 1.0 / 60.0);
+        }
+        assert!(short.heading > 0.0 && long.heading > 0.0);
+        assert!(
+            long.heading < short.heading,
+            "long {} should yaw less than short {}",
+            long.heading,
+            short.heading
+        );
+    }
+
+    #[test]
+    fn velocity_points_inside_heading_in_turns() {
+        // Slip angle: the body velocity sits inside the nose (rear-pivot
+        // look), not glued exactly to the heading vector. Throttle held
+        // so coast-down can't bleed pace to a crawl mid-turn.
+        let mut s = DriveState {
+            speed: 250.0,
+            vel: Vec2::new(250.0, 0.0),
+            ..Default::default()
+        };
+        let hold = DriveInput {
+            throttle: 1.0,
+            steer: 1.0,
+        };
+        for _ in 0..90 {
+            s.step(hold, &params(), 1.0 / 60.0);
+        }
+        let fwd = Vec2::new(s.heading.cos(), s.heading.sin());
+        let speed_along_nose = s.vel.dot(fwd);
+        let lateral = (s.vel - fwd * speed_along_nose).length();
+        assert!(speed_along_nose > 0.0, "vel {s:?} went backwards");
+        assert!(lateral > 1.0, "no slip angle, still center-spinning: {s:?}");
+        // Nose and velocity must roughly agree (no full drift-out).
+        let slip_deg = (lateral / speed_along_nose.max(1.0)).atan().to_degrees();
+        assert!(
+            (2.0..=30.0).contains(&slip_deg),
+            "slip {slip_deg}° should read as a lean, not a spin"
+        );
+    }
+
+    #[test]
+    fn tail_slides_then_regrips() {
+        // Loose tail slides wider than a glued one through the same flick,
+        // then both settle back onto the nose once straightened. Throttle
+        // held so pace can't collapse mid-test.
+        let flick = DriveInput {
+            throttle: 1.0,
+            steer: 1.0,
+        };
+        let run = |grip: f32| {
+            let mut p = params();
+            p.lateral_grip = grip;
+            let mut s = DriveState {
+                speed: 350.0,
+                vel: Vec2::new(350.0, 0.0),
+                ..Default::default()
+            };
+            for _ in 0..20 {
+                s.step(flick, &p, 1.0 / 60.0);
+            }
+            let nose = Vec2::new(s.heading.cos(), s.heading.sin());
+            let off = (s.vel.normalize_or_zero() - nose).length();
+            (s, p, off)
+        };
+        let (_, _, loose) = run(3.0);
+        let (_, _, glued) = run(12.0);
+        assert!(
+            loose > glued,
+            "loose tail {loose} should slide wider than glued {glued}"
+        );
+        // Regrip: straighten a loose slider and watch it settle.
+        let (mut s, p, _) = run(5.0);
+        let straight = DriveInput {
+            throttle: 1.0,
+            steer: 0.0,
+        };
+        for _ in 0..180 {
+            s.step(straight, &p, 1.0 / 60.0);
+        }
+        let nose2 = Vec2::new(s.heading.cos(), s.heading.sin());
+        let aligned = s.vel.normalize_or_zero().dot(nose2);
+        assert!(aligned > 0.98, "never regripped: {aligned}");
     }
 
     #[test]

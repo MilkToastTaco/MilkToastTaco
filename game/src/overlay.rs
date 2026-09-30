@@ -166,18 +166,19 @@ fn overlay_ui_system(
                                         });
                                         ui.label(
                                             egui::RichText::new(format!(
-                                                "{} · {} · {:.0} kg · {:.0} km/h sim · \
-                                                 accel {:.0} · brake {:.0} · turn {:.1} rad/s · \
-                                                 lock {:.0}° @ {:.0}°/s",
-                                                entry.id,
-                                                entry.category,
-                                                entry.mass_kg,
-                                                entry.top_speed_kmh,
-                                                entry.params.accel,
-                                                entry.params.brake,
-                                                entry.params.turn_rate,
-                                                entry.params.max_steer_angle.to_degrees(),
-                                                entry.params.steer_speed.to_degrees(),
+                                                 "{} · {} · {:.0} kg · {:.0} km/h sim · \
+                                                  accel {:.0} · brake {:.0} · wb {:.0}px · \
+                                                  grip {:.1}/s · lock {:.0}° @ {:.0}°/s",
+                                                 entry.id,
+                                                 entry.category,
+                                                 entry.mass_kg,
+                                                 entry.top_speed_kmh,
+                                                 entry.params.accel,
+                                                 entry.params.brake,
+                                                 entry.params.wheelbase,
+                                                 entry.params.lateral_grip,
+                                                 entry.params.max_steer_angle.to_degrees(),
+                                                 entry.params.steer_speed.to_degrees(),
                                             ))
                                             .small()
                                             .weak()

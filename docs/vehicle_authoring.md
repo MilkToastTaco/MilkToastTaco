@@ -130,19 +130,28 @@ block merges through `extends=` like everything else.
 
 Steering is a physical rack, not a switch: the road-wheel angle ramps
 toward `input × lock` at wind-on speed and unwinds (spring-assisted,
-faster) toward center on release, and yaw follows the live wheel angle —
+faster) toward center on release, and yaw follows the live wheel angle
+through the kinematic bicycle model (`speed / wheelbase × tan(angle)`) —
 so turn-in and centering glide through 0° → 5° → … → lock instead of
-snapping. Grip builds with pace (`grip_ramp`: responsive when crawling)
-then fades near the top (`high_speed_fade`: calm at a gallop).
+snapping, the turning radius stays constant per lock (no spinning on the
+center), and the body arcs around the rear axle with a visible slip
+angle. Grip builds with pace (`grip_ramp`: responsive when crawling)
+then fades near the top (`high_speed_fade`: calm at a gallop), while
+`lateral_grip` sets how fast slides regrip.
 
 ```xml
 <arcade max_forward="491" max_reverse="162" accel="484" brake="496"
-        rolling_drag="60" speed_drag="1.8" turn_rate="1.4"
-        steer_deadband="40" grip_ramp="156" high_speed_fade="0.35"
-        max_steer_angle_deg="30" steer_speed_deg_s="150"
-        steer_return_deg_s="225"
+        rolling_drag="60" speed_drag="1.8" wheelbase_px="200"
+        lateral_grip="9" steer_deadband="40" grip_ramp="156"
+        high_speed_fade="0.35" max_steer_angle_deg="30"
+        steer_speed_deg_s="150" steer_return_deg_s="225"
         sprite_scale="1.15" sprite_rotation_deg="-180" />
 ```
+
+Legacy `turn_rate` (max yaw, rad/s) still parses: when `wheelbase_px`
+is unstated the game migrates it as
+`wheelbase = max_forward * tan(lock) / turn_rate`, so old files keep
+their top-speed yaw with proper low-speed geometry.
 
 | attr | meaning | rules |
 |---|---|---|
@@ -155,7 +164,9 @@ then fades near the top (`high_speed_fade`: calm at a gallop).
 | `brake` / `braking` | Braking against current motion, px/s² | `> 0` |
 | `rolling_drag` / `drag` | Constant coast-down, px/s² | `>= 0` |
 | `speed_drag` | Speed-proportional coast-down, 1/s | `>= 0` |
-| `turn_rate` / `turn_speed` / `yaw_rate` | Max yaw at full lock, rad/s | `0.1`–`8.0` |
+| `wheelbase_px` / `wheelbase` | Front-to-rear axle distance, px (turn radius = wheelbase / tan(lock)) | `60`–`300` |
+| `lateral_grip` / `rear_grip` / `drift_grip` | Body-velocity chase rate, 1/s (low = drifty tail) | `1.0`–`30.0` |
+| `turn_rate` / `turn_speed` / `yaw_rate` | Legacy max yaw, rad/s — migrates to wheelbase when `wheelbase_px` is unstated | `0.1`–`8.0` |
 | `steer_deadband` / `deadband` | No steering below this pace, px/s | `>= 0` |
 | `grip_ramp` / `grip_ramp_speed` | Pace where steering reaches full bite, px/s (lower = twitchier at parking speeds) | `1`–`1000` |
 | `high_speed_fade` / `fade` | Fraction of turn lost at top speed (high-speed stability) | `0.0`–`0.9` |

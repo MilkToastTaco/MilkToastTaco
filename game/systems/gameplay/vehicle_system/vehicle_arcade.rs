@@ -7,10 +7,10 @@
 //!
 //! ```xml
 //! <arcade max_forward="460" max_reverse="150" accel="340" brake="620"
-//!         rolling_drag="60" speed_drag="1.8" turn_rate="2.8"
-//!         steer_deadband="40" grip_ramp="120" high_speed_fade="0.35"
-//!         max_steer_angle_deg="35" steer_speed_deg_s="180"
-//!         steer_return_deg_s="270"
+//!         rolling_drag="60" speed_drag="1.8" wheelbase_px="120"
+//!         lateral_grip="9" steer_deadband="40" grip_ramp="120"
+//!         high_speed_fade="0.35" max_steer_angle_deg="35"
+//!         steer_speed_deg_s="180" steer_return_deg_s="270"
 //!         sprite_scale="1.0" sprite_rotation_deg="-180" />
 //! ```
 //!
@@ -21,14 +21,20 @@
 //!   straight-line pace from `<physics>`, acceleration from rated engine
 //!   power (HP, boost included) over mass, steering from mass + category.
 //!   Old files keep driving sensibly with zero edits.
+//! - Legacy `turn_rate` / `turn_speed` / `yaw_rate` (rad/s max yaw) is still
+//!   accepted but no longer stored: when `wheelbase_px` is unstated it is
+//!   migrated as `wheelbase = max_forward * tan(lock) / turn_rate`
+//!   (clamped 60–300 px), so historic tuning keeps its top-speed yaw while
+//!   gaining proper low-speed geometry.
 //! - `image="..."` on `<vehicle>` names the top-down art under
 //!   `assets/2D/vehicles_full/`; anything missing falls back to
 //!   [`DEFAULT_TOPDOWN_ART`] (the Ram 2500 top-down, the only guaranteed
 //!   top-down sprite alongside the skid-steer).
 //!
 //! Units are arcade pixels: `max_forward`/`max_reverse`/`accel`/`brake`/
-//! `rolling_drag` in px/s and px/s^2, `speed_drag` in 1/s, `turn_rate` in
-//! rad/s, `steer_deadband`/`grip_ramp` in px/s. Steering angles and rack
+//! `rolling_drag` in px/s and px/s^2, `speed_drag` in 1/s, `wheelbase_px`
+//! in px, `lateral_grip` in 1/s, `steer_deadband`/`grip_ramp` in px/s.
+//! Steering angles and rack
 //! speeds are authored in **degrees** (`*_deg*`) and resolved to radians
 //! for the driving model. See `game/src/drive.rs` for the exact
 //! integration semantics.
@@ -60,7 +66,11 @@ pub struct ArcadeSpec {
     pub brake: f32,
     pub rolling_drag: f32,
     pub speed_drag: f32,
-    pub turn_rate: f32,
+    /// Front-to-rear axle distance, px. Turning radius = wheelbase /
+    /// tan(lock). Migrated from legacy `turn_rate` when unstated.
+    pub wheelbase: f32,
+    /// Body-velocity chase rate, 1/s. Low = drifty tail.
+    pub lateral_grip: f32,
     pub steer_deadband: f32,
     /// Speed (px/s) where steering grip saturates. Default 120.
     pub grip_ramp: f32,
@@ -88,7 +98,8 @@ impl Default for ArcadeSpec {
             brake: 620.0,
             rolling_drag: 60.0,
             speed_drag: 1.8,
-            turn_rate: 2.8,
+            wheelbase: 120.0,
+            lateral_grip: 9.0,
             steer_deadband: 40.0,
             grip_ramp: 120.0,
             high_speed_fade: 0.35,
@@ -131,9 +142,38 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
     let has_arcade = !a.is_empty();
     if has_arcade {
         let d = ArcadeSpec::default();
+        let max_forward = pick(&a, &["max_forward", "max_speed", "max_fwd"], d.max_forward as f64)
+            .max(1.0) as f32;
+        let max_steer_deg = pick(
+            &a,
+            &[
+                "max_steer_angle_deg",
+                "steer_lock_deg",
+                "max_steer_deg",
+                "steer_angle_deg",
+            ],
+            d.max_steer_angle.to_degrees() as f64,
+        )
+        .clamp(10.0, 50.0) as f32;
+        // Wheelbase: explicit wins; otherwise migrate legacy turn_rate so
+        // old files keep their top-speed yaw with proper geometry.
+        let has_wheelbase = ["wheelbase_px", "wheelbase", "base_px", "wheel_base_px"]
+            .iter()
+            .any(|k| a.contains_key(*k));
+        let wheelbase = if has_wheelbase {
+            pick(
+                &a,
+                &["wheelbase_px", "wheelbase", "base_px", "wheel_base_px"],
+                d.wheelbase as f64,
+            )
+            .clamp(60.0, 300.0) as f32
+        } else {
+            let legacy_turn = pick(&a, &["turn_rate", "turn_speed", "yaw_rate"], 2.8).clamp(0.1, 8.0);
+            (max_forward * max_steer_deg.to_radians().tan() / legacy_turn as f32)
+                .clamp(60.0, 300.0)
+        };
         return ArcadeSpec {
-            max_forward: pick(&a, &["max_forward", "max_speed", "max_fwd"], d.max_forward as f64)
-                .max(1.0) as f32,
+            max_forward,
             max_reverse: pick(&a, &["max_reverse", "max_rev", "reverse_speed"], d.max_reverse as f64)
                 .max(1.0) as f32,
             accel: pick(&a, &["accel", "acceleration", "accel_px_s2"], d.accel as f64).max(1.0)
@@ -142,8 +182,13 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
             rolling_drag: pick(&a, &["rolling_drag", "drag"], d.rolling_drag as f64).max(0.0)
                 as f32,
             speed_drag: pick(&a, &["speed_drag"], d.speed_drag as f64).max(0.0) as f32,
-            turn_rate: pick(&a, &["turn_rate", "turn_speed", "yaw_rate"], d.turn_rate as f64)
-                .clamp(0.1, 8.0) as f32,
+            wheelbase,
+            lateral_grip: pick(
+                &a,
+                &["lateral_grip", "rear_grip", "drift_grip"],
+                d.lateral_grip as f64,
+            )
+            .clamp(1.0, 30.0) as f32,
             steer_deadband: pick(&a, &["steer_deadband", "deadband"], d.steer_deadband as f64)
                 .max(0.0) as f32,
             grip_ramp: pick(&a, &["grip_ramp", "grip_ramp_speed"], d.grip_ramp as f64)
@@ -151,19 +196,9 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
             high_speed_fade: pick(&a, &["high_speed_fade", "fade"], d.high_speed_fade as f64)
                 .clamp(0.0, 0.9) as f32,
             // Steering is authored in degrees (human-friendly) and resolved
-            // to radians for the driving model.
-            max_steer_angle: (pick(
-                &a,
-                &[
-                    "max_steer_angle_deg",
-                    "steer_lock_deg",
-                    "max_steer_deg",
-                    "steer_angle_deg",
-                ],
-                d.max_steer_angle.to_degrees() as f64,
-            )
-            .clamp(10.0, 50.0) as f32)
-                .to_radians(),
+            // to radians for the driving model (reuses the lock parsed above
+            // so wheelbase migration and the rack agree exactly).
+            max_steer_angle: max_steer_deg.to_radians(),
             steer_speed: (pick(
                 &a,
                 &["steer_speed_deg_s", "steer_speed", "rack_speed"],
@@ -195,7 +230,8 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
 /// numbers: top speed scales the straight-line pace, **rated engine power
 /// (boost included) over mass** scales the launch (a heavy truck with a
 /// big mill out-pulls a light car with a moped engine — and vice versa),
-/// brakes scale the stopping, mass damps the yaw and slows the rack.
+/// brakes scale the stopping, size stretches the wheelbase and loosens the
+/// tail while mass slows the rack.
 fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
     let p = def.block("physics");
     let top_kmh = get_f(&p, "top_speed_kmh", 150.0).clamp(5.0, 400.0);
@@ -203,10 +239,13 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
     let mass_kg = get_f(&p, "mass_kg", 1500.0).clamp(300.0, 30000.0);
     let d = ArcadeSpec::default();
     let pace_scale = (top_kmh / 150.0).clamp(0.5, 1.5);
-    let mass_damp = (1500.0 / mass_kg).clamp(0.5, 1.4);
     let power_kw = effective_power_kw(def).max(0.0);
     let ptw_scale = (power_kw / mass_kg / PTW_REF_KW_PER_KG).clamp(0.35, 1.8);
     let (lock_deg, rack_deg_s, return_deg_s) = steering_for(mass_kg, &def.category);
+    let scale = sprite_scale_for(def);
+    // Bigger art = longer wheelbase = wider circles; heavy rigs slide more.
+    let wheelbase = (110.0 * scale).clamp(80.0, 220.0) as f32;
+    let grip_mass = (1500.0 / mass_kg).clamp(0.6, 1.2);
     ArcadeSpec {
         max_forward: (d.max_forward * pace_scale as f32).clamp(200.0, 650.0),
         max_reverse: (d.max_reverse * pace_scale as f32).clamp(80.0, 180.0),
@@ -214,14 +253,15 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
         brake: (d.brake * (brake_ms2 / 10.0) as f32).clamp(250.0, 900.0),
         rolling_drag: d.rolling_drag,
         speed_drag: d.speed_drag,
-        turn_rate: (d.turn_rate * mass_damp as f32).clamp(1.2, 4.2),
+        wheelbase,
+        lateral_grip: (d.lateral_grip * grip_mass as f32).clamp(4.0, 12.0),
         steer_deadband: d.steer_deadband,
         grip_ramp: d.grip_ramp,
         high_speed_fade: d.high_speed_fade,
         max_steer_angle: (lock_deg as f32).to_radians(),
         steer_speed: (rack_deg_s as f32).to_radians(),
         steer_return_speed: (return_deg_s as f32).to_radians(),
-        sprite_scale: sprite_scale_for(def),
+        sprite_scale: scale,
         sprite_rotation_deg: d.sprite_rotation_deg,
     }
 }
@@ -342,7 +382,8 @@ mod tests {
     fn defaults_match_drive_params_baseline() {
         let d = ArcadeSpec::default();
         assert_eq!(d.max_forward, 460.0);
-        assert_eq!(d.turn_rate, 2.8);
+        assert_eq!(d.wheelbase, 120.0);
+        assert_eq!(d.lateral_grip, 9.0);
         assert_eq!(d.grip_ramp, 120.0);
         assert_eq!(d.high_speed_fade, 0.35);
         assert!((d.max_steer_angle.to_degrees() - 35.0).abs() < 1e-4);
@@ -363,13 +404,32 @@ mod tests {
 
     #[test]
     fn explicit_arcade_wins_over_defaults() {
-        let def = def_with_arcade("max_forward=\"600\" turn_rate=\"3.5\" sprite_scale=\"1.2\"");
+        let def = def_with_arcade(
+            "max_forward=\"600\" wheelbase_px=\"140\" lateral_grip=\"7\" sprite_scale=\"1.2\"",
+        );
         let s = arcade_spec(&def);
         assert_eq!(s.max_forward, 600.0);
-        assert_eq!(s.turn_rate, 3.5);
+        assert_eq!(s.wheelbase, 140.0);
+        assert_eq!(s.lateral_grip, 7.0);
         assert_eq!(s.sprite_scale, 1.2);
         // Untouched knobs keep defaults.
         assert_eq!(s.brake, ArcadeSpec::default().brake);
+    }
+
+    #[test]
+    fn legacy_turn_rate_migrates_to_wheelbase() {
+        // Old files state turn_rate (max yaw). Migration preserves top-speed
+        // yaw: wheelbase = top * tan(lock) / turn_rate.
+        let def = def_with_arcade(
+            "max_forward=\"600\" turn_rate=\"3.5\" max_steer_angle_deg=\"35\"",
+        );
+        let s = arcade_spec(&def);
+        let expect = 600.0 * 35.0_f32.to_radians().tan() / 3.5;
+        assert!((s.wheelbase - expect).abs() < 0.5, "got {}", s.wheelbase);
+        // Tighter legacy turn (small turn_rate) => longer wheelbase.
+        let lazy = def_with_arcade("max_forward=\"491\" turn_rate=\"1.4\"");
+        let s_lazy = arcade_spec(&lazy);
+        assert!(s_lazy.wheelbase > s.wheelbase, "lazy {}", s_lazy.wheelbase);
     }
 
     #[test]
@@ -421,11 +481,12 @@ mod tests {
         def.blocks
             .insert("physics".to_string(), parse_spec_element(el, &[]));
         let s = arcade_spec(&def);
-        // Heavy + slow: capped pace, damped yaw, bigger sprite, less lock
-        // with a lazier rack. (No engine block: power falls back to the
-        // floor, so launch clamps at the minimum.)
+        // Heavy + slow: capped pace, longer wheelbase, looser tail, bigger
+        // sprite, less lock with a lazier rack. (No engine block: power
+        // falls back to the floor, so launch clamps at the minimum.)
         assert!(s.max_forward < 460.0, "got {}", s.max_forward);
-        assert!(s.turn_rate < 2.8, "got {}", s.turn_rate);
+        assert!(s.wheelbase > 120.0, "got {}", s.wheelbase);
+        assert!(s.lateral_grip < 9.0, "got {}", s.lateral_grip);
         assert!(s.sprite_scale > 1.0, "got {}", s.sprite_scale);
         assert_eq!(s.accel, 120.0);
         assert!((s.max_steer_angle.to_degrees() - 28.0).abs() < 1e-4);

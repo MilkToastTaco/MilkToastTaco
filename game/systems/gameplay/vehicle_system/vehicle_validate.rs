@@ -82,6 +82,13 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "turn_rate",
             "turn_speed",
             "yaw_rate",
+            "wheelbase_px",
+            "wheelbase",
+            "base_px",
+            "wheel_base_px",
+            "lateral_grip",
+            "rear_grip",
+            "drift_grip",
             "steer_deadband",
             "deadband",
             "grip_ramp",
@@ -619,6 +626,28 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                         issues.push(ValidationIssue::error(
                             &file,
                             format!("vehicle '{vid}' <{tag}> has turn_rate outside 0.1-8.0 rad/s"),
+                        ));
+                    }
+                    let bad_base = ["wheelbase_px", "wheelbase", "base_px", "wheel_base_px"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| !(60.0..=300.0).contains(&m));
+                    if bad_base {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!("vehicle '{vid}' <{tag}> has wheelbase_px outside 60-300 px"),
+                        ));
+                    }
+                    let bad_grip = ["lateral_grip", "rear_grip", "drift_grip"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| !(1.0..=30.0).contains(&m));
+                    if bad_grip {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has lateral_grip outside 1.0-30.0 /s"
+                            ),
                         ));
                     }
                     let bad_fade = ["high_speed_fade", "fade"]
