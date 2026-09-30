@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mack MP8 13L straight-6 diesel engine -->
+<part id="mack_mp8" type="engine" manufacturer="mack" name="Mack MP8 505C">
+    <description>12.8L inline-6 turbodiesel producing 505 hp and 1,860 lb-ft torque.</description>
+    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md). -->
+    <engine displacement_cc="12800" cylinders="6" compression_ratio="17.0"
+            fuel_type="diesel" boost_ratio="2.7" />
+</part>

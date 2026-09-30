@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mack mDRIVE 12-speed automated manual transmission -->
+<part id="mdrive_12" type="transmission" manufacturer="mack" name="Mack mDRIVE 12-Speed">
+    <description>12-speed automated manual transmission designed for heavy highway transport.</description>
+    <transmission type="automatic" gears="12" />
+</part>

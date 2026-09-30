@@ -1213,6 +1213,8 @@ mod tests {
                 220.0,
             ),
             ("1993_suzuki_carry", 15.0, 60.0),
+            ("2025_gmc_sierra_denali_3500_hd", 250.0, 450.0),
+            ("2018_mack_anthem", 250.0, 450.0),
         ] {
             let v = sys
                 .spawn(id, None, 0.0)

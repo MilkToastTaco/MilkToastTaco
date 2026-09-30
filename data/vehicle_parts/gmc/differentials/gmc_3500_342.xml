@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GMC Sierra 3500 HD 3.42 rear axle -->
+<part id="gmc_3500_342" type="differential" manufacturer="gmc" name="GMC 3500 HD 3.42 Axle"
+      fits_family="gmc_sierra_denali_3500_hd">
+    <description>Heavy-duty rear axle with 3.42 final drive ratio for dually towing.</description>
+    <differential type="limited_slip" ratio="3.42" />
+</part>

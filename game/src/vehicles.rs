@@ -382,6 +382,21 @@ mod vehicles_tests {
             catalog.get("dodge_ram_2500").is_some(),
             "missing dodge_ram_2500"
         );
+        let gmc = catalog
+            .get("2025_gmc_sierra_denali_3500_hd")
+            .expect("gmc denali");
+        assert_eq!(
+            gmc.asset_file,
+            "2D/vehicles_full/gmc/gmc_sierra_denali_3500_hd_2025_dually_stock1.png"
+        );
+        assert!(!gmc.uses_fallback_art);
+
+        let mack = catalog.get("2018_mack_anthem").expect("mack anthem");
+        assert_eq!(
+            mack.asset_file,
+            "2D/vehicles_full/mack/mack_anthem_truck_sleeper_cab_2018_stock_top_down1.png"
+        );
+        assert!(!mack.uses_fallback_art);
         // Every entry must resolve to a loadable-looking asset path, and
         // entries without their own art must flag the Ram fallback.
         for e in &catalog.entries {

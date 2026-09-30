@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mack Highway Long-Haul 295/75R22.5 commercial tires -->
+<part id="mack_longhaul" type="tires" manufacturer="mack" name="Mack Highway Long-Haul 295/75R22.5"
+      fits_family="mack_anthem">
+    <description>Low rolling resistance commercial radial tires for long-distance highway hauling.</description>
+    <tires kind="road" grip="0.95" />
+</part>

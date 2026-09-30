@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    2018 Mack Anthem — Class 8 heavy-duty highway tractor.
+    Mack MP8 13L diesel, mDRIVE 12-speed, 6x4 tandem axle, 70" sleeper cab.
+    Parts under data/vehicle_parts/mack/.
+-->
+<vehicle id="2018_mack_anthem"
+         image="mack/mack_anthem_truck_sleeper_cab_2018_stock_top_down1.png"
+         name="Mack Anthem 2018"
+         category="trucks"
+         year="2018">
+    <description>Class 8 heavy-duty highway tractor with a 70-inch stand-up sleeper cab and Mack MP8 power.</description>
+    <physics mass_kg="8600" top_speed_kmh="125" accel_ms2="2.2" brake_ms2="6.8" drag="0.55" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         wheelbase_px = front-to-rear axle distance (turn radius = wheelbase / tan(lock));
+         lateral_grip = body-velocity chase rate (low = drifty tail);
+         sprite_scale = art size multiplier over 180x80 base;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X). -->
+    <arcade max_forward="380" max_reverse="125" accel="310" brake="420"
+            rolling_drag="60" speed_drag="1.8" wheelbase_px="220"
+            lateral_grip="10" steer_deadband="40" grip_ramp="156"
+            high_speed_fade="0.35" max_steer_angle_deg="30"
+            steer_speed_deg_s="120" steer_return_deg_s="180"
+            sprite_scale="1.4" sprite_rotation_deg="-180" />
+
+    <engine part="mack/mack_mp8" />
+    <fuel capacity_l="900" type="diesel" usage_l_per_100km="32.0" />
+    <transmission part="mack/mdrive_12" />
+    <differential part="mack/mack_c150_308" />
+    <drivetrain layout="6x4" efficiency="0.86" />
+    <wheels count="10" radius_m="0.5" />
+    <tires part="mack/mack_longhaul" />
+    <suspension type="air" />
+    <brakes abs="true" bias_front="0.4" />
+    <!-- 5th wheel / tractor unit: heavy machinery/cargo towing capability -->
+    <cargo volume="flatbed" capacity_m3="25" max_kg="22000" bed_length_m="7.0" bed_width_m="2.5" />
+    <!-- Economy (shop/ownership data): price in credits, version, depreciation rate, upkeep per km -->
+    <economy price="155000" version="1" depreciation="28" upkeep_per_km="0.32" tax_class="D" />
+    <!-- Insurance: type 2 (Commercial/Heavy), insured valuation, deductible, annual premium -->
+    <insurance type="2" insured_value="150000" deductible="2500" premium_year="4200" />
+    <!-- Compliance: road legal status, emissions spec, seating, towing limit, driver license class -->
+    <compliance roadworthy="true" emissions="EPA" seats="2" max_tow_kg="45000" needs_license="C" />
+    <damage_weights engine="35" transmission="16" fuel="14" wheels="10" body="11" electrical="8" suspension="6" />
+</vehicle>

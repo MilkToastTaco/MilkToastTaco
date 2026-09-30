@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GMC Sierra 3500 HD All-Terrain Dually Tires -->
+<part id="gmc_at" type="tires" manufacturer="gmc" name="Michelin LTX A/T2 HD"
+      fits_family="gmc_sierra_denali_3500_hd">
+    <description>Heavy-duty commercial all-terrain tires sized for dual rear wheels.</description>
+    <tires kind="all_terrain" grip="0.92" />
+</part>

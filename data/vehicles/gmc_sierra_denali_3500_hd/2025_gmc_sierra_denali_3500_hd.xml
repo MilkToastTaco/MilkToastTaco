@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    2025 GMC Sierra Denali 3500 HD Dually — 1-ton heavy-duty luxury pickup.
+    6.6L Duramax Turbo-Diesel V8 (L5P), Allison 10-speed, dual rear wheels.
+    Parts under data/vehicle_parts/gmc/.
+-->
+<vehicle id="2025_gmc_sierra_denali_3500_hd"
+         image="gmc/gmc_sierra_denali_3500_hd_2025_dually_stock1.png"
+         name="GMC Sierra Denali 3500 HD 2025"
+         category="trucks"
+         year="2025">
+    <description>Heavy-duty luxury dually pickup powered by a 6.6L Duramax Turbo-Diesel V8 and Allison 10-speed transmission.</description>
+    <physics mass_kg="3800" top_speed_kmh="165" accel_ms2="4.2" brake_ms2="8.5" drag="0.44" />
+    <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
+         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         wheelbase_px = front-to-rear axle distance (turn radius = wheelbase / tan(lock));
+         lateral_grip = body-velocity chase rate (low = drifty tail);
+         sprite_scale = art size multiplier over 180x80 base;
+         sprite_rotation_deg = art yaw offset (-180 = nose-at-minus-X). -->
+    <arcade max_forward="510" max_reverse="165" accel="520" brake="540"
+            rolling_drag="60" speed_drag="1.8" wheelbase_px="190"
+            lateral_grip="8.5" steer_deadband="40" grip_ramp="156"
+            high_speed_fade="0.38" max_steer_angle_deg="32"
+            steer_speed_deg_s="150" steer_return_deg_s="225"
+            sprite_scale="1.15" sprite_rotation_deg="-180" />
+
+    <engine part="gmc/duramax_6_6" />
+    <fuel capacity_l="136" type="diesel" usage_l_per_100km="15.5" />
+    <transmission part="gmc/allison_10l1000" />
+    <differential part="gmc/gmc_3500_342" />
+    <drivetrain layout="4x4" efficiency="0.86" />
+    <wheels count="6" radius_m="0.41" />
+    <tires part="gmc/gmc_at" />
+    <suspension type="leaf" />
+    <brakes abs="true" bias_front="0.60" />
+    <!-- 8-foot long bed dually box -->
+    <cargo volume="flatbed" capacity_m3="4.2" max_kg="2400" bed_length_m="2.49" bed_width_m="1.80" />
+    <!-- Economy (shop/ownership data): price in credits, version, depreciation rate, upkeep per km -->
+    <economy price="88000" version="1" depreciation="35" upkeep_per_km="0.16" tax_class="D" />
+    <!-- Insurance: type 2 (Commercial/Heavy), insured valuation, deductible, annual premium -->
+    <insurance type="2" insured_value="85000" deductible="1000" premium_year="2100" />
+    <!-- Compliance: road legal status, emissions spec, seating, towing limit, driver license class -->
+    <compliance roadworthy="true" emissions="EPA" seats="5" max_tow_kg="16000" needs_license="B" />
+    <damage_weights engine="32" transmission="18" fuel="12" wheels="10" body="12" electrical="8" suspension="8" />
+</vehicle>

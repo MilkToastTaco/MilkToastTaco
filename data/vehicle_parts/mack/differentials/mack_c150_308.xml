@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mack C150 3.08 tandem drive axles -->
+<part id="mack_c150_308" type="differential" manufacturer="mack" name="Mack C150 3.08 Tandem Axles"
+      fits_family="mack_anthem">
+    <description>Tandem drive rear axles with 3.08 ratio for fuel-efficient highway cruising.</description>
+    <differential type="open" ratio="3.08" />
+</part>

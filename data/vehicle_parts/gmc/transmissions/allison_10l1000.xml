@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Allison 10L1000 10-speed automatic transmission -->
+<part id="allison_10l1000" type="transmission" manufacturer="gmc" name="Allison 10-Speed Automatic">
+    <description>Allison 10-speed heavy-duty automatic transmission paired with Duramax diesels.</description>
+    <transmission type="automatic" gears="10" />
+</part>
