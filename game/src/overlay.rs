@@ -7,10 +7,12 @@
 //! fully visible. Runs in the [`EguiPrimaryContextPass`] schedule so it
 //! composites over the live 2D scene in the same window.
 
+use crate::avatar::AvatarMode;
 use crate::drive::DriveState;
 use crate::map_editor::EditorMode;
 use crate::scene::RendererArgs;
 use crate::vehicles::{CurrentVehicle, SwitchVehicle, VehicleCatalog};
+use crate::walk::WalkState;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -29,8 +31,11 @@ impl Plugin for OverlayPlugin {
 // Per-frame UI pass: session bar on top, vehicle window center, live drive
 // readout along the bottom. Returns `Result` — a missing egui context
 // (e.g. headless test) fails the system, never the app.
+#[allow(clippy::too_many_arguments)]
 fn overlay_ui_system(
     state: Res<DriveState>,
+    walker: Res<WalkState>,
+    avatar: Option<Res<AvatarMode>>,
     args: Res<RendererArgs>,
     catalog: Option<Res<VehicleCatalog>>,
     current: Option<Res<CurrentVehicle>>,
@@ -84,14 +89,14 @@ fn overlay_ui_system(
                 if ui.small_button("❌ Close").clicked() {
                     exit.write(AppExit::Success);
                 }
-                // Map Editor entry: top-bar button mirrors the `E` key.
+                // Map Editor entry: top-bar button mirrors the `P` key.
                 // Missing only when MapEditorPlugin isn't registered (never
                 // in the real game — and never a panic, just no button).
                 if let Some(editor) = editor.as_ref() {
                     let label = if editor.active {
-                        "▾ Editor (E)"
+                        "▾ Editor (P)"
                     } else {
-                        "▸ Editor (E)"
+                        "▸ Editor (P)"
                     };
                     if ui
                         .small_button(label)
@@ -228,11 +233,14 @@ fn overlay_ui_system(
         }
     }
 
-    // Status bar: live drive readout left, FPS + hints right.
+    // Status bar: live avatar readout left, FPS + hints right.
+    let on_foot = avatar.as_ref().is_some_and(|a| a.on_foot());
     egui::Panel::bottom("mtt_status_bar").show(&mut viewport_ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(drive_text(
                 &state,
+                &walker,
+                on_foot,
                 &args,
                 catalog.as_deref(),
                 current.as_deref(),
@@ -246,9 +254,13 @@ fn overlay_ui_system(
                         .monospace(),
                 );
                 ui.label(
-                    egui::RichText::new("WASD/arrows drive · V vehicles · E editor · R reset · Esc quit")
-                        .small()
-                        .weak(),
+                    egui::RichText::new(if on_foot {
+                        "WASD/stick walk · E enter car · V vehicles · P editor · R reset · Esc quit"
+                    } else {
+                        "WASD/stick drive · E hop out · V vehicles · P editor · R reset · Esc quit"
+                    })
+                    .small()
+                    .weak(),
                 );
             });
         });
@@ -256,12 +268,15 @@ fn overlay_ui_system(
     Ok(())
 }
 
-// One-line drive readout: speed (arcade km/h + raw px/s), compass-ish
-// heading in degrees, world position, current vehicle (+ fallback marker)
-// and the art file actually loaded (so a miss shows up here instead of
-// failing silently).
+// One-line avatar readout. Driving: speed (arcade km/h + raw px/s),
+// compass-ish heading, car position, vehicle (+ fallback marker) and art
+// file (so a miss shows up here instead of failing silently). On foot:
+// pace, facing, walker position, and how far the parked car is (so the
+// enter-range reads live).
 fn drive_text(
     state: &DriveState,
+    walker: &WalkState,
+    on_foot: bool,
     args: &RendererArgs,
     catalog: Option<&VehicleCatalog>,
     current: Option<&CurrentVehicle>,
@@ -281,16 +296,29 @@ fn drive_text(
         },
         _ => ("?".to_string(), fallback_file(args)),
     };
-    format!(
-        "{:.0} km/h ({:.0} px/s) · hdg {:03.0}° · x {:+.0} y {:+.0} · {} · {}",
-        state.speed_kmh(),
-        state.speed,
-        state.heading.to_degrees().rem_euclid(360.0),
-        state.pos.x,
-        state.pos.y,
-        vehicle_label,
-        file,
-    )
+    if on_foot {
+        let gap = walker.pos.distance(state.pos);
+        format!(
+            "🚶 {:.0} px/s · face {:03.0}° · x {:+.0} y {:+.0} · car {:.0}px away (E to enter) · {}",
+            walker.pace(),
+            walker.heading.to_degrees().rem_euclid(360.0),
+            walker.pos.x,
+            walker.pos.y,
+            gap,
+            vehicle_label,
+        )
+    } else {
+        format!(
+            "{:.0} km/h ({:.0} px/s) · hdg {:03.0}° · x {:+.0} y {:+.0} · {} · {} · E hops out",
+            state.speed_kmh(),
+            state.speed,
+            state.heading.to_degrees().rem_euclid(360.0),
+            state.pos.x,
+            state.pos.y,
+            vehicle_label,
+            file,
+        )
+    }
 }
 
 fn fallback_file(args: &RendererArgs) -> String {
@@ -354,7 +382,14 @@ mod overlay_tests {
         };
         let args = RendererArgs::default();
         let (catalog, current) = catalog_with_ram();
-        let line = drive_text(&state, &args, Some(&catalog), Some(&current));
+        let line = drive_text(
+            &state,
+            &WalkState::default(),
+            false,
+            &args,
+            Some(&catalog),
+            Some(&current),
+        );
         assert!(line.contains("km/h"), "line: {line}");
         assert!(line.contains("hdg"), "line: {line}");
         assert!(line.contains("Dodge Ram 2500"), "line: {line}");
@@ -370,7 +405,14 @@ mod overlay_tests {
         let args = RendererArgs::default();
         let (mut catalog, current) = catalog_with_ram();
         catalog.entries[0].uses_fallback_art = true;
-        let line = drive_text(&state, &args, Some(&catalog), Some(&current));
+        let line = drive_text(
+            &state,
+            &WalkState::default(),
+            false,
+            &args,
+            Some(&catalog),
+            Some(&current),
+        );
         assert!(line.contains("[ram art]"), "line: {line}");
     }
 
@@ -382,14 +424,52 @@ mod overlay_tests {
             ..Default::default()
         };
         let (catalog, current) = catalog_with_ram();
-        let line = drive_text(&state, &RendererArgs::default(), Some(&catalog), Some(&current));
+        let line = drive_text(
+            &state,
+            &WalkState::default(),
+            false,
+            &RendererArgs::default(),
+            Some(&catalog),
+            Some(&current),
+        );
         assert!(line.contains("hdg 270°"), "line: {line}");
     }
 
     #[test]
     fn missing_catalog_never_panics() {
         let state = DriveState::default();
-        let line = drive_text(&state, &RendererArgs::default(), None, None);
+        let line = drive_text(
+            &state,
+            &WalkState::default(),
+            false,
+            &RendererArgs::default(),
+            None,
+            None,
+        );
         assert!(line.contains("km/h"), "line: {line}");
+    }
+
+    #[test]
+    fn on_foot_line_shows_gap_to_car() {
+        // Walking readout names the pace, facing, and live car distance —
+        // far car reads far, close car reads close.
+        let car = DriveState {
+            pos: Vec2::new(100.0, 0.0),
+            ..Default::default()
+        };
+        let near = WalkState {
+            pos: Vec2::ZERO,
+            ..Default::default()
+        };
+        let line = drive_text(
+            &car,
+            &near,
+            true,
+            &RendererArgs::default(),
+            None,
+            None,
+        );
+        assert!(line.contains("100px away"), "line: {line}");
+        assert!(line.contains("E to enter"), "line: {line}");
     }
 }

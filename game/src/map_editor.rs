@@ -1,6 +1,6 @@
 //! In-game Map Editor (`map_editor`).
 //!
-//! Press `E` (or the top-bar `Editor` button) to pause driving and edit
+//! Press `P` (or the top-bar `Editor` button) to pause driving and edit
 //! the world directly: `Draw` clicks append road control points to the
 //! selected road, `Select` clicks grab a point and drag it around, `Paint`
 //! stamps terrain dabs from the palette with a live brush. Camera pans with
@@ -253,16 +253,18 @@ fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, ar
     }
 }
 
-// `E` flips the editor (unless an egui text field owns the keyboard —
-// typing an 'e' in the filename box must not yank you out of the editor).
-// Input state comes from [`EguiWantsInput`] (updated by bevy_egui before
-// `Update`), not the raw context — which may not have run yet this frame.
+// `P` flips the editor (unless an egui text field owns the keyboard —
+// typing a 'p' in the filename box must not yank you out of the editor).
+// (`E` used to do this; it now hops in/out of the vehicle — see
+// `avatar`.) Input state comes from [`EguiWantsInput`] (updated by
+// bevy_egui before `Update`), not the raw context — which may not have
+// run yet this frame.
 fn toggle_editor_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<EditorMode>,
     wants: Option<Res<EguiWantsInput>>,
 ) {
-    if !keys.just_pressed(KeyCode::KeyE) {
+    if !keys.just_pressed(KeyCode::KeyP) {
         return;
     }
     if wants.as_ref().is_some_and(|w| w.wants_keyboard_input()) {
@@ -1558,7 +1560,7 @@ fn editor_ui_system(
                     ui.small("cursor —");
                 }
             }
-            ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · middle/right-drag pans · E closes · Esc deselects, then closes");
+            ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · middle/right-drag pans · P closes · Esc deselects, then closes");
             ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point");
             ui.small(format!(
                 "{} roads · {} points · {} terrains · {} dabs{}",
@@ -1572,7 +1574,7 @@ fn editor_ui_system(
 }
 
 // Number-key tool shortcuts (`1` select, `2` draw, `3` paint). Typing in a
-// text field wins over shortcuts, same rule as the `E` toggle above.
+// text field wins over shortcuts, same rule as the `P` toggle above.
 fn editor_tool_keys_system(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Res<EditorMode>,

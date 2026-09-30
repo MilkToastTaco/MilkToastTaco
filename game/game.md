@@ -11,11 +11,19 @@
   `systems/gameplay/vehicle_system/vehicle_arcade.rs`, art with Ram
   top-down fallback); `V` or the top-bar `Vehicles` button opens the
   switcher menu (switching keeps position, zeroes speed).
-- Top-down driving: `src/drive.rs` (arcade physics, pure + tested),
+- Top-down driving: `src/drive.rs` (bicycle physics, pure + tested),
   `src/scene.rs` (follow camera, truck sprite, ground), `src/overlay.rs`
   (session bar + vehicle menu + speed/hdg/pos/vehicle readout + FPS).
+- Walking mode: `src/walk.rs` (foot physics, faces travel, pure + tested)
+  + `src/avatar.rs` (Driving/Walking mode). `E` hops out (car must be
+  nearly stopped) and back in (must stand within ~150px of the car); the
+  walker sprite is `assets/2D/characters/cute_little_player_guy_small1.png`
+  and the camera follows whoever owns the input.
+- Unified input: `src/input.rs` — keyboard (WASD/arrows, `E`) plus gamepad
+  (left stick steers/walks, triggers + stick-Y pedals, `A`/South hops
+  in/out). Menus stay keyboard-only for now.
 - Map Editor: `src/map_editor.rs` + `src/map_data.rs` + `src/terrain.rs` —
-  press `E` (or the top-bar `Editor` button, or launch with `--editor`) to
+  press `P` (or the top-bar `Editor` button, or launch with `--editor`) to
   pause driving and edit the world in place: roads (Draw clicks append
   points with a live ghost preview, Select drags them, `1`/`2` switch) and
   terrain paint (Paint tool `3`: drag to stamp colour dabs with a
@@ -31,8 +39,9 @@
   Missing texture/file = no roads, never a broken game.
 - Art lives once at the repo root (`assets/` — 2D, 3D, logos); the game
   keeps no per-crate copy and resolves it at startup.
-- Controls: WASD/arrows drive, V vehicles, E map editor, R resets to the
-  spawn marker, Esc quits (closes the editor first when open).
+- Controls: WASD/arrows (or pad stick/triggers) drive/walk, E hop in/out,
+  V vehicles, P map editor, R resets to the spawn marker, Esc quits
+  (closes the editor first when open).
   `cargo run -p mtt_game -- --editor` opens straight into the editor.
 - The eframe/egui UI era (configurator, systems, detached-renderer
   protocol) is archived under `archive/game_eframe/` — systems get

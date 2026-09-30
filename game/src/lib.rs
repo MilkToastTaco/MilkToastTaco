@@ -20,7 +20,9 @@
 use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 
+pub mod avatar;
 pub mod drive;
+pub mod input;
 pub mod map_data;
 pub mod map_editor;
 pub mod overlay;
@@ -28,6 +30,7 @@ pub mod roads;
 pub mod scene;
 pub mod terrain;
 pub mod vehicles;
+pub mod walk;
 
 // The data-driven vehicle sim lives under `game/systems/` (see
 // `game/systems/gameplay/vehicle_system/`). It is wired here so the Bevy
@@ -37,8 +40,11 @@ pub mod vehicles;
 pub mod vehicle_system;
 
 // Re-export the pieces integrators reach for most often.
+pub use avatar::{AvatarMode, AvatarPlugin};
 pub use drive::{DriveInput, DriveParams, DriveState, PlayerTruck};
+pub use input::{drive_input, enter_exit_pressed, walk_wish};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
+pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
 pub use overlay::OverlayPlugin;
 pub use roads::RoadsPlugin;
 pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
@@ -83,6 +89,12 @@ pub fn run() {
         .insert_resource(args)
         .add_plugins((
             drive::DrivePlugin,
+            walk::WalkPlugin,
+            // Avatar toggle + walker/drive steps all live in `Update`;
+            // system order across plugins is ambiguous, so a mode flip
+            // can take effect a frame late — harmless (worst case the
+            // car coasts one extra frame after `E`).
+            avatar::AvatarPlugin,
             // Catalog before the scene so the truck sprite spawns with the
             // selected vehicle's art + scale on frame one.
             VehiclesPlugin,
@@ -96,8 +108,8 @@ pub fn run() {
             ScenePlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),
-            // In-game Map Editor (`E` toggles — driving/camera/Esc all
-            // yield while it is open). After `EguiPlugin` (its panel lives
+            // In-game Map Editor (`P` toggles — driving/walking/camera/Esc
+            // all yield while it is open). After `EguiPlugin` (its panel lives
             // in the egui pass), before the overlay so the top bar can
             // offer the entry button.
             MapEditorPlugin,

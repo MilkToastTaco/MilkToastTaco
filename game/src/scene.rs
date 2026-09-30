@@ -19,7 +19,9 @@
 //! through the overlay vehicle menu (`V`). The overlay names the vehicle +
 //! file actually loaded, so a miss is visible, not silent.
 
+use crate::avatar::AvatarMode;
 use crate::drive::{DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
+use crate::walk::{PlayerWalker, WALKER_BASE_ROTATION, WALKER_FILE, WALKER_SIZE, WalkState};
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -146,7 +148,14 @@ impl Plugin for ScenePlugin {
             GROUND_COLOR.2,
         )))
         .add_systems(Startup, setup_scene)
-        .add_systems(Update, (follow_camera_system, quit_on_esc_system));
+        .add_systems(
+            Update,
+            (
+                follow_camera_system,
+                sync_avatar_visibility_system,
+                quit_on_esc_system,
+            ),
+        );
     }
 }
 
@@ -222,7 +231,8 @@ fn setup_scene(
     // The truck itself. A missing file logs a Bevy asset error and leaves
     // the plate visible — degraded, never a crash. (The catalog resolves
     // every entry to an on-disk file or the Ram fallback, so misses only
-    // happen on the bare-`ScenePlugin` path.)
+    // happen on the bare-`ScenePlugin` path.) The truck stays visible in
+    // both avatar modes — on foot it sits parked where you left it.
     commands.spawn((
         Sprite {
             image: asset_server.load(&vehicle_file),
@@ -234,24 +244,64 @@ fn setup_scene(
             .with_rotation(Quat::from_rotation_z(SPRITE_BASE_ROTATION)),
         PlayerTruck,
     ));
+
+    // The on-foot walker. Hidden while driving (you're in the car), shown
+    // beside it once you hop out with `E`.
+    commands.spawn((
+        Sprite {
+            image: asset_server.load(WALKER_FILE),
+            color: Color::WHITE,
+            custom_size: Some(WALKER_SIZE),
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, 3.0)
+            .with_rotation(Quat::from_rotation_z(WALKER_BASE_ROTATION)),
+        Visibility::Hidden,
+        PlayerWalker,
+    ));
 }
 
-// Keep the camera glued to the truck with light smoothing (fast follow,
-// no laggy rubber-banding). Paused while the Map Editor owns the camera
+// Walker visible on foot, tucked away while driving (the truck always
+// stays — parked cars don't vanish when you step out).
+fn sync_avatar_visibility_system(
+    avatar: Res<AvatarMode>,
+    mut query: Query<&mut Visibility, With<PlayerWalker>>,
+) {
+    let want = if avatar.on_foot() {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+    for mut vis in &mut query {
+        vis.set_if_neq(want);
+    }
+}
+
+// Keep the camera glued to the active avatar (truck while driving,
+// walker on foot) with light smoothing (fast follow, no laggy
+// rubber-banding). Paused while the Map Editor owns the camera
 // (it pans/zooms freely — see `map_editor::editor_camera_system`).
+#[allow(clippy::type_complexity)]
 fn follow_camera_system(
     time: Res<Time>,
-    state: Res<DriveState>,
+    car: Res<DriveState>,
+    walker: Res<WalkState>,
+    avatar: Option<Res<AvatarMode>>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
-    mut query: Query<&mut Transform, (With<Camera>, Without<PlayerTruck>)>,
+    mut query: Query<&mut Transform, (With<Camera>, Without<PlayerTruck>, Without<PlayerWalker>)>,
 ) {
     if mode.as_ref().is_some_and(|m| m.active) {
         return;
     }
+    let target = if avatar.as_ref().is_some_and(|a| a.on_foot()) {
+        walker.pos
+    } else {
+        car.pos
+    };
     let t = 1.0 - (-8.0 * time.delta_secs()).exp();
     for mut transform in &mut query {
-        transform.translation.x += (state.pos.x - transform.translation.x) * t;
-        transform.translation.y += (state.pos.y - transform.translation.y) * t;
+        transform.translation.x += (target.x - transform.translation.x) * t;
+        transform.translation.y += (target.y - transform.translation.y) * t;
     }
 }
 

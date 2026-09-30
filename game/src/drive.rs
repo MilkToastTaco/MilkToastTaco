@@ -3,7 +3,7 @@
 //! Pure math + Bevy glue for the 2D freeroam test. The interesting part —
 //! [`DriveState::step`] — is dependency-free (plain `Vec2` in, new state
 //! out) so it stays unit-testable without opening a window. The [`DrivePlugin`]
-//! below only wires keyboard input into that math each frame.
+//! below only wires the unified keyboard + pad input into that math.
 //!
 //! Conventions:
 //! - World units are pixels, Y-up. `heading` is radians, `0.0` = facing +X,
@@ -23,6 +23,7 @@
 //!   — i.e. entity rotation = `heading - PI`. Art changes that face a
 //!   different way only need that constant touched, never the physics.
 
+use bevy::input::gamepad::Gamepad;
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
@@ -303,17 +304,23 @@ impl Plugin for DrivePlugin {
     }
 }
 
-// Read the keyboard, step the physics, handle the R reset key. Paused
-// while the Map Editor is open (its WASD pans the camera instead —
-// driving straight into your fresh spline would be rude).
+// Read keyboard + pad, step the physics, handle the R reset key. Paused
+// while on foot (the walker owns the input — see `walk`) or while the Map
+// Editor is open (its WASD pans the camera instead — driving straight
+// into your fresh spline would be rude).
 fn drive_truck_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
     params: Res<DriveParams>,
     mut state: ResMut<DriveState>,
+    avatar: Option<Res<crate::avatar::AvatarMode>>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
 ) {
     if mode.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
+    if avatar.as_ref().is_some_and(|a| a.on_foot()) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyR) {
@@ -321,7 +328,7 @@ fn drive_truck_system(
         return;
     }
     state.step(
-        DriveInput::from_keys(&keys),
+        crate::input::drive_input(&keys, &gamepads),
         &params,
         time.delta_secs(),
     );
