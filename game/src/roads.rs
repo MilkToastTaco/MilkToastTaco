@@ -18,20 +18,29 @@
 //! sprites load the whole file and are shifted so the *band*, not the image
 //! center, sits on the spline. 201 px fits two ~80 px-wide vehicles.
 
+use crate::map_data::RoadKind;
 use crate::scene::resolve_assets_dir;
 use bevy::prelude::*;
 use std::f32::consts::PI;
 use std::path::PathBuf;
 
-// Road tile art (under the root `assets/` dir).
+// Road tile art (under the root `assets/` dir): sealed asphalt + gravel.
+// Both run the road band along image +Y; the sealed band sits off-center
+// (see `BAND_OFFSET_X`), the gravel band fills its (narrower) image.
 pub const ROAD_TEXTURE: &str =
     "2D/world/textures/road/2lane_narrow_sealed_road1_double_lines.png";
+pub const GRAVEL_ROAD_TEXTURE: &str =
+    "2D/world/textures/road/2lane_narrow_gravel_road_good_condition_double_lines1.png";
 // Tile length along the spline, px (= texture height at scale 1).
 pub const TILE_LEN: f32 = 1461.0;
 // Native texture size, px (1105×1461 per the PNG header).
 pub const TEXTURE_SIZE: Vec2 = Vec2::new(1105.0, 1461.0);
+// Gravel native size, px (210×1462 per the PNG header).
+pub const GRAVEL_TEXTURE_SIZE: Vec2 = Vec2::new(210.0, 1462.0);
 // Band center relative to image center, px (band x 608–808 of 1105 wide).
 pub const BAND_OFFSET_X: f32 = 155.5;
+// Gravel band fills its image: no offset.
+pub const GRAVEL_BAND_OFFSET_X: f32 = 0.0;
 // Presentation tuning (user eyeball, Oct 2026): tiles render at 20% —
 // the 1461 px stamps dwarfed the 180 px trucks. NOTE: this shrinks the
 // road band to ~40 px too, so two 80 px-wide vehicles no longer fit side
@@ -58,11 +67,37 @@ pub const ROAD_Z: f32 = 0.25;
 // Dense samples per spline segment for the arc-length walk.
 const SAMPLES_PER_SEGMENT: usize = 48;
 
-// One road: control points + whether it loops back on itself.
+// One road: control points + whether it loops back on itself + surface.
 #[derive(Debug, Clone)]
 pub struct RoadSpline {
     pub points: Vec<Vec2>,
     pub closed: bool,
+    pub kind: RoadKind,
+}
+
+// Native sprite size for a road kind (scaled by [`ROAD_SCALE`] at stamp
+// time, same presentation scale for both surfaces).
+pub fn texture_size_for(kind: RoadKind) -> Vec2 {
+    match kind {
+        RoadKind::Sealed => TEXTURE_SIZE,
+        RoadKind::Gravel => GRAVEL_TEXTURE_SIZE,
+    }
+}
+
+// Band-center offset (image +X, pre-scale px) for a road kind.
+pub fn band_offset_for(kind: RoadKind) -> f32 {
+    match kind {
+        RoadKind::Sealed => BAND_OFFSET_X,
+        RoadKind::Gravel => GRAVEL_BAND_OFFSET_X,
+    }
+}
+
+// Asset path for a road kind (under the root `assets/` dir).
+pub fn texture_path_for(kind: RoadKind) -> &'static str {
+    match kind {
+        RoadKind::Sealed => ROAD_TEXTURE,
+        RoadKind::Gravel => GRAVEL_ROAD_TEXTURE,
+    }
 }
 
 // Marker on every stamped road sprite, so hot reload / live preview can
@@ -70,11 +105,24 @@ pub struct RoadSpline {
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct RoadTile;
 
-// Shared handle for the road texture, inserted at startup when the file
-// exists. The editor's live preview reuses it (no reload from disk).
-#[derive(Resource, Debug, Clone)]
-pub struct RoadTexture {
-    pub handle: Handle<Image>,
+// Shared handles for the road textures (one per surface), inserted at
+// startup for whichever files exist. The editor's live preview reuses them
+// (no reload from disk). A road whose texture is missing stamps nothing —
+// decor must never break the game.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct RoadTextures {
+    pub sealed: Option<Handle<Image>>,
+    pub gravel: Option<Handle<Image>>,
+}
+
+impl RoadTextures {
+    // Handle for a road kind, when its file loaded.
+    pub fn handle_for(&self, kind: RoadKind) -> Option<Handle<Image>> {
+        match kind {
+            RoadKind::Sealed => self.sealed.clone(),
+            RoadKind::Gravel => self.gravel.clone(),
+        }
+    }
 }
 
 // One stamped tile: spline position + tangent angle (`atan2`, world XY).
@@ -97,6 +145,7 @@ fn demo_roads() -> Vec<RoadSpline> {
     vec![RoadSpline {
         points,
         closed: true,
+        kind: RoadKind::Sealed,
     }]
 }
 
@@ -141,6 +190,7 @@ pub fn splines_from_map(map: &crate::map_data::MapData) -> Vec<RoadSpline> {
         .map(|r| RoadSpline {
             points: r.points.clone(),
             closed: r.closed,
+            kind: r.kind,
         })
         .collect()
 }
@@ -170,38 +220,54 @@ fn active_assets_dir() -> PathBuf {
 }
 
 fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let probe = active_assets_dir().join(ROAD_TEXTURE.replace('/', std::path::MAIN_SEPARATOR_STR));
-    if !probe.is_file() {
-        bevy::log::warn!("roads: texture missing at {}, skipping roads", probe.display());
+    let assets_dir = active_assets_dir();
+    let mut textures = RoadTextures::default();
+    for kind in [RoadKind::Sealed, RoadKind::Gravel] {
+        let path = texture_path_for(kind);
+        let probe = assets_dir.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if !probe.is_file() {
+            bevy::log::warn!("roads: texture missing at {}, skipping {kind:?} roads", probe.display());
+            continue;
+        }
+        let handle: Handle<Image> = asset_server.load(path);
+        match kind {
+            RoadKind::Sealed => textures.sealed = Some(handle),
+            RoadKind::Gravel => textures.gravel = Some(handle),
+        }
+    }
+    if textures.sealed.is_none() && textures.gravel.is_none() {
+        bevy::log::warn!("roads: no road textures found, skipping roads");
         return;
     }
-    let handle: Handle<Image> = asset_server.load(ROAD_TEXTURE);
-    commands.insert_resource(RoadTexture {
-        handle: handle.clone(),
-    });
+    commands.insert_resource(textures.clone());
     let roads = active_roads();
-    let tiles = stamp_network(&mut commands, &handle, &roads);
+    let tiles = stamp_network(&mut commands, &textures, &roads);
     bevy::log::info!("roads: stamped {tiles} tiles across {} roads", roads.len());
 }
 
-// Stamp tile sprites for `roads` (each tagged [`RoadTile`]). Pure
-// spawning — callers own when (startup, hot reload, live preview).
+// Stamp tile sprites for `roads` (each tagged [`RoadTile`]), picking the
+// texture per road surface. Roads whose texture is missing stamp nothing
+// (a half-loaded pack still shows the roads it has). Pure spawning —
+// callers own when (startup, hot reload, live preview).
 // Returns the tile count for logging / tests.
 pub fn stamp_network(
     commands: &mut Commands,
-    handle: &Handle<Image>,
+    textures: &RoadTextures,
     roads: &[RoadSpline],
 ) -> usize {
     let mut count = 0;
     for road in roads {
+        let Some(handle) = textures.handle_for(road.kind) else {
+            continue;
+        };
         let line = sample_spline(road);
         for frame in tile_frames(&line, road.closed) {
-            let (center, rotation) = sprite_placement(&frame);
+            let (center, rotation) = sprite_placement(&frame, road.kind);
             commands.spawn((
                 RoadTile,
                 Sprite {
                     image: handle.clone(),
-                    custom_size: Some(TEXTURE_SIZE * ROAD_SCALE),
+                    custom_size: Some(texture_size_for(road.kind) * ROAD_SCALE),
                     ..default()
                 },
                 Transform::from_xyz(center.x, center.y, ROAD_Z).with_rotation(rotation),
@@ -331,10 +397,10 @@ fn frame_at(line: &[Vec2], cum: &[f32], total: f32, d: f32, closed: bool) -> Opt
 // Sprite center + rotation for a frame: rotate so image +Y (the road axis)
 // follows the tangent (plus [`TILE_ROTATION_OFFSET`]), then shift so the
 // road *band* (offset +X in image space, scaled with the sprite) sits on
-// the spline point.
-pub fn sprite_placement(frame: &TileFrame) -> (Vec2, Quat) {
+// the spline point. The band offset is per surface (gravel fills its image).
+pub fn sprite_placement(frame: &TileFrame, kind: RoadKind) -> (Vec2, Quat) {
     let rotation = Quat::from_rotation_z(frame.angle - PI / 2.0 + TILE_ROTATION_OFFSET);
-    let offset = rotation * Vec3::new(BAND_OFFSET_X * ROAD_SCALE, 0.0, 0.0);
+    let offset = rotation * Vec3::new(band_offset_for(kind) * ROAD_SCALE, 0.0, 0.0);
     (
         frame.pos - Vec2::new(offset.x, offset.y),
         rotation,
@@ -363,6 +429,7 @@ mod roads_tests {
         let road = RoadSpline {
             points: vec![Vec2::new(0.0, 0.0), Vec2::new(1000.0, 0.0)],
             closed: false,
+            kind: RoadKind::Sealed,
         };
         for p in sample_spline(&road) {
             assert!(p.y.abs() < 1e-3, "y: {}", p.y);
@@ -415,6 +482,7 @@ mod roads_tests {
                 Vec2::new(0.0, 1000.0),
             ],
             closed: true,
+            kind: RoadKind::Sealed,
         };
         let line = sample_spline(&road);
         assert!((line.first().expect("sampled") - line.last().expect("sampled")).length() < 1e-3);
@@ -432,7 +500,7 @@ mod roads_tests {
             pos: Vec2::new(100.0, 50.0),
             angle: 0.0,
         };
-        let (center, rotation) = sprite_placement(&frame);
+        let (center, rotation) = sprite_placement(&frame, RoadKind::Sealed);
         let want = BAND_OFFSET_X * ROAD_SCALE;
         assert!((center.x - (100.0 - want)).abs() < 1e-3);
         assert!((center.y - 50.0).abs() < 1e-3);
@@ -447,7 +515,7 @@ mod roads_tests {
             pos: Vec2::ZERO,
             angle: PI / 2.0,
         };
-        let (center, rotation) = sprite_placement(&frame);
+        let (center, rotation) = sprite_placement(&frame, RoadKind::Sealed);
         let want = BAND_OFFSET_X * ROAD_SCALE;
         assert!(center.x.abs() < 1e-3);
         assert!((center.y + want).abs() < 1e-3);
@@ -479,7 +547,11 @@ mod roads_tests {
             .sum();
         assert!(want > 0);
         app.add_systems(Startup, move |mut commands: Commands| {
-            stamp_network(&mut commands, &Handle::<Image>::default(), &roads);
+            let textures = RoadTextures {
+                sealed: Some(Handle::<Image>::default()),
+                gravel: Some(Handle::<Image>::default()),
+            };
+            stamp_network(&mut commands, &textures, &roads);
         });
         app.update();
         let got = app
@@ -497,11 +569,13 @@ mod roads_tests {
             crate::map_data::MapRoad {
                 name: "stub".to_string(),
                 closed: false,
+                kind: crate::map_data::RoadKind::Sealed,
                 points: vec![Vec2::new(1.0, 2.0)],
             },
             crate::map_data::MapRoad {
                 name: "real".to_string(),
                 closed: true,
+                kind: crate::map_data::RoadKind::Gravel,
                 points: vec![Vec2::new(0.0, 0.0), Vec2::new(9.0, 9.0)],
             },
         ];
@@ -509,6 +583,8 @@ mod roads_tests {
         assert_eq!(splines.len(), 1);
         assert_eq!(splines[0].points.len(), 2);
         assert!(splines[0].closed);
+        // Surface type carries through to the stamper.
+        assert_eq!(splines[0].kind, crate::map_data::RoadKind::Gravel);
     }
 
     #[test]
@@ -529,5 +605,53 @@ mod roads_tests {
             .expect("game/ has a parent");
         let path = root.join("assets").join(ROAD_TEXTURE);
         assert!(path.is_file(), "missing road art: {}", path.display());
+    }
+
+    #[test]
+    fn gravel_texture_exists_in_root_assets() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("game/ has a parent");
+        let path = root.join("assets").join(GRAVEL_ROAD_TEXTURE);
+        assert!(path.is_file(), "missing gravel art: {}", path.display());
+    }
+
+    #[test]
+    fn gravel_band_is_centered_on_the_point() {
+        // Gravel fills its image: no band shift, rotation only.
+        let frame = TileFrame {
+            pos: Vec2::new(100.0, 50.0),
+            angle: 0.0,
+        };
+        let (center, _) = sprite_placement(&frame, RoadKind::Gravel);
+        assert!((center - frame.pos).length() < 1e-3);
+    }
+
+    #[test]
+    fn missing_kind_texture_stamps_nothing() {
+        // Half-loaded pack: sealed roads stamp, gravel roads are skipped
+        // (never a crash, never a fallback that lies about the surface).
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins);
+        let roads = vec![RoadSpline {
+            points: vec![Vec2::new(0.0, 0.0), Vec2::new(3000.0, 0.0)],
+            closed: false,
+            kind: RoadKind::Gravel,
+        }];
+        app.add_systems(Startup, move |mut commands: Commands| {
+            let textures = RoadTextures {
+                sealed: Some(Handle::<Image>::default()),
+                gravel: None,
+            };
+            let n = stamp_network(&mut commands, &textures, &roads);
+            assert_eq!(n, 0);
+        });
+        app.update();
+        let got = app
+            .world_mut()
+            .query_filtered::<Entity, With<RoadTile>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(got, 0);
     }
 }

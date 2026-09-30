@@ -11,12 +11,22 @@
 //! <map name="demo" version="1">
 //!   <ground color="#4B983B" />
 //!   <terrain name="dirt" color="#7A5C3E" layer="0.1" />
-//!   <road name="ring" closed="true">
+//!   <road name="ring" closed="true" type="sealed">
 //!     <point x="1500.0" y="0.0" />
 //!   </road>
 //!   <dab terrain="dirt" x="10.0" y="20.0" radius="80.0" />
+//!   <prop kind="tree_medium_1" x="120.0" y="-40.0" scale="1.0" rotation="0.0" />
 //! </map>
 //! ```
+//!
+//! Conventions (match the rest of `data/`):
+//! - World units are pixels, Y-up (same space as [`crate::roads`]).
+//! - `closed="true"` loops the spline; anything else (or missing) is open.
+//! - `type` is the road surface (`sealed` / `gravel`); missing or unknown
+//!   reads as sealed so old maps render unchanged.
+//! - `rotation` on a prop is radians counter-clockwise.
+//! - Props referencing an unknown `kind` are kept in the file but skipped
+//!   at stamp time (a newer asset revives them).
 //!
 //! Conventions (match the rest of `data/`):
 //! - World units are pixels, Y-up (same space as [`crate::roads`]).
@@ -60,6 +70,7 @@ pub const MAX_DABS: usize = 8000;
 pub struct MapRoad {
     pub name: String,
     pub closed: bool,
+    pub kind: RoadKind,
     pub points: Vec<Vec2>,
 }
 
@@ -68,7 +79,37 @@ impl MapRoad {
         MapRoad {
             name: name.into(),
             closed: false,
+            kind: RoadKind::default(),
             points: Vec::new(),
+        }
+    }
+}
+
+// Road surface type: picks the stamped texture in [`crate::roads`].
+// Stored as `type="..."` on `<road>` (missing/unknown reads as sealed, so
+// every old map keeps rendering exactly as before).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoadKind {
+    #[default]
+    Sealed,
+    Gravel,
+}
+
+impl RoadKind {
+    // Canonical file ids (`type="gravel"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RoadKind::Sealed => "sealed",
+            RoadKind::Gravel => "gravel",
+        }
+    }
+
+    // Lenient parse: unknown/missing kinds fall back to sealed (never an
+    // error — a typo must not eat a road).
+    pub fn from_id(s: &str) -> Self {
+        match s.trim().to_lowercase().as_str() {
+            "gravel" => RoadKind::Gravel,
+            _ => RoadKind::Sealed,
         }
     }
 }
@@ -102,8 +143,36 @@ pub struct TerrainDab {
     pub radius: f32,
 }
 
+// One placed static prop: a decor sprite (tree, bush, ...) stamped from
+// the registry in [`crate::props`]. `kind` is the registry id (unknown ids
+// are KEPT in the file but skipped at stamp time, so future assets never
+// break old maps); `scale` multiplies the registry base size; `rotation`
+// is radians counter-clockwise.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapProp {
+    pub kind: String,
+    pub pos: Vec2,
+    pub scale: f32,
+    pub rotation: f32,
+}
+
+impl MapProp {
+    pub fn new(kind: impl Into<String>, pos: Vec2) -> Self {
+        MapProp {
+            kind: kind.into(),
+            pos,
+            scale: 1.0,
+            rotation: 0.0,
+        }
+    }
+}
+
+// Hard cap for placed props per map (keeps saves + restamps bounded; the
+// editor warns instead of growing past it).
+pub const MAX_PROPS: usize = 2000;
+
 // One saved map: a name, its ground color, its paint palette, its roads in
-// draw order, and its painted dabs in paint order.
+// draw order, its painted dabs in paint order, and its placed props.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapData {
     pub name: String,
@@ -111,6 +180,7 @@ pub struct MapData {
     pub terrains: Vec<TerrainDef>,
     pub roads: Vec<MapRoad>,
     pub dabs: Vec<TerrainDab>,
+    pub props: Vec<MapProp>,
 }
 
 impl MapData {
@@ -126,6 +196,7 @@ impl MapData {
             ],
             roads: Vec::new(),
             dabs: Vec::new(),
+            props: Vec::new(),
         }
     }
 
@@ -137,6 +208,11 @@ impl MapData {
     // Total painted dabs (status-bar bookkeeping).
     pub fn dab_count(&self) -> usize {
         self.dabs.len()
+    }
+
+    // Total placed props (status-bar bookkeeping).
+    pub fn prop_count(&self) -> usize {
+        self.props.len()
     }
 
     // Dabs painted with the named palette entry (palette UI bookkeeping).
@@ -168,9 +244,10 @@ impl MapData {
         }
         for road in &self.roads {
             out.push_str(&format!(
-                "  <road name=\"{}\" closed=\"{}\">\n",
+                "  <road name=\"{}\" closed=\"{}\" type=\"{}\">\n",
                 escape_attr(&road.name),
-                if road.closed { "true" } else { "false" }
+                if road.closed { "true" } else { "false" },
+                road.kind.as_str(),
             ));
             for p in &road.points {
                 out.push_str(&format!("    <point x=\"{}\" y=\"{}\" />\n", p.x, p.y));
@@ -184,6 +261,16 @@ impl MapData {
                 dab.pos.x,
                 dab.pos.y,
                 dab.radius
+            ));
+        }
+        for prop in &self.props {
+            out.push_str(&format!(
+                "  <prop kind=\"{}\" x=\"{}\" y=\"{}\" scale=\"{}\" rotation=\"{}\" />\n",
+                escape_attr(&prop.kind),
+                prop.pos.x,
+                prop.pos.y,
+                prop.scale,
+                prop.rotation
             ));
         }
         out.push_str("</map>\n");
@@ -215,6 +302,7 @@ impl MapData {
             terrains: Vec::new(),
             roads: Vec::new(),
             dabs: Vec::new(),
+            props: Vec::new(),
         };
         for el in root.children().filter(|n| n.is_element()) {
             match el.tag_name().name() {
@@ -252,6 +340,12 @@ impl MapData {
                         .attribute("closed")
                         .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
                         .unwrap_or(false);
+                    // Missing/unknown types read as sealed: every pre-types
+                    // map renders exactly as it used to.
+                    let kind = el
+                        .attribute("type")
+                        .map(RoadKind::from_id)
+                        .unwrap_or_default();
                     let mut road = MapRoad {
                         name: if road_name.is_empty() {
                             format!("road_{}", map.roads.len() + 1)
@@ -259,6 +353,7 @@ impl MapData {
                             road_name
                         },
                         closed,
+                        kind,
                         points: Vec::new(),
                     };
                     for pt in el
@@ -299,6 +394,44 @@ impl MapData {
                                         terrain: t.to_string(),
                                         pos: Vec2::new(x, y),
                                         radius: r,
+                                    });
+                                }
+                                _ => continue,
+                            }
+                        }
+                        _ => continue,
+                    }
+                }
+                "prop" => {
+                    // Unknown kinds are KEPT (a newer asset revives them);
+                    // corrupt rows are skipped like bad points/dabs.
+                    match (
+                        el.attribute("kind"),
+                        el.attribute("x"),
+                        el.attribute("y"),
+                    ) {
+                        (Some(k), Some(xs), Some(ys)) => {
+                            match (xs.parse::<f32>(), ys.parse::<f32>()) {
+                                (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => {
+                                    let scale = el
+                                        .attribute("scale")
+                                        .and_then(|v| v.parse::<f32>().ok())
+                                        .filter(|v| v.is_finite() && *v > 0.0)
+                                        .unwrap_or(1.0);
+                                    let rotation = el
+                                        .attribute("rotation")
+                                        .and_then(|v| v.parse::<f32>().ok())
+                                        .filter(|v| v.is_finite())
+                                        .unwrap_or(0.0);
+                                    map.props.push(MapProp {
+                                        kind: if k.is_empty() {
+                                            format!("prop_{}", map.props.len() + 1)
+                                        } else {
+                                            k.to_string()
+                                        },
+                                        pos: Vec2::new(x, y),
+                                        scale,
+                                        rotation,
                                     });
                                 }
                                 _ => continue,
@@ -461,11 +594,13 @@ mod map_data_tests {
                 MapRoad {
                     name: "main".to_string(),
                     closed: false,
+                    kind: RoadKind::Sealed,
                     points: vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 50.5)],
                 },
                 MapRoad {
                     name: "ring".to_string(),
                     closed: true,
+                    kind: RoadKind::Gravel,
                     points: vec![
                         Vec2::new(0.0, 0.0),
                         Vec2::new(1000.0, 0.0),
@@ -483,6 +618,20 @@ mod map_data_tests {
                     terrain: "ghost".to_string(),
                     pos: Vec2::new(-5.0, 0.0),
                     radius: 40.0,
+                },
+            ],
+            props: vec![
+                MapProp {
+                    kind: "tree_medium_1".to_string(),
+                    pos: Vec2::new(120.0, -40.0),
+                    scale: 1.0,
+                    rotation: 0.0,
+                },
+                MapProp {
+                    kind: "future_prop".to_string(),
+                    pos: Vec2::new(0.0, 0.0),
+                    scale: 2.0,
+                    rotation: 1.0,
                 },
             ],
         }
@@ -626,5 +775,58 @@ mod map_data_tests {
         let found = discover_maps_dir().expect("maps dir found");
         assert!(found.is_dir(), "not a dir: {}", found.display());
         assert!(found.ends_with(Path::new("data").join("maps")));
+    }
+
+    #[test]
+    fn road_kinds_parse_leniently_and_default_to_sealed() {
+        assert_eq!(RoadKind::from_id("gravel"), RoadKind::Gravel);
+        assert_eq!(RoadKind::from_id("GRAVEL"), RoadKind::Gravel);
+        assert_eq!(RoadKind::from_id("sealed"), RoadKind::Sealed);
+        assert_eq!(RoadKind::from_id("cobble"), RoadKind::Sealed);
+        assert_eq!(RoadKind::from_id(""), RoadKind::Sealed);
+        assert_eq!(RoadKind::default(), RoadKind::Sealed);
+        assert_eq!(RoadKind::Gravel.as_str(), "gravel");
+        // Old files without `type` load as sealed.
+        let map = MapData::from_xml_str(
+            "<map name=\"old\"><road name=\"r\"><point x=\"1\" y=\"2\"/></road></map>",
+        )
+        .expect("parses");
+        assert_eq!(map.roads[0].kind, RoadKind::Sealed);
+        // Explicit gravel round-trips.
+        let xml = "<map name=\"m\"><road name=\"g\" type=\"gravel\"><point x=\"1\" y=\"2\"/></road></map>";
+        let back = MapData::from_xml_str(xml).expect("parses");
+        assert_eq!(back.roads[0].kind, RoadKind::Gravel);
+        assert!(back.to_xml_string().contains("type=\"gravel\""));
+    }
+
+    #[test]
+    fn corrupt_props_are_skipped_not_fatal() {
+        let xml = "<map name=\"m\">\
+            <prop kind=\"tree_medium_1\" x=\"1\" y=\"2\" scale=\"1.5\" rotation=\"0.5\" />\
+            <prop kind=\"bush_medium_1\" x=\"oops\" y=\"2\" />\
+            <prop kind=\"tree_medium_1\" x=\"3\" />\
+            <prop kind=\"tree_medium_1\" x=\"inf\" y=\"0\" />\
+            <prop kind=\"tree_medium_1\" x=\"4\" y=\"5\" scale=\"-2\" />\
+            <prop x=\"6\" y=\"7\" />\
+            </map>";
+        let map = MapData::from_xml_str(xml).expect("parses");
+        // Good row keeps its transform; bad scale falls back to 1.0.
+        assert_eq!(map.props.len(), 2);
+        assert_eq!(map.props[0].kind, "tree_medium_1");
+        assert_eq!(map.props[0].pos, Vec2::new(1.0, 2.0));
+        assert_eq!(map.props[0].scale, 1.5);
+        assert_eq!(map.props[1].pos, Vec2::new(4.0, 5.0));
+        assert_eq!(map.props[1].scale, 1.0);
+    }
+
+    #[test]
+    fn unknown_prop_kinds_are_kept() {
+        // A prop from a newer asset pack survives the round trip (the
+        // renderer skips it until the asset exists).
+        let xml = "<map name=\"m\"><prop kind=\"mega_tree_9000\" x=\"1\" y=\"2\" /></map>";
+        let map = MapData::from_xml_str(xml).expect("parses");
+        assert_eq!(map.props.len(), 1);
+        let back = MapData::from_xml_str(&map.to_xml_string()).expect("parses");
+        assert_eq!(back, map);
     }
 }

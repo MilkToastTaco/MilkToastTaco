@@ -2,25 +2,31 @@
 //!
 //! Press `P` (or the top-bar `Editor` button) to pause driving and edit
 //! the world directly: `Draw` clicks append road control points to the
-//! selected road, `Select` clicks grab a point and drag it around, `Paint`
-//! stamps terrain dabs from the palette with a live brush. Camera pans with
-//! WASD/arrows (or middle/right-drag) and zooms with the wheel about the
-//! cursor while editing (in Paint the wheel sizes the brush instead — hold
-//! Ctrl to zoom there).
+//! selected road, `Select` clicks grab a point (or a placed prop) and drag
+//! it around, `Paint` stamps terrain dabs from the palette with a live
+//! brush, and `Props` clicks stamp decor sprites (trees, bushes) from the
+//! prop registry. Camera pans with WASD/arrows (or middle/right-drag) and
+//! zooms with the wheel about the cursor while editing (in Paint the wheel
+//! sizes the brush instead — hold Ctrl to zoom there).
 //! Maps save to / load from `data/maps/*.xml` via [`crate::map_data`].
 //!
 //! The editor coexists with the driving world on purpose: the same spline
 //! math ([`crate::roads::sample_spline`]) renders the preview gizmos, and a
-//! live preview stamps real road tiles + terrain dabs from the working map
-//! as you draw. Opening the editor hides the driving layers (so deleted
-//! things can't ghost underneath the preview); closing restamps them from
-//! `default.xml`. While driving with the editor closed, `default.xml` is
-//! hot-reloaded when it changes on disk — no restart needed anywhere.
+//! live preview stamps real road tiles + terrain dabs + props from the
+//! working map as you draw. Opening the editor hides the driving layers (so
+//! deleted things can't ghost underneath the preview); closing restamps them
+//! from `default.xml`. While driving with the editor closed, `default.xml`
+//! is hot-reloaded when it changes on disk — no restart needed anywhere.
 
 use crate::map_data::{
-    MapData, MapRoad, TerrainDab, TerrainDef, default_map_path, list_map_files,
+    MapData, MapProp, MapRoad, RoadKind, TerrainDab, TerrainDef, default_map_path,
+    list_map_files, MAX_PROPS,
 };
-use crate::roads::{RoadSpline, sample_spline, splines_from_map, stamp_network, RoadTile, RoadTexture};
+use crate::props::{
+    PreviewPropTile, PropLayer, PropTextures, PropTile, stamp_props, DEFAULT_PROP_KIND,
+    PROP_KINDS,
+};
+use crate::roads::{RoadSpline, sample_spline, splines_from_map, stamp_network, RoadTextures, RoadTile};
 use crate::scene::RendererArgs;
 use crate::terrain::{
     PreviewTerrainTile, TerrainLayer, TerrainRenderCache, TerrainTile, stamp_dabs,
@@ -48,7 +54,8 @@ pub struct EditorMode {
 // Pointer behaviour while the editor is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EditorTool {
-    // Click a control point to select it, drag to move it.
+    // Click a control point (or a placed prop) to select it, drag to move
+    // it. Del deletes the selection.
     #[default]
     Select,
     // Every click appends a control point to the selected road
@@ -57,6 +64,9 @@ pub enum EditorTool {
     // Drag paints terrain dabs from the active palette entry with a round
     // brush. Wheel sizes the brush (Ctrl+wheel still zooms).
     Paint,
+    // Every click stamps a prop of the active kind. Select it again with
+    // the Select tool to move / nudge / delete it.
+    Props,
 }
 
 // Brush size limits, px radius (slider + wheel clamp).
@@ -72,6 +82,9 @@ pub struct EditorState {
     pub file_name: String,
     pub selected_road: Option<usize>,
     pub selected_point: Option<usize>,
+    // Selected prop index into `map.props` (mutually exclusive with
+    // `selected_point` — one drag moves one thing).
+    pub selected_prop: Option<usize>,
     pub tool: EditorTool,
     pub status: String,
     // True between press and release of a point drag.
@@ -100,6 +113,9 @@ pub struct EditorState {
     // Paint-tool palette selection: index into `map.terrains` (falls back
     // to entry 0 when out of range, `None` resolves when empty).
     pub active_terrain: Option<usize>,
+    // Props-tool registry selection: id into [`crate::props::PROP_KINDS`]
+    // (falls back to the default tree when unknown).
+    pub active_prop: String,
 }
 
 impl Default for EditorState {
@@ -109,6 +125,7 @@ impl Default for EditorState {
             file_name: crate::map_data::DEFAULT_MAP_FILE.to_string(),
             selected_road: None,
             selected_point: None,
+            selected_prop: None,
             tool: EditorTool::Select,
             status: String::new(),
             dragging: false,
@@ -120,6 +137,7 @@ impl Default for EditorState {
             clear_armed: false,
             brush_radius: DEFAULT_BRUSH_RADIUS,
             active_terrain: None,
+            active_prop: DEFAULT_PROP_KIND.to_string(),
         }
     }
 }
@@ -164,6 +182,9 @@ impl EditorState {
                     self.selected_point = None;
                 }
             }
+        }
+        if self.selected_prop.is_some_and(|i| i >= self.map.props.len()) {
+            self.selected_prop = None;
         }
         self.generation = self.generation.wrapping_add(1);
         self.unsaved_changes = true;
@@ -235,13 +256,15 @@ fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, ar
                     let n = map.roads.len();
                     let pts = map.point_count();
                     let dabs = map.dab_count();
+                    let props = map.prop_count();
                     state.status = format!(
-                        "Loaded {} ({n} roads, {pts} points, {dabs} dabs)",
+                        "Loaded {} ({n} roads, {pts} points, {dabs} dabs, {props} props)",
                         path.display()
                     );
                     state.map = map;
                     state.selected_road = None;
                     state.selected_point = None;
+                    state.selected_prop = None;
                     state.unsaved_changes = false;
                 }
                 Err(e) => {
@@ -448,10 +471,11 @@ fn editor_pointer_system(
         if ctrl && keys.just_pressed(KeyCode::KeyZ) {
             if state.undo() {
                 state.status = format!(
-                    "Undone ({} roads, {} points, {} dabs)",
+                    "Undone ({} roads, {} points, {} dabs, {} props)",
                     state.map.roads.len(),
                     state.map.point_count(),
                     state.map.dab_count(),
+                    state.map.prop_count(),
                 );
             } else {
                 state.status = "Nothing to undo.".to_string();
@@ -464,14 +488,28 @@ fn editor_pointer_system(
         }
     }
 
-    // `Delete`/`Backspace` drops the selected point (never while naming).
+    // `Delete`/`Backspace` drops the selection: the selected prop first
+    // (props and points are mutually exclusive), else the selected road
+    // point. Never while naming.
     if !typing && (keys.just_pressed(KeyCode::Delete) || keys.just_pressed(KeyCode::Backspace)) {
-        if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
+        if let Some(pi) = state.selected_prop {
+            state.begin_change();
+            if pi < state.map.props.len() {
+                let kind = state.map.props[pi].kind.clone();
+                state.map.props.remove(pi);
+                state.status = format!("Deleted prop '{kind}' ({})", state.map.props.len());
+                state.touch();
+            } else {
+                // Nothing removed — drop the spare snapshot again.
+                state.history.pop();
+            }
+            state.selected_prop = None;
+        } else if let (Some(ri), Some(pt)) = (state.selected_road, state.selected_point) {
             state.begin_change();
             let removed = state.map.roads.get_mut(ri).and_then(|road| {
-                if pi < road.points.len() {
+                if pt < road.points.len() {
                     let name = road.name.clone();
-                    road.points.remove(pi);
+                    road.points.remove(pt);
                     Some((name, road.points.len()))
                 } else {
                     None
@@ -479,7 +517,7 @@ fn editor_pointer_system(
             });
             if let Some((name, len)) = removed {
                 state.selected_point = None;
-                state.status = format!("Deleted point {pi} of '{name}' ({len} left)");
+                state.status = format!("Deleted point {pt} of '{name}' ({len} left)");
                 state.touch();
             } else {
                 // Nothing removed — drop the spare snapshot again.
@@ -546,21 +584,60 @@ fn editor_pointer_system(
     match state.tool {
         EditorTool::Select => {
             if mouse.just_pressed(MouseButton::Left) {
-                match nearest_point(&state.map, world, EditorState::grab_radius(ortho_scale)) {
-                    Some((ri, pi)) => {
-                        state.begin_change();
-                        state.selected_road = Some(ri);
-                        state.selected_point = Some(pi);
-                        state.dragging = true;
-                    }
-                    None => {
-                        state.selected_point = None;
-                        state.dragging = false;
+                // Points and props share the click: nearest wins (props get
+                // a fatter grab radius — a 150 px tree shouldn't need
+                // pixel-hunting).
+                let grab = EditorState::grab_radius(ortho_scale);
+                let point = nearest_point(&state.map, world, grab);
+                let prop = nearest_prop(&state.map, world, grab * 3.0);
+                let point_d = point
+                    .and_then(|(ri, pi)| {
+                        state
+                            .map
+                            .roads
+                            .get(ri)
+                            .and_then(|r| r.points.get(pi))
+                            .map(|p| p.distance(world))
+                    })
+                    .unwrap_or(f32::MAX);
+                let prop_d = prop
+                    .and_then(|i| state.map.props.get(i))
+                    .map(|p| p.pos.distance(world))
+                    .unwrap_or(f32::MAX);
+                if prop.is_some() && prop_d <= point_d {
+                    state.begin_change();
+                    state.selected_prop = prop;
+                    state.selected_point = None;
+                    state.dragging = true;
+                } else {
+                    match point {
+                        Some((ri, pi)) => {
+                            state.begin_change();
+                            state.selected_road = Some(ri);
+                            state.selected_point = Some(pi);
+                            state.selected_prop = None;
+                            state.dragging = true;
+                        }
+                        None => {
+                            state.selected_point = None;
+                            state.selected_prop = None;
+                            state.dragging = false;
+                        }
                     }
                 }
             } else if state.dragging && mouse.pressed(MouseButton::Left) {
-                // Edition 2021 has no let-chains: nest instead.
-                if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
+                // One drag moves one thing (props and points never share).
+                if let Some(i) = state.selected_prop {
+                    if let Some(prop) = state.map.props.get_mut(i) {
+                        prop.pos = world;
+                        // Drag moves refresh the preview + unsaved flag
+                        // without pushing an undo snapshot per frame
+                        // (the snapshot was taken on grab above).
+                        state.generation = state.generation.wrapping_add(1);
+                        state.unsaved_changes = true;
+                    }
+                } else if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
+                    // Edition 2021 has no let-chains: nest instead.
                     if let Some(road) = state.map.roads.get_mut(ri) {
                         if let Some(pt) = road.points.get_mut(pi) {
                             *pt = world;
@@ -689,7 +766,51 @@ fn editor_pointer_system(
                 state.history.pop();
             }
         }
+        EditorTool::Props => {
+            state.dragging = false;
+            if !mouse.just_pressed(MouseButton::Left) {
+                return;
+            }
+            if state.map.props.len() >= MAX_PROPS {
+                state.status = format!(
+                    "Prop limit reached ({}). Delete some props or raise it in code.",
+                    MAX_PROPS
+                );
+                return;
+            }
+            let kind = active_prop_id(&state.active_prop).to_string();
+            state.begin_change();
+            state.map.props.push(MapProp::new(kind.clone(), world));
+            state.selected_prop = Some(state.map.props.len() - 1);
+            state.selected_point = None;
+            state.status = format!("Placed '{kind}' ({})", state.map.props.len());
+            state.touch();
+        }
     }
+}
+
+// Nearest placed prop within `radius` world units (screen-constant via
+// the caller). Pure — unit-tested below.
+fn nearest_prop(map: &MapData, world: Vec2, radius: f32) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, prop) in map.props.iter().enumerate() {
+        let d = prop.pos.distance(world);
+        if d <= radius && best.map(|b| d < b.1).unwrap_or(true) {
+            best = Some((i, d));
+        }
+    }
+    best.map(|b| b.0)
+}
+
+// Resolve the Props-tool registry id: the active selection when it names a
+// registered kind, else the default tree (the stamp never lands dead —
+// unknown ids fall back instead of vanishing).
+fn active_prop_id(active: &str) -> &'static str {
+    PROP_KINDS
+        .iter()
+        .find(|d| d.kind == active)
+        .map(|d| d.kind)
+        .unwrap_or(DEFAULT_PROP_KIND)
 }
 
 // Nearest control point within `radius` world units (screen-constant via
@@ -741,9 +862,11 @@ fn stroke_points(from: Vec2, to: Vec2, spacing: f32) -> Vec<Vec2> {
 }
 
 // Preview rendering: every road's sampled spline as gizmo lines (selected
-// road glows orange), control points as circles (selected point green).
+// road glows orange, gravel reads brown), control points as circles
+// (selected point green), placed props as rings (selected prop green).
 // In Draw mode a ghost segment runs from the last point to the cursor so
-// you can see the next segment before committing it. Only while editing —
+// you can see the next segment before committing it; in Props mode a ghost
+// ring previews the active prop's footprint. Only while editing —
 // the driving view stays exactly as it was.
 fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmos: Gizmos) {
     if !mode.active {
@@ -753,6 +876,8 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
         let selected = Some(ri) == state.selected_road;
         let line_color = if selected {
             Color::srgb_u8(255, 180, 50)
+        } else if road.kind == RoadKind::Gravel {
+            Color::srgb_u8(170, 140, 100)
         } else {
             Color::srgb_u8(200, 190, 120)
         };
@@ -760,6 +885,7 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
             let spline = RoadSpline {
                 points: road.points.clone(),
                 closed: road.closed,
+                kind: road.kind,
             };
             let line = sample_spline(&spline);
             for w in line.windows(2) {
@@ -811,11 +937,38 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
             );
         }
     }
+    // Placed props: teal rings sized to the prop footprint (selected glows
+    // green, same language as points).
+    for (i, prop) in state.map.props.iter().enumerate() {
+        let is_sel = Some(i) == state.selected_prop;
+        let (color, radius) = if is_sel {
+            (Color::srgb_u8(120, 220, 130), 26.0 * prop.scale.max(0.2))
+        } else {
+            (Color::srgb_u8(90, 200, 190), 18.0 * prop.scale.max(0.2))
+        };
+        gizmos.circle_2d(Isometry2d::from_translation(prop.pos), radius, color);
+    }
+    // Props-tool ghost: ring at the cursor sized to the active prop.
+    if state.tool == EditorTool::Props {
+        if let Some(cursor) = state.cursor_world {
+            gizmos.circle_2d(
+                Isometry2d::from_translation(cursor),
+                22.0,
+                Color::srgba_u8(90, 200, 190, 220),
+            );
+            gizmos.circle_2d(
+                Isometry2d::from_translation(cursor),
+                6.0,
+                Color::srgba_u8(90, 200, 190, 220),
+            );
+        }
+    }
 }
 
 // Editor open/close edges: the base layers ([`RoadTile`] roads +
-// [`TerrainTile`](crate::terrain::TerrainTile) dabs, stamped at startup
-// from `default.xml`) and the live preview layers (stamped from the working
+// [`TerrainTile`](crate::terrain::TerrainTile) dabs +
+// [`PropTile`](crate::props::PropTile) props, stamped at startup from
+// `default.xml`) and the live preview layers (stamped from the working
 // map) are NEVER visible together — that overlap is what left "deleted"
 // things visibly sticking around (the preview updated, the stale base layer
 // underneath did not).
@@ -833,7 +986,10 @@ fn editor_transition_system(
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
     terrain_tiles: Query<Entity, With<TerrainTile>>,
     preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
-    road_texture: Option<Res<RoadTexture>>,
+    base_props: Query<Entity, With<PropTile>>,
+    preview_props: Query<Entity, With<PreviewPropTile>>,
+    road_textures: Option<Res<RoadTextures>>,
+    prop_textures: Option<Res<PropTextures>>,
     mut terrain_cache: ResMut<TerrainRenderCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -848,29 +1004,41 @@ fn editor_transition_system(
         for entity in road_tiles.iter() {
             commands.entity(entity).despawn();
         }
+        for entity in base_props.iter() {
+            commands.entity(entity).despawn();
+        }
         crate::terrain::despawn_base_terrain(&mut commands, terrain_tiles.iter().collect::<Vec<_>>());
         state.clear_armed = false;
         state.dragging = false;
         state.status = format!(
-            "Editing {} ({} roads, {} points, {} dabs) — driving layers hidden, preview live.",
+            "Editing {} ({} roads, {} points, {} dabs, {} props) — driving layers hidden, preview live.",
             state.file_name,
             state.map.roads.len(),
             state.map.point_count(),
             state.map.dab_count(),
+            state.map.prop_count(),
         );
     } else {
         // Leaving: drop the previews, bring the saved world back.
         for entity in preview_tiles.iter() {
             commands.entity(entity).despawn();
         }
+        for entity in preview_props.iter() {
+            commands.entity(entity).despawn();
+        }
         crate::terrain::despawn_preview_terrain(
             &mut commands,
             preview_terrain.iter().collect::<Vec<_>>(),
         );
-        if let Some(rt) = road_texture.as_ref() {
+        if let Some(rt) = road_textures.as_ref() {
             let roads = crate::roads::active_roads();
-            let tiles = crate::roads::stamp_network(&mut commands, &rt.handle, &roads);
+            let tiles = crate::roads::stamp_network(&mut commands, rt, &roads);
             bevy::log::info!("editor closed: restamped {tiles} tiles across {} roads", roads.len());
+        }
+        if let Some(pt) = prop_textures.as_ref() {
+            let props = crate::props::active_props();
+            let n = crate::props::stamp_props(&mut commands, pt, &props, PropLayer::Base);
+            bevy::log::info!("editor closed: restamped {n} props");
         }
         // Restamp the painted terrain + ground color from disk (unsaved
         // paint is kept in memory for the next open, like unsaved roads).
@@ -897,25 +1065,28 @@ fn editor_transition_system(
         state.dragging = false;
         state.cursor_world = None;
         state.clear_armed = false;
+        state.selected_prop = None;
         // Park on Select so a stale Draw/Paint tool can't surprise the next open.
         state.tool = EditorTool::Select;
     }
     *was_active = mode.active;
 }
 
-// Live preview: stamp actual road tiles + terrain dabs while editing so you
-// see the rendered world as you draw/paint, not just gizmos. Restamps ONLY
-// when the working map changed (`generation`) or the editor toggled — the
-// old every-frame despawn/respawn churned hundreds of sprite spawns per
-// second and flickered on big maps.
+// Live preview: stamp actual road tiles + terrain dabs + props while editing
+// so you see the rendered world as you draw/paint/place, not just gizmos.
+// Restamps ONLY when the working map changed (`generation`) or the editor
+// toggled — the old every-frame despawn/respawn churned hundreds of sprite
+// spawns per second and flickered on big maps.
 #[allow(clippy::too_many_arguments)]
 fn live_road_preview_system(
     mode: Res<EditorMode>,
     state: Res<EditorState>,
-    road_texture: Option<Res<RoadTexture>>,
+    road_textures: Option<Res<RoadTextures>>,
+    prop_textures: Option<Res<PropTextures>>,
     mut commands: Commands,
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
     preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
+    preview_props: Query<Entity, With<PreviewPropTile>>,
     mut terrain_cache: ResMut<TerrainRenderCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -925,25 +1096,8 @@ fn live_road_preview_system(
     if *last_key == key {
         return;
     }
-    // Texture loads async — don't record the key until a stamp actually
-    // ran, or the preview would never appear once the texture arrives.
-    // (Terrain needs no texture: it restamps regardless.)
-    let handle = match road_texture {
-        Some(rt) => rt.handle.clone(),
-        None => {
-            if !mode.active {
-                for entity in preview_tiles.iter() {
-                    commands.entity(entity).despawn();
-                }
-                crate::terrain::despawn_preview_terrain(
-                    &mut commands,
-                    preview_terrain.iter().collect::<Vec<_>>(),
-                );
-                *last_key = key;
-            }
-            return;
-        }
-    };
+    // Clear all three preview layers first (closing restamps nothing —
+    // the close-transition owns the base layers).
     for entity in preview_tiles.iter() {
         commands.entity(entity).despawn();
     }
@@ -951,33 +1105,16 @@ fn live_road_preview_system(
         &mut commands,
         preview_terrain.iter().collect::<Vec<_>>(),
     );
-    *last_key = key;
+    for entity in preview_props.iter() {
+        commands.entity(entity).despawn();
+    }
     if !mode.active {
+        *last_key = key;
         return;
     }
-
-    // Convert editor map to splines (only roads with 2+ points). Empty roads
-    // still fall through to the terrain stamp below (paint without roads is
-    // a perfectly good map).
-    let splines = splines_from_map(&state.map);
-    for road in &splines {
-        let line = sample_spline(road);
-        for frame in crate::roads::tile_frames(&line, road.closed) {
-            let (center, rotation) = crate::roads::sprite_placement(&frame);
-            commands.spawn((
-                PreviewRoadTile,
-                Sprite {
-                    image: handle.clone(),
-                    custom_size: Some(crate::roads::TEXTURE_SIZE * crate::roads::ROAD_SCALE),
-                    ..default()
-                },
-                Transform::from_xyz(center.x, center.y, crate::roads::ROAD_Z).with_rotation(rotation),
-            ));
-        }
-    }
-
     // Painted dabs from the working map (palette edits, layer changes and
-    // fresh strokes all flow through `generation`).
+    // fresh strokes all flow through `generation`). Terrain needs no
+    // texture: it restamps even while the image packs load.
     stamp_dabs(
         &mut commands,
         &mut terrain_cache,
@@ -986,12 +1123,48 @@ fn live_road_preview_system(
         &state.map,
         TerrainLayer::Preview,
     );
+    // Textures load async — don't record the key until both packs resolved,
+    // or the preview would never appear once they arrive.
+    let (Some(rt), Some(pt)) = (road_textures.as_ref(), prop_textures.as_ref()) else {
+        return;
+    };
+    *last_key = key;
+
+    // Roads from the working map (only roads with 2+ points; empty roads
+    // still fall through to the terrain stamp below — paint without roads
+    // is a perfectly good map).
+    let splines = splines_from_map(&state.map);
+    for road in &splines {
+        let Some(handle) = rt.handle_for(road.kind) else {
+            continue;
+        };
+        let line = sample_spline(road);
+        for frame in crate::roads::tile_frames(&line, road.closed) {
+            let (center, rotation) = crate::roads::sprite_placement(&frame, road.kind);
+            commands.spawn((
+                PreviewRoadTile,
+                Sprite {
+                    image: handle.clone(),
+                    custom_size: Some(
+                        crate::roads::texture_size_for(road.kind) * crate::roads::ROAD_SCALE,
+                    ),
+                    ..default()
+                },
+                Transform::from_xyz(center.x, center.y, crate::roads::ROAD_Z)
+                    .with_rotation(rotation),
+            ));
+        }
+    }
+
+    // Props from the working map (missing art = skipped props).
+    stamp_props(&mut commands, pt, &state.map.props, PropLayer::Preview);
 }
 
 // Hot reload: while driving (editor closed), watch `default.xml` and
-// restamp the base layers (roads + terrain + ground color) when it changes
-// — external edits, or a save from another session, show up without a
-// restart. While editing, the live preview owns the view and this stays out.
+// restamp the base layers (roads + terrain + props + ground color) when it
+// changes — external edits, or a save from another session, show up without
+// a restart. While editing, the live preview owns the view and this stays
+// out.
 #[allow(clippy::too_many_arguments)]
 fn hot_reload_system(
     mode: Res<EditorMode>,
@@ -1001,7 +1174,10 @@ fn hot_reload_system(
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
     terrain_tiles: Query<Entity, With<TerrainTile>>,
     preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
-    road_texture: Option<Res<RoadTexture>>,
+    base_props: Query<Entity, With<PropTile>>,
+    preview_props: Query<Entity, With<PreviewPropTile>>,
+    road_textures: Option<Res<RoadTextures>>,
+    prop_textures: Option<Res<PropTextures>>,
     mut terrain_cache: ResMut<TerrainRenderCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -1047,11 +1223,17 @@ fn hot_reload_system(
         Ok(map) => {
             // Clear existing base + preview tiles (stale previews must
             // never survive a restamp — that was the "deleted roads stick
-            // around" ghost; same rule for paint).
+            // around" ghost; same rule for paint and props).
             for entity in road_tiles.iter() {
                 commands.entity(entity).despawn();
             }
             for entity in preview_tiles.iter() {
+                commands.entity(entity).despawn();
+            }
+            for entity in base_props.iter() {
+                commands.entity(entity).despawn();
+            }
+            for entity in preview_props.iter() {
                 commands.entity(entity).despawn();
             }
             crate::terrain::despawn_base_terrain(
@@ -1063,11 +1245,17 @@ fn hot_reload_system(
                 preview_terrain.iter().collect::<Vec<_>>(),
             );
 
-            // Stamp new roads if texture is available
-            if let Some(rt) = road_texture.as_ref() {
+            // Stamp new roads if textures are available
+            if let Some(rt) = road_textures.as_ref() {
                 let splines = splines_from_map(&map);
-                let tiles = stamp_network(&mut commands, &rt.handle, &splines);
+                let tiles = stamp_network(&mut commands, rt, &splines);
                 bevy::log::info!("Hot reload: restamped {} tiles from {}", tiles, path.display());
+            }
+
+            // Stamp new props if art is loaded
+            if let Some(pt) = prop_textures.as_ref() {
+                let n = stamp_props(&mut commands, pt, &map.props, PropLayer::Base);
+                bevy::log::info!("Hot reload: restamped {n} props");
             }
 
             // Ground base color + painted terrain from the reloaded file.
@@ -1089,6 +1277,7 @@ fn hot_reload_system(
             state.map = map;
             state.selected_road = None;
             state.selected_point = None;
+            state.selected_prop = None;
             if state.active_terrain.is_some_and(|i| i >= state.map.terrains.len()) {
                 state.active_terrain = None;
             }
@@ -1119,6 +1308,8 @@ fn editor_ui_system(
     mut contexts: EguiContexts,
     mut nudge_active: Local<bool>,
     mut nudge_pre: Local<Option<(usize, usize, Vec2)>>,
+    mut prop_nudge_active: Local<bool>,
+    mut prop_nudge_pre: Local<Option<(usize, MapProp)>>,
 ) {
     if !mode.active {
         return;
@@ -1150,6 +1341,7 @@ fn editor_ui_system(
                 ui.selectable_value(&mut state.tool, EditorTool::Select, "Select/move (1)");
                 ui.selectable_value(&mut state.tool, EditorTool::Draw, "Draw (2)");
                 ui.selectable_value(&mut state.tool, EditorTool::Paint, "Paint (3)");
+                ui.selectable_value(&mut state.tool, EditorTool::Props, "Props (4)");
                 // Undo lives next to the tools (Ctrl+Z works too).
                 let can_undo = !state.history.is_empty();
                 if ui
@@ -1159,17 +1351,19 @@ fn editor_ui_system(
                     && state.undo()
                 {
                     state.status = format!(
-                        "Undone ({} roads, {} points, {} dabs)",
+                        "Undone ({} roads, {} points, {} dabs, {} props)",
                         state.map.roads.len(),
                         state.map.point_count(),
                         state.map.dab_count(),
+                        state.map.prop_count(),
                     );
                 }
             });
             ui.small(match state.tool {
-                EditorTool::Select => "Click a point to grab it, drag to move. Del deletes it. Right/middle-drag pans.",
+                EditorTool::Select => "Click a point or prop to grab it, drag to move. Del deletes it. Right/middle-drag pans.",
                 EditorTool::Draw => "Click the map to append points. Right-click undoes one. Middle-drag pans.",
                 EditorTool::Paint => "Drag to paint the active terrain. Wheel sizes the brush (Ctrl+wheel zooms).",
+                EditorTool::Props => "Click the map to stamp the active prop. Select it again to move / delete it.",
             });
             // Brush size lives under the tools so it is one glance away
             // while painting (wheel works too, same clamp).
@@ -1244,6 +1438,15 @@ fn editor_ui_system(
                             if ui.checkbox(&mut road.closed, "Closed loop ⟳").changed() {
                                 touched = true;
                             }
+                            ui.horizontal(|ui| {
+                                ui.label("surface");
+                                if ui.selectable_value(&mut road.kind, RoadKind::Sealed, "Sealed").changed() {
+                                    touched = true;
+                                }
+                                if ui.selectable_value(&mut road.kind, RoadKind::Gravel, "Gravel").changed() {
+                                    touched = true;
+                                }
+                            });
                         }
                     }
                     if let Some(ri) = pick {
@@ -1269,6 +1472,25 @@ fn editor_ui_system(
             if state.unsaved_changes {
                 ui.small(egui::RichText::new("⚠ Unsaved changes").color(egui::Color32::YELLOW));
             }
+
+            // --- props: placed decor sprites ---
+            ui.horizontal(|ui| {
+                ui.heading(format!("Props ({})", state.map.props.len()));
+                ui.small("Select tool moves them · Del deletes");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Kind:");
+                for def in PROP_KINDS {
+                    if ui
+                        .selectable_label(state.active_prop == def.kind, def.label)
+                        .on_hover_text(format!("Stamp '{}' with the Props tool (4)", def.kind))
+                        .clicked()
+                    {
+                        state.active_prop = def.kind.to_string();
+                    }
+                }
+            });
+            ui.separator();
 
             // --- terrain: ground base + paint palette ---
             ui.horizontal(|ui| {
@@ -1480,6 +1702,81 @@ fn editor_ui_system(
                 }
             }
 
+            // --- selected prop: precise transform nudge ---
+            if let Some(pi) = state.selected_prop {
+                if state.map.props.get(pi).is_some() {
+                    // Deferred like the point nudge: borrow the prop for the
+                    // widgets, apply structural ops afterwards.
+                    let mut prop_touched = false;
+                    let mut delete_prop = false;
+                    let prop_kind = state.map.props[pi].kind.clone();
+                    // Stash the pre-gesture value while idle so the first
+                    // changed frame can snapshot a true "before" for undo.
+                    if !*prop_nudge_active {
+                        *prop_nudge_pre =
+                            state.map.props.get(pi).map(|p| (pi, p.clone()));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Prop '{prop_kind}'"));
+                        let prop = &mut state.map.props[pi];
+                        if ui.add(egui::DragValue::new(&mut prop.pos.x).speed(5.0).prefix("x ")).changed() {
+                            prop_touched = true;
+                        }
+                        if ui.add(egui::DragValue::new(&mut prop.pos.y).speed(5.0).prefix("y ")).changed() {
+                            prop_touched = true;
+                        }
+                        if ui.small_button("Delete (Del)").clicked() {
+                            delete_prop = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let prop = &mut state.map.props[pi];
+                        ui.label("size");
+                        if ui.add(egui::Slider::new(&mut prop.scale, 0.2..=4.0).show_value(true)).changed() {
+                            prop.scale = prop.scale.clamp(0.2, 4.0);
+                            prop_touched = true;
+                        }
+                        let mut deg = prop.rotation.to_degrees();
+                        ui.label("angle");
+                        if ui.add(egui::Slider::new(&mut deg, -180.0..=180.0).suffix("°")).changed() {
+                            prop.rotation = deg.to_radians();
+                            prop_touched = true;
+                        }
+                    });
+                    // One undo snapshot per nudge gesture (first changed
+                    // frame), then flag-only updates while it keeps moving.
+                    if prop_touched {
+                        if !*prop_nudge_active {
+                            // Repair the snapshot: begin_change clones the
+                            // already-mutated map, so restore the stashed
+                            // pre-drag prop inside it.
+                            if let Some((spi, old)) = prop_nudge_pre.clone() {
+                                state.begin_change();
+                                if let Some(snap) = state.history.last_mut() {
+                                    if let Some(p) = snap.props.get_mut(spi) {
+                                        *p = old;
+                                    }
+                                }
+                            } else {
+                                state.begin_change();
+                            }
+                            *prop_nudge_active = true;
+                        }
+                        state.generation = state.generation.wrapping_add(1);
+                        state.unsaved_changes = true;
+                    } else {
+                        *prop_nudge_active = false;
+                    }
+                    if delete_prop {
+                        state.begin_change();
+                        state.map.props.remove(pi);
+                        state.selected_prop = None;
+                        state.touch();
+                    }
+                    ui.separator();
+                }
+            }
+
             // --- save / load ---
             ui.heading("Map file");
             ui.horizontal(|ui| {
@@ -1516,6 +1813,7 @@ fn editor_ui_system(
                         state.map = MapData::new(sanitized_stem(&state.file_name));
                         state.selected_road = None;
                         state.selected_point = None;
+                        state.selected_prop = None;
                         state.status = "Cleared (unsaved — Save to keep it).".to_string();
                         state.touch();
                     }
@@ -1561,20 +1859,22 @@ fn editor_ui_system(
                 }
             }
             ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · middle/right-drag pans · P closes · Esc deselects, then closes");
-            ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point");
+            ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point/prop · 1 Select · 2 Draw · 3 Paint · 4 Props");
             ui.small(format!(
-                "{} roads · {} points · {} terrains · {} dabs{}",
+                "{} roads · {} points · {} terrains · {} dabs · {} props{}",
                 state.map.roads.len(),
                 state.map.point_count(),
                 state.map.terrains.len(),
                 state.map.dab_count(),
+                state.map.prop_count(),
                 if state.unsaved_changes { " · ⚠ unsaved" } else { "" },
             ));
         });
 }
 
-// Number-key tool shortcuts (`1` select, `2` draw, `3` paint). Typing in a
-// text field wins over shortcuts, same rule as the `P` toggle above.
+// Number-key tool shortcuts (`1` select, `2` draw, `3` paint, `4` props).
+// Typing in a text field wins over shortcuts, same rule as the `P` toggle
+// above.
 fn editor_tool_keys_system(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Res<EditorMode>,
@@ -1587,6 +1887,7 @@ fn editor_tool_keys_system(
     if !keys.just_pressed(KeyCode::Digit1)
         && !keys.just_pressed(KeyCode::Digit2)
         && !keys.just_pressed(KeyCode::Digit3)
+        && !keys.just_pressed(KeyCode::Digit4)
     {
         return;
     }
@@ -1597,8 +1898,10 @@ fn editor_tool_keys_system(
         state.tool = EditorTool::Select;
     } else if keys.just_pressed(KeyCode::Digit2) {
         state.tool = EditorTool::Draw;
-    } else {
+    } else if keys.just_pressed(KeyCode::Digit3) {
         state.tool = EditorTool::Paint;
+    } else {
+        state.tool = EditorTool::Props;
     }
 }
 
@@ -1629,11 +1932,12 @@ fn save_map(state: &mut EditorState) -> String {
                 "Tip: only default.xml is driven — use Set active to drive this map."
             };
             format!(
-                "Saved {} ({} roads, {} points, {} dabs). {live}",
+                "Saved {} ({} roads, {} points, {} dabs, {} props). {live}",
                 path.display(),
                 map.roads.len(),
                 map.point_count(),
                 map.dab_count(),
+                map.prop_count(),
             )
         }
         Err(e) => format!("Save failed: {e}"),
@@ -1658,9 +1962,10 @@ fn save_copy_as_default(state: &mut EditorState) -> String {
             state.unsaved_changes = false;
             state.clear_armed = false;
             format!(
-                "Set active: copied {} roads + {} dabs to default.xml — driving restamps it on close.",
+                "Set active: copied {} roads + {} dabs + {} props to default.xml — driving restamps it on close.",
                 map.roads.len(),
                 map.dab_count(),
+                map.prop_count(),
             )
         }
         Err(e) => format!("Set active failed: {e}"),
@@ -1680,15 +1985,17 @@ fn load_map(state: &mut EditorState) {
         Ok(map) => {
             state.begin_change();
             state.status = format!(
-                "Loaded {} ({} roads, {} points, {} dabs)",
+                "Loaded {} ({} roads, {} points, {} dabs, {} props)",
                 path.display(),
                 map.roads.len(),
                 map.point_count(),
                 map.dab_count(),
+                map.prop_count(),
             );
             state.map = map;
             state.selected_road = None;
             state.selected_point = None;
+            state.selected_prop = None;
             state.active_terrain = None;
             // Undo restores the pre-load work (the snapshot pushed above is
             // kept on purpose).
@@ -1746,11 +2053,13 @@ mod map_editor_tests {
             MapRoad {
                 name: "a".to_string(),
                 closed: false,
+                kind: RoadKind::Sealed,
                 points: vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0)],
             },
             MapRoad {
                 name: "b".to_string(),
                 closed: true,
+                kind: RoadKind::Gravel,
                 points: vec![Vec2::new(500.0, 500.0)],
             },
         ];
@@ -1889,5 +2198,41 @@ mod map_editor_tests {
         assert!(stroke_points(Vec2::ZERO, Vec2::ZERO, 30.0).is_empty());
         // Short hop below one spacing: nothing yet (accumulates).
         assert!(stroke_points(Vec2::ZERO, Vec2::new(5.0, 0.0), 30.0).is_empty());
+    }
+
+    #[test]
+    fn nearest_prop_picks_within_radius() {
+        let mut map = MapData::new("m");
+        map.props = vec![
+            MapProp::new("tree_medium_1", Vec2::new(0.0, 0.0)),
+            MapProp::new("bush_medium_1", Vec2::new(500.0, 500.0)),
+        ];
+        assert_eq!(nearest_prop(&map, Vec2::new(3.0, 4.0), 10.0), Some(0));
+        assert_eq!(nearest_prop(&map, Vec2::new(500.0, 505.0), 10.0), Some(1));
+        // Too far away grabs nothing.
+        assert_eq!(nearest_prop(&map, Vec2::new(300.0, 300.0), 10.0), None);
+        // Nearest wins when several are in range.
+        assert_eq!(nearest_prop(&map, Vec2::new(260.0, 260.0), 400.0), Some(1));
+    }
+
+    #[test]
+    fn active_prop_falls_back_to_default_tree() {
+        assert_eq!(active_prop_id("tree_medium_1"), "tree_medium_1");
+        assert_eq!(active_prop_id("bush_medium_1"), "bush_medium_1");
+        assert_eq!(active_prop_id("mega_tree_9000"), DEFAULT_PROP_KIND);
+        assert_eq!(active_prop_id(""), DEFAULT_PROP_KIND);
+    }
+
+    #[test]
+    fn undo_clamps_dangling_prop_selection() {
+        let mut s = EditorState::default();
+        s.map.props.push(MapProp::new("tree_medium_1", Vec2::ZERO));
+        s.begin_change();
+        s.map.props.push(MapProp::new("bush_medium_1", Vec2::ONE));
+        s.selected_prop = Some(1);
+        s.touch();
+        assert!(s.undo());
+        assert_eq!(s.map.props.len(), 1);
+        assert_eq!(s.selected_prop, None);
     }
 }

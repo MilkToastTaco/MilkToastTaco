@@ -26,6 +26,7 @@ pub mod input;
 pub mod map_data;
 pub mod map_editor;
 pub mod overlay;
+pub mod props;
 pub mod roads;
 pub mod scene;
 pub mod terrain;
@@ -105,6 +106,9 @@ pub fn run() {
             // Painted terrain dabs + ground base color from the same file
             // (missing file = default green, never a broken game).
             terrain::TerrainPlugin,
+            // Static decor props (trees, bushes) from the same file
+            // (missing art = skipped props, never a broken game).
+            props::PropsPlugin,
             ScenePlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),

@@ -353,6 +353,7 @@ fn follow_camera_system(
 // at `DRIVE_ZOOM_MAX`. On foot the view relaxes back to base. Paused while
 // the Map Editor owns the camera (it zooms freely + restores scale 1 on
 // exit — see `map_editor::editor_camera_system`).
+#[allow(clippy::type_complexity)]
 fn speed_zoom_system(
     time: Res<Time>,
     car: Res<DriveState>,
@@ -394,8 +395,9 @@ fn quit_on_esc_system(
     if let Some(mut mode) = mode {
         if mode.active {
             if let Some(mut editor) = editor {
-                if editor.selected_point.is_some() || editor.dragging {
+                if editor.selected_point.is_some() || editor.selected_prop.is_some() || editor.dragging {
                     editor.selected_point = None;
+                    editor.selected_prop = None;
                     editor.dragging = false;
                     return;
                 }
