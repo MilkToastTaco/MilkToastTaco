@@ -12,6 +12,7 @@
 use crate::drive::DriveInput;
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy::prelude::*;
+use bevy_egui::EguiContexts;
 
 // Resting-thumb slop: sticks inside this radius read as centered.
 pub const STICK_DEADZONE: f32 = 0.15;
@@ -70,6 +71,22 @@ pub fn walk_wish(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> Vec
     wish
 }
 
+// True while an egui text field owns the keyboard (typing a road name,
+// filename, …) — the only case where game hotkeys (`E`, `P`, `1`-`4`,
+// WASD-pan, Ctrl+Z/S) must yield.
+//
+// Deliberately narrower than `EguiWantsInput::wants_keyboard_input()`,
+// which is true for ANY focused widget: clicking a button (inventory
+// `+1`, vehicle `Drive →`, …) focuses it, and the old gate then swallowed
+// hotkeys until focus happened to clear. No egui context yet (startup,
+// headless) reads as not typing — never a panic.
+pub fn typing_in_text_field(contexts: &mut EguiContexts) -> bool {
+    contexts
+        .ctx_mut()
+        .map(|ctx| ctx.text_edit_focused())
+        .unwrap_or(false)
+}
+
 // Hop in/out edge trigger: `E` (unless an egui text field owns the
 // keyboard) or pad `A`/South.
 pub fn enter_exit_pressed(
@@ -87,3 +104,5 @@ pub fn enter_exit_pressed(
     }
     false
 }
+
+

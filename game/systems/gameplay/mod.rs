@@ -24,3 +24,9 @@ pub mod game_time_system;
 /// fees) driven by game time through the event bus.
 #[path = "bank_wallet_system/mod.rs"]
 pub mod bank_wallet_system;
+
+/// MTT inventory system — weight-based carrying (no fixed slots) from
+/// `data/items.xml` (Rust port of the archived Python inventory loader +
+/// manager).
+#[path = "inventory_system/mod.rs"]
+pub mod inventory_system;

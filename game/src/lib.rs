@@ -23,6 +23,7 @@ use bevy::prelude::*;
 pub mod avatar;
 pub mod drive;
 pub mod input;
+pub mod inventory;
 pub mod map_data;
 pub mod map_editor;
 pub mod overlay;
@@ -40,12 +41,19 @@ pub mod walk;
 #[path = "../systems/gameplay/vehicle_system/mod.rs"]
 pub mod vehicle_system;
 
+// The data-driven inventory sim lives under
+// `game/systems/gameplay/inventory_system/`. Wired here so the Bevy game
+// can list real `data/items.xml` defs and offer a weight-based player sack.
+#[path = "../systems/gameplay/inventory_system/mod.rs"]
+pub mod inventory_system;
+
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
 pub use drive::{DriveInput, DriveParams, DriveState, PlayerTruck};
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
 pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
+pub use inventory::{InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
 pub use overlay::OverlayPlugin;
 pub use roads::RoadsPlugin;
 pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
@@ -110,6 +118,8 @@ pub fn run() {
             // (missing art = skipped props, never a broken game).
             props::PropsPlugin,
             ScenePlugin,
+            // Weight-based player sack from `data/items.xml` (Tab window).
+            InventoryPlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),
             // In-game Map Editor (`P` toggles — driving/walking/camera/Esc

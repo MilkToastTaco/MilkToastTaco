@@ -11,10 +11,11 @@
 //! [`AvatarPlugin`] only wires the key/pad edge into those helpers.
 
 use crate::drive::DriveState;
+use crate::input::typing_in_text_field;
 use crate::walk::WalkState;
 use bevy::input::gamepad::Gamepad;
 use bevy::prelude::*;
-use bevy_egui::input::EguiWantsInput;
+use bevy_egui::EguiContexts;
 
 // How close (px) the walker must stand to the car to climb in. ~150px is
 // just under a truck length — door-handle range, not map range.
@@ -86,12 +87,14 @@ fn avatar_toggle_system(
     mut car: ResMut<DriveState>,
     mut walker: ResMut<WalkState>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
-    wants: Option<Res<EguiWantsInput>>,
+    mut contexts: EguiContexts,
 ) {
     if editor.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    let typing = wants.as_ref().is_some_and(|w| w.wants_keyboard_input());
+    // Only a focused text field blocks `E` — a just-clicked button keeps
+    // focus in egui, and the old any-focus gate ate `E` until focus cleared.
+    let typing = typing_in_text_field(&mut contexts);
     if !crate::input::enter_exit_pressed(&keys, typing, &gamepads) {
         return;
     }

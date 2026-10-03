@@ -1,14 +1,17 @@
 //! Minimal egui overlay on top of the Bevy 2D view (`overlay`).
 //!
 //! Thin MTT chrome: a slim session bar (brand + mode pill + vehicle button
-//! + ❌ Close), a bottom status bar (live speed/heading/position + current
-//! vehicle + FPS + controls hint), and the vehicle switcher window (`V` or
-//! the top-bar button). No side panels otherwise — the freeroam world stays
-//! fully visible. Runs in the [`EguiPrimaryContextPass`] schedule so it
-//! composites over the live 2D scene in the same window.
+//! + inventory button + ❌ Close), a bottom status bar (live speed/heading/
+//! position + current vehicle + FPS + controls hint), the vehicle switcher
+//! window (`V` or the top-bar button), and the inventory window (`Tab` —
+//! owned by [`crate::inventory`], toggled from here too). No side panels
+//! otherwise — the freeroam world stays fully visible. Runs in the
+//! [`EguiPrimaryContextPass`] schedule so it composites over the live 2D
+//! scene in the same window.
 
 use crate::avatar::AvatarMode;
 use crate::drive::DriveState;
+use crate::inventory::{InventoryUiOpen, ItemCatalog, PlayerInventory};
 use crate::map_editor::EditorMode;
 use crate::scene::RendererArgs;
 use crate::vehicles::{CurrentVehicle, SwitchVehicle, VehicleCatalog};
@@ -40,6 +43,9 @@ fn overlay_ui_system(
     catalog: Option<Res<VehicleCatalog>>,
     current: Option<Res<CurrentVehicle>>,
     editor: Option<ResMut<EditorMode>>,
+    inventory_open: Option<ResMut<InventoryUiOpen>>,
+    player_inv: Option<Res<PlayerInventory>>,
+    item_catalog: Option<Res<ItemCatalog>>,
     diagnostics: Res<DiagnosticsStore>,
     keys: Res<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
@@ -118,6 +124,21 @@ fn overlay_ui_system(
                 {
                     *menu_open = !*menu_open;
                 }
+                if let Some(mut open) = inventory_open {
+                    let weight = player_inv
+                        .as_ref()
+                        .map(|p| p.weight_line())
+                        .unwrap_or_else(|| "—".to_string());
+                    let items = item_catalog.as_ref().map(|c| c.len()).unwrap_or(0);
+                    let ibtn = if open.0 { "▾ Inventory" } else { "▸ Inventory" };
+                    if ui
+                        .small_button(format!("{ibtn} (Tab) · {weight} · {items} items"))
+                        .on_hover_text("Weight-based sack from data/items.xml (Tab)")
+                        .clicked()
+                    {
+                        open.0 = !open.0;
+                    }
+                }
             });
         });
     });
@@ -142,7 +163,7 @@ fn overlay_ui_system(
                 ui.separator();
                 match (catalog.as_ref(), current.as_ref()) {
                     (Some(catalog), Some(current)) => {
-                        egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("mtt_vehicle_roster").max_height(150.0).show(ui, |ui| {
                             for entry in &catalog.entries {
                                 let is_current = entry.id == current.id;
                                 ui.horizontal(|ui| {
@@ -257,9 +278,9 @@ fn overlay_ui_system(
                 );
                 ui.label(
                     egui::RichText::new(if on_foot {
-                        "WASD/stick walk · E enter car · V vehicles · P editor · R reset · Esc quit"
+                        "WASD/stick walk · E enter car · V vehicles · Tab sack · P editor · R reset · Esc quit"
                     } else {
-                        "WASD/stick drive · E hop out · V vehicles · P editor · R reset · Esc quit"
+                        "WASD/stick drive · E hop out · V vehicles · Tab sack · P editor · R reset · Esc quit"
                     })
                     .small()
                     .weak(),

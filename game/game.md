@@ -22,6 +22,11 @@
 - Unified input: `src/input.rs` — keyboard (WASD/arrows, `E`) plus gamepad
   (left stick steers/walks, triggers + stick-Y pedals, `A`/South hops
   in/out). Menus stay keyboard-only for now.
+- Inventory: `systems/gameplay/inventory_system/` (weight-based sack, no
+  fixed slots — pure + tested, loads real `data/items.xml`) + `src/inventory.rs`
+  (50 KG player sack, spawns with 2x bread loaf + 1x water bottle); `Tab` or
+  the top-bar `Inventory` button opens the sack window (weight bar + carried
+  stacks with −1 buttons + demo pickup list with weight-checked +1 buttons).
 - Map Editor: `src/map_editor.rs` + `src/map_data.rs` + `src/terrain.rs` —
   press `P` (or the top-bar `Editor` button, or launch with `--editor`) to
   pause driving and edit the world in place: roads (Draw clicks append
@@ -40,8 +45,8 @@
 - Art lives once at the repo root (`assets/` — 2D, 3D, logos); the game
   keeps no per-crate copy and resolves it at startup.
 - Controls: WASD/arrows (or pad stick/triggers) drive/walk, E hop in/out,
-  V vehicles, P map editor, R resets to the spawn marker, Esc quits
-  (closes the editor first when open).
+  V vehicles, Tab inventory, P map editor, R resets to the spawn marker,
+  Esc quits (closes the editor first when open).
   `cargo run -p mtt_game -- --editor` opens straight into the editor.
 - The eframe/egui UI era (configurator, systems, detached-renderer
   protocol) is archived under `archive/game_eframe/` — systems get

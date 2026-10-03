@@ -285,12 +285,12 @@ fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, ar
 fn toggle_editor_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<EditorMode>,
-    wants: Option<Res<EguiWantsInput>>,
+    mut contexts: EguiContexts,
 ) {
     if !keys.just_pressed(KeyCode::KeyP) {
         return;
     }
-    if wants.as_ref().is_some_and(|w| w.wants_keyboard_input()) {
+    if crate::input::typing_in_text_field(&mut contexts) {
         return;
     }
     mode.active = !mode.active;
@@ -314,6 +314,7 @@ fn editor_camera_system(
     mut cameras: Query<(&Camera, &GlobalTransform, &mut Transform, &mut Projection), With<Camera>>,
     state: Res<EditorState>,
     wants: Option<Res<EguiWantsInput>>,
+    mut contexts: EguiContexts,
     mut was_active: Local<bool>,
 ) {
     let Ok((camera, cam_xform, mut transform, mut projection)) = cameras.single_mut() else {
@@ -345,9 +346,9 @@ fn editor_camera_system(
     let y = (down(KeyCode::KeyW) || down(KeyCode::ArrowUp)) as i8
         - (down(KeyCode::KeyS) || down(KeyCode::ArrowDown)) as i8;
     // Typing a road name with 'a'/'d' in it must not pan the world.
-    let typing = wants
-        .as_ref()
-        .is_some_and(|w| w.wants_keyboard_input());
+    // (Text-field focus only — a just-clicked button keeps egui focus and
+    // must not freeze panning.)
+    let typing = crate::input::typing_in_text_field(&mut contexts);
     if (x != 0 || y != 0) && !typing {
         let speed = 700.0 * proj.scale;
         transform.translation.x += x as f32 * speed * time.delta_secs();
@@ -437,12 +438,14 @@ fn editor_pointer_system(
     }
     // Same-frame egui truth (headless = no context = canvas owns input).
     // NOTE: egui 0.36 method names carry the `egui_` prefix on `Context`.
+    // `typing` is text-field focus only: a just-clicked button keeps egui
+    // focus and must not eat Ctrl+Z/S or Delete.
     let (over_ui, typing) = match contexts.ctx_mut() {
         Ok(ctx) => {
             let over = ctx.is_pointer_over_egui()
                 || ctx.egui_is_using_pointer()
                 || ctx.egui_wants_pointer_input();
-            (over, ctx.egui_wants_keyboard_input())
+            (over, ctx.text_edit_focused())
         }
         Err(_) => (false, false),
     };
@@ -1879,7 +1882,7 @@ fn editor_tool_keys_system(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Res<EditorMode>,
     mut state: ResMut<EditorState>,
-    wants: Option<Res<EguiWantsInput>>,
+    mut contexts: EguiContexts,
 ) {
     if !mode.active {
         return;
@@ -1891,7 +1894,7 @@ fn editor_tool_keys_system(
     {
         return;
     }
-    if wants.as_ref().is_some_and(|w| w.wants_keyboard_input()) {
+    if crate::input::typing_in_text_field(&mut contexts) {
         return;
     }
     if keys.just_pressed(KeyCode::Digit1) {
