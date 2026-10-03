@@ -1,0 +1,56 @@
+# Lighting + shadows (`game/src/lighting.rs`)
+
+Real-time 2D lighting via [`bevy_firefly`](https://crates.io/crates/bevy_firefly)
+(`0.19`, tracks Bevy `0.19` 1:1 — see `Cargo.toml` workspace deps).
+`LightingPlugin` is registered in `game/src/lib.rs::run()` after the scene
+(needs the follow camera) — Egui ordering is irrelevant, the window draws in
+`EguiPrimaryContextPass` like the overlay.
+
+## What you get in game
+
+- **Day/night cycle** (`DayNightCycle` resource: `time_hours` 0–24, `auto_cycle`,
+  `speed` game-hours per real second, default full day ≈ 6 min from 10:00).
+  Each frame the camera's `FireflyConfig` ambient brightness + tint follows the
+  clock (white noon → ember dawn/dusk band → deep-blue night floor at `0.10`
+  so unlit areas stay readable), and a cool moon fill trails the camera.
+  The cycle pauses while the Map Editor is open.
+- **Per-vehicle headlight cone** — origin ahead of the bumper along travel
+  (`headlight_forward_px`, default `120`), lateral offset (`headlight_side_px`,
+  `+` = left), throw (`headlight_radius_px`, default `1000`) and spread
+  (`headlight_inner_deg`/`headlight_outer_deg`, defaults `42`/`88`), all from
+  the def's `<arcade>` block (see `docs/vehicle_authoring.md`; the Ram 2500
+  states an explicit mount as the example). Auto mode lights the cone at night,
+  manual `On`/`Off` override in the window. Switching rigs re-mounts the cone
+  the same frame (throw + spread update live, not just at spawn).
+- **Walker lantern** — small warm pool trailing the walker, lit only on foot
+  at night, so night walking is playable.
+- **Soft dynamic shadows** — `Occluder2d` tags (auto-attached once, so
+  editor-stamped props join in): trunk-sized circles on props, body rectangle
+  on the truck, small circle on the walker. `z_sorting` is on, so tree shadows
+  never swallow the truck roof. There are deliberately no fake blob shadows
+  under vehicles/the player — night occluders carry the depth.
+- **Lighting window (`L`)** — clock slider, auto-cycle toggle + speed, headlight
+  Auto/On/Off, midnight shortcut (`N` jumps to `00:00` and opens the window),
+  plus a readout line (`ambient · cone throw · spread · mount`). Hints in the
+  status bar mention `L`.
+
+## Tuning knobs (`lighting.rs` top)
+
+`DEFAULT_DAY_SPEED`, `DEFAULT_START_HOUR` (10:00), `NIGHT_AMBIENT` (`0.10`),
+`HEADLIGHT_COLOR`/`HEADLIGHT_INTENSITY` (warm halogen — throw/spread stay
+per-vehicle), `LANTERN_RADIUS`/`LANTERN_INTENSITY`, `MOON_RADIUS`.
+Pure clock math (`wrap_time`, `sun_elevation`, `daylight_factor`,
+`ambient_brightness_for`, `ambient_color_for`, `is_night`,
+`headlights_wanted`, `headlight_origin`, `clock_label`) is unit-tested
+(`lighting_tests`, 8 tests) — no window needed.
+
+## Firefly notes for future work
+
+- `FireflyConfig` panics on multiple cameras — the ensure-system only inserts
+  when missing, and the game runs one `Camera2d`.
+- Cone direction: Firefly aims `angle` around entity UP, hence
+  `rotation = heading - PI/2` (covered by `headlight_cone_points_along_heading`).
+- Street lamps / building lights: spawn more `PointLight2d`s (radius +
+  warm color, `cast_shadows: false` for cheap ones) — no plugin changes needed.
+- Normal maps (`NormalMode::TopDown` + `LightHeight`) are available in Firefly
+  but unwired — needs per-sprite normal art first.

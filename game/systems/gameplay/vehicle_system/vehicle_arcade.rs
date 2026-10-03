@@ -14,6 +14,23 @@
 //!         sprite_scale="1.0" sprite_rotation_deg="-180" />
 //! ```
 //!
+//! Headlight mount (night driving cone in `game/src/lighting.rs`) lives on
+//! the same block so one `<arcade>` holds the whole top-down look:
+//!
+//! ```xml
+//! <arcade headlight_forward_px="120" headlight_side_px="0"
+//!         headlight_radius_px="1000" headlight_inner_deg="42"
+//!         headlight_outer_deg="88" />
+//! ```
+//!
+//! - `headlight_forward_px` = cone origin ahead of the vehicle center along
+//!   travel (bumper-ish; default 120). `headlight_side_px` = lateral offset
+//!   (+ = left of travel; default 0).
+//! - `headlight_radius_px` = cone throw in px (default 1000).
+//! - `headlight_inner_deg` / `headlight_outer_deg` = cone spread in degrees
+//!   (hot core / falloff edge; defaults 42 / 88).
+//! - Every attribute is optional — unstated ones keep the defaults above.
+//!
 //! - `<drive .../>` is accepted as an alias (merged; `<arcade>` wins).
 //! - Every attribute is optional. Missing values fall back to the
 //!   [`DriveParams`](crate::drive::DriveParams)-compatible defaults below,
@@ -88,6 +105,18 @@ pub struct ArcadeSpec {
     /// Extra yaw (degrees) added to the art-facing offset. Default -180
     /// (nose-at-minus-X art like the Ram). Side-view art wants 0/-90.
     pub sprite_rotation_deg: f32,
+    /// Headlight cone origin ahead of the vehicle center, px. Default 120
+    /// (just ahead of a pickup bumper; long-nose rigs state more).
+    pub headlight_forward: f32,
+    /// Headlight cone origin lateral offset, px (+ = left of travel).
+    /// Default 0 (centered).
+    pub headlight_side: f32,
+    /// Headlight cone throw, px. Default 1000.
+    pub headlight_radius: f32,
+    /// Headlight cone hot-core spread, degrees. Default 42.
+    pub headlight_inner_deg: f32,
+    /// Headlight cone falloff-edge spread, degrees. Default 88.
+    pub headlight_outer_deg: f32,
 }
 
 impl Default for ArcadeSpec {
@@ -109,6 +138,11 @@ impl Default for ArcadeSpec {
             steer_return_speed: 300.0_f32.to_radians(),
             sprite_scale: 1.0,
             sprite_rotation_deg: -180.0,
+            headlight_forward: 120.0,
+            headlight_side: 0.0,
+            headlight_radius: 1000.0,
+            headlight_inner_deg: 42.0,
+            headlight_outer_deg: 88.0,
         }
     }
 }
@@ -230,6 +264,40 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
                 &["sprite_rotation_deg", "rotation_deg", "sprite_rotation"],
                 d.sprite_rotation_deg as f64,
             ) as f32,
+            // Headlight mount: cone origin + throw + spread, all optional.
+            // Long-nose rigs push `forward` out; stadium trucks widen the
+            // spread. Clamps keep typos (negative throw, inside-out cone)
+            // from making invisible or full-circle lights.
+            headlight_forward: pick(
+                &a,
+                &["headlight_forward_px", "headlight_forward", "headlight_x"],
+                d.headlight_forward as f64,
+            )
+            .clamp(0.0, 400.0) as f32,
+            headlight_side: pick(
+                &a,
+                &["headlight_side_px", "headlight_side", "headlight_y"],
+                d.headlight_side as f64,
+            )
+            .clamp(-150.0, 150.0) as f32,
+            headlight_radius: pick(
+                &a,
+                &["headlight_radius_px", "headlight_radius", "headlight_range"],
+                d.headlight_radius as f64,
+            )
+            .clamp(200.0, 2000.0) as f32,
+            headlight_inner_deg: pick(
+                &a,
+                &["headlight_inner_deg", "headlight_inner"],
+                d.headlight_inner_deg as f64,
+            )
+            .clamp(10.0, 120.0) as f32,
+            headlight_outer_deg: pick(
+                &a,
+                &["headlight_outer_deg", "headlight_outer"],
+                d.headlight_outer_deg as f64,
+            )
+            .clamp(20.0, 150.0) as f32,
         };
     }
     derive_from_physics(def)
@@ -273,6 +341,12 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
         steer_return_speed: (return_deg_s as f32).to_radians(),
         sprite_scale: scale,
         sprite_rotation_deg: d.sprite_rotation_deg,
+        // Physics-derived files keep the default mount (sedan-sized cone).
+        headlight_forward: d.headlight_forward,
+        headlight_side: d.headlight_side,
+        headlight_radius: d.headlight_radius,
+        headlight_inner_deg: d.headlight_inner_deg,
+        headlight_outer_deg: d.headlight_outer_deg,
     }
 }
 
@@ -400,6 +474,11 @@ mod tests {
         assert!((d.max_steer_angle.to_degrees() - 38.0).abs() < 1e-4);
         assert!((d.steer_speed.to_degrees() - 200.0).abs() < 1e-3);
         assert!((d.steer_return_speed.to_degrees() - 300.0).abs() < 1e-3);
+        assert_eq!(d.headlight_forward, 120.0);
+        assert_eq!(d.headlight_side, 0.0);
+        assert_eq!(d.headlight_radius, 1000.0);
+        assert_eq!(d.headlight_inner_deg, 42.0);
+        assert_eq!(d.headlight_outer_deg, 88.0);
     }
 
     #[test]
@@ -532,6 +611,37 @@ mod tests {
         assert!(light_speed > heavy_speed);
         assert_eq!(light_ret, light_speed * 1.5);
         assert_eq!(heavy_ret, heavy_speed * 1.5);
+    }
+
+    #[test]
+    fn headlight_mount_parses_and_clamps() {
+        // Stated mount reaches the spec exactly.
+        let def = def_with_arcade(
+            "headlight_forward_px=\"180\" headlight_side_px=\"-20\" \
+             headlight_radius_px=\"1400\" headlight_inner_deg=\"50\" \
+             headlight_outer_deg=\"100\"",
+        );
+        let s = arcade_spec(&def);
+        assert_eq!(s.headlight_forward, 180.0);
+        assert_eq!(s.headlight_side, -20.0);
+        assert_eq!(s.headlight_radius, 1400.0);
+        assert_eq!(s.headlight_inner_deg, 50.0);
+        assert_eq!(s.headlight_outer_deg, 100.0);
+        // Unstated mount keeps defaults.
+        let plain = def_with_arcade("max_forward=\"600\"");
+        let p = arcade_spec(&plain);
+        let d = ArcadeSpec::default();
+        assert_eq!(p.headlight_forward, d.headlight_forward);
+        assert_eq!(p.headlight_radius, d.headlight_radius);
+        // Nonsense clamps instead of breaking the light.
+        let wild = def_with_arcade(
+            "headlight_forward_px=\"-50\" headlight_radius_px=\"50\" \
+             headlight_outer_deg=\"400\"",
+        );
+        let w = arcade_spec(&wild);
+        assert_eq!(w.headlight_forward, 0.0);
+        assert_eq!(w.headlight_radius, 200.0);
+        assert_eq!(w.headlight_outer_deg, 150.0);
     }
 
     #[test]

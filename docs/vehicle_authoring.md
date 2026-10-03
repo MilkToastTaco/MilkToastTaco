@@ -172,6 +172,11 @@ their top-speed yaw with proper low-speed geometry.
 | `high_speed_fade` / `fade` | Fraction of turn lost at top speed (high-speed stability) | `0.0`–`0.9` |
 | `sprite_scale` / `scale` | Art size multiplier over the 180×80 base | `0.2`–`4.0` |
 | `sprite_rotation_deg` / `rotation_deg` | Art yaw offset (`-180` = nose-at-minus-X art like the Ram top-down) | free number |
+| `headlight_forward_px` / `headlight_forward` / `headlight_x` | Night headlight cone origin ahead of the vehicle center, px (bumper-ish — long-nose rigs state more; the Ram 2500 states `125`) | `0`–`400` (default `120`) |
+| `headlight_side_px` / `headlight_side` / `headlight_y` | Cone origin lateral offset, px (`+` = left of travel) | `-150`–`150` (default `0`) |
+| `headlight_radius_px` / `headlight_radius` / `headlight_range` | Cone throw, px | `200`–`2000` (default `1000`) |
+| `headlight_inner_deg` / `headlight_inner` | Cone hot-core spread, degrees | `10`–`120` (default `42`) |
+| `headlight_outer_deg` / `headlight_outer` | Cone falloff-edge spread, degrees | `20`–`150` (default `88`) |
 
 Omit the whole block (or any attribute) and the game derives sensible
 values from `<physics>` (`mass_kg`, `top_speed_kmh`, `accel_ms2`,

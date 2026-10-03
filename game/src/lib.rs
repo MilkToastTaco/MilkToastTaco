@@ -24,6 +24,7 @@ pub mod avatar;
 pub mod drive;
 pub mod input;
 pub mod inventory;
+pub mod lighting;
 pub mod map_data;
 pub mod map_editor;
 pub mod overlay;
@@ -49,11 +50,12 @@ pub mod inventory_system;
 
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
-pub use drive::{DriveInput, DriveParams, DriveState, PlayerTruck};
+pub use drive::{DriveInput, DriveParams, DriveState, HeadlightMount, PlayerTruck};
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
 pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
 pub use inventory::{InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
+pub use lighting::{DayNightCycle, HeadlightMode, LightingPlugin};
 pub use overlay::OverlayPlugin;
 pub use roads::RoadsPlugin;
 pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
@@ -118,6 +120,9 @@ pub fn run() {
             // (missing art = skipped props, never a broken game).
             props::PropsPlugin,
             ScenePlugin,
+            // Day/night cycle + real 2D lights/shadows (Firefly) + sun blobs.
+            // After the scene (needs the camera) + egui (owns a UI window).
+            lighting::LightingPlugin,
             // Weight-based player sack from `data/items.xml` (Tab window).
             InventoryPlugin,
             // `EguiPlugin` must come before the overlay that uses it.

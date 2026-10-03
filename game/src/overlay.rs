@@ -278,9 +278,9 @@ fn overlay_ui_system(
                 );
                 ui.label(
                     egui::RichText::new(if on_foot {
-                        "WASD/stick walk · E enter car · V vehicles · Tab sack · P editor · R reset · Esc quit"
+                        "WASD/stick walk · E enter car · V vehicles · Tab sack · P editor · L lighting · R reset · Esc quit"
                     } else {
-                        "WASD/stick drive · E hop out · V vehicles · Tab sack · P editor · R reset · Esc quit"
+                        "WASD/stick drive · E hop out · V vehicles · Tab sack · P editor · L lighting · R reset · Esc quit"
                     })
                     .small()
                     .weak(),
@@ -380,6 +380,7 @@ mod overlay_tests {
             params: DriveParams::default(),
             sprite_scale: 1.0,
             sprite_rotation_deg: -180.0,
+            headlight: crate::drive::HeadlightMount::default(),
             top_speed_kmh: 160.0,
             mass_kg: 3200.0,
         };

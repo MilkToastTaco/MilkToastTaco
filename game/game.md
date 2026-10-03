@@ -44,9 +44,18 @@
   Missing texture/file = no roads, never a broken game.
 - Art lives once at the repo root (`assets/` — 2D, 3D, logos); the game
   keeps no per-crate copy and resolves it at startup.
+- Lighting + shadows: `src/lighting.rs` (`LightingPlugin`, real-time 2D
+  lights via `bevy_firefly`) — auto day/night cycle (ambient brightness +
+  tint, moon fill trailing the camera), per-vehicle headlight cone
+  (`<arcade headlight_*>` mount: origin ahead of the bumper, throw +
+  spread per rig; see `docs/vehicle_authoring.md`), walker lantern on foot
+  at night, and soft dynamic shadows from tree/truck/walker occluders.
+  `L` opens the lighting window (clock slider, cycle speed, Auto/On/Off
+  headlights), `N` jumps to midnight; the cycle pauses while the editor
+  is open.
 - Controls: WASD/arrows (or pad stick/triggers) drive/walk, E hop in/out,
-  V vehicles, Tab inventory, P map editor, R resets to the spawn marker,
-  Esc quits (closes the editor first when open).
+  V vehicles, Tab inventory, P map editor, L lighting, N midnight, R resets
+  to the spawn marker, Esc quits (closes the editor first when open).
   `cargo run -p mtt_game -- --editor` opens straight into the editor.
 - The eframe/egui UI era (configurator, systems, detached-renderer
   protocol) is archived under `archive/game_eframe/` — systems get

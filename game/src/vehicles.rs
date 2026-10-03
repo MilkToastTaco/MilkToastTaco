@@ -15,7 +15,7 @@
 //! so the only guaranteed top-down sprites cover every def. The overlay
 //! badges fallback entries so missing art is visible, not silent.
 
-use crate::drive::{DriveParams, DriveState, DriveVisual, PlayerTruck};
+use crate::drive::{DriveParams, DriveState, DriveVisual, HeadlightMount, PlayerTruck};
 use crate::scene::{DEFAULT_VEHICLE_FILE, RendererArgs, TRUCK_SIZE, resolve_assets_dir};
 use crate::vehicle_system::vehicle_arcade::{self, ArcadeSpec};
 use crate::vehicle_system::vehicle_defs::VehicleDef;
@@ -42,6 +42,9 @@ pub struct VehicleEntry {
     pub params: DriveParams,
     pub sprite_scale: f32,
     pub sprite_rotation_deg: f32,
+    // Night headlight mount from the def's `<arcade headlight_*>` attrs
+    // (drives the Firefly cone in `crate::lighting`).
+    pub headlight: HeadlightMount,
     pub top_speed_kmh: f64,
     pub mass_kg: f64,
 }
@@ -108,6 +111,7 @@ fn setup_catalog(
     args: Res<RendererArgs>,
     mut params: ResMut<DriveParams>,
     mut visual: ResMut<DriveVisual>,
+    mut mount: ResMut<HeadlightMount>,
 ) {
     let assets_dir = active_assets_dir();
     let catalog = build_catalog(&assets_dir);
@@ -115,6 +119,7 @@ fn setup_catalog(
     *params = entry.params;
     visual.scale = entry.sprite_scale;
     visual.base_rotation = entry.sprite_rotation_deg.to_radians();
+    *mount = entry.headlight;
     let id = entry.id.clone();
     commands.insert_resource(catalog);
     commands.insert_resource(CurrentVehicle {
@@ -133,13 +138,15 @@ fn switch_vehicle_system(
     mut current: Option<ResMut<CurrentVehicle>>,
     mut params: Option<ResMut<DriveParams>>,
     mut visual: Option<ResMut<DriveVisual>>,
+    mut mount: Option<ResMut<HeadlightMount>>,
     mut state: Option<ResMut<DriveState>>,
 ) {
-    let (Some(catalog), Some(current), Some(params), Some(visual), Some(state)) = (
+    let (Some(catalog), Some(current), Some(params), Some(visual), Some(mount), Some(state)) = (
         catalog.as_ref(),
         current.as_mut(),
         params.as_mut(),
         visual.as_mut(),
+        mount.as_mut(),
         state.as_mut(),
     ) else {
         for _ in messages.read() {}
@@ -165,6 +172,7 @@ fn switch_vehicle_system(
                 params.set_if_neq(entry.params);
                 visual.scale = entry.sprite_scale;
                 visual.base_rotation = entry.sprite_rotation_deg.to_radians();
+                mount.set_if_neq(entry.headlight);
                 state.speed = 0.0;
                 state.vel = bevy::prelude::Vec2::ZERO;
                 bevy::log::info!("Switched to vehicle '{}' ({})", entry.name, entry.id);
@@ -333,6 +341,13 @@ fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntr
         },
         sprite_scale: spec.sprite_scale,
         sprite_rotation_deg: spec.sprite_rotation_deg,
+        headlight: HeadlightMount {
+            forward_px: spec.headlight_forward,
+            side_px: spec.headlight_side,
+            radius_px: spec.headlight_radius,
+            inner_deg: spec.headlight_inner_deg,
+            outer_deg: spec.headlight_outer_deg,
+        },
         top_speed_kmh,
         mass_kg,
     }
@@ -352,6 +367,7 @@ fn fallback_entry() -> VehicleEntry {
         params: DriveParams::default(),
         sprite_scale: 1.0,
         sprite_rotation_deg: -180.0,
+        headlight: HeadlightMount::default(),
         top_speed_kmh: 160.0,
         mass_kg: 3200.0,
     }
@@ -441,7 +457,7 @@ mod vehicles_tests {
         def.id = "tuned".to_string();
         def.name = "Tuned".to_string();
         let doc = roxmltree::Document::parse(
-            "<vehicle><arcade max_forward=\"600\" wheelbase_px=\"140\" lateral_grip=\"7\" sprite_scale=\"1.2\" /></vehicle>",
+            "<vehicle><arcade max_forward=\"600\" wheelbase_px=\"140\" lateral_grip=\"7\" sprite_scale=\"1.2\" headlight_forward_px=\"180\" headlight_radius_px=\"1400\" /></vehicle>",
         )
         .expect("parses");
         let el = doc
@@ -458,6 +474,9 @@ mod vehicles_tests {
         assert_eq!(entry.params.wheelbase, 140.0);
         assert_eq!(entry.params.lateral_grip, 7.0);
         assert_eq!(entry.sprite_scale, 1.2);
+        // Headlight mount rides along from the same block.
+        assert_eq!(entry.headlight.forward_px, 180.0);
+        assert_eq!(entry.headlight.radius_px, 1400.0);
     }
 
     #[test]

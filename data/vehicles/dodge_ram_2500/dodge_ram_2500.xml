@@ -25,7 +25,10 @@
             steer_deadband="40" grip_ramp="156" high_speed_fade="0.35"
             max_steer_angle_deg="30" steer_speed_deg_s="150"
             steer_return_deg_s="225"
-            sprite_scale="1.15" sprite_rotation_deg="-180" />
+            sprite_scale="1.15" sprite_rotation_deg="-180"
+            headlight_forward_px="100" headlight_side_px="0"
+            headlight_radius_px="1050" headlight_inner_deg="42"
+            headlight_outer_deg="88" />
 
     <engine part="dodge/cummins_6_7" />
     <fuel capacity_l="120" type="diesel" usage_l_per_100km="15.0" />

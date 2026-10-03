@@ -288,6 +288,35 @@ impl Default for DriveVisual {
     }
 }
 
+// Headlight mount for the night driving light (see `crate::lighting`).
+// A `Resource` (single truck) set by the vehicle catalog on switch from the
+// def's `<arcade headlight_*>` attrs. `forward_px` is ahead of the vehicle
+// center along travel (bumper-ish), `side_px` is lateral (+ = left of
+// travel), `radius_px` is the cone throw, and the angles are the Firefly
+// cone spread in degrees (inner hot core, outer falloff edge).
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct HeadlightMount {
+    pub forward_px: f32,
+    pub side_px: f32,
+    pub radius_px: f32,
+    pub inner_deg: f32,
+    pub outer_deg: f32,
+}
+
+impl Default for HeadlightMount {
+    // Pickup-ish mount: cone starts just ahead of the bumper with a wide
+    // long throw (~1000 px) so night driving sees the road, not the grille.
+    fn default() -> Self {
+        HeadlightMount {
+            forward_px: 120.0,
+            side_px: 0.0,
+            radius_px: 1000.0,
+            inner_deg: 42.0,
+            outer_deg: 88.0,
+        }
+    }
+}
+
 // Marker for the player truck sprite so the sync system can find it.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerTruck;
@@ -303,6 +332,7 @@ impl Plugin for DrivePlugin {
         app.init_resource::<DriveState>()
             .init_resource::<DriveParams>()
             .init_resource::<DriveVisual>()
+            .init_resource::<HeadlightMount>()
             .add_systems(Update, (drive_truck_system, sync_truck_transform_system).chain());
     }
 }

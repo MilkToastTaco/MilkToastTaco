@@ -110,6 +110,19 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "sprite_rotation_deg",
             "rotation_deg",
             "sprite_rotation",
+            "headlight_forward_px",
+            "headlight_forward",
+            "headlight_x",
+            "headlight_side_px",
+            "headlight_side",
+            "headlight_y",
+            "headlight_radius_px",
+            "headlight_radius",
+            "headlight_range",
+            "headlight_inner_deg",
+            "headlight_inner",
+            "headlight_outer_deg",
+            "headlight_outer",
         ],
         "physics" => &["mass_kg", "top_speed_kmh", "accel_ms2", "brake_ms2", "drag", "part"],
         "engine" => &[
@@ -707,6 +720,57 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                             &file,
                             format!(
                                 "vehicle '{vid}' <{tag}> has sprite_scale outside 0.2-4.0"
+                            ),
+                        ));
+                    }
+                    // Headlight mount: typos surface here (the arcade layer
+                    // clamps at runtime, so these are errors, not warnings).
+                    let bad_mount = [
+                        "headlight_forward_px",
+                        "headlight_forward",
+                        "headlight_x",
+                    ]
+                    .iter()
+                    .filter_map(|k| num_attr(a, k))
+                    .any(|m| !(0.0..=400.0).contains(&m));
+                    if bad_mount {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has headlight_forward outside 0-400 px"
+                            ),
+                        ));
+                    }
+                    let bad_throw = [
+                        "headlight_radius_px",
+                        "headlight_radius",
+                        "headlight_range",
+                    ]
+                    .iter()
+                    .filter_map(|k| num_attr(a, k))
+                    .any(|m| !(200.0..=2000.0).contains(&m));
+                    if bad_throw {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has headlight_radius outside 200-2000 px"
+                            ),
+                        ));
+                    }
+                    let bad_spread = [
+                        "headlight_inner_deg",
+                        "headlight_inner",
+                        "headlight_outer_deg",
+                        "headlight_outer",
+                    ]
+                    .iter()
+                    .filter_map(|k| num_attr(a, k))
+                    .any(|m| !(10.0..=150.0).contains(&m));
+                    if bad_spread {
+                        issues.push(ValidationIssue::error(
+                            &file,
+                            format!(
+                                "vehicle '{vid}' <{tag}> has headlight spread outside 10-150 deg"
                             ),
                         ));
                     }
