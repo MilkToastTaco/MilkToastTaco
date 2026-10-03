@@ -196,8 +196,6 @@ fn sync_vehicle_visual_system(
     for (mut sprite, mut transform) in &mut query {
         sprite.image = handle.clone();
         sprite.custom_size = Some(TRUCK_SIZE * entry.sprite_scale);
-        // Keep the shadow-plate proportions sane: the plate is a separate
-        // entity and stays put; only the art sprite rescales here.
         let _ = &mut transform;
     }
 }

@@ -134,13 +134,15 @@ fn overlay_ui_system(
         let mut want: Option<String> = None;
         egui::Window::new(format!("Vehicles ({catalog_len}) — V to close"))
             .id("mtt_vehicle_menu".into())
-            .default_size([420.0, 380.0])
+            .default_size([620.0, 900.0])
+            .max_size([760.0, 900.0])
+            .resizable(true)
             .show(ctx, |ui| {
                 ui.small("WASD/arrows drive · switching keeps position, zeroes speed.");
                 ui.separator();
                 match (catalog.as_ref(), current.as_ref()) {
                     (Some(catalog), Some(current)) => {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
                             for entry in &catalog.entries {
                                 let is_current = entry.id == current.id;
                                 ui.horizontal(|ui| {

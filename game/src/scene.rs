@@ -2,9 +2,7 @@
 //!
 //! [`ScenePlugin`] builds the whole visible test world: a flat-background
 //! 2D camera that follows the truck, the Ram 2500 sprite (loaded from the
-//! game's own `assets/` dir so Bevy's `AssetServer` stays idiomatic), a
-//! dark base plate under the truck (doubles as the missing-art fallback —
-//! if the PNG is gone you still see a truck-shaped dot driving around),
+//! game's own `assets/` dir so Bevy's `AssetServer` stays idiomatic),
 //! and a sparse field of faint world-anchored dots. The background itself
 //! is one flat color (per the brief), so the dots exist purely as motion
 //! reference — on a perfectly uniform field you couldn't tell you were
@@ -142,8 +140,8 @@ impl RendererArgs {
 // — `cargo run -p mtt_game` or the launcher (CWD = workspace root), or the
 // binary by hand from `target/debug/`. In every one of those cases CWD is
 // *not* an `assets/` parent, so a bare `"assets"` path silently loads
-// nothing (the truck sprite stays invisible — only the shadow plate
-// shows). Pointing the plugin at the absolute dir found here fixes every
+// nothing (the truck sprite stays invisible). Pointing the plugin at the
+// absolute dir found here fixes every
 // launch path at once.
 //
 // Search order: an `assets/` dir walking up from the CWD first (covers
@@ -202,8 +200,8 @@ impl Plugin for ScenePlugin {
     }
 }
 
-// One-shot world setup: follow camera, ground dots, spawn marker, shadow
-// plate + truck sprite. The sprite uses the catalog-selected vehicle when
+// One-shot world setup: follow camera, ground dots, spawn marker +
+// truck sprite. The sprite uses the catalog-selected vehicle when
 // the catalog is ready (normal path — `VehiclesPlugin` runs before this),
 // otherwise the `--vehicle` file / Ram fallback (headless tests, bare
 // `ScenePlugin` use).
@@ -260,19 +258,8 @@ fn setup_scene(
         Transform::from_xyz(0.0, 0.0, 0.5),
     ));
 
-    // Dark base plate under the truck: soft "shadow" in normal operation,
-    // truck-shaped fallback dot if the PNG fails to load.
-    commands.spawn((
-        Sprite {
-            color: Color::srgb_u8(12, 13, 12),
-            custom_size: Some(TRUCK_SIZE + Vec2::new(10.0, 10.0)),
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.0, 1.0),
-    ));
-
-    // The truck itself. A missing file logs a Bevy asset error and leaves
-    // the plate visible — degraded, never a crash. (The catalog resolves
+    // The truck itself. A missing file logs a Bevy asset error — degraded,
+    // never a crash. (The catalog resolves
     // every entry to an on-disk file or the Ram fallback, so misses only
     // happen on the bare-`ScenePlugin` path.) The truck stays visible in
     // both avatar modes — on foot it sits parked where you left it.
@@ -487,8 +474,8 @@ mod scene_tests {
     #[test]
     fn default_art_file_exists_in_root_assets() {
         // The default truck must actually be on disk where the AssetServer
-        // will look — otherwise the sprite is silently invisible (only the
-        // shadow plate shows). The root `assets/` dir is the single art
+        // will look — otherwise the sprite is silently invisible. The root
+        // `assets/` dir is the single art
         // source, so this fails the moment it goes missing.
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
