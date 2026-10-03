@@ -22,8 +22,17 @@ Real-time 2D lighting via [`bevy_firefly`](https://crates.io/crates/bevy_firefly
   states an explicit mount as the example). Auto mode lights the cone at night,
   manual `On`/`Off` override in the window. Switching rigs re-mounts the cone
   the same frame (throw + spread update live, not just at spawn).
-- **Walker lantern** — small warm pool trailing the walker, lit only on foot
-  at night, so night walking is playable.
+- **Walker lantern + flashlight** — a subtle warm pool around the player on
+  foot (dim by design) plus a hand-held flashlight cone facing travel, a
+  touch softer than car headlights, both with their own Auto/On/Off toggle.
+  The cone casts shadows; both sleep while driving.
+- **Darkness slider** — `darkness` 0–100% governs the *whole* night: ambient
+  floor (`night_floor_for`: 0% = bright 0.5 night, 100% = 0.0) *and* the moon
+  wash (`moon_wash_for`: full 0.55 at 0%, zero at 100%). Default 80% lands
+  the classic 0.10 floor with a faint 0.11 moon remnant. At 100% the world
+  outside your headlights/flashlight/lantern is true black — the slider
+  readout shows live `ambient` + `moon` numbers so the effect is checkable
+  without eyeballing it. Noon is always full-bright regardless.
 - **Soft dynamic shadows** — `Occluder2d` tags (auto-attached once, so
   editor-stamped props join in): trunk-sized circles on props, body rectangle
   on the truck, small circle on the walker. `z_sorting` is on, so tree shadows
@@ -36,13 +45,15 @@ Real-time 2D lighting via [`bevy_firefly`](https://crates.io/crates/bevy_firefly
 
 ## Tuning knobs (`lighting.rs` top)
 
-`DEFAULT_DAY_SPEED`, `DEFAULT_START_HOUR` (10:00), `NIGHT_AMBIENT` (`0.10`),
+`DEFAULT_DAY_SPEED`, `DEFAULT_START_HOUR` (10:00), `DEFAULT_DARKNESS` (`0.8`),
 `HEADLIGHT_COLOR`/`HEADLIGHT_INTENSITY` (warm halogen — throw/spread stay
-per-vehicle), `LANTERN_RADIUS`/`LANTERN_INTENSITY`, `MOON_RADIUS`.
+per-vehicle), `LANTERN_RADIUS`/`LANTERN_INTENSITY` (subtle 0.7 glow),
+`FLASHLIGHT_*` (1.9 cone, 560px throw, 30°/60° spread, 25px ahead),
+`MOON_RADIUS`.
 Pure clock math (`wrap_time`, `sun_elevation`, `daylight_factor`,
-`ambient_brightness_for`, `ambient_color_for`, `is_night`,
-`headlights_wanted`, `headlight_origin`, `clock_label`) is unit-tested
-(`lighting_tests`, 8 tests) — no window needed.
+`night_floor_for`, `ambient_brightness_for`, `ambient_color_for`, `is_night`,
+`mode_wanted`, `headlights_wanted`, `headlight_origin`, `clock_label`) is
+unit-tested (`lighting_tests`, 10 tests) — no window needed.
 
 ## Firefly notes for future work
 

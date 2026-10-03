@@ -48,8 +48,10 @@
   lights via `bevy_firefly`) — auto day/night cycle (ambient brightness +
   tint, moon fill trailing the camera), per-vehicle headlight cone
   (`<arcade headlight_*>` mount: origin ahead of the bumper, throw +
-  spread per rig; see `docs/vehicle_authoring.md`), walker lantern on foot
-  at night, and soft dynamic shadows from tree/truck/walker occluders.
+  spread per rig; see `docs/vehicle_authoring.md`), walker lantern + hand-held
+  flashlight cone on foot at night (own Auto/On/Off toggle), Darkness slider
+  for how black nights get, and soft dynamic shadows from tree/truck/walker
+  occluders.
   `L` opens the lighting window (clock slider, cycle speed, Auto/On/Off
   headlights), `N` jumps to midnight; the cycle pauses while the editor
   is open.

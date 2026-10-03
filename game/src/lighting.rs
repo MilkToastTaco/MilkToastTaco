@@ -25,16 +25,28 @@ pub const DEFAULT_DAY_SPEED: f32 = 24.0 / 360.0;
 // Game-hour the world starts at (late morning, bright).
 pub const DEFAULT_START_HOUR: f32 = 10.0;
 // Night ambient floor so unlit areas stay readable, never pitch black.
-pub const NIGHT_AMBIENT: f32 = 0.10;
+// (Replaced by the per-player `darkness` slider — see `night_floor_for`.)
+pub const DEFAULT_DARKNESS: f32 = 0.8;
 // Headlight cone color + intensity: warm halogen. Throw, spread, and mount
 // point are per-vehicle (see [`HeadlightMount`]) — these stay global.
 pub const HEADLIGHT_COLOR: (u8, u8, u8) = (255, 225, 160);
 pub const HEADLIGHT_INTENSITY: f32 = 2.2;
-// Walker lantern: small warm pool so on-foot nights are playable.
+// Walker lantern: subtle warm pool around the player on foot (dim by
+// design — the flashlight cone below does the real work).
 pub const LANTERN_RADIUS: f32 = 260.0;
-pub const LANTERN_INTENSITY: f32 = 1.4;
+pub const LANTERN_INTENSITY: f32 = 0.7;
+// Player flashlight: hand-held cone facing travel, a touch softer than car
+// headlights. Origin sits just ahead of the walker.
+pub const FLASHLIGHT_RADIUS: f32 = 560.0;
+pub const FLASHLIGHT_INTENSITY: f32 = 1.9;
+pub const FLASHLIGHT_INNER_DEG: f32 = 30.0;
+pub const FLASHLIGHT_OUTER_DEG: f32 = 60.0;
+pub const FLASHLIGHT_FORWARD_PX: f32 = 25.0;
 // Moon fill follows the camera so off-headlight areas keep faint shape.
+// Its strength obeys `darkness` too (see `moon_wash_for`) — otherwise it
+// would wash out the slider the way a porch light ruins star-gazing.
 pub const MOON_RADIUS: f32 = 1400.0;
+pub const MOON_INTENSITY: f32 = 0.55;
 
 // Which headlight behavior the player picked in the lighting window.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +68,11 @@ pub struct DayNightCycle {
     // Game-hours advanced per real second.
     pub speed: f32,
     pub headlights: HeadlightMode,
+    // Player flashlight mode (same Auto/On/Off semantics, on-foot only).
+    pub flashlight: HeadlightMode,
+    // How dark nights get, 0 (bright) .. 1 (pitch black). Drives the
+    // ambient floor via `night_floor_for` (slider in the lighting window).
+    pub darkness: f32,
     // Lighting window visibility (toggled with `L`).
     pub ui_open: bool,
 }
@@ -67,6 +84,8 @@ impl Default for DayNightCycle {
             auto_cycle: true,
             speed: DEFAULT_DAY_SPEED,
             headlights: HeadlightMode::Auto,
+            flashlight: HeadlightMode::Auto,
+            darkness: DEFAULT_DARKNESS,
             ui_open: false,
         }
     }
@@ -87,10 +106,23 @@ pub fn daylight_factor(time_hours: f32) -> f32 {
     sun_elevation(time_hours).clamp(0.0, 1.0)
 }
 
-// Ambient brightness for the hour: bright day, dim blue night floor. Pure.
-pub fn ambient_brightness_for(time_hours: f32) -> f32 {
+// Night ambient floor for a darkness setting: 0 = bright night (0.5),
+// 1 = pitch black (0.0). Default 0.8 lands on the classic 0.10 floor. Pure.
+pub fn night_floor_for(darkness: f32) -> f32 {
+    (1.0 - darkness.clamp(0.0, 1.0)) * 0.5
+}
+
+// Ambient brightness for the hour: bright day, `night_floor` at night. Pure.
+pub fn ambient_brightness_for(time_hours: f32, night_floor: f32) -> f32 {
     let day = daylight_factor(time_hours);
-    NIGHT_AMBIENT + (1.0 - NIGHT_AMBIENT) * day.powf(0.65)
+    night_floor + (1.0 - night_floor) * day.powf(0.65)
+}
+
+// Moon wash strength: full `MOON_INTENSITY` on bright nights, fading to
+// zero at full darkness — Darkness governs the whole night (ambient floor
+// + moon), so 100% is true black outside your own lights. Pure.
+pub fn moon_wash_for(time_hours: f32, darkness: f32) -> f32 {
+    MOON_INTENSITY * (1.0 - daylight_factor(time_hours)) * (1.0 - darkness.clamp(0.0, 1.0))
 }
 
 // Ambient tint: white by day, deep blue at night, warm flash at dawn/dusk.
@@ -117,13 +149,18 @@ pub fn is_night(time_hours: f32) -> bool {
     sun_elevation(time_hours) < 0.06
 }
 
-// Whether the headlight cone should be lit under this cycle state. Pure.
-pub fn headlights_wanted(cycle: &DayNightCycle) -> bool {
-    match cycle.headlights {
+// Whether a light with this mode should be lit at this hour. Pure.
+pub fn mode_wanted(mode: HeadlightMode, time_hours: f32) -> bool {
+    match mode {
         HeadlightMode::On => true,
         HeadlightMode::Off => false,
-        HeadlightMode::Auto => is_night(cycle.time_hours),
+        HeadlightMode::Auto => is_night(time_hours),
     }
+}
+
+// Whether the headlight cone should be lit under this cycle state. Pure.
+pub fn headlights_wanted(cycle: &DayNightCycle) -> bool {
+    mode_wanted(cycle.headlights, cycle.time_hours)
 }
 
 // Headlight cone origin in world space: vehicle center pushed `forward`
@@ -150,6 +187,10 @@ pub struct HeadlightCone;
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WalkerLantern;
 
+// Marker on the player flashlight cone entity (hand-held, faces travel).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct WalkerFlashlight;
+
 // Marker on the camera-following moon fill light.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct MoonFill;
@@ -173,6 +214,7 @@ impl Plugin for LightingPlugin {
                     sync_ambient,
                     follow_truck_headlight,
                     follow_walker_lantern,
+                    follow_walker_flashlight,
                     follow_moon_fill,
                     tag_occluders,
                 ),
@@ -194,7 +236,10 @@ fn ensure_camera_config(
     for entity in &query {
         commands.entity(entity).insert(FireflyConfig {
             ambient_color: Color::srgb(1.0, 1.0, 1.0),
-            ambient_brightness: ambient_brightness_for(DEFAULT_START_HOUR),
+            ambient_brightness: ambient_brightness_for(
+                DEFAULT_START_HOUR,
+                night_floor_for(DEFAULT_DARKNESS),
+            ),
             soft_shadows: true,
             z_sorting: true,
             ..default()
@@ -238,6 +283,22 @@ fn spawn_lights(mut commands: Commands) {
             radius: LANTERN_RADIUS,
             angle: LightAngle::FULL,
             cast_shadows: false,
+            ..default()
+        },
+        Transform::from_xyz(0.0, 0.0, 5.0),
+    ));
+    // Player flashlight: hand-held cone facing travel (like a torch).
+    commands.spawn((
+        WalkerFlashlight,
+        PointLight2d {
+            color: Color::srgb_u8(255, 242, 214),
+            intensity: FLASHLIGHT_INTENSITY,
+            radius: FLASHLIGHT_RADIUS,
+            angle: LightAngle {
+                inner: FLASHLIGHT_INNER_DEG,
+                outer: FLASHLIGHT_OUTER_DEG,
+            },
+            cast_shadows: true,
             ..default()
         },
         Transform::from_xyz(0.0, 0.0, 5.0),
@@ -289,16 +350,17 @@ fn sync_ambient(
     mut configs: Query<&mut FireflyConfig>,
     mut moon: Query<&mut PointLight2d, With<MoonFill>>,
 ) {
-    let brightness = ambient_brightness_for(cycle.time_hours);
+    let floor = night_floor_for(cycle.darkness);
+    let brightness = ambient_brightness_for(cycle.time_hours, floor);
     let rgb = ambient_color_for(cycle.time_hours);
     for mut config in &mut configs {
         config.ambient_brightness = brightness;
         config.ambient_color = Color::srgb(rgb[0], rgb[1], rgb[2]);
     }
-    // Moon wash fades in as daylight dies (0 by day, gentle at night).
-    let night = 1.0 - daylight_factor(cycle.time_hours);
+    // Moon wash fades in as daylight dies — and obeys Darkness, so the
+    // slider owns the whole night (at 100% only your own lights remain).
     for mut light in &mut moon {
-        light.intensity = 0.55 * night;
+        light.intensity = moon_wash_for(cycle.time_hours, cycle.darkness);
     }
 }
 
@@ -338,6 +400,31 @@ fn follow_walker_lantern(
         transform.translation.x = walker.pos.x;
         transform.translation.y = walker.pos.y;
         light.intensity = if lit { LANTERN_INTENSITY } else { 0.0 };
+    }
+}
+
+// Player flashlight cone: glued ahead of the walker, aimed along the facing
+// (same UP-mapping as the headlight: rotation = heading - PI/2). Only
+// meaningful on foot — driving puts the torch away.
+fn follow_walker_flashlight(
+    walker: Res<crate::walk::WalkState>,
+    cycle: Res<DayNightCycle>,
+    avatar: Option<Res<crate::avatar::AvatarMode>>,
+    mut query: Query<(&mut Transform, &mut PointLight2d), With<WalkerFlashlight>>,
+) {
+    let on_foot = avatar.as_ref().is_some_and(|a| a.on_foot());
+    let lit = on_foot && mode_wanted(cycle.flashlight, cycle.time_hours);
+    let mount = HeadlightMount {
+        forward_px: FLASHLIGHT_FORWARD_PX,
+        side_px: 0.0,
+        ..HeadlightMount::default()
+    };
+    let origin = headlight_origin(walker.pos, walker.heading, &mount);
+    for (mut transform, mut light) in &mut query {
+        transform.translation.x = origin.x;
+        transform.translation.y = origin.y;
+        transform.rotation = Quat::from_rotation_z(walker.heading - PI / 2.0);
+        light.intensity = if lit { FLASHLIGHT_INTENSITY } else { 0.0 };
     }
 }
 
@@ -439,12 +526,35 @@ fn lighting_ui_system(
                 ui.selectable_value(&mut cycle.headlights, HeadlightMode::On, "On");
                 ui.selectable_value(&mut cycle.headlights, HeadlightMode::Off, "Off");
             });
+            ui.horizontal(|ui| {
+                ui.label("flashlight:")
+                    .on_hover_text("Hand-held cone while on foot");
+                ui.selectable_value(&mut cycle.flashlight, HeadlightMode::Auto, "Auto");
+                ui.selectable_value(&mut cycle.flashlight, HeadlightMode::On, "On");
+                ui.selectable_value(&mut cycle.flashlight, HeadlightMode::Off, "Off");
+            });
+            let mut darkness_pct = cycle.darkness * 100.0;
+            if ui
+                .add(
+                    bevy_egui::egui::Slider::new(&mut darkness_pct, 0.0..=100.0)
+                        .text("darkness")
+                        .suffix("%"),
+                )
+                .on_hover_text("How dark nights get (ambient floor)")
+                .changed()
+            {
+                cycle.darkness = (darkness_pct / 100.0).clamp(0.0, 1.0);
+            }
             if ui.small_button("midnight (N)").clicked() {
                 cycle.time_hours = 0.0;
             }
             ui.small(format!(
-                "ambient {:.2} · cone {:.0}px · {:.0}°/{:.0}° · mount +{:.0}px",
-                ambient_brightness_for(cycle.time_hours),
+                "ambient {:.2} · moon {:.2} · cone {:.0}px · {:.0}°/{:.0}° · mount +{:.0}px",
+                ambient_brightness_for(
+                    cycle.time_hours,
+                    night_floor_for(cycle.darkness)
+                ),
+                moon_wash_for(cycle.time_hours, cycle.darkness),
                 mount.radius_px,
                 mount.inner_deg,
                 mount.outer_deg,
@@ -466,11 +576,48 @@ mod lighting_tests {
 
     #[test]
     fn noon_is_bright_midnight_is_dark() {
-        let noon = ambient_brightness_for(12.0);
-        let midnight = ambient_brightness_for(0.0);
+        let floor = night_floor_for(DEFAULT_DARKNESS);
+        assert!((floor - 0.10).abs() < 1e-6, "floor: {floor}");
+        let noon = ambient_brightness_for(12.0, floor);
+        let midnight = ambient_brightness_for(0.0, floor);
         assert!(noon > 0.95, "noon: {noon}");
-        assert!((midnight - NIGHT_AMBIENT).abs() < 1e-6, "midnight: {midnight}");
-        assert!(ambient_brightness_for(6.0) < noon);
+        assert!((midnight - floor).abs() < 1e-6, "midnight: {midnight}");
+        assert!(ambient_brightness_for(6.0, floor) < noon);
+    }
+
+    #[test]
+    fn darkness_slider_maps_to_night_floor() {
+        assert!((night_floor_for(0.0) - 0.5).abs() < 1e-6);
+        assert!((night_floor_for(1.0) - 0.0).abs() < 1e-6);
+        // Out-of-range clamps instead of inverting the night.
+        assert!((night_floor_for(-2.0) - 0.5).abs() < 1e-6);
+        assert!((night_floor_for(9.0) - 0.0).abs() < 1e-6);
+        // Darker slider = darker midnight, noon untouched.
+        let dim = ambient_brightness_for(0.0, night_floor_for(1.0));
+        let bright = ambient_brightness_for(0.0, night_floor_for(0.0));
+        assert!(dim < bright);
+        assert!((ambient_brightness_for(12.0, 0.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn flashlight_modes_match_headlight_semantics() {
+        assert!(mode_wanted(HeadlightMode::Auto, 0.0));
+        assert!(!mode_wanted(HeadlightMode::Auto, 12.0));
+        assert!(mode_wanted(HeadlightMode::On, 12.0));
+        assert!(!mode_wanted(HeadlightMode::Off, 0.0));
+    }
+
+    #[test]
+    fn moon_wash_obeys_darkness() {
+        // Bright night, slider left: full wash.
+        assert!((moon_wash_for(0.0, 0.0) - MOON_INTENSITY).abs() < 1e-6);
+        // Full darkness: no wash — only your own lights remain.
+        assert!((moon_wash_for(0.0, 1.0)).abs() < 1e-6);
+        // Daytime: no wash whatever the slider says.
+        assert!((moon_wash_for(12.0, 0.0)).abs() < 1e-6);
+        // Default 80%: a faint remnant, well under the old always-0.55.
+        let d = moon_wash_for(0.0, DEFAULT_DARKNESS);
+        assert!(d > 0.0 && d < 0.2, "wash: {d}");
     }
 
     #[test]
