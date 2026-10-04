@@ -7,7 +7,8 @@
 //! brush, and `Props` clicks stamp decor sprites (trees, bushes) from the
 //! prop registry. Camera pans with WASD/arrows (or middle/right-drag) and
 //! zooms with the wheel about the cursor while editing (in Paint the wheel
-//! sizes the brush instead — hold Ctrl to zoom there).
+//! sizes the brush instead — hold Ctrl to zoom there); Ctrl + `+`/`-`
+//! zooms from the keyboard anywhere.
 //! Maps save to / load from `data/maps/*.xml` via [`crate::map_data`].
 //!
 //! The editor coexists with the driving world on purpose: the same spline
@@ -366,6 +367,18 @@ fn editor_camera_system(
     for ev in wheel.read() {
         zoom += ev.y;
     }
+    // Keyboard zoom: Ctrl + `+`/`=` zooms in, Ctrl + `-` zooms out
+    // (numpad `+`/`-` included). Smooth while held, about the screen center
+    // — keys have no cursor to anchor to, so the wheel keeps the fancier
+    // zoom-about-cursor above. Typing in a text field wins (same rule as
+    // panning above).
+    if !typing && ctrl {
+        let zoom_in = down(KeyCode::Equal) || down(KeyCode::NumpadAdd);
+        let zoom_out = down(KeyCode::Minus) || down(KeyCode::NumpadSubtract);
+        if zoom_in != zoom_out {
+            proj.scale = keyboard_zoom_step(proj.scale, zoom_in, time.delta_secs());
+        }
+    }
     if zoom != 0.0 && !over_ui && !brush_mode {
         let old_scale = proj.scale;
         let new_scale = (old_scale * (1.0 - 0.12 * zoom).exp()).clamp(0.1, 8.0);
@@ -390,6 +403,24 @@ fn editor_camera_system(
             proj.scale = new_scale;
         }
     }
+}
+
+// Keyboard zoom step for Ctrl + `+`/`-`: smooth exponential zoom about the
+// screen center (keys have no pointer to anchor to, unlike the wheel).
+// `zoom_in` picks the direction; `dt` scales it so holding the keys glides
+// instead of jumping. Clamped to the same 0.1..8.0 range as wheel zoom.
+// Pure — unit-tested below.
+fn keyboard_zoom_step(scale: f32, zoom_in: bool, dt: f32) -> f32 {
+    if dt <= 0.0 {
+        return scale.clamp(0.1, 8.0);
+    }
+    let rate = 1.5 * dt;
+    let next = if zoom_in {
+        scale * (-rate).exp()
+    } else {
+        scale * rate.exp()
+    };
+    next.clamp(0.1, 8.0)
 }
 
 // Average of every control point (origin when the map is empty).
@@ -1911,7 +1942,7 @@ fn editor_ui_system(
                     ui.small("cursor —");
                 }
             }
-            ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · middle/right-drag pans · P closes · Esc deselects, then closes");
+            ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · Ctrl + +/- zooms too · middle/right-drag pans · P closes · Esc deselects, then closes");
             ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point/prop · 1 Select · 2 Draw · 3 Paint · 4 Props");
             ui.small(format!(
                 "{} roads · {} points · {} terrains · {} dabs · {} props{}",
@@ -2126,6 +2157,34 @@ mod map_editor_tests {
         assert_eq!(nearest_point(&map, Vec2::new(500.0, 505.0), 10.0), Some((1, 0)));
         // Too far away grabs nothing.
         assert_eq!(nearest_point(&map, Vec2::new(300.0, 300.0), 10.0), None);
+    }
+
+    #[test]
+    fn keyboard_zoom_steps_in_and_out() {
+        // One frame at 60 Hz each way: in shrinks the scale (closer), out
+        // grows it, by the same exponential bite.
+        let dt = 1.0 / 60.0;
+        let closer = keyboard_zoom_step(1.0, true, dt);
+        let farther = keyboard_zoom_step(1.0, false, dt);
+        assert!(closer < 1.0, "never zoomed in: {closer}");
+        assert!(farther > 1.0, "never zoomed out: {farther}");
+        assert!(
+            (closer * farther - 1.0).abs() < 1e-5,
+            "in/out should mirror: {closer} vs {farther}"
+        );
+        // Holding the keys glides: a full second moves a lot further than
+        // one frame.
+        let held = keyboard_zoom_step(1.0, true, 1.0);
+        assert!(held < closer, "holding should keep zooming: {held}");
+    }
+
+    #[test]
+    fn keyboard_zoom_clamps_and_noops() {
+        // Same walls as the wheel (0.1..8.0) — keys can never lose the map.
+        assert_eq!(keyboard_zoom_step(0.05, true, 1.0), 0.1);
+        assert_eq!(keyboard_zoom_step(50.0, false, 1.0), 8.0);
+        // Zero dt still clamps a stray scale instead of passing it through.
+        assert_eq!(keyboard_zoom_step(50.0, true, 0.0), 8.0);
     }
 
     #[test]

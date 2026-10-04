@@ -33,10 +33,10 @@ its calendar hour into `TimeOfDay` — lighting follows with zero changes.
   states an explicit mount as the example). Auto mode lights the cone at night,
   manual `On`/`Off` override in the window. Switching rigs re-mounts the cone
   the same frame (throw + spread update live, not just at spawn).
-- **Walker lantern + flashlight** — a subtle warm pool around the player on
-  foot (dim by design) plus a hand-held flashlight cone facing travel, a
-  touch softer than car headlights, both with their own Auto/On/Off toggle.
-  The cone casts shadows; both sleep while driving.
+- **Walker lantern + flashlight** — a tight subtle warm pool around the
+  player on foot (130px, dim by design) plus a hand-held flashlight cone
+  facing travel, a touch softer than car headlights, both with their own
+  Auto/On/Off toggle. The cone casts shadows; both sleep while driving.
 - **Darkness slider** — `darkness` 0–100% governs the *whole* night: ambient
   floor (`night_floor_for`: 0% = bright 0.5 night, 100% = 0.0) *and* the moon
   wash (`moon_wash_for`: full 0.55 at 0%, zero at 100%). Default 80% lands

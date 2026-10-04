@@ -27,9 +27,10 @@ pub const DEFAULT_DARKNESS: f32 = 0.8;
 // point are per-vehicle (see [`HeadlightMount`]) — these stay global.
 pub const HEADLIGHT_COLOR: (u8, u8, u8) = (255, 225, 160);
 pub const HEADLIGHT_INTENSITY: f32 = 2.2;
-// Walker lantern: subtle warm pool around the player on foot (dim by
-// design — the flashlight cone below does the real work).
-pub const LANTERN_RADIUS: f32 = 260.0;
+// Walker lantern: tight warm pool around the player on foot (dim by
+// design — the flashlight cone below does the real work). Kept small
+// (~a body-length each way) so the night still feels dark outside it.
+pub const LANTERN_RADIUS: f32 = 130.0;
 pub const LANTERN_INTENSITY: f32 = 0.7;
 // Player flashlight: hand-held cone facing travel, a touch softer than car
 // headlights. Origin sits just ahead of the walker.
@@ -587,6 +588,15 @@ mod lighting_tests {
         // Default 80%: a faint remnant, well under the old always-0.55.
         let d = moon_wash_for(0.0, DEFAULT_DARKNESS);
         assert!(d > 0.0 && d < 0.2, "wash: {d}");
+    }
+
+    #[test]
+    fn walker_lantern_is_a_tight_pool() {
+        // The ambient pool stays small on purpose (~a body-length each way)
+        // so the night still feels dark outside it — the flashlight cone
+        // does the real seeing, not the glow.
+        assert!((LANTERN_RADIUS - 130.0).abs() < 1e-6);
+        assert!(LANTERN_RADIUS < FLASHLIGHT_RADIUS);
     }
 
     #[test]
