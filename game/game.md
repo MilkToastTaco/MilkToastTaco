@@ -44,6 +44,9 @@
   Missing texture/file = no roads, never a broken game.
 - Art lives once at the repo root (`assets/` — 2D, 3D, logos); the game
   keeps no per-crate copy and resolves it at startup.
+- Day clock: `src/day_cycle.rs` (`DayCyclePlugin`, `TimeOfDay` resource —
+  24h wrap, auto-cycle + speed, paused in the editor). Lighting reads it;
+  the dormant calendar sim can feed it later with one bridge system.
 - Lighting + shadows: `src/lighting.rs` (`LightingPlugin`, real-time 2D
   lights via `bevy_firefly`) — auto day/night cycle (ambient brightness +
   tint, moon fill trailing the camera), per-vehicle headlight cone

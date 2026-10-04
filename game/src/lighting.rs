@@ -1,16 +1,15 @@
-//! Day/night cycle + real 2D lighting and shadows (`lighting`).
+//! Day/night lighting + shadows (`lighting`).
 //!
 //! Real lights come from `bevy_firefly` (Firefly): one [`FireflyConfig`] on
 //! the follow camera drives the ambient day/night level, while entities carry
-//! [`PointLight2d`] (truck headlight cone, walker lantern, moon fill) and
-//! [`Occluder2d`] (trees, truck, walker) for dynamic soft shadows.
+//! [`PointLight2d`] (truck headlight cone, walker lantern + flashlight, moon
+//! fill) and [`Occluder2d`] (trees, truck, walker) for dynamic soft shadows.
 //!
-//! The headlight cone is per-vehicle: the catalog resolves each def's
-//! `<arcade headlight_*>` attrs into a [`HeadlightMount`] resource (see
-//! `crate::drive`), and the follow system below glues the cone to that
-//! mount every frame — origin ahead of the bumper, throw + spread per rig.
+//! The clock lives next door in [`crate::day_cycle`] ([`TimeOfDay`]) — this
+//! module only turns hours into light. The headlight cone mount is
+//! per-vehicle ([`HeadlightMount`], resolved from `<arcade headlight_*>`).
 //!
-//! Pure time-of-day math ([`sun_elevation`], [`ambient_for_time`], ...) is
+//! Pure sun math ([`sun_elevation`], [`ambient_brightness_for`], ...) is
 //! dependency-free and unit-tested below; the [`LightingPlugin`] only wires
 //! it into Bevy resources each frame.
 
@@ -18,14 +17,11 @@ use bevy::prelude::*;
 use bevy_firefly::prelude::*;
 use std::f32::consts::PI;
 
+use crate::day_cycle::{DEFAULT_START_HOUR, TimeOfDay, clock_label, wrap_time};
 use crate::drive::HeadlightMount;
 
-// Full day length at the default speed: 24 game-hours over 6 real minutes.
-pub const DEFAULT_DAY_SPEED: f32 = 24.0 / 360.0;
-// Game-hour the world starts at (late morning, bright).
-pub const DEFAULT_START_HOUR: f32 = 10.0;
-// Night ambient floor so unlit areas stay readable, never pitch black.
-// (Replaced by the per-player `darkness` slider — see `night_floor_for`.)
+// How dark nights get by default, 0 (bright) .. 1 (pitch black).
+// (Lives on `DayNightCycle.darkness` at runtime — slider in the window.)
 pub const DEFAULT_DARKNESS: f32 = 0.8;
 // Headlight cone color + intensity: warm halogen. Throw, spread, and mount
 // point are per-vehicle (see [`HeadlightMount`]) — these stay global.
@@ -58,15 +54,10 @@ pub enum HeadlightMode {
     Off,
 }
 
-// Wall-clock of the world. Single resource (one world, one sun).
+// Lighting preferences (the clock itself lives in `crate::day_cycle`).
+// Single resource: one world, one set of switches.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct DayNightCycle {
-    // Game hour in [0, 24).
-    pub time_hours: f32,
-    // Advance automatically when true.
-    pub auto_cycle: bool,
-    // Game-hours advanced per real second.
-    pub speed: f32,
     pub headlights: HeadlightMode,
     // Player flashlight mode (same Auto/On/Off semantics, on-foot only).
     pub flashlight: HeadlightMode,
@@ -80,20 +71,12 @@ pub struct DayNightCycle {
 impl Default for DayNightCycle {
     fn default() -> Self {
         DayNightCycle {
-            time_hours: DEFAULT_START_HOUR,
-            auto_cycle: true,
-            speed: DEFAULT_DAY_SPEED,
             headlights: HeadlightMode::Auto,
             flashlight: HeadlightMode::Auto,
             darkness: DEFAULT_DARKNESS,
             ui_open: false,
         }
     }
-}
-
-// Hours wrapped into [0, 24). Pure.
-pub fn wrap_time(hours: f32) -> f32 {
-    hours.rem_euclid(24.0)
 }
 
 // Sun height: 1 at noon, 0 at 6am/6pm, -1 at midnight. Pure.
@@ -158,25 +141,12 @@ pub fn mode_wanted(mode: HeadlightMode, time_hours: f32) -> bool {
     }
 }
 
-// Whether the headlight cone should be lit under this cycle state. Pure.
-pub fn headlights_wanted(cycle: &DayNightCycle) -> bool {
-    mode_wanted(cycle.headlights, cycle.time_hours)
-}
-
 // Headlight cone origin in world space: vehicle center pushed `forward`
 // along travel plus `side` lateral (+ = left of travel). Pure.
 pub fn headlight_origin(pos: Vec2, heading: f32, mount: &HeadlightMount) -> Vec2 {
     let fwd = Vec2::new(heading.cos(), heading.sin());
     let side = Vec2::new(-fwd.y, fwd.x);
     pos + fwd * mount.forward_px + side * mount.side_px
-}
-
-// Clock label for the UI (`21:30`). Pure.
-pub fn clock_label(time_hours: f32) -> String {
-    let t = wrap_time(time_hours);
-    let h = t.floor() as u32;
-    let m = ((t - h as f32) * 60.0).floor() as u32;
-    format!("{h:02}:{m:02}")
 }
 
 // Marker on the truck headlight cone entity.
@@ -195,7 +165,9 @@ pub struct WalkerFlashlight;
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct MoonFill;
 
-// Bevy plugin: owns the cycle resource + light entities + per-frame sync.
+// Bevy plugin: owns the lighting switches + light entities + per-frame
+// sync. The clock itself comes from `crate::day_cycle` (ticked before us
+// in `run()` — worst case the light lags the hour by one frame).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LightingPlugin;
 
@@ -209,7 +181,6 @@ impl Plugin for LightingPlugin {
                 Update,
                 (
                     ensure_camera_config,
-                    tick_day_night,
                     toggle_lighting_ui,
                     sync_ambient,
                     follow_truck_headlight,
@@ -318,22 +289,6 @@ fn spawn_lights(mut commands: Commands) {
     ));
 }
 
-// Advance the clock when auto-cycle is on. Paused while the Map Editor owns
-// the frame (editing is timeless — light shouldn't race the spline work).
-fn tick_day_night(
-    time: Res<Time>,
-    mut cycle: ResMut<DayNightCycle>,
-    editor: Option<Res<crate::map_editor::EditorMode>>,
-) {
-    if editor.as_ref().is_some_and(|m| m.active) {
-        return;
-    }
-    if !cycle.auto_cycle {
-        return;
-    }
-    cycle.time_hours = wrap_time(cycle.time_hours + cycle.speed * time.delta_secs());
-}
-
 // `L` toggles the lighting window (keyboard-only, like `V`/`Tab`).
 fn toggle_lighting_ui(
     keys: Res<ButtonInput<KeyCode>>,
@@ -346,13 +301,14 @@ fn toggle_lighting_ui(
 
 // Push the clock into the camera ambient + moon fill each frame.
 fn sync_ambient(
+    clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
     mut configs: Query<&mut FireflyConfig>,
     mut moon: Query<&mut PointLight2d, With<MoonFill>>,
 ) {
     let floor = night_floor_for(cycle.darkness);
-    let brightness = ambient_brightness_for(cycle.time_hours, floor);
-    let rgb = ambient_color_for(cycle.time_hours);
+    let brightness = ambient_brightness_for(clock.time_hours, floor);
+    let rgb = ambient_color_for(clock.time_hours);
     for mut config in &mut configs {
         config.ambient_brightness = brightness;
         config.ambient_color = Color::srgb(rgb[0], rgb[1], rgb[2]);
@@ -360,7 +316,7 @@ fn sync_ambient(
     // Moon wash fades in as daylight dies — and obeys Darkness, so the
     // slider owns the whole night (at 100% only your own lights remain).
     for mut light in &mut moon {
-        light.intensity = moon_wash_for(cycle.time_hours, cycle.darkness);
+        light.intensity = moon_wash_for(clock.time_hours, cycle.darkness);
     }
 }
 
@@ -369,12 +325,13 @@ fn sync_ambient(
 // rotation = heading - PI/2 (see spawn comment).
 fn follow_truck_headlight(
     car: Res<crate::drive::DriveState>,
+    clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
     mount: Res<HeadlightMount>,
     mut query: Query<(&mut Transform, &mut PointLight2d), With<HeadlightCone>>,
 ) {
     let origin = headlight_origin(car.pos, car.heading, &mount);
-    let on = headlights_wanted(&cycle);
+    let on = mode_wanted(cycle.headlights, clock.time_hours);
     for (mut transform, mut light) in &mut query {
         transform.translation.x = origin.x;
         transform.translation.y = origin.y;
@@ -391,11 +348,13 @@ fn follow_truck_headlight(
 // Walker lantern trails the walker, lit only at night (or forced on).
 fn follow_walker_lantern(
     walker: Res<crate::walk::WalkState>,
+    clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
     avatar: Option<Res<crate::avatar::AvatarMode>>,
     mut query: Query<(&mut Transform, &mut PointLight2d), With<WalkerLantern>>,
 ) {
-    let lit = headlights_wanted(&cycle) && avatar.as_ref().is_some_and(|a| a.on_foot());
+    let lit = mode_wanted(cycle.flashlight, clock.time_hours)
+        && avatar.as_ref().is_some_and(|a| a.on_foot());
     for (mut transform, mut light) in &mut query {
         transform.translation.x = walker.pos.x;
         transform.translation.y = walker.pos.y;
@@ -408,12 +367,13 @@ fn follow_walker_lantern(
 // meaningful on foot — driving puts the torch away.
 fn follow_walker_flashlight(
     walker: Res<crate::walk::WalkState>,
+    clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
     avatar: Option<Res<crate::avatar::AvatarMode>>,
     mut query: Query<(&mut Transform, &mut PointLight2d), With<WalkerFlashlight>>,
 ) {
     let on_foot = avatar.as_ref().is_some_and(|a| a.on_foot());
-    let lit = on_foot && mode_wanted(cycle.flashlight, cycle.time_hours);
+    let lit = on_foot && mode_wanted(cycle.flashlight, clock.time_hours);
     let mount = HeadlightMount {
         forward_px: FLASHLIGHT_FORWARD_PX,
         side_px: 0.0,
@@ -469,9 +429,11 @@ fn tag_occluders(
     }
 }
 
-// Lighting window: clock slider, auto-cycle, headlight mode. Runs in the
-// egui pass (requires `EguiPlugin`, registered before this plugin).
+// Lighting window: clock slider, auto-cycle, light modes, darkness. The
+// clock itself is `TimeOfDay` (see `crate::day_cycle`); this owns the rest.
+// Runs in the egui pass (requires `EguiPlugin`).
 fn lighting_ui_system(
+    mut clock: ResMut<TimeOfDay>,
     mut cycle: ResMut<DayNightCycle>,
     mount: Res<HeadlightMount>,
     mut contexts: bevy_egui::EguiContexts,
@@ -480,7 +442,7 @@ fn lighting_ui_system(
     // `N` jumps straight to night for shadow ogling; `L` toggles (handled
     // in `toggle_lighting_ui` — kept separate so UI + key stay in sync).
     if keys.just_pressed(KeyCode::KeyN) {
-        cycle.time_hours = 0.0;
+        clock.time_hours = 0.0;
         cycle.ui_open = true;
     }
     if !cycle.ui_open {
@@ -489,14 +451,14 @@ fn lighting_ui_system(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    bevy_egui::egui::Window::new(format!("Lighting ☀ {} (L)", clock_label(cycle.time_hours)))
+    bevy_egui::egui::Window::new(format!("Lighting ☀ {} (L)", clock_label(clock.time_hours)))
         .id("mtt_lighting_window".into())
         .default_size([300.0, 220.0])
         .resizable(true)
         .show(ctx, |ui| {
-            let night = is_night(cycle.time_hours);
+            let night = is_night(clock.time_hours);
             ui.label(if night { "🌙 night" } else { "☀ day" });
-            let mut hours = cycle.time_hours;
+            let mut hours = clock.time_hours;
             if ui
                 .add(
                     bevy_egui::egui::Slider::new(&mut hours, 0.0..=24.0)
@@ -505,10 +467,10 @@ fn lighting_ui_system(
                 )
                 .changed()
             {
-                cycle.time_hours = wrap_time(hours);
+                clock.time_hours = wrap_time(hours);
             }
-            ui.checkbox(&mut cycle.auto_cycle, "auto-cycle day/night");
-            let mut speed = cycle.speed;
+            ui.checkbox(&mut clock.auto_cycle, "auto-cycle day/night");
+            let mut speed = clock.speed;
             if ui
                 .add(
                     bevy_egui::egui::Slider::new(&mut speed, 0.0..=1.0)
@@ -517,7 +479,7 @@ fn lighting_ui_system(
                 )
                 .changed()
             {
-                cycle.speed = speed.max(0.0);
+                clock.speed = speed.max(0.0);
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -528,7 +490,7 @@ fn lighting_ui_system(
             });
             ui.horizontal(|ui| {
                 ui.label("flashlight:")
-                    .on_hover_text("Hand-held cone while on foot");
+                    .on_hover_text("Hand-held cone + glow while on foot");
                 ui.selectable_value(&mut cycle.flashlight, HeadlightMode::Auto, "Auto");
                 ui.selectable_value(&mut cycle.flashlight, HeadlightMode::On, "On");
                 ui.selectable_value(&mut cycle.flashlight, HeadlightMode::Off, "Off");
@@ -546,15 +508,15 @@ fn lighting_ui_system(
                 cycle.darkness = (darkness_pct / 100.0).clamp(0.0, 1.0);
             }
             if ui.small_button("midnight (N)").clicked() {
-                cycle.time_hours = 0.0;
+                clock.time_hours = 0.0;
             }
             ui.small(format!(
                 "ambient {:.2} · moon {:.2} · cone {:.0}px · {:.0}°/{:.0}° · mount +{:.0}px",
                 ambient_brightness_for(
-                    cycle.time_hours,
+                    clock.time_hours,
                     night_floor_for(cycle.darkness)
                 ),
-                moon_wash_for(cycle.time_hours, cycle.darkness),
+                moon_wash_for(clock.time_hours, cycle.darkness),
                 mount.radius_px,
                 mount.inner_deg,
                 mount.outer_deg,
@@ -566,13 +528,6 @@ fn lighting_ui_system(
 #[cfg(test)]
 mod lighting_tests {
     use super::*;
-
-    #[test]
-    fn clock_wraps_past_midnight() {
-        assert!((wrap_time(25.5) - 1.5).abs() < 1e-6);
-        assert!((wrap_time(-1.0) - 23.0).abs() < 1e-6);
-        assert!((wrap_time(12.0) - 12.0).abs() < 1e-6);
-    }
 
     #[test]
     fn noon_is_bright_midnight_is_dark() {
@@ -629,20 +584,13 @@ mod lighting_tests {
     }
 
     #[test]
-    fn headlight_auto_follows_night_manual_wins() {
-        let mut cycle = DayNightCycle {
-            time_hours: 12.0,
-            headlights: HeadlightMode::Auto,
-            ..Default::default()
-        };
-        assert!(!headlights_wanted(&cycle));
-        cycle.time_hours = 0.0;
-        assert!(headlights_wanted(&cycle));
-        cycle.headlights = HeadlightMode::Off;
-        assert!(!headlights_wanted(&cycle));
-        cycle.headlights = HeadlightMode::On;
-        cycle.time_hours = 12.0;
-        assert!(headlights_wanted(&cycle));
+    fn headlight_modes_follow_night_manual_wins() {
+        // `mode_wanted` is the shared Auto/On/Off core behind headlights,
+        // lantern, and flashlight — spot-check it through all three modes.
+        assert!(!mode_wanted(HeadlightMode::Auto, 12.0));
+        assert!(mode_wanted(HeadlightMode::Auto, 0.0));
+        assert!(!mode_wanted(HeadlightMode::Off, 0.0));
+        assert!(mode_wanted(HeadlightMode::On, 12.0));
     }
 
     #[test]
@@ -660,13 +608,6 @@ mod lighting_tests {
         let o2 = headlight_origin(Vec2::ZERO, PI / 2.0, &mount);
         assert!((o2.x + 30.0).abs() < 1e-4, "origin: {o2:?}");
         assert!((o2.y - 120.0).abs() < 1e-4, "origin: {o2:?}");
-    }
-
-    #[test]
-    fn clock_label_reads_like_a_clock() {
-        assert_eq!(clock_label(0.0), "00:00");
-        assert_eq!(clock_label(12.0), "12:00");
-        assert_eq!(clock_label(21.5), "21:30");
     }
 
     #[test]

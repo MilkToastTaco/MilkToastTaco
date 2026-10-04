@@ -21,6 +21,7 @@ use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 
 pub mod avatar;
+pub mod day_cycle;
 pub mod drive;
 pub mod input;
 pub mod inventory;
@@ -50,6 +51,7 @@ pub mod inventory_system;
 
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
+pub use day_cycle::{DayCyclePlugin, TimeOfDay};
 pub use drive::{DriveInput, DriveParams, DriveState, HeadlightMount, PlayerTruck};
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
@@ -120,7 +122,10 @@ pub fn run() {
             // (missing art = skipped props, never a broken game).
             props::PropsPlugin,
             ScenePlugin,
-            // Day/night cycle + real 2D lights/shadows (Firefly) + sun blobs.
+            // Day clock (ticks hours; lighting + future sims read it).
+            day_cycle::DayCyclePlugin,
+            // Night lighting + shadows (Firefly): headlight cone, walker
+            // lantern + flashlight, moon fill, prop/truck occluders.
             // After the scene (needs the camera) + egui (owns a UI window).
             lighting::LightingPlugin,
             // Weight-based player sack from `data/items.xml` (Tab window).

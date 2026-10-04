@@ -1,10 +1,21 @@
-# Lighting + shadows (`game/src/lighting.rs`)
+# Lighting + shadows (`game/src/lighting.rs`, clock in `game/src/day_cycle.rs`)
 
 Real-time 2D lighting via [`bevy_firefly`](https://crates.io/crates/bevy_firefly)
 (`0.19`, tracks Bevy `0.19` 1:1 — see `Cargo.toml` workspace deps).
 `LightingPlugin` is registered in `game/src/lib.rs::run()` after the scene
-(needs the follow camera) — Egui ordering is irrelevant, the window draws in
+(needs the follow camera) and after `DayCyclePlugin` (owns the clock) —
+Egui ordering is irrelevant, the window draws in
 `EguiPrimaryContextPass` like the overlay.
+
+## The clock is its own system
+
+`game/src/day_cycle.rs` (`DayCyclePlugin`, `TimeOfDay` resource) owns
+time of day: 24-hour wrap, auto-cycle + speed, `clock_label`, ticking paused
+while the Map Editor is open. `lighting` only reads `TimeOfDay` to place the
+sun — it owns no time. The full calendar sim under
+`game/systems/gameplay/game_time_system/` is dormant (not compiled into the
+game); when it gets wired into the Bevy app, the bridge is one system copying
+its calendar hour into `TimeOfDay` — lighting follows with zero changes.
 
 ## What you get in game
 
@@ -43,17 +54,19 @@ Real-time 2D lighting via [`bevy_firefly`](https://crates.io/crates/bevy_firefly
   plus a readout line (`ambient · cone throw · spread · mount`). Hints in the
   status bar mention `L`.
 
-## Tuning knobs (`lighting.rs` top)
+## Tuning knobs (`lighting.rs` top, clock knobs in `day_cycle.rs`)
 
-`DEFAULT_DAY_SPEED`, `DEFAULT_START_HOUR` (10:00), `DEFAULT_DARKNESS` (`0.8`),
+`DEFAULT_DAY_SPEED`, `DEFAULT_START_HOUR` (10:00, in `day_cycle.rs`),
+`DEFAULT_DARKNESS` (`0.8`),
 `HEADLIGHT_COLOR`/`HEADLIGHT_INTENSITY` (warm halogen — throw/spread stay
 per-vehicle), `LANTERN_RADIUS`/`LANTERN_INTENSITY` (subtle 0.7 glow),
 `FLASHLIGHT_*` (1.9 cone, 560px throw, 30°/60° spread, 25px ahead),
-`MOON_RADIUS`.
-Pure clock math (`wrap_time`, `sun_elevation`, `daylight_factor`,
-`night_floor_for`, `ambient_brightness_for`, `ambient_color_for`, `is_night`,
-`mode_wanted`, `headlights_wanted`, `headlight_origin`, `clock_label`) is
-unit-tested (`lighting_tests`, 10 tests) — no window needed.
+`MOON_RADIUS`/`MOON_INTENSITY`.
+Pure clock math (`wrap_time`, `clock_label` in `day_cycle`; `sun_elevation`,
+`daylight_factor`, `night_floor_for`, `moon_wash_for`,
+`ambient_brightness_for`, `ambient_color_for`, `is_night`, `mode_wanted`,
+`headlight_origin` in `lighting`) is unit-tested (`day_cycle_tests` +
+`lighting_tests`, 12 tests) — no window needed.
 
 ## Firefly notes for future work
 
