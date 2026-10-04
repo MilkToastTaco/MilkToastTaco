@@ -23,8 +23,8 @@ use crate::map_data::{
     list_map_files, MAX_PROPS,
 };
 use crate::props::{
-    PreviewPropTile, PropLayer, PropTextures, PropTile, stamp_props, DEFAULT_PROP_KIND,
-    PROP_KINDS,
+    PreviewPropTile, PropCatalog, PropLayer, PropTextures, PropTile, active_prop_id,
+    stamp_props, DEFAULT_PROP_KIND,
 };
 use crate::roads::{RoadSpline, sample_spline, splines_from_map, stamp_network, RoadTextures, RoadTile};
 use crate::scene::RendererArgs;
@@ -113,8 +113,8 @@ pub struct EditorState {
     // Paint-tool palette selection: index into `map.terrains` (falls back
     // to entry 0 when out of range, `None` resolves when empty).
     pub active_terrain: Option<usize>,
-    // Props-tool registry selection: id into [`crate::props::PROP_KINDS`]
-    // (falls back to the default tree when unknown).
+    // Props-tool registry selection: id into the live [`PropCatalog`]
+    // (from `data/props.xml`; falls back to the default tree when unknown).
     pub active_prop: String,
 }
 
@@ -427,6 +427,7 @@ fn editor_pointer_system(
     cameras: Query<(&Camera, &GlobalTransform, &Projection)>,
     mut camera_moves: Query<&mut Transform, With<Camera>>,
     mut contexts: EguiContexts,
+    catalog: Option<Res<PropCatalog>>,
     mut pan_anchor: Local<Option<Vec2>>,
     mut paint_last: Local<Option<Vec2>>,
 ) {
@@ -781,7 +782,12 @@ fn editor_pointer_system(
                 );
                 return;
             }
-            let kind = active_prop_id(&state.active_prop).to_string();
+            // Resolve against the live catalog (headless tests have none —
+            // fall back to the default tree rather than stamping dead).
+            let kind = catalog
+                .as_ref()
+                .map(|c| active_prop_id(c, &state.active_prop).to_string())
+                .unwrap_or_else(|| DEFAULT_PROP_KIND.to_string());
             state.begin_change();
             state.map.props.push(MapProp::new(kind.clone(), world));
             state.selected_prop = Some(state.map.props.len() - 1);
@@ -805,16 +811,7 @@ fn nearest_prop(map: &MapData, world: Vec2, radius: f32) -> Option<usize> {
     best.map(|b| b.0)
 }
 
-// Resolve the Props-tool registry id: the active selection when it names a
-// registered kind, else the default tree (the stamp never lands dead —
-// unknown ids fall back instead of vanishing).
-fn active_prop_id(active: &str) -> &'static str {
-    PROP_KINDS
-        .iter()
-        .find(|d| d.kind == active)
-        .map(|d| d.kind)
-        .unwrap_or(DEFAULT_PROP_KIND)
-}
+
 
 // Nearest control point within `radius` world units (screen-constant via
 // the caller). Pure — unit-tested below.
@@ -968,6 +965,17 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
     }
 }
 
+// Bundled prop-stamp params (textures + catalog + collision world). One
+// `SystemParam` so the fat restamp systems stay under Bevy's per-system
+// parameter limit — the three always travel together (stamp art + rebuild
+// obstacles from the same file).
+#[derive(bevy::ecs::system::SystemParam)]
+struct PropStamp<'w> {
+    textures: Option<Res<'w, PropTextures>>,
+    catalog: Option<Res<'w, PropCatalog>>,
+    collision: Option<ResMut<'w, crate::collision::CollisionWorld>>,
+}
+
 // Editor open/close edges: the base layers ([`RoadTile`] roads +
 // [`TerrainTile`](crate::terrain::TerrainTile) dabs +
 // [`PropTile`](crate::props::PropTile) props, stamped at startup from
@@ -992,7 +1000,7 @@ fn editor_transition_system(
     base_props: Query<Entity, With<PropTile>>,
     preview_props: Query<Entity, With<PreviewPropTile>>,
     road_textures: Option<Res<RoadTextures>>,
-    prop_textures: Option<Res<PropTextures>>,
+    mut prop_stamp: PropStamp,
     mut terrain_cache: ResMut<TerrainRenderCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -1038,10 +1046,17 @@ fn editor_transition_system(
             let tiles = crate::roads::stamp_network(&mut commands, rt, &roads);
             bevy::log::info!("editor closed: restamped {tiles} tiles across {} roads", roads.len());
         }
-        if let Some(pt) = prop_textures.as_ref() {
+        if let (Some(pt), Some(catalog)) =
+            (prop_stamp.textures.as_ref(), prop_stamp.catalog.as_ref())
+        {
             let props = crate::props::active_props();
-            let n = crate::props::stamp_props(&mut commands, pt, &props, PropLayer::Base);
+            let n = crate::props::stamp_props(&mut commands, catalog, pt, &props, PropLayer::Base);
             bevy::log::info!("editor closed: restamped {n} props");
+            // Driving collides with what it sees: rebuild the obstacles
+            // from the same file just stamped.
+            if let Some(world) = prop_stamp.collision.as_mut() {
+                **world = crate::collision::rebuild_world(catalog, &props);
+            }
         }
         // Restamp the painted terrain + ground color from disk (unsaved
         // paint is kept in memory for the next open, like unsaved roads).
@@ -1085,7 +1100,7 @@ fn live_road_preview_system(
     mode: Res<EditorMode>,
     state: Res<EditorState>,
     road_textures: Option<Res<RoadTextures>>,
-    prop_textures: Option<Res<PropTextures>>,
+    prop_stamp: PropStamp,
     mut commands: Commands,
     preview_tiles: Query<Entity, With<PreviewRoadTile>>,
     preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
@@ -1128,7 +1143,11 @@ fn live_road_preview_system(
     );
     // Textures load async — don't record the key until both packs resolved,
     // or the preview would never appear once they arrive.
-    let (Some(rt), Some(pt)) = (road_textures.as_ref(), prop_textures.as_ref()) else {
+    let (Some(rt), Some(pt), Some(catalog)) = (
+        road_textures.as_ref(),
+        prop_stamp.textures.as_ref(),
+        prop_stamp.catalog.as_ref(),
+    ) else {
         return;
     };
     *last_key = key;
@@ -1159,8 +1178,9 @@ fn live_road_preview_system(
         }
     }
 
-    // Props from the working map (missing art = skipped props).
-    stamp_props(&mut commands, pt, &state.map.props, PropLayer::Preview);
+    // Props from the working map (missing art = skipped props). Preview
+    // only — collisions rebuild from the base layer on close, never here.
+    stamp_props(&mut commands, catalog, pt, &state.map.props, PropLayer::Preview);
 }
 
 // Hot reload: while driving (editor closed), watch `default.xml` and
@@ -1180,7 +1200,7 @@ fn hot_reload_system(
     base_props: Query<Entity, With<PropTile>>,
     preview_props: Query<Entity, With<PreviewPropTile>>,
     road_textures: Option<Res<RoadTextures>>,
-    prop_textures: Option<Res<PropTextures>>,
+    mut prop_stamp: PropStamp,
     mut terrain_cache: ResMut<TerrainRenderCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -1255,10 +1275,16 @@ fn hot_reload_system(
                 bevy::log::info!("Hot reload: restamped {} tiles from {}", tiles, path.display());
             }
 
-            // Stamp new props if art is loaded
-            if let Some(pt) = prop_textures.as_ref() {
-                let n = stamp_props(&mut commands, pt, &map.props, PropLayer::Base);
+            // Stamp new props if art is loaded (and keep collisions in
+            // step — the driven world restamps obstacles with the art).
+            if let (Some(pt), Some(catalog)) =
+                (prop_stamp.textures.as_ref(), prop_stamp.catalog.as_ref())
+            {
+                let n = stamp_props(&mut commands, catalog, pt, &map.props, PropLayer::Base);
                 bevy::log::info!("Hot reload: restamped {n} props");
+                if let Some(world) = prop_stamp.collision.as_mut() {
+                    **world = crate::collision::rebuild_world(catalog, &map.props);
+                }
             }
 
             // Ground base color + painted terrain from the reloaded file.
@@ -1305,10 +1331,12 @@ fn hot_reload_system(
 // (`is_pointer_over_egui` et al.), so clicks on these panels never leak
 // through to the world canvas. Don't move the pointer back to `Update`
 // without retesting click-through with the Draw tool armed.
+#[allow(clippy::too_many_arguments)]
 fn editor_ui_system(
     mode: Res<EditorMode>,
     mut state: ResMut<EditorState>,
     mut contexts: EguiContexts,
+    catalog: Option<Res<PropCatalog>>,
     mut nudge_active: Local<bool>,
     mut nudge_pre: Local<Option<(usize, usize, Vec2)>>,
     mut prop_nudge_active: Local<bool>,
@@ -1481,15 +1509,37 @@ fn editor_ui_system(
                 ui.heading(format!("Props ({})", state.map.props.len()));
                 ui.small("Select tool moves them · Del deletes");
             });
-            ui.horizontal(|ui| {
+            // Prop picker straight from the catalog (`data/props.xml` — new
+            // rows show up here with zero code changes). Each row names its
+            // collision so mappers see what blocks before stamping.
+            ui.horizontal_wrapped(|ui| {
                 ui.label("Kind:");
-                for def in PROP_KINDS {
-                    if ui
-                        .selectable_label(state.active_prop == def.kind, def.label)
-                        .on_hover_text(format!("Stamp '{}' with the Props tool (4)", def.kind))
-                        .clicked()
-                    {
-                        state.active_prop = def.kind.to_string();
+                match catalog.as_ref() {
+                    Some(catalog) if !catalog.is_empty() => {
+                        for def in &catalog.entries {
+                            let blocks = match (def.blocks_vehicle, def.blocks_walk) {
+                                (true, true) => "blocks car+foot",
+                                (true, false) => "blocks car",
+                                (false, true) => "blocks foot",
+                                _ => "decor",
+                            };
+                            if ui
+                                .selectable_label(
+                                    state.active_prop == def.id,
+                                    &def.label,
+                                )
+                                .on_hover_text(format!(
+                                    "Stamp '{}' with the Props tool (4) — {}",
+                                    def.id, blocks
+                                ))
+                                .clicked()
+                            {
+                                state.active_prop = def.id.clone();
+                            }
+                        }
+                    }
+                    _ => {
+                        ui.small("(prop catalog loading…)");
                     }
                 }
             });
@@ -2220,10 +2270,16 @@ mod map_editor_tests {
 
     #[test]
     fn active_prop_falls_back_to_default_tree() {
-        assert_eq!(active_prop_id("tree_medium_1"), "tree_medium_1");
-        assert_eq!(active_prop_id("bush_medium_1"), "bush_medium_1");
-        assert_eq!(active_prop_id("mega_tree_9000"), DEFAULT_PROP_KIND);
-        assert_eq!(active_prop_id(""), DEFAULT_PROP_KIND);
+        // Catalog-backed picker: known ids stick, unknown ones fall back to
+        // the default tree (the stamp never lands dead).
+        let catalog = crate::props::load_props_catalog();
+        assert_eq!(active_prop_id(&catalog, "tree_medium_1"), "tree_medium_1");
+        assert_eq!(
+            active_prop_id(&catalog, "traffic_cone_small1"),
+            "traffic_cone_small1"
+        );
+        assert_eq!(active_prop_id(&catalog, "mega_tree_9000"), DEFAULT_PROP_KIND);
+        assert_eq!(active_prop_id(&catalog, ""), DEFAULT_PROP_KIND);
     }
 
     #[test]

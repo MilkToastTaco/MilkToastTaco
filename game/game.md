@@ -38,6 +38,17 @@
   never leak through to the canvas. Saves to `data/maps/*.xml`; closing
   the editor restamps `default.xml` live so you drive what you drew —
   no restart. `Set active` publishes any file to `default.xml`.
+- Props: `src/props.rs` + `data/props.xml` (one `<prop>` row per placeable:
+  art under `assets/`, display size, `circle`/`rect` collider + offsets,
+  `blocks="vehicle,walk"` mask, shadow radius, Z). Trees block, bushes are
+  soft, cones nudge, arrows are paint; new props are one PNG + one XML row.
+  Editor Props tool (`4`) picks from the live catalog; unknown map kinds are
+  kept but skipped at stamp time.
+- Collision: `src/collision.rs` (`CollisionPlugin`) — push-out + slide:
+  static prop colliders stop the truck (oriented box) and the walker (disc),
+  and the parked car stops feet. Rebuilt on every base restamp so driving
+  collides with what it sees; editor previews never block. Pure math +
+  tested (`circle`/`OBB`/`SAT`).
 - Roads: `src/roads.rs` tiles the 2-lane texture along Catmull-Rom splines
   (pure + tested) and stamps `data/maps/default.xml` when it parses —
   saving the editor map as `default.xml` + restart is the full round trip.

@@ -403,19 +403,33 @@ fn follow_moon_fill(
     }
 }
 
-// Tag shadow casters with Firefly occluders once: props get a trunk-sized
-// circle, the truck + walker get body-sized shapes. Runs every frame but
+// Tag shadow casters with Firefly occluders once: props get their catalog
+// `occluder_radius` circle (0 = no shadow — bushes, decals, cones stay
+// light), the truck + walker get body-sized shapes. Runs every frame but
 // only touches entities missing the component (editor stamps new props).
+// Missing catalog/kind = no shadow (decor must never break lighting).
+#[allow(clippy::type_complexity)]
 fn tag_occluders(
     mut commands: Commands,
-    props: Query<Entity, (With<crate::props::PropTile>, Without<Occluder2d>)>,
+    props: Query<(Entity, &crate::props::PropKind), (With<crate::props::PropTile>, Without<Occluder2d>)>,
+    catalog: Option<Res<crate::props::PropCatalog>>,
     trucks: Query<Entity, (With<crate::drive::PlayerTruck>, Without<Occluder2d>)>,
     walkers: Query<Entity, (With<crate::walk::PlayerWalker>, Without<Occluder2d>)>,
 ) {
-    for entity in &props {
-        commands
-            .entity(entity)
-            .insert(Occluder2d::circle(42.0).with_z_sorting(true));
+    for (entity, kind) in &props {
+        // Catalog rows state their own shadow (`occluder_radius`, 0 = none);
+        // shadowless props are simply left alone (rechecked cheaply each
+        // frame until their kind resolves — never an error).
+        let radius = catalog
+            .as_ref()
+            .and_then(|c| c.get(&kind.0))
+            .map(|d| d.occluder_radius)
+            .unwrap_or(0.0);
+        if radius > 0.5 {
+            commands
+                .entity(entity)
+                .insert(Occluder2d::circle(radius).with_z_sorting(true));
+        }
     }
     for entity in &trucks {
         commands.entity(entity).insert(

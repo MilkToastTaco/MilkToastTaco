@@ -45,10 +45,12 @@ its calendar hour into `TimeOfDay` — lighting follows with zero changes.
   readout shows live `ambient` + `moon` numbers so the effect is checkable
   without eyeballing it. Noon is always full-bright regardless.
 - **Soft dynamic shadows** — `Occluder2d` tags (auto-attached once, so
-  editor-stamped props join in): trunk-sized circles on props, body rectangle
-  on the truck, small circle on the walker. `z_sorting` is on, so tree shadows
-  never swallow the truck roof. There are deliberately no fake blob shadows
-  under vehicles/the player — night occluders carry the depth.
+  editor-stamped props join in): each prop reads its own `occluder_radius`
+  from `data/props.xml` (trees cast trunk circles, bushes/decals/cones cast
+  none), body rectangle on the truck, small circle on the walker.
+  `z_sorting` is on, so tree shadows never swallow the truck roof. There are
+  deliberately no fake blob shadows under vehicles/the player — night
+  occluders carry the depth.
 - **Lighting window (`L`)** — clock slider, auto-cycle toggle + speed, headlight
   Auto/On/Off, midnight shortcut (`N` jumps to `00:00` and opens the window),
   plus a readout line (`ambient · cone throw · spread · mount`). Hints in the

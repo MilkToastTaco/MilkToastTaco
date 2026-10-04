@@ -1004,7 +1004,7 @@
   <dab terrain="dirt_1" x="-1430.3821" y="637.3729" radius="80" />
   <dab terrain="dirt_1" x="-1457.1721" y="629.2307" radius="80" />
   <dab terrain="dirt_1" x="-1483.8141" y="620.6166" radius="80" />
-  <prop kind="tree_medium_1" x="1030.4656" y="784.5894" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="795.1289" y="882.7699" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1542.4656" y="1027.7894" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1382.4656" y="739.78955" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1228.8657" y="944.5895" scale="1" rotation="0" />
@@ -1035,4 +1035,11 @@
   <prop kind="tree_medium_1" x="1920.0657" y="1642.1897" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="2035.2659" y="1770.1897" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="2003.2659" y="1923.7896" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="503.56915" y="876.35913" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10.769348" y="569.15936" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="145.16974" y="665.1595" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="266.76935" y="741.9593" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="593.16974" y="940.35925" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="-149.23065" y="498.7591" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="394.76935" y="805.9591" scale="1" rotation="0" />
 </map>

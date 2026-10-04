@@ -21,6 +21,7 @@ use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 
 pub mod avatar;
+pub mod collision;
 pub mod day_cycle;
 pub mod drive;
 pub mod input;
@@ -118,9 +119,13 @@ pub fn run() {
             // Painted terrain dabs + ground base color from the same file
             // (missing file = default green, never a broken game).
             terrain::TerrainPlugin,
-            // Static decor props (trees, bushes) from the same file
-            // (missing art = skipped props, never a broken game).
+            // Static decor props (trees, bushes, cones, gardens) from
+            // `data/props.xml` + the same map file (missing art = skipped
+            // props, never a broken game).
             props::PropsPlugin,
+            // Push-out blocking: props vs. vehicle/walker + parked car vs.
+            // walker (rebuilt every time the base prop layer restamps).
+            collision::CollisionPlugin,
             ScenePlugin,
             // Day clock (ticks hours; lighting + future sims read it).
             day_cycle::DayCyclePlugin,

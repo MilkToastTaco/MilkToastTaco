@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  props.xml - Milk Toast Taco static prop catalog.
+
+  The single placeable-props registry for the Map Editor's Props tool
+  (4) + the driving-world stamper (`game/src/props.rs`). To add a new
+  prop: drop the PNG under `assets/` and add one `<prop>` row here —
+  no code changes needed. Unknown `kind`s in map files are kept and
+  skipped at stamp time, so a newer catalog revives old maps.
+
+  Attributes per <prop> (all optional except `id` + `asset`):
+    id               Registry id, also the map file `kind="..."` (unique,
+                     lowercase_snake recommended, e.g. "tree_medium_1").
+    label            Human label for the editor Props picker (default: id).
+    asset            Art path UNDER the root `assets/` dir, e.g.
+                     "2D/world/objects/nature/tree_medium_1.png".
+    width/height     Base display size in world px (the map's per-placement
+                     `scale="..."` multiplies this). Should eyeball against
+                     the 180 px truck. Defaults: 100 x 100.
+    collision        "none" | "circle" | "rect" (default "none" — pure decor,
+                     never blocks; the safe fallback for typos too).
+    radius           Circle radius in px for collision="circle" (scaled by
+                     the map placement scale). Default 20.
+    rect_w/rect_h    Full width/height in px for collision="rect" (scaled by
+                     placement scale). Defaults 40 x 40.
+    offset_x/y       Collider center offset in px from the sprite center,
+                     in prop-local space (+x = prop right before its map
+                     rotation is applied). Lets the trunk sit below the
+                     canopy, etc. Defaults 0, 0.
+    blocks           Who the collider stops when `solid` (comma list, any of
+                     "vehicle", "walk" — with "car"/"truck" accepted as
+                     aliases for vehicle, "player"/"foot" for walk; "all" =
+                     both, "none" = neither). Default "all" whenever
+                     collision != "none", else "none".
+    solid            "true" | "false" master switch (default true when a
+                     collision shape is stated, else false). solid="false"
+                     stamps art only — handy for paint-like decals.
+    occluder_radius  Night-lighting shadow circle radius in px (0 = casts no
+                     shadow). Default 0. Trees state ~42 (trunk, not canopy).
+    z                Sprite Z layer (roads ~0.25, default prop 1.5 so props
+                     sit above roads and below the truck at 2.0). Default 1.5.
+
+  Parsing is lenient (same rule as maps/vehicles): bad rows warn + skip,
+  missing file = built-in tree+bush fallback so the game never breaks.
+-->
+<props>
+  <!-- ================= NATURE (solid canopies, trunk colliders) ================= -->
+
+  <prop id="tree_medium_1" label="Tree (medium)"
+        asset="2D/world/objects/nature/tree_medium_1.png"
+        width="150" height="150"
+        collision="circle" radius="38" offset_x="0" offset_y="-20"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="42" z="1.5" />
+
+  <!-- Bushes are soft decor: walk/drive straight through (matches the
+       pre-collision era where ALL props were non-blocking). Flip solid to
+       true + collision to circle if you want scratchy hedges. -->
+  <prop id="bush_medium_1" label="Bush (medium)"
+        asset="2D/world/objects/nature/bush_medium_1.png"
+        width="100" height="93"
+        collision="none"
+        blocks="none" solid="false"
+        occluder_radius="0" z="1.5" />
+
+  <!-- ================= STREET FURNITURE ================= -->
+
+  <!-- Small cone: solid nub. Radius ~12 px at scale 1. -->
+  <prop id="traffic_cone_small1" label="Traffic cone (small)"
+        asset="2D/world/objects/misc/traffic_cone_small1.png"
+        width="30" height="44"
+        collision="circle" radius="12" offset_x="0" offset_y="-8"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <!-- Painted road arrow: pure decal, never blocks, never shadows. -->
+  <prop id="road_arrow_white_1" label="Road arrow (white)"
+        asset="2D/world/objects/misc/road_arrow_white_1.png"
+        width="120" height="31"
+        collision="none"
+        blocks="none" solid="false"
+        occluder_radius="0" z="0.3" />
+
+  <!-- ================= FARMING ================= -->
+
+  <!-- Garden beds: solid boxes (rect follows the map placement rotation). -->
+  <prop id="small_garden_bed_basic_empty1" label="Garden bed (empty)"
+        asset="2D/world/objects/farming/small_garden_bed_basic_empty1.png"
+        width="80" height="172"
+        collision="rect" rect_w="70" rect_h="150" offset_x="0" offset_y="0"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <prop id="small_garden_bed_basic_growing1" label="Garden bed (growing)"
+        asset="2D/world/objects/farming/small_garden_bed_basic_growing1.png"
+        width="80" height="172"
+        collision="rect" rect_w="70" rect_h="150" offset_x="0" offset_y="0"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <prop id="small_garden_manure_box_1" label="Manure box"
+        asset="2D/world/objects/farming/small_garden_manure_box_1.png"
+        width="100" height="74"
+        collision="rect" rect_w="88" rect_h="62" offset_x="0" offset_y="0"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+</props>
