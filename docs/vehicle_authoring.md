@@ -150,8 +150,18 @@ then fades near the top (`high_speed_fade`: calm at a gallop), while
 
 Legacy `turn_rate` (max yaw, rad/s) still parses: when `wheelbase_px`
 is unstated the game migrates it as
-`wheelbase = max_forward * tan(lock) / turn_rate`, so old files keep
-their top-speed yaw with proper low-speed geometry.
+`wheelbase = max_forward * tan(lock) / (turn_rate * LEGACY_TURN_TIGHTEN)`,
+so old files keep their top-speed yaw with proper low-speed geometry —
+plus the global tighten (see below), which is why the Ram 2500's circle
+shrank ~20% with zero XML edits.
+
+Global steering tighten (`TURN_TIGHTEN = 1.25` in `vehicle_arcade.rs`):
+every *derived* lock passes through `tighten_lock_deg` (`atan(tan(lock) ×
+1.25)` — 38° → ~44.3°, 30° → ~35.8°), so default, heuristic, and migrated
+circles all land ~20% smaller and intersections stop needing 3-point turns.
+Stated `max_steer_angle_deg` / `wheelbase_px` are never scaled (authored
+data wins) — to tighten one specific rig, state a bigger lock or shorter
+wheelbase yourself.
 
 | attr | meaning | rules |
 |---|---|---|

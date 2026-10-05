@@ -94,7 +94,8 @@ pub struct ArcadeSpec {
     pub grip_ramp: f32,
     /// 0..1 fraction of turn lost at top speed. Default 0.35.
     pub high_speed_fade: f32,
-    /// Road-wheel angle at full lock, rad. Default 38°.
+    /// Road-wheel angle at full lock, rad. Default ~44.3° (38° tightened
+    /// via [`TURN_TIGHTEN`]; explicit `max_steer_angle_deg` always wins).
     pub max_steer_angle: f32,
     /// Rack speed winding toward more lock, rad/s. Default 200°/s.
     pub steer_speed: f32,
@@ -133,7 +134,9 @@ impl Default for ArcadeSpec {
             steer_deadband: 30.0,
             grip_ramp: 95.0,
             high_speed_fade: 0.35,
-            max_steer_angle: 38.0_f32.to_radians(),
+            // Default lock tightened via TURN_TIGHTEN (38° → ~44.3°):
+            // ~20% smaller circles for every rig that doesn't state its own.
+            max_steer_angle: (tighten_lock_deg(38.0) as f32).to_radians(),
             steer_speed: 200.0_f32.to_radians(),
             steer_return_speed: 300.0_f32.to_radians(),
             sprite_scale: 1.0,
@@ -147,12 +150,27 @@ impl Default for ArcadeSpec {
     }
 }
 
+/// Global steering tighten: every *derived* lock angle passes through
+/// [`tighten_lock_deg`], which scales `tan(lock)` by this factor — turning
+/// circles come out ~20% tighter (radius × 0.8) so intersections stop
+/// needing 3-point turns. Explicit `max_steer_angle_deg` in XML is never
+/// touched (authored data wins); only defaults and heuristics tighten.
+pub const TURN_TIGHTEN: f32 = 1.25;
+
+/// Tighten a lock angle in degrees: `atan(tan(lock) × TURN_TIGHTEN)`.
+/// Pure — e.g. 38° → ~44.3°, 30° → ~35.8°.
+pub fn tighten_lock_deg(lock_deg: f64) -> f64 {
+    ((lock_deg.to_radians().tan() * TURN_TIGHTEN as f64).atan()).to_degrees()
+}
+
 /// Historic `turn_rate` files stated very lazy yaw (trucks at 1.4 rad/s
 /// need a ~350 px radius — a 3-point turn at every intersection), so the
-/// migration tightens them slightly: the stated rate is scaled up by
-/// `LEGACY_TURN_TIGHTEN` before deriving the wheelbase. Explicit
-/// `wheelbase_px` always wins and is never scaled.
-pub const LEGACY_TURN_TIGHTEN: f32 = 1.15;
+/// migration tightens them: the stated rate is scaled up by
+/// `LEGACY_TURN_TIGHTEN` before deriving the wheelbase. Composed as the old
+/// 1.15 intersection fix times the global [`TURN_TIGHTEN`] pass, so migrated
+/// rigs (Ram 2500 included) also land ~20% tighter. Explicit `wheelbase_px`
+/// always wins and is never scaled.
+pub const LEGACY_TURN_TIGHTEN: f32 = 1.15 * TURN_TIGHTEN;
 
 /// First present key wins (canonical name first, then aliases).
 fn pick(map: &SpecMap, keys: &[&str], default: f64) -> f64 {
@@ -377,7 +395,8 @@ fn steering_for(mass_kg: f64, category: &str) -> (f64, f64, f64) {
     } else {
         240.0
     };
-    (max_deg, speed_deg_s, speed_deg_s * 1.5)
+    // Same global tighten as the defaults (30° → ~35.8°, 40° → ~46.4°).
+    (tighten_lock_deg(max_deg), speed_deg_s, speed_deg_s * 1.5)
 }
 
 /// Heuristic sprite size when no `<arcade sprite_scale>` is stated:
@@ -471,7 +490,8 @@ mod tests {
         assert_eq!(d.grip_ramp, 95.0);
         assert_eq!(d.steer_deadband, 30.0);
         assert_eq!(d.high_speed_fade, 0.35);
-        assert!((d.max_steer_angle.to_degrees() - 38.0).abs() < 1e-4);
+        // Default lock rides the global tighten (38° → ~44.3°).
+        assert!((d.max_steer_angle.to_degrees() - tighten_lock_deg(38.0) as f32).abs() < 1e-4);
         assert!((d.steer_speed.to_degrees() - 200.0).abs() < 1e-3);
         assert!((d.steer_return_speed.to_degrees() - 300.0).abs() < 1e-3);
         assert_eq!(d.headlight_forward, 120.0);
@@ -527,7 +547,8 @@ mod tests {
     #[test]
     fn legacy_migration_tightens_historic_rates() {
         // The Ram-era 1.4 rad/s barges used to need a ~350 px radius;
-        // migration now draws them ~13% tighter (never wider).
+        // migration draws them tighter than the raw rate (never wider) —
+        // now composed with the global 20% tighten pass.
         let def = def_with_arcade("max_forward=\"491\" turn_rate=\"1.4\"");
         let s = arcade_spec(&def);
         let untightened = 491.0 * 38.0_f32.to_radians().tan() / 1.4;
@@ -596,7 +617,7 @@ mod tests {
         assert!(s.lateral_grip < 9.0, "got {}", s.lateral_grip);
         assert!(s.sprite_scale > 1.0, "got {}", s.sprite_scale);
         assert_eq!(s.accel, 120.0);
-        assert!((s.max_steer_angle.to_degrees() - 30.0).abs() < 1e-4);
+        assert!((s.max_steer_angle.to_degrees() - tighten_lock_deg(30.0) as f32).abs() < 1e-4);
         assert!((s.steer_speed.to_degrees() - 120.0).abs() < 1e-2);
         assert!((s.steer_return_speed.to_degrees() - 180.0).abs() < 1e-2);
     }
@@ -606,8 +627,10 @@ mod tests {
         // Kei runabout: lots of lock, quick rack. Hauler: less of both.
         let (light_lock, light_speed, light_ret) = steering_for(750.0, "trucks");
         let (heavy_lock, heavy_speed, heavy_ret) = steering_for(9000.0, "trucks");
-        assert_eq!(light_lock, 40.0);
-        assert_eq!(heavy_lock, 30.0);
+        // Heuristic locks ride the same global tighten (40° → ~46.4°,
+        // 30° → ~35.8°).
+        assert!((light_lock - tighten_lock_deg(40.0)).abs() < 1e-9);
+        assert!((heavy_lock - tighten_lock_deg(30.0)).abs() < 1e-9);
         assert!(light_speed > heavy_speed);
         assert_eq!(light_ret, light_speed * 1.5);
         assert_eq!(heavy_ret, heavy_speed * 1.5);

@@ -27,6 +27,10 @@ use bevy::input::gamepad::Gamepad;
 use bevy::prelude::*;
 use std::f32::consts::PI;
 
+// Shared steering-tighten helper (data layer owns it; physics mirrors it so
+// the bare default and every derived rig agree exactly).
+use crate::vehicle_system::vehicle_arcade::tighten_lock_deg;
+
 // Fixed yaw added to the physics heading so the sprite art (nose at -X)
 // points along the direction of travel. Entity rotation = heading + this.
 pub const SPRITE_BASE_ROTATION: f32 = -PI;
@@ -86,8 +90,10 @@ pub struct DriveParams {
 
 impl Default for DriveParams {
     // Ram-2500-ish arcade feel: brisk but weighty, tighter than a semi,
-    // lazier than a hatchback. Full lock (~38°) in ~0.19 s, back to
-    // center in ~0.14 s. Geometry (~134 px radius at full lock + full
+    // lazier than a hatchback. Full lock (~44.3°, i.e. the historic 38°
+    // tightened ~20% via the shared `TURN_TIGHTEN` idea — mirrors
+    // `ArcadeSpec::default` so data and physics agree) in ~0.22 s, back to
+    // center in ~0.15 s. Geometry (~108 px radius at full lock + full
     // grip) turns inside a typical intersection without a 3-point shuffle,
     // while `grip_ramp` still keeps crawl turn-in calm and `high_speed_fade`
     // keeps the top end stable.
@@ -104,7 +110,7 @@ impl Default for DriveParams {
             steer_deadband: 30.0,
             grip_ramp: 95.0,
             high_speed_fade: 0.35,
-            max_steer_angle: 38.0_f32.to_radians(),
+            max_steer_angle: (tighten_lock_deg(38.0) as f32).to_radians(),
             steer_speed: 200.0_f32.to_radians(),
             steer_return_speed: 300.0_f32.to_radians(),
         }
@@ -637,10 +643,11 @@ mod drive_tests {
     #[test]
     fn default_geometry_turns_inside_intersections() {
         // Full lock + full grip: tight enough for an intersection U-turn
-        // (well under the old ~171 px), never a spin on the center dot.
+        // (~108 px after the 20% tighten pass — was ~134 px, and the old
+        // ~171 px needed a 3-point shuffle), never a spin on the center dot.
         let p = params();
         let radius = p.wheelbase / p.max_steer_angle.tan();
-        assert!(radius < 160.0, "radius {radius} still needs a 3-point turn");
+        assert!(radius < 120.0, "radius {radius} still needs a 3-point turn");
         assert!(radius > 100.0, "radius {radius} is dime-turn territory");
     }
 
