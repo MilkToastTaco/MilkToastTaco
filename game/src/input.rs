@@ -71,6 +71,116 @@ pub fn walk_wish(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> Vec
     wish
 }
 
+// --- Multiplayer per-source input --------------------------------------
+// Each couch player owns exactly one [`crate::players::PlayerInputSource`]:
+// `Keyboard` (unique — one keyboard, claimed by whoever holds it) or
+// `Gamepad(n)` (the nth connected pad in sorted entity order, stable while
+// the pad set is unchanged). These helpers read ONLY that source, so two
+// players never fight over one stick. Pure over borrowed Bevy state —
+// unit-testable without a window (tests below build a headless pad query).
+//
+// Single-player path is unchanged: the legacy `drive_input` / `walk_wish` /
+// `enter_exit_pressed` (keyboard + first pad) keep working for menus and
+// for the 1-roster default.
+
+// Connected pads in stable (entity-bits) order.
+pub fn sorted_pads(gamepads: &Query<(Entity, &Gamepad)>) -> Vec<Entity> {
+    let mut pads: Vec<Entity> = gamepads.iter().map(|(e, _)| e).collect();
+    pads.sort_by_key(|e| e.to_bits());
+    pads
+}
+
+// Full driver intent for ONE source: keyboard (WASD + arrows, same as the
+// legacy path — the keyboard owner gets every key) or a single pad.
+pub fn drive_input_for(
+    source: crate::players::PlayerInputSource,
+    keys: &ButtonInput<KeyCode>,
+    gamepads: &Query<(Entity, &Gamepad)>,
+) -> DriveInput {
+    use crate::players::PlayerInputSource as Src;
+    match source {
+        Src::Keyboard => DriveInput::from_keys(keys),
+        Src::Gamepad(n) => {
+            let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+            pads.sort_by_key(|(e, _)| e.to_bits());
+            let Some((_, pad)) = pads.get(n) else {
+                return DriveInput::default();
+            };
+            let steer = stick(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0));
+            let rt = pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
+            let lt = pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.0);
+            let pedals = (rt - lt).clamp(-1.0, 1.0);
+            let stick_gas = stick(pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
+            let dpad = pad.dpad();
+            DriveInput {
+                steer: steer.clamp(-1.0, 1.0),
+                throttle: (pedals + stick_gas + dpad.y).clamp(-1.0, 1.0),
+            }
+        }
+    }
+}
+
+// Foot wish for ONE source, world-space, length `<= 1`.
+pub fn walk_wish_for(
+    source: crate::players::PlayerInputSource,
+    keys: &ButtonInput<KeyCode>,
+    gamepads: &Query<(Entity, &Gamepad)>,
+) -> Vec2 {
+    use crate::players::PlayerInputSource as Src;
+    match source {
+        Src::Keyboard => {
+            let down = |c: KeyCode| keys.pressed(c);
+            let wish = Vec2::new(
+                ((down(KeyCode::KeyD) || down(KeyCode::ArrowRight)) as i8
+                    - (down(KeyCode::KeyA) || down(KeyCode::ArrowLeft)) as i8) as f32,
+                ((down(KeyCode::KeyW) || down(KeyCode::ArrowUp)) as i8
+                    - (down(KeyCode::KeyS) || down(KeyCode::ArrowDown)) as i8) as f32,
+            );
+            if wish.length_squared() > 1.0 {
+                wish.normalize()
+            } else {
+                wish
+            }
+        }
+        Src::Gamepad(n) => {
+            let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+            pads.sort_by_key(|(e, _)| e.to_bits());
+            let Some((_, pad)) = pads.get(n) else {
+                return Vec2::ZERO;
+            };
+            let mut wish = Vec2::new(
+                stick(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0)),
+                stick(pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0)),
+            );
+            wish += pad.dpad();
+            if wish.length_squared() > 1.0 {
+                wish = wish.normalize();
+            }
+            wish
+        }
+    }
+}
+
+// Hop in/out edge for ONE source: keyboard owners use `E` (unless typing),
+// pad owners use that pad's `A`/South.
+pub fn enter_exit_for(
+    source: crate::players::PlayerInputSource,
+    keys: &ButtonInput<KeyCode>,
+    typing: bool,
+    gamepads: &Query<(Entity, &Gamepad)>,
+) -> bool {
+    use crate::players::PlayerInputSource as Src;
+    match source {
+        Src::Keyboard => !typing && keys.just_pressed(KeyCode::KeyE),
+        Src::Gamepad(n) => {
+            let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+            pads.sort_by_key(|(e, _)| e.to_bits());
+            pads.get(n)
+                .is_some_and(|(_, pad)| pad.just_pressed(GamepadButton::South))
+        }
+    }
+}
+
 // True while an egui text field owns the keyboard (typing a road name,
 // filename, …) — the only case where game hotkeys (`E`, `P`, `1`-`4`,
 // WASD-pan, Ctrl+Z/S) must yield.

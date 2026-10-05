@@ -30,7 +30,9 @@ pub mod lighting;
 pub mod map_data;
 pub mod map_editor;
 pub mod overlay;
+pub mod players;
 pub mod props;
+pub mod status;
 pub mod roads;
 pub mod scene;
 pub mod terrain;
@@ -57,9 +59,14 @@ pub use drive::{DriveInput, DriveParams, DriveState, HeadlightMount, PlayerTruck
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
 pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
-pub use inventory::{InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
+pub use inventory::{InventoryFocus, InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
 pub use lighting::{DayNightCycle, HeadlightMode, LightingPlugin};
 pub use overlay::OverlayPlugin;
+pub use players::{
+    MAX_PLAYERS, MIN_PLAYERS, MultiplayerMenuOpen, Player, PlayerColor, PlayerConfig, PlayerId,
+    PlayerInputSource, PlayersPlugin, PlayersRoster,
+};
+pub use status::{MAX_HEALTH, PlayerStatus};
 pub use roads::RoadsPlugin;
 pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
 pub use vehicles::{CurrentVehicle, VehicleCatalog, VehicleEntry, VehiclesPlugin};
@@ -101,6 +108,10 @@ pub fn run() {
             }))
         .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
         .insert_resource(args)
+        // Couch roster (player bodies + `M` lobby). Separate call: Bevy
+        // tuples cap at 15 plugins, and the scene reads the roster at
+        // startup either way (resources exist before `Startup` runs).
+        .add_plugins(PlayersPlugin)
         .add_plugins((
             drive::DrivePlugin,
             walk::WalkPlugin,
@@ -134,6 +145,8 @@ pub fn run() {
             // After the scene (needs the camera) + egui (owns a UI window).
             lighting::LightingPlugin,
             // Weight-based player sack from `data/items.xml` (Tab window).
+            // (Per-player sacks ride on the player entities next — see
+            // `docs/multiplayer.md`.)
             InventoryPlugin,
             // `EguiPlugin` must come before the overlay that uses it.
             bevy_egui::EguiPlugin::default(),

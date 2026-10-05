@@ -59,11 +59,11 @@ pub struct WalkInput {
     pub wish: Vec2,
 }
 
-// The walker's kinematic state. A `Resource` (single walker per window),
-// mirroring [`crate::drive::DriveState`]: the scene syncs this into the
-// walker sprite each frame, the camera follows it on foot, and the avatar
-// logic reads it for enter/exit placement.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+// The walker's kinematic state. A per-player `Component` on the player entity
+// (see `crate::players`), mirroring [`crate::drive::DriveState`]: the scene
+// syncs each into its walker sprite, the camera follows whoever is on foot,
+// and the avatar logic reads them for enter/exit placement.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq)]
 pub struct WalkState {
     pub pos: Vec2,
     pub heading: f32,
@@ -119,9 +119,12 @@ impl WalkState {
     }
 }
 
-// Marker for the walker sprite so the sync system can find it.
-#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct PlayerWalker;
+// Marker for a walker sprite, linked to its owning player slot.
+// `With<PlayerWalker>` still matches every walker.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerWalker {
+    pub owner: crate::players::PlayerId,
+}
 
 // Bevy plugin: owns the [`WalkState`] + [`WalkParams`] resources and the
 // per-frame input -> physics -> sprite chain. Paused while driving or
@@ -131,52 +134,78 @@ pub struct WalkPlugin;
 
 impl Plugin for WalkPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<WalkState>()
-            .init_resource::<WalkParams>()
+        app.init_resource::<WalkParams>()
             .add_systems(Update, (walk_system, sync_walker_transform_system).chain());
     }
 }
 
-// Step the walker from the unified input. Yields while driving (the car
-// owns the keys/pad/stick) or while the Map Editor is open.
+// Step every on-foot player's walker from their own controller. Yields while
+// driving (the car owns that player's input) or while the Map Editor owns
+// the world. `R` re-parks every walking player's feet on their spawn ring.
 fn walk_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    gamepads: Query<&Gamepad>,
+    gamepads: Query<(Entity, &Gamepad)>,
     params: Res<WalkParams>,
-    mut state: ResMut<WalkState>,
-    avatar: Option<Res<crate::avatar::AvatarMode>>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
+    mut players: Query<
+        (
+            &crate::players::Player,
+            &crate::players::PlayerInputSource,
+            &crate::avatar::AvatarMode,
+            &mut WalkState,
+        ),
+        With<crate::players::Player>,
+    >,
 ) {
     if editor.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    if avatar.as_ref().is_some_and(|a| !a.on_foot()) {
-        return;
-    }
     if keys.just_pressed(KeyCode::KeyR) {
-        *state = WalkState::default();
+        let n = players.iter().count();
+        for (player, _, avatar, mut state) in &mut players {
+            if !avatar.on_foot() {
+                continue;
+            }
+            let home = crate::players::spawn_pos(player.id.index(), n);
+            *state = WalkState {
+                pos: home,
+                ..Default::default()
+            };
+        }
         return;
     }
-    state.step(
-        WalkInput {
-            wish: crate::input::walk_wish(&keys, &gamepads),
-        },
-        &params,
-        time.delta_secs(),
-    );
+    for (_, source, avatar, mut state) in &mut players {
+        if !avatar.on_foot() {
+            continue;
+        }
+        state.step(
+            WalkInput {
+                wish: crate::input::walk_wish_for(*source, &keys, &gamepads),
+            },
+            &params,
+            time.delta_secs(),
+        );
+    }
 }
 
-// Push the walker state into the sprite transform (position + facing).
-// The scene toggles visibility by avatar mode; this only moves it.
+// Push each player entity's walker pose into its own sprite transform
+// (position + facing). The scene toggles visibility by avatar mode; this
+// only moves them.
 fn sync_walker_transform_system(
-    state: Res<WalkState>,
-    mut query: Query<&mut Transform, With<PlayerWalker>>,
+    players: Query<(&crate::players::Player, &WalkState)>,
+    mut query: Query<(&PlayerWalker, &mut Transform)>,
 ) {
-    for mut transform in &mut query {
-        transform.translation.x = state.pos.x;
-        transform.translation.y = state.pos.y;
-        transform.rotation = Quat::from_rotation_z(state.heading + WALKER_BASE_ROTATION);
+    let poses: Vec<(crate::players::PlayerId, Vec2, f32)> = players
+        .iter()
+        .map(|(p, s)| (p.id, s.pos, s.heading))
+        .collect();
+    for (walker, mut transform) in &mut query {
+        if let Some((_, pos, heading)) = poses.iter().find(|(id, _, _)| *id == walker.owner) {
+            transform.translation.x = pos.x;
+            transform.translation.y = pos.y;
+            transform.rotation = Quat::from_rotation_z(*heading + WALKER_BASE_ROTATION);
+        }
     }
 }
 

@@ -69,9 +69,21 @@
   `L` opens the lighting window (clock slider, cycle speed, Auto/On/Off
   headlights), `N` jumps to midnight; the cycle pauses while the editor
   is open.
+- Couch multiplayer: `src/players.rs` (`PlayersPlugin`, `PlayersRoster`) —
+  press `M` (or the top-bar `Players` button) for the lobby: 1–4 players,
+  each pointed at the keyboard (one assignable slot, anyone can claim it)
+  or their own gamepad. Every player owns a car + walker + hop in/out on
+  their own controller (floating nametags in P2 blue / P3 green / P4 pink,
+  P1 stays white; trucks keep real paint). Bodies (`DriveState`/`WalkState`/
+  `AvatarMode`/`PlayerInventory`/`PlayerStatus`) live on the player entities,
+  so all systems are per-player by construction — solo is just a 1-roster.
+  `Tab` sacks are per-player (picker row in the window); couch cars bump
+  each other. Details + next steps (per-player garages): see
+  `docs/multiplayer.md` + `docs/player_status.md`.
 - Controls: WASD/arrows (or pad stick/triggers) drive/walk, E hop in/out,
-  V vehicles, Tab inventory, P map editor, L lighting, N midnight, R resets
-  to the spawn marker, Esc quits (closes the editor first when open).
+  V vehicles, Tab inventory, P map editor, L lighting, N midnight,
+  M multiplayer lobby, R resets to the spawn marker, Esc quits (closes the
+  editor first when open).
   `cargo run -p mtt_game -- --editor` opens straight into the editor.
 - The eframe/egui UI era (configurator, systems, detached-renderer
   protocol) is archived under `archive/game_eframe/` — systems get

@@ -19,6 +19,10 @@
 
 use crate::avatar::AvatarMode;
 use crate::drive::{DriveParams, DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
+use crate::players::{
+    Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster, shared_center,
+    shared_zoom_step, shared_zoom_target, spawn_pos,
+};
 use crate::walk::{PlayerWalker, WALKER_BASE_ROTATION, WALKER_FILE, WALKER_SIZE, WalkState};
 use bevy::camera::Projection;
 use bevy::prelude::*;
@@ -191,6 +195,7 @@ impl Plugin for ScenePlugin {
         .add_systems(
             Update,
             (
+                sync_players_system,
                 follow_camera_system,
                 speed_zoom_system,
                 sync_avatar_visibility_system,
@@ -200,19 +205,15 @@ impl Plugin for ScenePlugin {
     }
 }
 
-// One-shot world setup: follow camera, ground dots, spawn marker +
-// truck sprite. The sprite uses the catalog-selected vehicle when
-// the catalog is ready (normal path — `VehiclesPlugin` runs before this),
-// otherwise the `--vehicle` file / Ram fallback (headless tests, bare
-// `ScenePlugin` use).
-fn setup_scene(
-    mut commands: Commands,
-    args: Res<RendererArgs>,
-    asset_server: Res<AssetServer>,
-    catalog: Option<Res<crate::vehicles::VehicleCatalog>>,
-    current: Option<Res<crate::vehicles::CurrentVehicle>>,
-) {
-    let (vehicle_file, sprite_size) = match (catalog.as_ref(), current.as_ref()) {
+// Which rig art every player drives right now. Shared across the couch for
+// now (per-player garages come later): the catalog-selected vehicle when
+// ready, else the `--vehicle` file / Ram fallback.
+fn rig_art(
+    catalog: Option<&crate::vehicles::VehicleCatalog>,
+    current: Option<&crate::vehicles::CurrentVehicle>,
+    args: &RendererArgs,
+) -> (String, Vec2) {
+    match (catalog, current) {
         (Some(catalog), Some(current)) if !catalog.is_empty() => {
             let entry = catalog
                 .get(&current.id)
@@ -224,9 +225,78 @@ fn setup_scene(
             }
         }
         _ => (args.vehicle_file.clone(), TRUCK_SIZE),
-    };
-    // 2D camera at the origin (follow system keeps it glued to the truck).
-    commands.spawn((Camera2d::default(), Transform::from_xyz(0.0, 0.0, 999.0)));
+    }
+}
+
+// Spawn one full couch body: the player entity (mode + car pose + feet +
+// controller + tint) plus its truck + walker sprites. Car and feet start on
+// the spawn ring; the truck stays visible while driving AND parked (on foot
+// it sits where you left it), the walker hides until hop-out.
+fn spawn_player_bundle(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    id: PlayerId,
+    input: PlayerInputSource,
+    home: Vec2,
+    vehicle_file: String,
+    sprite_size: Vec2,
+) {
+    // Trucks wear their real paint (no tint — nametags tell players apart);
+    // walkers keep the player tint so feet read at a glance too.
+    let tint = PlayerColor::of(id).0;
+    commands.spawn((
+        Player { id },
+        input,
+        PlayerColor(tint),
+        crate::status::PlayerStatus::default(),
+        AvatarMode::Driving,
+        DriveState {
+            pos: home,
+            ..Default::default()
+        },
+        WalkState {
+            pos: home,
+            ..Default::default()
+        },
+    ));
+    commands.spawn((
+        Sprite {
+            image: asset_server.load(vehicle_file.clone()),
+            color: Color::WHITE,
+            custom_size: Some(sprite_size),
+            ..default()
+        },
+        Transform::from_xyz(home.x, home.y, 2.0)
+            .with_rotation(Quat::from_rotation_z(SPRITE_BASE_ROTATION)),
+        PlayerTruck { owner: id },
+    ));
+    commands.spawn((
+        Sprite {
+            image: asset_server.load(WALKER_FILE),
+            color: tint,
+            custom_size: Some(WALKER_SIZE),
+            ..default()
+        },
+        Transform::from_xyz(home.x, home.y, 3.0)
+            .with_rotation(Quat::from_rotation_z(WALKER_BASE_ROTATION)),
+        Visibility::Hidden,
+        PlayerWalker { owner: id },
+    ));
+}
+
+// One-shot world setup: follow camera, ground dots, spawn marker + one
+// body per roster entry (solo default = the historic single truck).
+fn setup_scene(
+    mut commands: Commands,
+    args: Res<RendererArgs>,
+    asset_server: Res<AssetServer>,
+    roster: Option<Res<PlayersRoster>>,
+    catalog: Option<Res<crate::vehicles::VehicleCatalog>>,
+    current: Option<Res<crate::vehicles::CurrentVehicle>>,
+) {
+    let (vehicle_file, sprite_size) = rig_art(catalog.as_deref(), current.as_deref(), &args);
+    // 2D camera at the origin (follow system keeps it glued to the players).
+    commands.spawn((Camera2d, Transform::from_xyz(0.0, 0.0, 999.0)));
 
     // Faint world-anchored dots so motion reads against the flat ground
     // (darker grass on the green base — visible, not loud).
@@ -258,76 +328,148 @@ fn setup_scene(
         Transform::from_xyz(0.0, 0.0, 0.5),
     ));
 
-    // The truck itself. A missing file logs a Bevy asset error — degraded,
-    // never a crash. (The catalog resolves
-    // every entry to an on-disk file or the Ram fallback, so misses only
-    // happen on the bare-`ScenePlugin` path.) The truck stays visible in
-    // both avatar modes — on foot it sits parked where you left it.
-    commands.spawn((
-        Sprite {
-            image: asset_server.load(&vehicle_file),
-            color: Color::WHITE,
-            custom_size: Some(sprite_size),
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.0, 2.0)
-            .with_rotation(Quat::from_rotation_z(SPRITE_BASE_ROTATION)),
-        PlayerTruck,
-    ));
-
-    // The on-foot walker. Hidden while driving (you're in the car), shown
-    // beside it once you hop out with `E`.
-    commands.spawn((
-        Sprite {
-            image: asset_server.load(WALKER_FILE),
-            color: Color::WHITE,
-            custom_size: Some(WALKER_SIZE),
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.0, 3.0)
-            .with_rotation(Quat::from_rotation_z(WALKER_BASE_ROTATION)),
-        Visibility::Hidden,
-        PlayerWalker,
-    ));
+    // One body per roster entry (solo default = the historic single truck at
+    // the origin). A missing art file logs a Bevy asset error — degraded,
+    // never a crash.
+    let entries: Vec<(PlayerId, PlayerInputSource)> = roster
+        .as_ref()
+        .map(|r| r.active.iter().map(|c| (c.id, c.input)).collect())
+        .unwrap_or_else(|| vec![(PlayerId(0), PlayerInputSource::Keyboard)]);
+    let n = entries.len().max(1);
+    for (i, (id, input)) in entries.iter().enumerate() {
+        let _ = i;
+        spawn_player_bundle(
+            &mut commands,
+            &asset_server,
+            *id,
+            *input,
+            spawn_pos(id.index(), n),
+            vehicle_file.clone(),
+            sprite_size,
+        );
+    }
 }
 
-// Walker visible on foot, tucked away while driving (the truck always
-// stays — parked cars don't vanish when you step out).
-fn sync_avatar_visibility_system(
-    avatar: Res<AvatarMode>,
-    mut query: Query<&mut Visibility, With<PlayerWalker>>,
+// Keep live bodies matching the lobby roster: spawn bundles for joined
+// players (on the spawn ring), despawn everything owned by removed ones.
+// Runs every frame but only touches the world on roster edits.
+#[allow(clippy::too_many_arguments)]
+fn sync_players_system(
+    mut commands: Commands,
+    roster: Option<Res<PlayersRoster>>,
+    asset_server: Res<AssetServer>,
+    args: Res<RendererArgs>,
+    catalog: Option<Res<crate::vehicles::VehicleCatalog>>,
+    current: Option<Res<crate::vehicles::CurrentVehicle>>,
+    players: Query<(Entity, &Player)>,
+    mut sources: Query<(&Player, &mut PlayerInputSource)>,
+    trucks: Query<(Entity, &PlayerTruck)>,
+    walkers: Query<(Entity, &PlayerWalker)>,
 ) {
-    let want = if avatar.on_foot() {
-        Visibility::Visible
-    } else {
-        Visibility::Hidden
+    let Some(roster) = roster.as_ref() else {
+        return;
     };
-    for mut vis in &mut query {
+    if !roster.is_changed() {
+        return;
+    }
+    // Push lobby controller edits onto the live bodies (re-pointing P2 at
+    // the keyboard must take effect without a respawn).
+    for (player, mut source) in &mut sources {
+        if let Some(cfg) = roster.active.iter().find(|c| c.id == player.id) {
+            source.set_if_neq(cfg.input);
+        }
+    }
+    let live: Vec<PlayerId> = players.iter().map(|(_, p)| p.id).collect();
+    // Despawn removed slots (player entity + both sprites).
+    for (entity, player) in &players {
+        if !roster.active.iter().any(|c| c.id == player.id) {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (entity, truck) in &trucks {
+        if !roster.active.iter().any(|c| c.id == truck.owner) {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (entity, walker) in &walkers {
+        if !roster.active.iter().any(|c| c.id == walker.owner) {
+            commands.entity(entity).despawn();
+        }
+    }
+    // Spawn joined slots (skip ones already live — e.g. from `setup_scene`).
+    // Sprites always travel with their player entity (spawned + despawned
+    // together), so the player list alone decides who still needs a bundle.
+    let (vehicle_file, sprite_size) = rig_art(catalog.as_deref(), current.as_deref(), &args);
+    let n = roster.count();
+    for cfg in &roster.active {
+        if live.contains(&cfg.id) {
+            continue;
+        }
+        spawn_player_bundle(
+            &mut commands,
+            &asset_server,
+            cfg.id,
+            cfg.input,
+            spawn_pos(cfg.id.index(), n),
+            vehicle_file.clone(),
+            sprite_size,
+        );
+    }
+}
+
+// Each walker visible on foot, tucked away while driving (trucks always
+// stay — parked cars don't vanish when you step out). Per owner, so couch
+// players hop independently.
+fn sync_avatar_visibility_system(
+    players: Query<(&Player, &AvatarMode)>,
+    mut query: Query<(&PlayerWalker, &mut Visibility)>,
+) {
+    let modes: Vec<(PlayerId, bool)> = players.iter().map(|(p, a)| (p.id, a.on_foot())).collect();
+    for (walker, mut vis) in &mut query {
+        let want = if modes
+            .iter()
+            .any(|(id, foot)| *id == walker.owner && *foot)
+        {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
         vis.set_if_neq(want);
     }
 }
 
-// Keep the camera glued to the active avatar (truck while driving,
-// walker on foot) with light smoothing (fast follow, no laggy
-// rubber-banding). Paused while the Map Editor owns the camera
-// (it pans/zooms freely — see `map_editor::editor_camera_system`).
+// Avatar positions for the shared camera: each player's car pos while
+// driving, walker pos on foot.
+fn avatar_positions(
+    players: &Query<(&Player, &AvatarMode, &DriveState, &WalkState)>,
+) -> Vec<Vec2> {
+    players
+        .iter()
+        .map(|(_, mode, car, walker)| {
+            if mode.on_foot() {
+                walker.pos
+            } else {
+                car.pos
+            }
+        })
+        .collect()
+}
+
+// Keep the camera glued to the couch: solo follows the one avatar exactly
+// like before; 2–4 center on the middle of all avatars with light smoothing
+// (fast follow, no laggy rubber-banding). Paused while the Map Editor owns
+// the camera (it pans/zooms freely — see `map_editor::editor_camera_system`).
 #[allow(clippy::type_complexity)]
 fn follow_camera_system(
     time: Res<Time>,
-    car: Res<DriveState>,
-    walker: Res<WalkState>,
-    avatar: Option<Res<AvatarMode>>,
+    players: Query<(&Player, &AvatarMode, &DriveState, &WalkState)>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
     mut query: Query<&mut Transform, (With<Camera>, Without<PlayerTruck>, Without<PlayerWalker>)>,
 ) {
     if mode.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    let target = if avatar.as_ref().is_some_and(|a| a.on_foot()) {
-        walker.pos
-    } else {
-        car.pos
-    };
+    let target = shared_center(&avatar_positions(&players));
     let t = 1.0 - (-8.0 * time.delta_secs()).exp();
     for mut transform in &mut query {
         transform.translation.x += (target.x - transform.translation.x) * t;
@@ -335,34 +477,47 @@ fn follow_camera_system(
     }
 }
 
-// Ease the camera zoom with driving pace (see `drive_zoom_target`): slow
-// driving keeps today's framing, fast driving sees further ahead, capped
-// at `DRIVE_ZOOM_MAX`. On foot the view relaxes back to base. Paused while
-// the Map Editor owns the camera (it zooms freely + restores scale 1 on
-// exit — see `map_editor::editor_camera_system`).
+// Ease the camera zoom. Solo keeps today's feel exactly (pace-based zoom:
+// slow driving holds the framing, fast driving sees further ahead, capped
+// at `DRIVE_ZOOM_MAX`; on foot the view relaxes to base). With 2–4 players
+// the zoom instead fits the whole couch (see `shared_zoom_target`), easing
+// out as players split up and back in as they regroup. Paused while the Map
+// Editor owns the camera (it zooms freely + restores scale 1 on exit — see
+// `map_editor::editor_camera_system`).
 #[allow(clippy::type_complexity)]
 fn speed_zoom_system(
     time: Res<Time>,
-    car: Res<DriveState>,
     params: Res<DriveParams>,
-    avatar: Option<Res<AvatarMode>>,
+    players: Query<(&Player, &AvatarMode, &DriveState, &WalkState)>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
     mut query: Query<&mut Projection, (With<Camera>, Without<PlayerTruck>, Without<PlayerWalker>)>,
 ) {
     if mode.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    let target = if avatar.as_ref().is_some_and(|a| a.on_foot()) {
-        DRIVE_ZOOM_BASE
-    } else {
-        drive_zoom_target(car.speed.abs(), params.max_forward)
-    };
+    let bodies: Vec<(&AvatarMode, &DriveState)> =
+        players.iter().map(|(_, m, c, _)| (m, c)).collect();
     let dt = time.delta_secs();
+    if bodies.len() < 2 {
+        let target = match bodies.first() {
+            None => DRIVE_ZOOM_BASE,
+            Some((avatar, car)) if avatar.on_foot() => DRIVE_ZOOM_BASE,
+            Some((_, car)) => drive_zoom_target(car.speed.abs(), params.max_forward),
+        };
+        for mut projection in &mut query {
+            let Projection::Orthographic(proj) = projection.as_mut() else {
+                continue;
+            };
+            proj.scale = drive_zoom_step(proj.scale, target, dt);
+        }
+        return;
+    }
+    let target = shared_zoom_target(&avatar_positions(&players));
     for mut projection in &mut query {
         let Projection::Orthographic(proj) = projection.as_mut() else {
             continue;
         };
-        proj.scale = drive_zoom_step(proj.scale, target, dt);
+        proj.scale = shared_zoom_step(proj.scale, target, dt);
     }
 }
 

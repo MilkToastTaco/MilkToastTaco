@@ -150,17 +150,25 @@ pub fn headlight_origin(pos: Vec2, heading: f32, mount: &HeadlightMount) -> Vec2
     pos + fwd * mount.forward_px + side * mount.side_px
 }
 
-// Marker on the truck headlight cone entity.
-#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct HeadlightCone;
+// Marker on a truck headlight cone entity, glued to its owner's car each
+// frame. One cone per couch slot (unjoined slots park dark at the origin).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadlightCone {
+    pub owner: crate::players::PlayerId,
+}
 
-// Marker on the walker lantern entity.
-#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct WalkerLantern;
+// Marker on a walker lantern entity (warm pool around its owner's feet).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalkerLantern {
+    pub owner: crate::players::PlayerId,
+}
 
-// Marker on the player flashlight cone entity (hand-held, faces travel).
-#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct WalkerFlashlight;
+// Marker on a player flashlight cone entity (hand-held, faces its owner's
+// travel). Driving puts that player's torch away.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalkerFlashlight {
+    pub owner: crate::players::PlayerId,
+}
 
 // Marker on the camera-following moon fill light.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -219,62 +227,66 @@ fn ensure_camera_config(
     }
 }
 
-// Spawn the three dynamic lights: headlight cone (glued to the mount each
-// frame), walker lantern, and camera moon fill. Spawn values mirror
-// [`HeadlightMount::default`] — the follow system overwrites them per frame,
-// so a catalog-set mount applies from the first frame on.
+// Spawn one headlight cone + lantern + flashlight per couch slot (up to
+// `MAX_PLAYERS`), each glued to its owner's body per frame. Spawn values
+// mirror [`HeadlightMount::default`] — the follow systems overwrite them per
+// frame, so a catalog-set mount applies from the first frame on. Slots with
+// no live player stay dark (intensity forced to 0 by the follow systems).
 fn spawn_lights(mut commands: Commands) {
     // Headlight cone: Firefly aims `angle` around the entity UP (+Y), so the
     // per-frame follow system sets rotation = heading - PI/2 (see below).
     let mount = HeadlightMount::default();
-    commands.spawn((
-        HeadlightCone,
-        PointLight2d {
-            color: Color::srgb_u8(
-                HEADLIGHT_COLOR.0,
-                HEADLIGHT_COLOR.1,
-                HEADLIGHT_COLOR.2,
-            ),
-            intensity: HEADLIGHT_INTENSITY,
-            radius: mount.radius_px,
-            angle: LightAngle {
-                inner: mount.inner_deg,
-                outer: mount.outer_deg,
+    for slot in 0..crate::players::MAX_PLAYERS {
+        let owner = crate::players::PlayerId(slot as u8);
+        commands.spawn((
+            HeadlightCone { owner },
+            PointLight2d {
+                color: Color::srgb_u8(
+                    HEADLIGHT_COLOR.0,
+                    HEADLIGHT_COLOR.1,
+                    HEADLIGHT_COLOR.2,
+                ),
+                intensity: HEADLIGHT_INTENSITY,
+                radius: mount.radius_px,
+                angle: LightAngle {
+                    inner: mount.inner_deg,
+                    outer: mount.outer_deg,
+                },
+                cast_shadows: true,
+                ..default()
             },
-            cast_shadows: true,
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.0, 5.0),
-    ));
-    // Walker lantern: omnidirectional warm pool.
-    commands.spawn((
-        WalkerLantern,
-        PointLight2d {
-            color: Color::srgb_u8(255, 214, 150),
-            intensity: LANTERN_INTENSITY,
-            radius: LANTERN_RADIUS,
-            angle: LightAngle::FULL,
-            cast_shadows: false,
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.0, 5.0),
-    ));
-    // Player flashlight: hand-held cone facing travel (like a torch).
-    commands.spawn((
-        WalkerFlashlight,
-        PointLight2d {
-            color: Color::srgb_u8(255, 242, 214),
-            intensity: FLASHLIGHT_INTENSITY,
-            radius: FLASHLIGHT_RADIUS,
-            angle: LightAngle {
-                inner: FLASHLIGHT_INNER_DEG,
-                outer: FLASHLIGHT_OUTER_DEG,
+            Transform::from_xyz(0.0, 0.0, 5.0),
+        ));
+        // Walker lantern: omnidirectional warm pool.
+        commands.spawn((
+            WalkerLantern { owner },
+            PointLight2d {
+                color: Color::srgb_u8(255, 214, 150),
+                intensity: LANTERN_INTENSITY,
+                radius: LANTERN_RADIUS,
+                angle: LightAngle::FULL,
+                cast_shadows: false,
+                ..default()
             },
-            cast_shadows: true,
-            ..default()
-        },
-        Transform::from_xyz(0.0, 0.0, 5.0),
-    ));
+            Transform::from_xyz(0.0, 0.0, 5.0),
+        ));
+        // Player flashlight: hand-held cone facing travel (like a torch).
+        commands.spawn((
+            WalkerFlashlight { owner },
+            PointLight2d {
+                color: Color::srgb_u8(255, 242, 214),
+                intensity: FLASHLIGHT_INTENSITY,
+                radius: FLASHLIGHT_RADIUS,
+                angle: LightAngle {
+                    inner: FLASHLIGHT_INNER_DEG,
+                    outer: FLASHLIGHT_OUTER_DEG,
+                },
+                cast_shadows: true,
+                ..default()
+            },
+            Transform::from_xyz(0.0, 0.0, 5.0),
+        ));
+    }
     // Moon fill: cool dim wash that trails the camera.
     commands.spawn((
         MoonFill,
@@ -321,71 +333,112 @@ fn sync_ambient(
     }
 }
 
-// Glue the headlight cone to the per-vehicle mount: origin ahead of the
-// bumper, throw + spread from the def. Cone UP (+Y) mapping:
-// rotation = heading - PI/2 (see spawn comment).
+// Glue each owner's headlight cone to the per-vehicle mount: origin ahead
+// of the bumper, throw + spread from the def. Cone UP (+Y) mapping:
+// rotation = heading - PI/2 (see spawn comment). Slots with no live player
+// stay dark.
 fn follow_truck_headlight(
-    car: Res<crate::drive::DriveState>,
+    players: Query<
+        (&crate::players::Player, &crate::drive::DriveState),
+        With<crate::players::Player>,
+    >,
     clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
     mount: Res<HeadlightMount>,
-    mut query: Query<(&mut Transform, &mut PointLight2d), With<HeadlightCone>>,
+    mut query: Query<(&HeadlightCone, &mut Transform, &mut PointLight2d)>,
 ) {
-    let origin = headlight_origin(car.pos, car.heading, &mount);
+    let cars: Vec<(crate::players::PlayerId, Vec2, f32)> = players
+        .iter()
+        .map(|(p, c)| (p.id, c.pos, c.heading))
+        .collect();
     let on = mode_wanted(cycle.headlights, clock.time_hours);
-    for (mut transform, mut light) in &mut query {
-        transform.translation.x = origin.x;
-        transform.translation.y = origin.y;
-        transform.rotation = Quat::from_rotation_z(car.heading - PI / 2.0);
-        light.intensity = if on { HEADLIGHT_INTENSITY } else { 0.0 };
-        light.radius = mount.radius_px;
-        light.angle = LightAngle {
-            inner: mount.inner_deg,
-            outer: mount.outer_deg,
-        };
+    for (cone, mut transform, mut light) in &mut query {
+        match cars.iter().find(|(id, _, _)| *id == cone.owner) {
+            None => {
+                light.intensity = 0.0;
+            }
+            Some((_, pos, heading)) => {
+                let origin = headlight_origin(*pos, *heading, &mount);
+                transform.translation.x = origin.x;
+                transform.translation.y = origin.y;
+                transform.rotation = Quat::from_rotation_z(*heading - PI / 2.0);
+                light.intensity = if on { HEADLIGHT_INTENSITY } else { 0.0 };
+                light.radius = mount.radius_px;
+                light.angle = LightAngle {
+                    inner: mount.inner_deg,
+                    outer: mount.outer_deg,
+                };
+            }
+        }
     }
 }
 
-// Walker lantern trails the walker, lit only at night (or forced on).
+// Each walker lantern trails its owner's feet, lit only at night (or forced
+// on) while that player is on foot.
 fn follow_walker_lantern(
-    walker: Res<crate::walk::WalkState>,
+    players: Query<
+        (&crate::players::Player, &crate::avatar::AvatarMode, &crate::walk::WalkState),
+        With<crate::players::Player>,
+    >,
     clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
-    avatar: Option<Res<crate::avatar::AvatarMode>>,
-    mut query: Query<(&mut Transform, &mut PointLight2d), With<WalkerLantern>>,
+    mut query: Query<(&WalkerLantern, &mut Transform, &mut PointLight2d)>,
 ) {
-    let lit = mode_wanted(cycle.flashlight, clock.time_hours)
-        && avatar.as_ref().is_some_and(|a| a.on_foot());
-    for (mut transform, mut light) in &mut query {
-        transform.translation.x = walker.pos.x;
-        transform.translation.y = walker.pos.y;
-        light.intensity = if lit { LANTERN_INTENSITY } else { 0.0 };
+    let feet: Vec<(crate::players::PlayerId, Vec2, bool)> = players
+        .iter()
+        .map(|(p, a, w)| (p.id, w.pos, a.on_foot()))
+        .collect();
+    for (lantern, mut transform, mut light) in &mut query {
+        match feet.iter().find(|(id, _, _)| *id == lantern.owner) {
+            None => {
+                light.intensity = 0.0;
+            }
+            Some((_, pos, on_foot)) => {
+                transform.translation.x = pos.x;
+                transform.translation.y = pos.y;
+                let lit = *on_foot && mode_wanted(cycle.flashlight, clock.time_hours);
+                light.intensity = if lit { LANTERN_INTENSITY } else { 0.0 };
+            }
+        }
     }
 }
 
-// Player flashlight cone: glued ahead of the walker, aimed along the facing
-// (same UP-mapping as the headlight: rotation = heading - PI/2). Only
-// meaningful on foot — driving puts the torch away.
+// Each player flashlight cone: glued ahead of its owner's walker, aimed
+// along the facing (same UP-mapping as the headlight:
+// rotation = heading - PI/2). Only meaningful on foot — driving puts that
+// player's torch away.
 fn follow_walker_flashlight(
-    walker: Res<crate::walk::WalkState>,
+    players: Query<
+        (&crate::players::Player, &crate::avatar::AvatarMode, &crate::walk::WalkState),
+        With<crate::players::Player>,
+    >,
     clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
-    avatar: Option<Res<crate::avatar::AvatarMode>>,
-    mut query: Query<(&mut Transform, &mut PointLight2d), With<WalkerFlashlight>>,
+    mut query: Query<(&WalkerFlashlight, &mut Transform, &mut PointLight2d)>,
 ) {
-    let on_foot = avatar.as_ref().is_some_and(|a| a.on_foot());
-    let lit = on_foot && mode_wanted(cycle.flashlight, clock.time_hours);
+    let feet: Vec<(crate::players::PlayerId, Vec2, f32, bool)> = players
+        .iter()
+        .map(|(p, a, w)| (p.id, w.pos, w.heading, a.on_foot()))
+        .collect();
     let mount = HeadlightMount {
         forward_px: FLASHLIGHT_FORWARD_PX,
         side_px: 0.0,
         ..HeadlightMount::default()
     };
-    let origin = headlight_origin(walker.pos, walker.heading, &mount);
-    for (mut transform, mut light) in &mut query {
-        transform.translation.x = origin.x;
-        transform.translation.y = origin.y;
-        transform.rotation = Quat::from_rotation_z(walker.heading - PI / 2.0);
-        light.intensity = if lit { FLASHLIGHT_INTENSITY } else { 0.0 };
+    for (torch, mut transform, mut light) in &mut query {
+        match feet.iter().find(|(id, _, _, _)| *id == torch.owner) {
+            None => {
+                light.intensity = 0.0;
+            }
+            Some((_, pos, heading, on_foot)) => {
+                let origin = headlight_origin(*pos, *heading, &mount);
+                transform.translation.x = origin.x;
+                transform.translation.y = origin.y;
+                transform.rotation = Quat::from_rotation_z(*heading - PI / 2.0);
+                let lit = *on_foot && mode_wanted(cycle.flashlight, clock.time_hours);
+                light.intensity = if lit { FLASHLIGHT_INTENSITY } else { 0.0 };
+            }
+        }
     }
 }
 

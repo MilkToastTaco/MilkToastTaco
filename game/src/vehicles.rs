@@ -139,15 +139,14 @@ fn switch_vehicle_system(
     mut params: Option<ResMut<DriveParams>>,
     mut visual: Option<ResMut<DriveVisual>>,
     mut mount: Option<ResMut<HeadlightMount>>,
-    mut state: Option<ResMut<DriveState>>,
+    mut players: Query<&mut DriveState, With<crate::players::Player>>,
 ) {
-    let (Some(catalog), Some(current), Some(params), Some(visual), Some(mount), Some(state)) = (
+    let (Some(catalog), Some(current), Some(params), Some(visual), Some(mount)) = (
         catalog.as_ref(),
         current.as_mut(),
         params.as_mut(),
         visual.as_mut(),
         mount.as_mut(),
-        state.as_mut(),
     ) else {
         for _ in messages.read() {}
         return;
@@ -173,8 +172,12 @@ fn switch_vehicle_system(
                 visual.scale = entry.sprite_scale;
                 visual.base_rotation = entry.sprite_rotation_deg.to_radians();
                 mount.set_if_neq(entry.headlight);
-                state.speed = 0.0;
-                state.vel = bevy::prelude::Vec2::ZERO;
+                // Shared garage for now: every player's car re-tunes + stops
+                // (pos/heading kept). Per-player garages come later.
+                for mut state in &mut players {
+                    state.speed = 0.0;
+                    state.vel = bevy::prelude::Vec2::ZERO;
+                }
                 bevy::log::info!("Switched to vehicle '{}' ({})", entry.name, entry.id);
             }
         }

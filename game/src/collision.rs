@@ -339,6 +339,67 @@ pub fn resolve_vehicle(
     (fixed, v, s)
 }
 
+// One car in a couch-car pair answer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CarBody {
+    pub pos: Vec2,
+    pub heading: f32,
+    pub vel: Vec2,
+    pub speed: f32,
+}
+
+// Pairwise answer for two couch cars: corrected bodies for A and B.
+// Positional split is 50/50 (equal mass — arcade, not a physics thesis);
+// each car keeps its tangential slide but loses the into-the-other-core
+// approach (inelastic bump: no bounce, no sticking), with wheel speed
+// scrubbed the same way statics do it so the next step doesn't re-tunnel.
+// Pure — unit-tested below.
+pub fn resolve_car_pair(a: CarBody, b: CarBody, half: Vec2) -> Option<(CarBody, CarBody)> {
+    let mtv = obb_vs_obb(a.pos, a.heading, half, b.pos, b.heading, half)?;
+    if mtv.length_squared() < 1e-8 {
+        return None;
+    }
+    let fixed_a = a.pos + mtv * 0.5;
+    let fixed_b = b.pos - mtv * 0.5;
+    // A treats B as a wall along +mtv; B treats A as a wall along −mtv.
+    let vel_a = slide_velocity(a.vel, mtv);
+    let vel_b = slide_velocity(b.vel, -mtv);
+    Some((
+        CarBody {
+            pos: fixed_a,
+            heading: a.heading,
+            vel: vel_a,
+            speed: scrub_speed_into(a.speed, a.vel, mtv),
+        },
+        CarBody {
+            pos: fixed_b,
+            heading: b.heading,
+            vel: vel_b,
+            speed: scrub_speed_into(b.speed, b.vel, -mtv),
+        },
+    ))
+}
+
+// Shared wheel-speed scrub: cut the into-the-push part of `speed` (same rule
+// `resolve_vehicle` uses for statics), hard hits lose extra bite. Pure.
+fn scrub_speed_into(speed: f32, vel: Vec2, push: Vec2) -> f32 {
+    let d = push.length();
+    if d < 1e-6 {
+        return speed;
+    }
+    let n = push / d;
+    let into = vel.dot(n);
+    if into >= 0.0 {
+        return speed;
+    }
+    let before = speed.abs().max(1.0);
+    let mut s = (speed.abs() + into).max(0.0) * speed.signum();
+    if into < -before * 0.25 {
+        s *= 0.9;
+    }
+    s
+}
+
 // Full walker answer: corrected position + slid velocity (feet don't bounce).
 pub fn resolve_walker(
     pos: Vec2,
@@ -365,26 +426,112 @@ pub struct CollisionPlugin;
 
 impl Plugin for CollisionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CollisionWorld>()
-            .add_systems(Update, (resolve_vehicle_collisions, resolve_walker_collisions));
+        app.init_resource::<CollisionWorld>().add_systems(
+            Update,
+            (
+                resolve_vehicle_collisions,
+                resolve_player_cars,
+                resolve_walker_collisions,
+            ),
+        );
     }
 }
 
-// Drive into trees and stop (with a slide): runs when driving, skipped on
-// foot (parked cars don't wander) and while the editor owns the world.
-#[allow(clippy::too_many_arguments)]
-fn resolve_vehicle_collisions(
-    mut state: ResMut<DriveState>,
+// Couch cars bump each other: every player's car (parked or driven —
+// ramming a parked car nudges it) resolves against every other player's
+// car, pairwise, before feet see the final poses. Snapshot-then-apply keeps
+// the borrow checker happy; with ≤4 players that's ≤6 pairs, trivial cost.
+// Feet already treat all cars as solid (see below), so a driven car shoves
+// walkers for free.
+fn resolve_player_cars(
     visual: Option<Res<DriveVisual>>,
-    avatar: Option<Res<crate::avatar::AvatarMode>>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
-    world: Option<Res<CollisionWorld>>,
-    mut trucks: Query<&mut Transform, With<PlayerTruck>>,
+    mut players: Query<
+        (&crate::players::Player, &mut DriveState),
+        With<crate::players::Player>,
+    >,
+    mut trucks: Query<(&PlayerTruck, &mut Transform)>,
 ) {
     if editor.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    if avatar.as_ref().is_some_and(|a| a.on_foot()) {
+    let Some(visual) = visual.as_ref() else {
+        return;
+    };
+    let half = vehicle_half_extents(visual.scale);
+    // Snapshot (ids + bodies) — pairs resolve against the same frame.
+    let snap: Vec<(crate::players::PlayerId, CarBody)> = players
+        .iter()
+        .map(|(p, s)| {
+            (
+                p.id,
+                CarBody {
+                    pos: s.pos,
+                    heading: s.heading,
+                    vel: s.vel,
+                    speed: s.speed,
+                },
+            )
+        })
+        .collect();
+    if snap.len() < 2 {
+        return;
+    }
+    // Accumulate one correction per car over all its pairs.
+    let mut fixed: std::collections::HashMap<u8, CarBody> =
+        snap.iter().map(|(id, b)| (id.0, *b)).collect();
+    for i in 0..snap.len() {
+        for j in (i + 1)..snap.len() {
+            let (id_a, body_a) = snap[i];
+            let (id_b, body_b) = snap[j];
+            let cur_a = fixed[&id_a.0];
+            let cur_b = fixed[&id_b.0];
+            // Resolve from the already-corrected poses so 3-car stacks
+            // separate instead of jittering around the snapshot.
+            let live_a = CarBody { pos: cur_a.pos, ..body_a };
+            let live_b = CarBody { pos: cur_b.pos, ..body_b };
+            if let Some((out_a, out_b)) = resolve_car_pair(live_a, live_b, half) {
+                fixed.insert(id_a.0, out_a);
+                fixed.insert(id_b.0, out_b);
+            }
+        }
+    }
+    for (player, mut state) in &mut players {
+        if let Some(next) = fixed.get(&player.id.0) {
+            let before = state.pos;
+            state.pos = next.pos;
+            state.vel = next.vel;
+            state.speed = next.speed;
+            // Same-frame picture for this owner's sprite (see the statics
+            // resolve above for why both agree either way).
+            if (next.pos - before).length_squared() >= 1e-8 {
+                for (truck, mut t) in &mut trucks {
+                    if truck.owner == player.id {
+                        t.translation.x = next.pos.x;
+                        t.translation.y = next.pos.y;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Drive into trees and stop (with a slide): runs per driving player, skipped
+// while the editor owns the world. Each car collides with the static world
+// independently (couch cars don't collide with each other yet — noted in
+// `docs/multiplayer.md` as the next physics step).
+#[allow(clippy::too_many_arguments)]
+fn resolve_vehicle_collisions(
+    visual: Option<Res<DriveVisual>>,
+    editor: Option<Res<crate::map_editor::EditorMode>>,
+    world: Option<Res<CollisionWorld>>,
+    mut players: Query<
+        (&crate::players::Player, &crate::avatar::AvatarMode, &mut DriveState),
+        With<crate::players::Player>,
+    >,
+    mut trucks: Query<(&PlayerTruck, &mut Transform)>,
+) {
+    if editor.as_ref().is_some_and(|m| m.active) {
         return;
     }
     let (Some(visual), Some(world)) = (visual.as_ref(), world.as_ref()) else {
@@ -398,69 +545,91 @@ fn resolve_vehicle_collisions(
     if list.is_empty() {
         return;
     }
-    let (pos, vel, speed) = resolve_vehicle(state.pos, state.heading, half, state.vel, state.speed, &list);
-    let push = pos - state.pos;
-    if push.length_squared() < 1e-8 {
-        return;
-    }
-    state.pos = pos;
-    state.vel = vel;
-    state.speed = speed;
-    // Same-frame picture: the drive sync may already have run this frame
-    // (plugin order), so push the sprite too — whichever runs last wins and
-    // both agree on the corrected state.
-    for mut t in &mut trucks {
-        t.translation.x = pos.x;
-        t.translation.y = pos.y;
+    for (player, avatar, mut state) in &mut players {
+        if avatar.on_foot() {
+            continue;
+        }
+        let (pos, vel, speed) =
+            resolve_vehicle(state.pos, state.heading, half, state.vel, state.speed, &list);
+        let push = pos - state.pos;
+        if push.length_squared() < 1e-8 {
+            continue;
+        }
+        state.pos = pos;
+        state.vel = vel;
+        state.speed = speed;
+        // Same-frame picture: the drive sync may already have run this frame
+        // (plugin order), so push the owner's sprite too — whichever runs
+        // last wins and both agree on the corrected state.
+        for (truck, mut t) in &mut trucks {
+            if truck.owner == player.id {
+                t.translation.x = pos.x;
+                t.translation.y = pos.y;
+            }
+        }
     }
 }
 
-// Walk into trunks / the parked car and slide around them. Only on foot —
-// while driving the walker is parked-invisible and must not wall the car.
+// Walk into trunks / parked cars and slide around them. Runs per on-foot
+// player — while driving that player's walker is parked-invisible and must
+// not wall the car. EVERY player's car is solid for EVERYONE's feet (no
+// phasing through anyone's doors, including your own).
 #[allow(clippy::too_many_arguments)]
 fn resolve_walker_collisions(
-    mut walker: ResMut<WalkState>,
-    car: Option<Res<DriveState>>,
     visual: Option<Res<DriveVisual>>,
-    avatar: Option<Res<crate::avatar::AvatarMode>>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
     world: Option<Res<CollisionWorld>>,
-    mut walkers: Query<&mut Transform, With<PlayerWalker>>,
+    mut players: Query<
+        (
+            &crate::players::Player,
+            &crate::avatar::AvatarMode,
+            &DriveState,
+            &mut WalkState,
+        ),
+        With<crate::players::Player>,
+    >,
+    mut walkers: Query<(&PlayerWalker, &mut Transform)>,
 ) {
     if editor.as_ref().is_some_and(|m| m.active) {
-        return;
-    }
-    if !avatar.as_ref().is_some_and(|a| a.on_foot()) {
         return;
     }
     let Some(world) = world.as_ref() else {
         return;
     };
     let mut list = world.walk_statics();
-    // The parked car is always solid for feet (no phasing through doors).
-    if let (Some(car), Some(visual)) = (car.as_ref(), visual.as_ref()) {
-        list.push(StaticCollider {
-            shape: StaticShape::Rect {
-                pos: car.pos,
-                angle: car.heading,
-                half: vehicle_half_extents(visual.scale),
-            },
-            blocks_vehicle: false,
-            blocks_walk: true,
-        });
+    // Every parked car is solid for feet.
+    if let Some(visual) = visual.as_ref() {
+        for (_, _, car, _) in &players {
+            list.push(StaticCollider {
+                shape: StaticShape::Rect {
+                    pos: car.pos,
+                    angle: car.heading,
+                    half: vehicle_half_extents(visual.scale),
+                },
+                blocks_vehicle: false,
+                blocks_walk: true,
+            });
+        }
     }
     if list.is_empty() {
         return;
     }
-    let (pos, vel) = resolve_walker(walker.pos, walker.vel, WALKER_RADIUS, &list);
-    if (pos - walker.pos).length_squared() < 1e-8 {
-        return;
-    }
-    walker.pos = pos;
-    walker.vel = vel;
-    for mut t in &mut walkers {
-        t.translation.x = pos.x;
-        t.translation.y = pos.y;
+    for (player, avatar, _, mut walker) in &mut players {
+        if !avatar.on_foot() {
+            continue;
+        }
+        let (pos, vel) = resolve_walker(walker.pos, walker.vel, WALKER_RADIUS, &list);
+        if (pos - walker.pos).length_squared() < 1e-8 {
+            continue;
+        }
+        walker.pos = pos;
+        walker.vel = vel;
+        for (sprite, mut t) in &mut walkers {
+            if sprite.owner == player.id {
+                t.translation.x = pos.x;
+                t.translation.y = pos.y;
+            }
+        }
     }
 }
 
@@ -664,6 +833,83 @@ mod collision_tests {
         let world = rebuild_world(&catalog, &props);
         assert_eq!(world.vehicle_statics().len(), 1);
         assert_eq!(world.walk_statics().len(), 2);
+    }
+
+    #[test]
+    fn separated_cars_pass_through() {
+        // Clear miss: no answer, no correction.
+        let half = Vec2::new(76.5, 34.0);
+        let a = CarBody {
+            pos: Vec2::ZERO,
+            heading: 0.0,
+            vel: Vec2::new(200.0, 0.0),
+            speed: 200.0,
+        };
+        let b = CarBody {
+            pos: Vec2::new(500.0, 0.0),
+            heading: 0.0,
+            vel: Vec2::ZERO,
+            speed: 0.0,
+        };
+        assert!(resolve_car_pair(a, b, half).is_none());
+    }
+
+    #[test]
+    fn head_on_cars_split_evenly_and_stop_closing() {
+        // Rear-end tap (shallow X overlap is the MTV, not the full-width
+        // side escape): the split is 50/50, both lose their into-each-other
+        // velocity (inelastic — no bounce), headings kept.
+        let half = Vec2::new(76.5, 34.0);
+        let a = CarBody {
+            pos: Vec2::ZERO,
+            heading: 0.0,
+            vel: Vec2::new(200.0, 0.0),
+            speed: 200.0,
+        };
+        let b = CarBody {
+            pos: Vec2::new(140.0, 0.0),
+            heading: 0.0,
+            vel: Vec2::new(-150.0, 0.0),
+            speed: -150.0,
+        };
+        let (out_a, out_b) = resolve_car_pair(a, b, half).expect("overlap");
+        // Equal and opposite positional split.
+        let push_a = out_a.pos - a.pos;
+        let push_b = out_b.pos - b.pos;
+        assert!((push_a + push_b).length() < 1e-3, "split {push_a:?} {push_b:?}");
+        assert!(push_a.length() > 1.0, "never moved: {push_a:?}");
+        // Separated now.
+        assert!(obb_vs_obb(out_a.pos, 0.0, half, out_b.pos, 0.0, half).is_none());
+        // Closing velocity gone on both (n = A-ward).
+        let n = push_a.normalize();
+        assert!(out_a.vel.dot(n) >= -1e-3, "A still closing: {:?}", out_a.vel);
+        assert!(out_b.vel.dot(n) <= 1e-3, "B still closing: {:?}", out_b.vel);
+        // Headings untouched (cars don't spin from the bump).
+        assert_eq!(out_a.heading, 0.0);
+        assert_eq!(out_b.heading, 0.0);
+    }
+
+    #[test]
+    fn parked_car_nudges_but_parked_speed_stays_zero() {
+        // Rear-ending a parked car shoves it aside without inventing wheel
+        // speed, and the rammer loses pace (same 10%-style bite as statics).
+        let half = Vec2::new(76.5, 34.0);
+        let a = CarBody {
+            pos: Vec2::ZERO,
+            heading: 0.0,
+            vel: Vec2::new(200.0, 0.0),
+            speed: 200.0,
+        };
+        let b = CarBody {
+            pos: Vec2::new(140.0, 0.0),
+            heading: 0.0,
+            vel: Vec2::ZERO,
+            speed: 0.0,
+        };
+        let (out_a, out_b) = resolve_car_pair(a, b, half).expect("overlap");
+        assert!((out_b.pos - b.pos).length() > 1.0, "parked car never nudged");
+        assert_eq!(out_b.speed, 0.0, "parked car gained wheel speed");
+        assert!(out_a.speed < 200.0, "rammer kept full speed");
     }
 
     #[test]

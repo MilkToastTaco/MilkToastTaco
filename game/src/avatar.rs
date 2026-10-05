@@ -29,8 +29,11 @@ pub const EXIT_SPEED_LIMIT: f32 = 60.0;
 // center, on its left flank (driver's side, since +steer is left).
 pub const EXIT_OFFSET: f32 = 70.0;
 
-// Who the input + camera are glued to right now.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+// Which body a player is driving right now: behind the wheel or on foot.
+// A per-player `Component` on the player entity (see `crate::players`) —
+// couch players hop in/out independently, and the shared camera follows
+// each player's own mode.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum AvatarMode {
     #[default]
     Driving,
@@ -43,16 +46,15 @@ impl AvatarMode {
     }
 }
 
-// Bevy plugin: owns [`AvatarMode`] + the per-frame hop in/out system.
-// Runs before the drive/walk step systems read the mode (ordered in
-// [`crate::run`]), and yields while the Map Editor is open.
+// Bevy plugin: owns the per-frame per-player hop in/out system. Runs before
+// the drive/walk step systems read the mode, and yields while the Map
+// Editor is open.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct AvatarPlugin;
 
 impl Plugin for AvatarPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AvatarMode>()
-            .add_systems(Update, avatar_toggle_system);
+        app.add_systems(Update, avatar_toggle_system);
     }
 }
 
@@ -76,17 +78,25 @@ pub fn try_enter(car: &DriveState, walker: &WalkState, radius: f32) -> bool {
     car.pos.distance(walker.pos) <= radius.max(0.0)
 }
 
-// Per-frame edge: `E` / pad-South flips the mode through the pure helpers
-// above. Entering zeroes the car's roll (it was parked); exiting zeroes
-// nothing (the car is already ~stopped). Disabled while the editor owns
-// the keyboard.
+// Per-frame edge per player: keyboard owners flip with `E`, pad owners with
+// that pad's `A`/South, through the pure helpers above. Entering zeroes the
+// car's roll (it was parked); exiting zeroes nothing (already ~stopped).
+// Disabled while the editor owns the keyboard. With several players on the
+// couch each flips independently — including hopping into each other's
+// parked cars (proximity is all it checks).
 fn avatar_toggle_system(
     keys: Res<ButtonInput<KeyCode>>,
-    gamepads: Query<&Gamepad>,
-    mut mode: ResMut<AvatarMode>,
-    mut car: ResMut<DriveState>,
-    mut walker: ResMut<WalkState>,
+    gamepads: Query<(Entity, &Gamepad)>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
+    mut players: Query<
+        (
+            &crate::players::PlayerInputSource,
+            &mut AvatarMode,
+            &mut DriveState,
+            &mut WalkState,
+        ),
+        With<crate::players::Player>,
+    >,
     mut contexts: EguiContexts,
 ) {
     if editor.as_ref().is_some_and(|m| m.active) {
@@ -95,21 +105,23 @@ fn avatar_toggle_system(
     // Only a focused text field blocks `E` — a just-clicked button keeps
     // focus in egui, and the old any-focus gate ate `E` until focus cleared.
     let typing = typing_in_text_field(&mut contexts);
-    if !crate::input::enter_exit_pressed(&keys, typing, &gamepads) {
-        return;
-    }
-    match *mode {
-        AvatarMode::Driving => {
-            if let Some(on_foot) = try_exit(&car, EXIT_OFFSET) {
-                *walker = on_foot;
-                *mode = AvatarMode::Walking;
-            }
+    for (source, mut mode, mut car, mut walker) in &mut players {
+        if !crate::input::enter_exit_for(*source, &keys, typing, &gamepads) {
+            continue;
         }
-        AvatarMode::Walking => {
-            if try_enter(&car, &walker, ENTER_RADIUS) {
-                car.speed = 0.0;
-                car.vel = Vec2::ZERO;
-                *mode = AvatarMode::Driving;
+        match *mode {
+            AvatarMode::Driving => {
+                if let Some(on_foot) = try_exit(&car, EXIT_OFFSET) {
+                    *walker = on_foot;
+                    *mode = AvatarMode::Walking;
+                }
+            }
+            AvatarMode::Walking => {
+                if try_enter(&car, &walker, ENTER_RADIUS) {
+                    car.speed = 0.0;
+                    car.vel = Vec2::ZERO;
+                    *mode = AvatarMode::Driving;
+                }
             }
         }
     }

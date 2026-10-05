@@ -136,11 +136,12 @@ impl DriveInput {
     }
 }
 
-// The truck's kinematic state. A `Resource` (not a component) because the
-// freeroam test runs exactly one truck per game window; the scene
-// syncs this into the sprite transform each frame, and the overlay reads
-// it for the speed/position readout.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+// The truck's kinematic state. A per-player `Component` living on the player
+// entity (see `crate::players`): with 1 player this is the historic solo
+// truck; with 2–4 each couch player owns one. The scene syncs each into its
+// sprite transform, the overlay reads them for the readout, and
+// [`DriveState::step`] stays pure math (dependency-free, unit-tested).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq)]
 pub struct DriveState {
     pub pos: Vec2,
     pub heading: f32,
@@ -317,68 +318,94 @@ impl Default for HeadlightMount {
     }
 }
 
-// Marker for the player truck sprite so the sync system can find it.
-#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct PlayerTruck;
+// Marker for a player truck sprite, linked to its owning player slot so the
+// sync system can push each car pose into the right picture. `With<PlayerTruck>`
+// still matches every truck (lighting occluders, vehicle art sync).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerTruck {
+    pub owner: crate::players::PlayerId,
+}
 
-// Bevy plugin: owns the [`DriveState`] + [`DriveParams`] resources and the
-// per-frame keyboard -> physics -> sprite-transform chain. The scene plugin
-// (camera, ground, sprite) lives in `scene`; this one only drives.
+// Bevy plugin: owns the shared [`DriveParams`] tuning resource and the
+// per-frame per-player input -> physics -> sprite-transform chain. Bodies
+// live on the player entities (see `crate::players`); the scene plugin
+// (camera, ground, sprites) lives in `scene`; this one only drives.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DrivePlugin;
 
 impl Plugin for DrivePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<DriveState>()
-            .init_resource::<DriveParams>()
+        app.init_resource::<DriveParams>()
             .init_resource::<DriveVisual>()
             .init_resource::<HeadlightMount>()
             .add_systems(Update, (drive_truck_system, sync_truck_transform_system).chain());
     }
 }
 
-// Read keyboard + pad, step the physics, handle the R reset key. Paused
-// while on foot (the walker owns the input — see `walk`) or while the Map
-// Editor is open (its WASD pans the camera instead — driving straight
-// into your fresh spline would be rude).
+// Step every driving player's car from their own controller. Paused while
+// the Map Editor is open (its WASD pans the camera instead — driving
+// straight into your fresh spline would be rude). `R` re-parks every
+// driving player's car on their own spawn ring (solo: historic reset).
 fn drive_truck_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    gamepads: Query<&Gamepad>,
+    gamepads: Query<(Entity, &Gamepad)>,
     params: Res<DriveParams>,
-    mut state: ResMut<DriveState>,
-    avatar: Option<Res<crate::avatar::AvatarMode>>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
+    mut players: Query<
+        (
+            &crate::players::Player,
+            &crate::players::PlayerInputSource,
+            &crate::avatar::AvatarMode,
+            &mut DriveState,
+        ),
+        With<crate::players::Player>,
+    >,
 ) {
     if mode.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    if avatar.as_ref().is_some_and(|a| a.on_foot()) {
-        return;
-    }
     if keys.just_pressed(KeyCode::KeyR) {
-        *state = DriveState::default();
+        let n = players.iter().count();
+        for (player, _, _, mut state) in &mut players {
+            let home = crate::players::spawn_pos(player.id.index(), n);
+            *state = DriveState {
+                pos: home,
+                ..Default::default()
+            };
+        }
         return;
     }
-    state.step(
-        crate::input::drive_input(&keys, &gamepads),
-        &params,
-        time.delta_secs(),
-    );
+    for (_, source, avatar, mut state) in &mut players {
+        if avatar.on_foot() {
+            continue;
+        }
+        state.step(
+            crate::input::drive_input_for(*source, &keys, &gamepads),
+            &params,
+            time.delta_secs(),
+        );
+    }
 }
 
-// Push the physics state into the sprite transform (position + yaw with
-// the per-vehicle art-facing offset). Runs after [`drive_truck_system`]
-// (chained).
+// Push each player entity's car pose into its own sprite transform
+// (position + yaw with the per-vehicle art-facing offset). Runs after
+// [`drive_truck_system`] (chained).
 fn sync_truck_transform_system(
-    state: Res<DriveState>,
+    players: Query<(&crate::players::Player, &DriveState)>,
     visual: Res<DriveVisual>,
-    mut query: Query<&mut Transform, With<PlayerTruck>>,
+    mut query: Query<(&PlayerTruck, &mut Transform)>,
 ) {
-    for mut transform in &mut query {
-        transform.translation.x = state.pos.x;
-        transform.translation.y = state.pos.y;
-        transform.rotation = Quat::from_rotation_z(state.heading + visual.base_rotation);
+    let poses: Vec<(crate::players::PlayerId, Vec2, f32)> = players
+        .iter()
+        .map(|(p, s)| (p.id, s.pos, s.heading))
+        .collect();
+    for (truck, mut transform) in &mut query {
+        if let Some((_, pos, heading)) = poses.iter().find(|(id, _, _)| *id == truck.owner) {
+            transform.translation.x = pos.x;
+            transform.translation.y = pos.y;
+            transform.rotation = Quat::from_rotation_z(*heading + visual.base_rotation);
+        }
     }
 }
 
