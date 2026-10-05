@@ -57,10 +57,19 @@ decal at z 0.3), two garden beds + manure box (solid rects).
 - Response is push-out + slide: the into-wall velocity component is
   scrubbed, tangential kept — cars grind along hedges, feet slide around
   trunks. Hard vehicle hits also lose ~10% wheel speed per contact frame.
-- Who blocks whom: prop rows state `blocks`; the parked car is always solid
-  for feet (no phasing through doors). While driving the hidden walker is
-  ignored (no phantom wall after hopping in). Only the driven base layer
+- Couch cars bump each other (`resolve_car_pair`, pairwise, speed-weighted —
+  see `docs/multiplayer.md`): the MTV split follows each car's approach
+  speed (a full-speed rammer plows through while the parked victim takes the
+  whole push + a 60% shove), wheel speed is scrubbed like a wall hit, and
+  shoved parked cars glide to a stop on friction (`parked_slide_step`).
+- Who blocks whom: prop rows state `blocks`; EVERY player's car (driven or
+  parked) is solid for EVERYONE's feet — driven cars shove walkers, and
+  hopping back in never leaves a phantom wall. Only the driven base layer
   collides — editor previews never block.
+- Shadow hygiene: a hidden walker (owner back behind the wheel) loses its
+  `Occluder2d` with its visibility and the light tagger skips hidden
+  walkers — otherwise headlights pile into an invisible wall where feet used
+  to be (ghost blob). Re-armed on the next hop-out.
 - `CollisionWorld` rebuilds everywhere the base props restamp (startup,
   editor-close, hot reload), so driving always collides with what it sees.
 

@@ -348,22 +348,46 @@ pub struct CarBody {
     pub speed: f32,
 }
 
+// How much of the rammer's closing speed becomes the victim's shove
+// (0.6 = meaty bump, the rest lost to the crunch — arcade, not billiards).
+pub const CAR_SHOVE_TRANSFER: f32 = 0.6;
+
 // Pairwise answer for two couch cars: corrected bodies for A and B.
-// Positional split is 50/50 (equal mass — arcade, not a physics thesis);
-// each car keeps its tangential slide but loses the into-the-other-core
-// approach (inelastic bump: no bounce, no sticking), with wheel speed
-// scrubbed the same way statics do it so the next step doesn't re-tunnel.
+// Speed-weighted, so crashes care about pace:
+// - The MTV split follows the approaches: whoever closes harder shoves the
+//   other further. A full-speed rammer plows through nearly undeflected
+//   while the parked victim takes (almost) the whole push; an equal head-on
+//   splits 50/50; mere overlap with no closing splits evenly.
+// - Each car keeps its tangential slide but loses its own into-the-other
+//   approach (inelastic — no bounce, no sticking), then collects a shove:
+//   a slice of the OTHER car's closing speed along the escape direction.
+//   Rear-end someone and they lurch forward; meet head-on and both rock back.
+// - Wheel speed is scrubbed the same way statics do it, so the next step
+//   doesn't re-tunnel straight back in.
 // Pure — unit-tested below.
 pub fn resolve_car_pair(a: CarBody, b: CarBody, half: Vec2) -> Option<(CarBody, CarBody)> {
     let mtv = obb_vs_obb(a.pos, a.heading, half, b.pos, b.heading, half)?;
     if mtv.length_squared() < 1e-8 {
         return None;
     }
-    let fixed_a = a.pos + mtv * 0.5;
-    let fixed_b = b.pos - mtv * 0.5;
-    // A treats B as a wall along +mtv; B treats A as a wall along −mtv.
-    let vel_a = slide_velocity(a.vel, mtv);
-    let vel_b = slide_velocity(b.vel, -mtv);
+    // `n` points A-ward (the way A must escape). Each car's approach is how
+    // fast IT is closing along the contact.
+    let n = mtv.normalize();
+    let approach_a = (-a.vel.dot(n)).max(0.0);
+    let approach_b = b.vel.dot(n).max(0.0);
+    let total = approach_a + approach_b;
+    // Yield share: each car moves by the OTHER car's approach fraction
+    // (the stander takes the walker's push).
+    let (share_a, share_b) = if total > 1e-6 {
+        (approach_b / total, approach_a / total)
+    } else {
+        (0.5, 0.5)
+    };
+    let fixed_a = a.pos + mtv * share_a;
+    let fixed_b = b.pos - mtv * share_b;
+    // Scrub each car's own approach, then deal the shove from the other.
+    let vel_a = slide_velocity(a.vel, mtv) + n * (approach_b * CAR_SHOVE_TRANSFER);
+    let vel_b = slide_velocity(b.vel, -mtv) - n * (approach_a * CAR_SHOVE_TRANSFER);
     Some((
         CarBody {
             pos: fixed_a,
@@ -378,6 +402,22 @@ pub fn resolve_car_pair(a: CarBody, b: CarBody, half: Vec2) -> Option<(CarBody, 
             speed: scrub_speed_into(b.speed, b.vel, -mtv),
         },
     ))
+}
+
+// Friction (1/s) bleeding a shoved parked car's slide to a stop. ~2.5/s
+// lets a full-speed shunt glide ~50 px before settling — visible, then done.
+pub const PARKED_SHOVE_FRICTION: f32 = 2.5;
+
+// One damped slide step for a parked (owner on foot) car's shove velocity.
+// Pure — the resolve system below applies it after the pair loop.
+pub fn parked_slide_step(vel: Vec2, dt: f32) -> (Vec2, Vec2) {
+    if dt <= 0.0 {
+        return (Vec2::ZERO, vel);
+    }
+    let kept = (-PARKED_SHOVE_FRICTION * dt).exp();
+    let next = vel * kept;
+    let next = if next.length() < 5.0 { Vec2::ZERO } else { next };
+    (next * dt, next)
 }
 
 // Shared wheel-speed scrub: cut the into-the-push part of `speed` (same rule
@@ -444,10 +484,11 @@ impl Plugin for CollisionPlugin {
 // Feet already treat all cars as solid (see below), so a driven car shoves
 // walkers for free.
 fn resolve_player_cars(
+    time: Res<Time>,
     visual: Option<Res<DriveVisual>>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
     mut players: Query<
-        (&crate::players::Player, &mut DriveState),
+        (&crate::players::Player, &crate::avatar::AvatarMode, &mut DriveState),
         With<crate::players::Player>,
     >,
     mut trucks: Query<(&PlayerTruck, &mut Transform)>,
@@ -462,7 +503,7 @@ fn resolve_player_cars(
     // Snapshot (ids + bodies) — pairs resolve against the same frame.
     let snap: Vec<(crate::players::PlayerId, CarBody)> = players
         .iter()
-        .map(|(p, s)| {
+        .map(|(p, _, s)| {
             (
                 p.id,
                 CarBody {
@@ -477,38 +518,45 @@ fn resolve_player_cars(
     if snap.len() < 2 {
         return;
     }
-    // Accumulate one correction per car over all its pairs.
+    // Accumulate one correction per car over all its pairs, chaining through
+    // the already-corrected bodies so 3-car stacks separate instead of
+    // jittering around the snapshot.
     let mut fixed: std::collections::HashMap<u8, CarBody> =
         snap.iter().map(|(id, b)| (id.0, *b)).collect();
     for i in 0..snap.len() {
         for j in (i + 1)..snap.len() {
-            let (id_a, body_a) = snap[i];
-            let (id_b, body_b) = snap[j];
-            let cur_a = fixed[&id_a.0];
-            let cur_b = fixed[&id_b.0];
-            // Resolve from the already-corrected poses so 3-car stacks
-            // separate instead of jittering around the snapshot.
-            let live_a = CarBody { pos: cur_a.pos, ..body_a };
-            let live_b = CarBody { pos: cur_b.pos, ..body_b };
+            let (id_a, _) = snap[i];
+            let (id_b, _) = snap[j];
+            let live_a = fixed[&id_a.0];
+            let live_b = fixed[&id_b.0];
             if let Some((out_a, out_b)) = resolve_car_pair(live_a, live_b, half) {
                 fixed.insert(id_a.0, out_a);
                 fixed.insert(id_b.0, out_b);
             }
         }
     }
-    for (player, mut state) in &mut players {
+    let dt = time.delta_secs();
+    for (player, avatar, mut state) in &mut players {
         if let Some(next) = fixed.get(&player.id.0) {
             let before = state.pos;
             state.pos = next.pos;
             state.vel = next.vel;
             state.speed = next.speed;
+            // Parked cars (owner on foot) aren't driven, so nothing would
+            // ever integrate a shove — glide it here with friction instead,
+            // so a rammed parked car slides and settles visibly.
+            if avatar.on_foot() {
+                let (step, rest) = parked_slide_step(state.vel, dt);
+                state.pos += step;
+                state.vel = rest;
+            }
             // Same-frame picture for this owner's sprite (see the statics
             // resolve above for why both agree either way).
-            if (next.pos - before).length_squared() >= 1e-8 {
+            if (state.pos - before).length_squared() >= 1e-8 {
                 for (truck, mut t) in &mut trucks {
                     if truck.owner == player.id {
-                        t.translation.x = next.pos.x;
-                        t.translation.y = next.pos.y;
+                        t.translation.x = state.pos.x;
+                        t.translation.y = state.pos.y;
                     }
                 }
             }
@@ -855,10 +903,11 @@ mod collision_tests {
     }
 
     #[test]
-    fn head_on_cars_split_evenly_and_stop_closing() {
-        // Rear-end tap (shallow X overlap is the MTV, not the full-width
-        // side escape): the split is 50/50, both lose their into-each-other
-        // velocity (inelastic — no bounce), headings kept.
+    fn head_on_crash_splits_by_approach_and_trades_shoves() {
+        // Rear-end tap (shallow X overlap is the MTV): the split follows the
+        // approaches (200 vs 150), both lose their own closing velocity but
+        // collect a shove from the other — head-on means both rock back.
+        // Headings untouched (cars don't spin from the bump).
         let half = Vec2::new(76.5, 34.0);
         let a = CarBody {
             pos: Vec2::ZERO,
@@ -873,26 +922,31 @@ mod collision_tests {
             speed: -150.0,
         };
         let (out_a, out_b) = resolve_car_pair(a, b, half).expect("overlap");
-        // Equal and opposite positional split.
         let push_a = out_a.pos - a.pos;
         let push_b = out_b.pos - b.pos;
-        assert!((push_a + push_b).length() < 1e-3, "split {push_a:?} {push_b:?}");
-        assert!(push_a.length() > 1.0, "never moved: {push_a:?}");
+        // Full 13 px MTV accounted for, B (closing slower) yields less…
+        // i.e. each moves by the OTHER's approach fraction: A takes
+        // 150/350, B takes 200/350.
+        assert!((push_a.length() + push_b.length() - 13.0).abs() < 1e-3);
+        assert!((push_b.length() / push_a.length() - 200.0 / 150.0).abs() < 1e-3);
+        // …and the pushes oppose.
+        assert!(push_a.x < 0.0 && push_b.x > 0.0, "{push_a:?} {push_b:?}");
         // Separated now.
         assert!(obb_vs_obb(out_a.pos, 0.0, half, out_b.pos, 0.0, half).is_none());
-        // Closing velocity gone on both (n = A-ward).
-        let n = push_a.normalize();
-        assert!(out_a.vel.dot(n) >= -1e-3, "A still closing: {:?}", out_a.vel);
-        assert!(out_b.vel.dot(n) <= 1e-3, "B still closing: {:?}", out_b.vel);
-        // Headings untouched (cars don't spin from the bump).
+        // Shove traded both ways: A rocks back at 60% of B's approach…
+        assert!((out_a.vel.x + 150.0 * CAR_SHOVE_TRANSFER).abs() < 1e-3, "{:?}", out_a.vel);
+        // …and B rocks back at 60% of A's.
+        assert!((out_b.vel.x - 200.0 * CAR_SHOVE_TRANSFER).abs() < 1e-3, "{:?}", out_b.vel);
         assert_eq!(out_a.heading, 0.0);
         assert_eq!(out_b.heading, 0.0);
     }
 
     #[test]
-    fn parked_car_nudges_but_parked_speed_stays_zero() {
-        // Rear-ending a parked car shoves it aside without inventing wheel
-        // speed, and the rammer loses pace (same 10%-style bite as statics).
+    fn parked_car_takes_the_whole_shove() {
+        // Full-speed rear-end on a parked car: the rammer plows through
+        // nearly undeflected (no positional yield) but loses pace, while the
+        // parked car takes the full push + a 60% shove — without inventing
+        // wheel speed.
         let half = Vec2::new(76.5, 34.0);
         let a = CarBody {
             pos: Vec2::ZERO,
@@ -907,9 +961,31 @@ mod collision_tests {
             speed: 0.0,
         };
         let (out_a, out_b) = resolve_car_pair(a, b, half).expect("overlap");
-        assert!((out_b.pos - b.pos).length() > 1.0, "parked car never nudged");
+        let push_a = out_a.pos - a.pos;
+        let push_b = out_b.pos - b.pos;
+        assert!(push_a.length() < 1e-3, "rammer deflected: {push_a:?}");
+        assert!((push_b - Vec2::new(13.0, 0.0)).length() < 1e-3, "victim short: {push_b:?}");
+        assert!((out_b.vel - Vec2::new(200.0 * CAR_SHOVE_TRANSFER, 0.0)).length() < 1e-3);
         assert_eq!(out_b.speed, 0.0, "parked car gained wheel speed");
         assert!(out_a.speed < 200.0, "rammer kept full speed");
+    }
+
+    #[test]
+    fn parked_slide_glides_then_settles() {
+        // A shoved parked car moves with its velocity and bleeds it to a
+        // stop (friction), snapping tiny residuals to zero. No dt = no-op.
+        let (step, rest) = parked_slide_step(Vec2::new(120.0, 0.0), 1.0 / 60.0);
+        assert!(step.x > 0.0 && step.x < 120.0 / 60.0 + 1e-3, "{step:?}");
+        assert!(rest.x < 120.0 && rest.x > 0.0, "{rest:?}");
+        // Long rest settles dead.
+        let mut v = Vec2::new(120.0, 0.0);
+        for _ in 0..600 {
+            let (_, next) = parked_slide_step(v, 1.0 / 60.0);
+            v = next;
+        }
+        assert_eq!(v, Vec2::ZERO);
+        assert_eq!(parked_slide_step(Vec2::new(3.0, 0.0), 1.0 / 60.0).1, Vec2::ZERO);
+        assert_eq!(parked_slide_step(Vec2::new(50.0, 0.0), 0.0).0, Vec2::ZERO);
     }
 
     #[test]

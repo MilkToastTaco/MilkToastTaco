@@ -56,12 +56,11 @@ pub enum HeadlightMode {
 }
 
 // Lighting preferences (the clock itself lives in `crate::day_cycle`).
-// Single resource: one world, one set of switches.
+// Single resource: one world, one sky. Headlight/flashlight Auto/On/Off
+// switches are NOT here — they're per-player ([`PlayerLights`], toggled
+// with each pad's `Y`/North), so couch players own their own beams.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct DayNightCycle {
-    pub headlights: HeadlightMode,
-    // Player flashlight mode (same Auto/On/Off semantics, on-foot only).
-    pub flashlight: HeadlightMode,
     // How dark nights get, 0 (bright) .. 1 (pitch black). Drives the
     // ambient floor via `night_floor_for` (slider in the lighting window).
     pub darkness: f32,
@@ -72,11 +71,29 @@ pub struct DayNightCycle {
 impl Default for DayNightCycle {
     fn default() -> Self {
         DayNightCycle {
-            headlights: HeadlightMode::Auto,
-            flashlight: HeadlightMode::Auto,
             darkness: DEFAULT_DARKNESS,
             ui_open: false,
         }
+    }
+}
+
+// One player's light switches. A component on the player entity (see
+// `crate::players`): pad `Y`/North cycles the headlight switch while
+// driving and the flashlight switch on foot; the `L` window sets
+// everyone's at once. Fresh players start Auto/Auto (the historic behavior
+// — on at night, off by day).
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerLights {
+    pub headlight: HeadlightMode,
+    pub flashlight: HeadlightMode,
+}
+
+// `Y`-button cycle: Auto → On → Off → Auto. Pure — unit-tested below.
+pub fn cycle_light_mode(mode: HeadlightMode) -> HeadlightMode {
+    match mode {
+        HeadlightMode::Auto => HeadlightMode::On,
+        HeadlightMode::On => HeadlightMode::Off,
+        HeadlightMode::Off => HeadlightMode::Auto,
     }
 }
 
@@ -191,6 +208,7 @@ impl Plugin for LightingPlugin {
                 (
                     ensure_camera_config,
                     toggle_lighting_ui,
+                    toggle_player_lights,
                     sync_ambient,
                     follow_truck_headlight,
                     follow_walker_lantern,
@@ -312,6 +330,32 @@ fn toggle_lighting_ui(
     }
 }
 
+// Pad `Y`/North edge per player: driving cycles that player's headlight
+// switch, on foot cycles their flashlight switch (Auto → On → Off).
+// Keyboard owners have no `Y` — the `L` window is theirs.
+fn toggle_player_lights(
+    gamepads: Query<(Entity, &bevy::input::gamepad::Gamepad)>,
+    mut players: Query<
+        (
+            &crate::players::PlayerInputSource,
+            &crate::avatar::AvatarMode,
+            &mut PlayerLights,
+        ),
+        With<crate::players::Player>,
+    >,
+) {
+    for (source, avatar, mut lights) in &mut players {
+        if !crate::input::light_toggle_pressed(*source, &gamepads) {
+            continue;
+        }
+        if avatar.on_foot() {
+            lights.flashlight = cycle_light_mode(lights.flashlight);
+        } else {
+            lights.headlight = cycle_light_mode(lights.headlight);
+        }
+    }
+}
+
 // Push the clock into the camera ambient + moon fill each frame.
 fn sync_ambient(
     clock: Res<TimeOfDay>,
@@ -334,34 +378,33 @@ fn sync_ambient(
 }
 
 // Glue each owner's headlight cone to the per-vehicle mount: origin ahead
-// of the bumper, throw + spread from the def. Cone UP (+Y) mapping:
-// rotation = heading - PI/2 (see spawn comment). Slots with no live player
-// stay dark.
+// of the bumper, throw + spread from the def, on/off from THAT player's
+// own switch. Cone UP (+Y) mapping: rotation = heading - PI/2 (see spawn
+// comment). Slots with no live player stay dark.
 fn follow_truck_headlight(
     players: Query<
-        (&crate::players::Player, &crate::drive::DriveState),
+        (&crate::players::Player, &crate::drive::DriveState, &PlayerLights),
         With<crate::players::Player>,
     >,
     clock: Res<TimeOfDay>,
-    cycle: Res<DayNightCycle>,
     mount: Res<HeadlightMount>,
     mut query: Query<(&HeadlightCone, &mut Transform, &mut PointLight2d)>,
 ) {
-    let cars: Vec<(crate::players::PlayerId, Vec2, f32)> = players
+    let cars: Vec<(crate::players::PlayerId, Vec2, f32, HeadlightMode)> = players
         .iter()
-        .map(|(p, c)| (p.id, c.pos, c.heading))
+        .map(|(p, c, l)| (p.id, c.pos, c.heading, l.headlight))
         .collect();
-    let on = mode_wanted(cycle.headlights, clock.time_hours);
     for (cone, mut transform, mut light) in &mut query {
-        match cars.iter().find(|(id, _, _)| *id == cone.owner) {
+        match cars.iter().find(|(id, _, _, _)| *id == cone.owner) {
             None => {
                 light.intensity = 0.0;
             }
-            Some((_, pos, heading)) => {
+            Some((_, pos, heading, mode)) => {
                 let origin = headlight_origin(*pos, *heading, &mount);
                 transform.translation.x = origin.x;
                 transform.translation.y = origin.y;
                 transform.rotation = Quat::from_rotation_z(*heading - PI / 2.0);
+                let on = mode_wanted(*mode, clock.time_hours);
                 light.intensity = if on { HEADLIGHT_INTENSITY } else { 0.0 };
                 light.radius = mount.radius_px;
                 light.angle = LightAngle {
@@ -373,30 +416,34 @@ fn follow_truck_headlight(
     }
 }
 
-// Each walker lantern trails its owner's feet, lit only at night (or forced
-// on) while that player is on foot.
+// Each walker lantern trails its owner's feet, lit while that player is on
+// foot and their own flashlight switch wants light.
 fn follow_walker_lantern(
     players: Query<
-        (&crate::players::Player, &crate::avatar::AvatarMode, &crate::walk::WalkState),
+        (
+            &crate::players::Player,
+            &crate::avatar::AvatarMode,
+            &crate::walk::WalkState,
+            &PlayerLights,
+        ),
         With<crate::players::Player>,
     >,
     clock: Res<TimeOfDay>,
-    cycle: Res<DayNightCycle>,
     mut query: Query<(&WalkerLantern, &mut Transform, &mut PointLight2d)>,
 ) {
-    let feet: Vec<(crate::players::PlayerId, Vec2, bool)> = players
+    let feet: Vec<(crate::players::PlayerId, Vec2, bool, HeadlightMode)> = players
         .iter()
-        .map(|(p, a, w)| (p.id, w.pos, a.on_foot()))
+        .map(|(p, a, w, l)| (p.id, w.pos, a.on_foot(), l.flashlight))
         .collect();
     for (lantern, mut transform, mut light) in &mut query {
-        match feet.iter().find(|(id, _, _)| *id == lantern.owner) {
+        match feet.iter().find(|(id, _, _, _)| *id == lantern.owner) {
             None => {
                 light.intensity = 0.0;
             }
-            Some((_, pos, on_foot)) => {
+            Some((_, pos, on_foot, mode)) => {
                 transform.translation.x = pos.x;
                 transform.translation.y = pos.y;
-                let lit = *on_foot && mode_wanted(cycle.flashlight, clock.time_hours);
+                let lit = *on_foot && mode_wanted(*mode, clock.time_hours);
                 light.intensity = if lit { LANTERN_INTENSITY } else { 0.0 };
             }
         }
@@ -405,20 +452,24 @@ fn follow_walker_lantern(
 
 // Each player flashlight cone: glued ahead of its owner's walker, aimed
 // along the facing (same UP-mapping as the headlight:
-// rotation = heading - PI/2). Only meaningful on foot — driving puts that
-// player's torch away.
+// rotation = heading - PI/2), lit by that player's own switch. Only
+// meaningful on foot — driving puts that player's torch away.
 fn follow_walker_flashlight(
     players: Query<
-        (&crate::players::Player, &crate::avatar::AvatarMode, &crate::walk::WalkState),
+        (
+            &crate::players::Player,
+            &crate::avatar::AvatarMode,
+            &crate::walk::WalkState,
+            &PlayerLights,
+        ),
         With<crate::players::Player>,
     >,
     clock: Res<TimeOfDay>,
-    cycle: Res<DayNightCycle>,
     mut query: Query<(&WalkerFlashlight, &mut Transform, &mut PointLight2d)>,
 ) {
-    let feet: Vec<(crate::players::PlayerId, Vec2, f32, bool)> = players
+    let feet: Vec<(crate::players::PlayerId, Vec2, f32, bool, HeadlightMode)> = players
         .iter()
-        .map(|(p, a, w)| (p.id, w.pos, w.heading, a.on_foot()))
+        .map(|(p, a, w, l)| (p.id, w.pos, w.heading, a.on_foot(), l.flashlight))
         .collect();
     let mount = HeadlightMount {
         forward_px: FLASHLIGHT_FORWARD_PX,
@@ -426,16 +477,16 @@ fn follow_walker_flashlight(
         ..HeadlightMount::default()
     };
     for (torch, mut transform, mut light) in &mut query {
-        match feet.iter().find(|(id, _, _, _)| *id == torch.owner) {
+        match feet.iter().find(|(id, _, _, _, _)| *id == torch.owner) {
             None => {
                 light.intensity = 0.0;
             }
-            Some((_, pos, heading, on_foot)) => {
+            Some((_, pos, heading, on_foot, mode)) => {
                 let origin = headlight_origin(*pos, *heading, &mount);
                 transform.translation.x = origin.x;
                 transform.translation.y = origin.y;
                 transform.rotation = Quat::from_rotation_z(*heading - PI / 2.0);
-                let lit = *on_foot && mode_wanted(cycle.flashlight, clock.time_hours);
+                let lit = *on_foot && mode_wanted(*mode, clock.time_hours);
                 light.intensity = if lit { FLASHLIGHT_INTENSITY } else { 0.0 };
             }
         }
@@ -468,7 +519,7 @@ fn tag_occluders(
     props: Query<(Entity, &crate::props::PropKind), (With<crate::props::PropTile>, Without<Occluder2d>)>,
     catalog: Option<Res<crate::props::PropCatalog>>,
     trucks: Query<Entity, (With<crate::drive::PlayerTruck>, Without<Occluder2d>)>,
-    walkers: Query<Entity, (With<crate::walk::PlayerWalker>, Without<Occluder2d>)>,
+    walkers: Query<(Entity, &Visibility), (With<crate::walk::PlayerWalker>, Without<Occluder2d>)>,
 ) {
     for (entity, kind) in &props {
         // Catalog rows state their own shadow (`occluder_radius`, 0 = none);
@@ -490,7 +541,13 @@ fn tag_occluders(
             Occluder2d::rectangle(150.0, 66.0).with_z_sorting(true),
         );
     }
-    for entity in &walkers {
+    for (entity, vis) in &walkers {
+        // Hidden walkers (owner back behind the wheel) stay shadowless —
+        // the scene strips their occluder on hide, and re-tagging one here
+        // would resurrect the ghost blob. Visible ones re-arm next frame.
+        if *vis == Visibility::Hidden {
+            continue;
+        }
         commands
             .entity(entity)
             .insert(Occluder2d::circle(22.0).with_z_sorting(true));
@@ -504,6 +561,7 @@ fn lighting_ui_system(
     mut clock: ResMut<TimeOfDay>,
     mut cycle: ResMut<DayNightCycle>,
     mount: Res<HeadlightMount>,
+    mut switches: Query<&mut PlayerLights, With<crate::players::Player>>,
     mut contexts: bevy_egui::EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
 ) {
@@ -550,18 +608,61 @@ fn lighting_ui_system(
                 clock.speed = speed.max(0.0);
             }
             ui.separator();
+            // Per-player switches, set for the whole couch at once here
+            // (pads toggle their own with `Y`). Mixed states read as-is per
+            // option; picking one unifies everyone.
+            let head_state = {
+                let mut modes: Vec<HeadlightMode> =
+                    switches.iter().map(|l| l.headlight).collect();
+                modes.sort_by_key(|m| *m as u8);
+                modes.dedup();
+                modes
+            };
+            let flash_state = {
+                let mut modes: Vec<HeadlightMode> =
+                    switches.iter().map(|l| l.flashlight).collect();
+                modes.sort_by_key(|m| *m as u8);
+                modes.dedup();
+                modes
+            };
             ui.horizontal(|ui| {
-                ui.label("headlights:");
-                ui.selectable_value(&mut cycle.headlights, HeadlightMode::Auto, "Auto");
-                ui.selectable_value(&mut cycle.headlights, HeadlightMode::On, "On");
-                ui.selectable_value(&mut cycle.headlights, HeadlightMode::Off, "Off");
+                ui.label("headlights:").on_hover_text("All players (pads: Y)");
+                for mode in [HeadlightMode::Auto, HeadlightMode::On, HeadlightMode::Off] {
+                    let name = match mode {
+                        HeadlightMode::Auto => "Auto",
+                        HeadlightMode::On => "On",
+                        HeadlightMode::Off => "Off",
+                    };
+                    let current = head_state.len() == 1 && head_state[0] == mode;
+                    if ui.selectable_label(current, name).clicked() {
+                        for mut l in &mut switches {
+                            l.headlight = mode;
+                        }
+                    }
+                }
+                if head_state.len() > 1 {
+                    ui.small("(mixed)");
+                }
             });
             ui.horizontal(|ui| {
                 ui.label("flashlight:")
-                    .on_hover_text("Hand-held cone + glow while on foot");
-                ui.selectable_value(&mut cycle.flashlight, HeadlightMode::Auto, "Auto");
-                ui.selectable_value(&mut cycle.flashlight, HeadlightMode::On, "On");
-                ui.selectable_value(&mut cycle.flashlight, HeadlightMode::Off, "Off");
+                    .on_hover_text("Hand-held cone + glow while on foot — all players (pads: Y)");
+                for mode in [HeadlightMode::Auto, HeadlightMode::On, HeadlightMode::Off] {
+                    let name = match mode {
+                        HeadlightMode::Auto => "Auto",
+                        HeadlightMode::On => "On",
+                        HeadlightMode::Off => "Off",
+                    };
+                    let current = flash_state.len() == 1 && flash_state[0] == mode;
+                    if ui.selectable_label(current, name).clicked() {
+                        for mut l in &mut switches {
+                            l.flashlight = mode;
+                        }
+                    }
+                }
+                if flash_state.len() > 1 {
+                    ui.small("(mixed)");
+                }
             });
             let mut darkness_pct = cycle.darkness * 100.0;
             if ui
@@ -620,6 +721,17 @@ mod lighting_tests {
         let bright = ambient_brightness_for(0.0, night_floor_for(0.0));
         assert!(dim < bright);
         assert!((ambient_brightness_for(12.0, 0.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn y_button_cycles_auto_on_off() {
+        use HeadlightMode as M;
+        assert_eq!(cycle_light_mode(M::Auto), M::On);
+        assert_eq!(cycle_light_mode(M::On), M::Off);
+        assert_eq!(cycle_light_mode(M::Off), M::Auto);
+        // Fresh players start Auto/Auto (historic night behavior).
+        assert_eq!(PlayerLights::default().headlight, M::Auto);
+        assert_eq!(PlayerLights::default().flashlight, M::Auto);
     }
 
     #[test]

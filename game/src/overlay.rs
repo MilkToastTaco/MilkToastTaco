@@ -23,7 +23,6 @@ use crate::vehicles::{CurrentVehicle, SwitchVehicle, VehicleCatalog};
 use crate::walk::WalkState;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 // Whether the vehicle switcher window is open (`V` or the top-bar button).
@@ -412,17 +411,12 @@ fn nametag_system(
         &PlayerColor,
     )>,
     cameras: Query<(&Camera, &GlobalTransform)>,
-    windows: Query<&Window, With<PrimaryWindow>>,
     mut contexts: EguiContexts,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let Ok((camera, cam_xform)) = cameras.single() else {
         return Ok(());
     };
-    let Ok(window) = windows.single() else {
-        return Ok(());
-    };
-    let scale = window.scale_factor().max(1e-3);
     let view = ctx.viewport_rect();
     for (p, source, avatar, car, feet, tint) in &players {
         let (base, lift) = if avatar.on_foot() {
@@ -431,18 +425,26 @@ fn nametag_system(
             (car.pos, 95.0)
         };
         let world = Vec3::new(base.x, base.y + lift, 0.0);
-        let Ok(projected) = camera.world_to_viewport(cam_xform, world) else {
+        // NOTE: `world_to_viewport` already returns logical (egui-point)
+        // coordinates — do NOT divide by the window scale factor again
+        // (that shrank every tag toward the top-left, worse with zoom).
+        let Ok(point) = camera
+            .world_to_viewport(cam_xform, world)
+            .map(|px| egui::Pos2::new(px.x, px.y))
+        else {
             continue;
         };
-        let point = egui::Pos2::new(projected.x / scale, projected.y / scale);
         if !view.contains(point) {
             continue;
         }
         let c = tint.0.to_srgba();
         let color =
             egui::Color32::from_rgb((c.red * 255.0) as u8, (c.green * 255.0) as u8, (c.blue * 255.0) as u8);
+        // Center-bottom pivot: the tag hangs centered over the avatar no
+        // matter how wide the label is (no width wobble between Pn chips).
         egui::Area::new(format!("mtt_nametag_{}", p.id.0).into())
             .fixed_pos(point)
+            .pivot(egui::Align2::CENTER_BOTTOM)
             .show(ctx, |ui| {
                 ui.label(
                     egui::RichText::new(format!("P{} {}", p.id.index() + 1, input_chip(source)))

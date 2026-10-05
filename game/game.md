@@ -80,10 +80,11 @@
   `Tab` sacks are per-player (picker row in the window); couch cars bump
   each other. Details + next steps (per-player garages): see
   `docs/multiplayer.md` + `docs/player_status.md`.
-- Controls: WASD/arrows (or pad stick/triggers) drive/walk, E hop in/out,
-  V vehicles, Tab inventory, P map editor, L lighting, N midnight,
-  M multiplayer lobby, R resets to the spawn marker, Esc quits (closes the
-  editor first when open).
+- Controls: WASD/arrows (or pad stick/triggers/D-pad) drive/walk, E (or pad
+  `X`) hop in/out, V vehicles, Tab inventory, P map editor, L lighting
+  (sets everyone's switches), N midnight, M multiplayer lobby, pad `Y`
+  toggles your lights (headlights driving, flashlight on foot), R resets to
+  the spawn marker, Esc quits (closes the editor first when open).
   `cargo run -p mtt_game -- --editor` opens straight into the editor.
 - The eframe/egui UI era (configurator, systems, detached-renderer
   protocol) is archived under `archive/game_eframe/` — systems get

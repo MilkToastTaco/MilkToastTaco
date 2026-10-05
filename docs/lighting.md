@@ -35,8 +35,11 @@ its calendar hour into `TimeOfDay` — lighting follows with zero changes.
   the same frame (throw + spread update live, not just at spawn).
 - **Walker lantern + flashlight** — a tight subtle warm pool around the
   player on foot (130px, dim by design) plus a hand-held flashlight cone
-  facing travel, a touch softer than car headlights, both with their own
-  Auto/On/Off toggle. The cone casts shadows; both sleep while driving.
+  facing travel, a touch softer than car headlights. The cone casts shadows;
+  both sleep while driving. Switches are per-player (`PlayerLights` on the
+  player entity): pad `Y` cycles your own (headlights while driving,
+  flashlight on foot — Auto → On → Off); the `L` window sets everyone's at
+  once (mixed states show `(mixed)`).
 - **Darkness slider** — `darkness` 0–100% governs the *whole* night: ambient
   floor (`night_floor_for`: 0% = bright 0.5 night, 100% = 0.0) *and* the moon
   wash (`moon_wash_for`: full 0.55 at 0%, zero at 100%). Default 80% lands
@@ -52,9 +55,10 @@ its calendar hour into `TimeOfDay` — lighting follows with zero changes.
   deliberately no fake blob shadows under vehicles/the player — night
   occluders carry the depth.
 - **Lighting window (`L`)** — clock slider, auto-cycle toggle + speed, headlight
-  Auto/On/Off, midnight shortcut (`N` jumps to `00:00` and opens the window),
+  + flashlight Auto/On/Off applied to ALL players at once, darkness slider,
+  midnight shortcut (`N` jumps to `00:00` and opens the window),
   plus a readout line (`ambient · cone throw · spread · mount`). Hints in the
-  status bar mention `L`.
+  status bar mention `L`. Keyboard players use this window (pads get `Y`).
 
 ## Tuning knobs (`lighting.rs` top, clock knobs in `day_cycle.rs`)
 

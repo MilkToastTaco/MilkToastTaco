@@ -26,9 +26,14 @@ rewrite. The long-term server-authority vision still lives in
   fall back to their pad slot). P1 is not stuck on keyboard — point P1 at a
   pad and hand the keyboard to P2 if you like.
 - Every player hops in/out with their own enter key (`E` for the keyboard
-  owner, `A`/South on their own pad), drives/walks independently, and reads
+  owner, `X`/West on their own pad), drives/walks independently (pad
+  stick-right steers right, D-pad covers pedals + steering), and reads
   their own status-bar line (`P1 ⌨ ♥100 …`, `P2 ① ♥100 …` — hearts come from
   each player's own [`PlayerStatus`](player_status.md)).
+- Pad `Y`/North toggles that player's lights: headlights while driving,
+  flashlight on foot (Auto → On → Off). Switches are per-player
+  (`PlayerLights` on the player entity); the `L` window sets everyone's at
+  once. Keyboard owners use `L` (no pad button).
 - Trucks wear their real paint (no tint); every player gets a floating
   nametag above their active avatar (`P1 ⌨`, `P2 ②`, … in their player
   color — P1 white, P2 blue, P3 green, P4 pink, same colors as the walker
@@ -40,8 +45,11 @@ rewrite. The long-term server-authority vision still lives in
   (defaults to P1, falls back when that player leaves); the top-bar button
   shows the focused sack's weight. New lobby joiners spawn with the starter
   kit (2x bread + water), and sacks despawn with their player.
-- Couch cars bump each other (pairwise OBB resolve, 50/50 split, inelastic
-  — ramming a parked car nudges it without inventing wheel speed). Driven
+- Couch cars bump each other (pairwise OBB resolve, speed-weighted —
+  whoever closes harder shoves further: a full-speed rammer plows through
+  while the parked victim takes the whole push + a 60% velocity shove and
+  glides to a stop on friction; equal head-ons split and rock both back).
+  Inelastic, wheel-speed bite like wall hits, headings untouched. Driven
   cars also shove walkers (feet already treat every car as solid).
 
 ## Shared camera
@@ -82,9 +90,11 @@ Single-player is just a 1-roster. These rules keep it that way:
    lanterns, and flashlights carry their own `owner` (one set per slot,
    unjoined slots stay dark). `With<PlayerTruck>` still matches every truck.
 5. **Collision is per body.** Each driving car resolves against statics +
-   every other player's car (`resolve_car_pair`); each on-foot walker
-   resolves against statics + EVERY player's car — driven or parked (no
-   phasing through anyone's doors, and driven cars shove feet).
+   every other player's car (`resolve_car_pair` — speed-weighted split +
+   60% shove transfer, parked cars glide via `parked_slide_step`); each
+   on-foot walker resolves against statics + EVERY player's car — driven or
+   parked (no phasing through anyone's doors, and driven cars shove feet).
+   Hidden walkers lose their `Occluder2d` (no ghost blobs under headlights).
 6. **State arms are per-player components.** `PlayerStatus` (health) rides
    on the player entity — see [`player_status.md`](player_status.md). Future
    arms (stamina, buffs, …) follow the same shape: one component per

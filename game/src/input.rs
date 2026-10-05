@@ -3,8 +3,11 @@
 //! Driving and walking read both devices every frame; menus stay
 //! keyboard-only for now. Keyboard keeps its historic bindings (WASD +
 //! arrows for both car and feet, `E` to hop in/out); the pad mirrors them:
-//! left stick steers / walks (stick-Y up = gas / walk-away), `RT`/`LT`
-//! work the pedals, `A`/South hops in/out.
+//! left stick steers / walks (stick-Y up = gas / walk-away, stick-right =
+//! steer right — positive stick-X reads right but `DriveInput.steer`
+//! positive means LEFT, so pad steering is negated), `RT`/`LT` work the
+//! pedals, D-pad covers pedals + steering, `X`/West hops in/out, `Y`/North
+//! toggles that player's lights (headlights driving, flashlight on foot).
 //!
 //! No pad connected means no pad input (never a panic), with a small stick
 //! deadzone so resting thumbs read as zero.
@@ -43,7 +46,8 @@ pub fn drive_input(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> D
         let pedals = (rt - lt).clamp(-1.0, 1.0);
         let stick_gas = stick(pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
         let dpad = pad.dpad();
-        out.steer = (out.steer + steer).clamp(-1.0, 1.0);
+        // Negated (see module docs): stick/d-pad right must steer right.
+        out.steer = (out.steer - steer - dpad.x).clamp(-1.0, 1.0);
         out.throttle = (out.throttle + pedals + stick_gas + dpad.y).clamp(-1.0, 1.0);
     }
     out
@@ -113,7 +117,8 @@ pub fn drive_input_for(
             let stick_gas = stick(pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
             let dpad = pad.dpad();
             DriveInput {
-                steer: steer.clamp(-1.0, 1.0),
+                // Negated (see module docs): stick/d-pad right steers right.
+                steer: (-steer - dpad.x).clamp(-1.0, 1.0),
                 throttle: (pedals + stick_gas + dpad.y).clamp(-1.0, 1.0),
             }
         }
@@ -176,7 +181,25 @@ pub fn enter_exit_for(
             let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
             pads.sort_by_key(|(e, _)| e.to_bits());
             pads.get(n)
-                .is_some_and(|(_, pad)| pad.just_pressed(GamepadButton::South))
+                .is_some_and(|(_, pad)| pad.just_pressed(GamepadButton::West))
+        }
+    }
+}
+
+// Light-toggle edge for ONE source: that pad's `Y`/North. Keyboard owners
+// have no pad button — they use the `L` lighting window instead.
+pub fn light_toggle_pressed(
+    source: crate::players::PlayerInputSource,
+    gamepads: &Query<(Entity, &Gamepad)>,
+) -> bool {
+    use crate::players::PlayerInputSource as Src;
+    match source {
+        Src::Keyboard => false,
+        Src::Gamepad(n) => {
+            let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+            pads.sort_by_key(|(e, _)| e.to_bits());
+            pads.get(n)
+                .is_some_and(|(_, pad)| pad.just_pressed(GamepadButton::North))
         }
     }
 }
@@ -198,7 +221,7 @@ pub fn typing_in_text_field(contexts: &mut EguiContexts) -> bool {
 }
 
 // Hop in/out edge trigger: `E` (unless an egui text field owns the
-// keyboard) or pad `A`/South.
+// keyboard) or pad `X`/West.
 pub fn enter_exit_pressed(
     keys: &ButtonInput<KeyCode>,
     typing: bool,
@@ -208,7 +231,7 @@ pub fn enter_exit_pressed(
         return true;
     }
     if let Some(pad) = first_pad(gamepads) {
-        if pad.just_pressed(GamepadButton::South) {
+        if pad.just_pressed(GamepadButton::West) {
             return true;
         }
     }

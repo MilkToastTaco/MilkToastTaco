@@ -26,6 +26,7 @@ use crate::players::{
 use crate::walk::{PlayerWalker, WALKER_BASE_ROTATION, WALKER_FILE, WALKER_SIZE, WalkState};
 use bevy::camera::Projection;
 use bevy::prelude::*;
+use bevy_firefly::prelude::Occluder2d;
 use std::path::{Path, PathBuf};
 
 // Asset path (under the root `assets/` dir — the single art source for
@@ -249,6 +250,7 @@ fn spawn_player_bundle(
         input,
         PlayerColor(tint),
         crate::status::PlayerStatus::default(),
+        crate::lighting::PlayerLights::default(),
         AvatarMode::Driving,
         DriveState {
             pos: home,
@@ -420,12 +422,19 @@ fn sync_players_system(
 // Each walker visible on foot, tucked away while driving (trucks always
 // stay — parked cars don't vanish when you step out). Per owner, so couch
 // players hop independently.
+//
+// Hiding also strips the walker's `Occluder2d`: a hidden sprite with a live
+// shadow-caster leaves a ghost blob — headlights/moon pile into an
+// invisible wall where the feet used to be. Showing re-arms it via the
+// lighting tagger (which only tags *visible* walkers — see
+// `crate::lighting`), so hop-out shadows return the next frame.
 fn sync_avatar_visibility_system(
+    mut commands: Commands,
     players: Query<(&Player, &AvatarMode)>,
-    mut query: Query<(&PlayerWalker, &mut Visibility)>,
+    mut query: Query<(Entity, &PlayerWalker, &mut Visibility, Option<&Occluder2d>)>,
 ) {
     let modes: Vec<(PlayerId, bool)> = players.iter().map(|(p, a)| (p.id, a.on_foot())).collect();
-    for (walker, mut vis) in &mut query {
+    for (entity, walker, mut vis, occluder) in &mut query {
         let want = if modes
             .iter()
             .any(|(id, foot)| *id == walker.owner && *foot)
@@ -435,6 +444,9 @@ fn sync_avatar_visibility_system(
             Visibility::Hidden
         };
         vis.set_if_neq(want);
+        if want == Visibility::Hidden && occluder.is_some() {
+            commands.entity(entity).remove::<Occluder2d>();
+        }
     }
 }
 

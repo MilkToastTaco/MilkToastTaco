@@ -60,7 +60,7 @@ pub use input::{drive_input, enter_exit_pressed, walk_wish};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
 pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
 pub use inventory::{InventoryFocus, InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
-pub use lighting::{DayNightCycle, HeadlightMode, LightingPlugin};
+pub use lighting::{DayNightCycle, HeadlightMode, LightingPlugin, PlayerLights};
 pub use overlay::OverlayPlugin;
 pub use players::{
     MAX_PLAYERS, MIN_PLAYERS, MultiplayerMenuOpen, Player, PlayerColor, PlayerConfig, PlayerId,
