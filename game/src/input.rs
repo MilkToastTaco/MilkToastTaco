@@ -3,11 +3,12 @@
 //! Driving and walking read both devices every frame; menus stay
 //! keyboard-only for now. Keyboard keeps its historic bindings (WASD +
 //! arrows for both car and feet, `E` to hop in/out); the pad mirrors them:
-//! left stick steers / walks (stick-Y up = gas / walk-away, stick-right =
-//! steer right — positive stick-X reads right but `DriveInput.steer`
-//! positive means LEFT, so pad steering is negated), `RT`/`LT` work the
-//! pedals, D-pad covers pedals + steering, `X`/West hops in/out, `Y`/North
-//! toggles that player's lights (headlights driving, flashlight on foot).
+//! left stick steers / walks (stick-Y up = walk-away on foot but NEVER the
+//! gas — pads drive on `RT`/`LT` alone; stick-right = steer right, though
+//! positive stick-X reads right while `DriveInput.steer` positive means
+//! LEFT, so pad steering is negated), D-pad steers (X) but never throttles,
+//! `X`/West hops in/out, `Y`/North toggles that player's lights
+//! (headlights driving, flashlight on foot).
 //!
 //! No pad connected means no pad input (never a panic), with a small stick
 //! deadzone so resting thumbs read as zero.
@@ -40,15 +41,15 @@ pub fn drive_input(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> D
     let mut out = DriveInput::from_keys(keys);
     if let Some(pad) = first_pad(gamepads) {
         let steer = stick(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0));
-        // Pedals: analog triggers first, stick-Y (up = gas) as fallback.
+        // Pedals: analog triggers ONLY — stick-Y and D-pad never touch the
+        // throttle on pads (see module docs). Keyboard keeps WASD/arrows.
         let rt = pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
         let lt = pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.0);
         let pedals = (rt - lt).clamp(-1.0, 1.0);
-        let stick_gas = stick(pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
         let dpad = pad.dpad();
         // Negated (see module docs): stick/d-pad right must steer right.
         out.steer = (out.steer - steer - dpad.x).clamp(-1.0, 1.0);
-        out.throttle = (out.throttle + pedals + stick_gas + dpad.y).clamp(-1.0, 1.0);
+        out.throttle = (out.throttle + pedals).clamp(-1.0, 1.0);
     }
     out
 }
@@ -111,15 +112,15 @@ pub fn drive_input_for(
                 return DriveInput::default();
             };
             let steer = stick(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0));
+            // Triggers ONLY (see module docs): no stick-Y, no D-pad-Y.
             let rt = pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
             let lt = pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.0);
             let pedals = (rt - lt).clamp(-1.0, 1.0);
-            let stick_gas = stick(pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
             let dpad = pad.dpad();
             DriveInput {
                 // Negated (see module docs): stick/d-pad right steers right.
                 steer: (-steer - dpad.x).clamp(-1.0, 1.0),
-                throttle: (pedals + stick_gas + dpad.y).clamp(-1.0, 1.0),
+                throttle: pedals,
             }
         }
     }

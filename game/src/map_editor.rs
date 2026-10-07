@@ -909,6 +909,8 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
             Color::srgb_u8(255, 180, 50)
         } else if road.kind == RoadKind::Gravel {
             Color::srgb_u8(170, 140, 100)
+        } else if road.kind == RoadKind::Dirt {
+            Color::srgb_u8(139, 105, 72)
         } else {
             Color::srgb_u8(200, 190, 120)
         };
@@ -1506,6 +1508,9 @@ fn editor_ui_system(
                                     touched = true;
                                 }
                                 if ui.selectable_value(&mut road.kind, RoadKind::Gravel, "Gravel").changed() {
+                                    touched = true;
+                                }
+                                if ui.selectable_value(&mut road.kind, RoadKind::Dirt, "Dirty").changed() {
                                     touched = true;
                                 }
                             });

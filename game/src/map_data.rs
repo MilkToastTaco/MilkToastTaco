@@ -93,14 +93,16 @@ pub enum RoadKind {
     #[default]
     Sealed,
     Gravel,
+    Dirt,
 }
 
 impl RoadKind {
-    // Canonical file ids (`type="gravel"`).
+    // Canonical file ids (`type="gravel"`, `type="dirt"`).
     pub fn as_str(self) -> &'static str {
         match self {
             RoadKind::Sealed => "sealed",
             RoadKind::Gravel => "gravel",
+            RoadKind::Dirt => "dirt",
         }
     }
 
@@ -109,6 +111,7 @@ impl RoadKind {
     pub fn from_id(s: &str) -> Self {
         match s.trim().to_lowercase().as_str() {
             "gravel" => RoadKind::Gravel,
+            "dirt" | "dirty" => RoadKind::Dirt,
             _ => RoadKind::Sealed,
         }
     }
@@ -782,10 +785,13 @@ mod map_data_tests {
         assert_eq!(RoadKind::from_id("gravel"), RoadKind::Gravel);
         assert_eq!(RoadKind::from_id("GRAVEL"), RoadKind::Gravel);
         assert_eq!(RoadKind::from_id("sealed"), RoadKind::Sealed);
+        assert_eq!(RoadKind::from_id("dirt"), RoadKind::Dirt);
+        assert_eq!(RoadKind::from_id("DIRTY"), RoadKind::Dirt);
         assert_eq!(RoadKind::from_id("cobble"), RoadKind::Sealed);
         assert_eq!(RoadKind::from_id(""), RoadKind::Sealed);
         assert_eq!(RoadKind::default(), RoadKind::Sealed);
         assert_eq!(RoadKind::Gravel.as_str(), "gravel");
+        assert_eq!(RoadKind::Dirt.as_str(), "dirt");
         // Old files without `type` load as sealed.
         let map = MapData::from_xml_str(
             "<map name=\"old\"><road name=\"r\"><point x=\"1\" y=\"2\"/></road></map>",

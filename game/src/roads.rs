@@ -24,23 +24,32 @@ use bevy::prelude::*;
 use std::f32::consts::PI;
 use std::path::PathBuf;
 
-// Road tile art (under the root `assets/` dir): sealed asphalt + gravel.
-// Both run the road band along image +Y; the sealed band sits off-center
-// (see `BAND_OFFSET_X`), the gravel band fills its (narrower) image.
+// Road tile art (under the root `assets/` dir): sealed asphalt + gravel +
+// dirt. All run the road band along image +Y; the sealed band sits
+// off-center (see `BAND_OFFSET_X`), gravel and dirt fill their (narrower)
+// images edge to edge.
 pub const ROAD_TEXTURE: &str =
     "2D/world/textures/road/2lane_narrow_sealed_road1_double_lines.png";
 pub const GRAVEL_ROAD_TEXTURE: &str =
     "2D/world/textures/road/2lane_narrow_gravel_road_good_condition_double_lines1.png";
+pub const DIRT_ROAD_TEXTURE: &str =
+    "2D/world/textures/road/2lane_narrow_dirty_road1_no_center_lines.png";
 // Tile length along the spline, px (= texture height at scale 1).
 pub const TILE_LEN: f32 = 1461.0;
 // Native texture size, px (1105×1461 per the PNG header).
 pub const TEXTURE_SIZE: Vec2 = Vec2::new(1105.0, 1461.0);
 // Gravel native size, px (210×1462 per the PNG header).
 pub const GRAVEL_TEXTURE_SIZE: Vec2 = Vec2::new(210.0, 1462.0);
+// Dirt native size, px (201×1460 per the PNG header — same narrow
+// full-bleed shape as gravel).
+pub const DIRT_TEXTURE_SIZE: Vec2 = Vec2::new(201.0, 1460.0);
 // Band center relative to image center, px (band x 608–808 of 1105 wide).
 pub const BAND_OFFSET_X: f32 = 155.5;
 // Gravel band fills its image: no offset.
 pub const GRAVEL_BAND_OFFSET_X: f32 = 0.0;
+// Dirt band fills its image like gravel: no offset. (If a wider dirt sheet
+// lands later with the band off-center, give it a measured constant here.)
+pub const DIRT_BAND_OFFSET_X: f32 = 0.0;
 // Presentation tuning (user eyeball, Oct 2026): tiles render at 20% —
 // the 1461 px stamps dwarfed the 180 px trucks. NOTE: this shrinks the
 // road band to ~40 px too, so two 80 px-wide vehicles no longer fit side
@@ -81,6 +90,7 @@ pub fn texture_size_for(kind: RoadKind) -> Vec2 {
     match kind {
         RoadKind::Sealed => TEXTURE_SIZE,
         RoadKind::Gravel => GRAVEL_TEXTURE_SIZE,
+        RoadKind::Dirt => DIRT_TEXTURE_SIZE,
     }
 }
 
@@ -89,6 +99,7 @@ pub fn band_offset_for(kind: RoadKind) -> f32 {
     match kind {
         RoadKind::Sealed => BAND_OFFSET_X,
         RoadKind::Gravel => GRAVEL_BAND_OFFSET_X,
+        RoadKind::Dirt => DIRT_BAND_OFFSET_X,
     }
 }
 
@@ -97,6 +108,7 @@ pub fn texture_path_for(kind: RoadKind) -> &'static str {
     match kind {
         RoadKind::Sealed => ROAD_TEXTURE,
         RoadKind::Gravel => GRAVEL_ROAD_TEXTURE,
+        RoadKind::Dirt => DIRT_ROAD_TEXTURE,
     }
 }
 
@@ -113,6 +125,7 @@ pub struct RoadTile;
 pub struct RoadTextures {
     pub sealed: Option<Handle<Image>>,
     pub gravel: Option<Handle<Image>>,
+    pub dirt: Option<Handle<Image>>,
 }
 
 impl RoadTextures {
@@ -121,6 +134,7 @@ impl RoadTextures {
         match kind {
             RoadKind::Sealed => self.sealed.clone(),
             RoadKind::Gravel => self.gravel.clone(),
+            RoadKind::Dirt => self.dirt.clone(),
         }
     }
 }
@@ -222,7 +236,7 @@ fn active_assets_dir() -> PathBuf {
 fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
     let assets_dir = active_assets_dir();
     let mut textures = RoadTextures::default();
-    for kind in [RoadKind::Sealed, RoadKind::Gravel] {
+    for kind in [RoadKind::Sealed, RoadKind::Gravel, RoadKind::Dirt] {
         let path = texture_path_for(kind);
         let probe = assets_dir.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
         if !probe.is_file() {
@@ -233,9 +247,10 @@ fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
         match kind {
             RoadKind::Sealed => textures.sealed = Some(handle),
             RoadKind::Gravel => textures.gravel = Some(handle),
+            RoadKind::Dirt => textures.dirt = Some(handle),
         }
     }
-    if textures.sealed.is_none() && textures.gravel.is_none() {
+    if textures.sealed.is_none() && textures.gravel.is_none() && textures.dirt.is_none() {
         bevy::log::warn!("roads: no road textures found, skipping roads");
         return;
     }
@@ -550,6 +565,7 @@ mod roads_tests {
             let textures = RoadTextures {
                 sealed: Some(Handle::<Image>::default()),
                 gravel: Some(Handle::<Image>::default()),
+                dirt: Some(Handle::<Image>::default()),
             };
             stamp_network(&mut commands, &textures, &roads);
         });
@@ -628,6 +644,28 @@ mod roads_tests {
     }
 
     #[test]
+    fn dirt_texture_exists_in_root_assets() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("game/ has a parent");
+        let path = root.join("assets").join(DIRT_ROAD_TEXTURE);
+        assert!(path.is_file(), "missing dirt art: {}", path.display());
+    }
+
+    #[test]
+    fn dirt_band_is_centered_on_the_point() {
+        // Dirt fills its narrow image like gravel: no band shift.
+        let frame = TileFrame {
+            pos: Vec2::new(100.0, 50.0),
+            angle: 0.0,
+        };
+        let (center, _) = sprite_placement(&frame, RoadKind::Dirt);
+        assert!((center - frame.pos).length() < 1e-3);
+        assert_eq!(texture_path_for(RoadKind::Dirt), DIRT_ROAD_TEXTURE);
+        assert_eq!(texture_size_for(RoadKind::Dirt), DIRT_TEXTURE_SIZE);
+    }
+
+    #[test]
     fn missing_kind_texture_stamps_nothing() {
         // Half-loaded pack: sealed roads stamp, gravel roads are skipped
         // (never a crash, never a fallback that lies about the surface).
@@ -642,6 +680,7 @@ mod roads_tests {
             let textures = RoadTextures {
                 sealed: Some(Handle::<Image>::default()),
                 gravel: None,
+                dirt: None,
             };
             let n = stamp_network(&mut commands, &textures, &roads);
             assert_eq!(n, 0);

@@ -95,6 +95,23 @@
     <point x="415.63647" y="-495.05145" />
     <point x="582.0359" y="-655.0514" />
   </road>
+  <road name="road_6" closed="false" type="dirt">
+    <point x="-390.12427" y="2350.578" />
+    <point x="-2226.9246" y="3099.378" />
+    <point x="-3442.9246" y="3099.378" />
+    <point x="-5728.75" y="3515.378" />
+    <point x="-6688.75" y="4270.578" />
+    <point x="-6279.1494" y="5569.7783" />
+    <point x="-4384.75" y="6504.1777" />
+    <point x="-2913.2546" y="7200.097" />
+    <point x="-2721.2546" y="7993.6973" />
+    <point x="-2215.6545" y="8524.897" />
+    <point x="-1594.8547" y="8478.173" />
+    <point x="-430.05493" y="8663.773" />
+    <point x="952.34546" y="8426.973" />
+    <point x="1918.7458" y="8023.7734" />
+    <point x="3563.5457" y="7505.373" />
+  </road>
   <dab terrain="dirt_1" x="-6631.877" y="331.82025" radius="80" />
   <dab terrain="dirt_1" x="-1985.4768" y="453.42047" radius="80" />
   <dab terrain="dirt_1" x="-1959.8772" y="472.6202" radius="80" />
@@ -1476,4 +1493,120 @@
   <prop kind="tree_medium_1" x="204.43628" y="-1755.8512" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="550.0359" y="-2018.2511" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="870.0359" y="-2005.4515" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-342.03992" y="2737.8604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-802.8397" y="2961.8608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1442.8397" y="3141.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1750.0394" y="3288.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2556.4395" y="3435.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3401.2397" y="3441.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5677.6865" y="3825.8608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5274.4863" y="3710.661" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4954.4863" y="3659.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4647.286" y="3608.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4256.886" y="3531.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3866.4863" y="3454.661" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3674.4863" y="3640.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4999.286" y="3915.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5319.286" y="3973.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4756.0864" y="3909.061" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4512.886" y="3883.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3911.2861" y="3806.6611" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2356.086" y="3569.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3098.4863" y="3537.8608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2848.8862" y="3358.6606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2132.086" y="3480.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1076.0859" y="3320.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1600.8867" y="3448.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1940.0859" y="3537.8608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1191.2861" y="3128.2612" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-711.28613" y="3147.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-391.28613" y="3019.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-570.4863" y="2757.061" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1037.6865" y="3134.661" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1408.8867" y="3339.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1178.4863" y="2430.6606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1383.2861" y="2430.6606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2170.4863" y="2584.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2343.2861" y="2853.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1754.4863" y="2475.4604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-1920.8867" y="2680.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2548.0864" y="2661.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-2797.6865" y="2827.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3002.4863" y="2661.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3540.0864" y="2833.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3802.4863" y="2622.661" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4122.4863" y="2827.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3808.8862" y="2872.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4538.4863" y="2936.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4480.886" y="2661.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4922.4863" y="2878.661" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4839.286" y="3045.061" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5300.0864" y="3064.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5108.0864" y="2974.661" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5684.0864" y="3083.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5498.4863" y="3179.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5991.286" y="3352.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5748.0864" y="3243.4607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6029.6865" y="3109.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5824.886" y="2929.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6285.6865" y="3269.0608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6228.0864" y="3601.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6554.4863" y="3441.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6247.286" y="3473.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6464.886" y="3249.8608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6535.286" y="3633.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6944.886" y="3608.261" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6868.0864" y="3493.061" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6708.0864" y="3633.8606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6919.286" y="3806.6611" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6740.0864" y="3793.8608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-7092.0864" y="3985.8608" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-7085.6865" y="4203.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6829.6865" y="3979.4604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6932.0864" y="4101.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6951.286" y="4299.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-7207.286" y="4433.861" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6970.4863" y="4613.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-7008.886" y="4440.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-7200.886" y="4747.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6996.0864" y="5093.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-7021.6865" y="4824.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6887.286" y="5157.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6791.286" y="5419.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6733.6865" y="5585.8604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6778.4863" y="5777.861" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-7111.286" y="5227.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6919.286" y="5547.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6938.4863" y="5317.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6541.6865" y="5797.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6074.4863" y="6104.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5492.0864" y="6385.861" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5748.0864" y="6257.861" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6016.886" y="6283.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6336.886" y="5944.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6285.6865" y="6181.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-6567.286" y="5989.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5165.6865" y="6501.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4743.286" y="6654.6606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4333.6865" y="6865.8604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4564.0864" y="6769.861" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4724.0864" y="6814.6606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4896.886" y="6558.6606" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5114.4863" y="6648.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5370.4863" y="6417.8604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5293.6865" y="6597.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5632.886" y="6347.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5856.886" y="6475.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5568.886" y="6552.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5549.6865" y="6609.861" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5229.6865" y="6872.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-5005.6865" y="6776.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4666.4863" y="7045.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4122.4863" y="6936.2607" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3815.2861" y="7083.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3802.4863" y="7275.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4160.886" y="7153.8604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-3981.6865" y="7025.8613" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4512.886" y="7013.0605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="-4340.0864" y="7019.461" scale="1" rotation="0" />
 </map>
