@@ -30,3 +30,9 @@ pub mod bank_wallet_system;
 /// manager).
 #[path = "inventory_system/mod.rs"]
 pub mod inventory_system;
+#[path = "item_system/mod.rs"]
+pub mod item_system;
+
+/// MTT usable-item system — hotbar selection, gun aim/fire, projectiles
+/// from `data/usable_items.xml` (foundation for guns, tools, and every
+/// future actively-used item).

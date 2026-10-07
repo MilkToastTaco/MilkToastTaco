@@ -5,7 +5,8 @@
 //! - [`ItemCatalog`] lists every `data/items.xml` def (id, name, weight…).
 //! - [`PlayerInventory`] is a per-player weight-checked sack component on
 //!   the player entity (see `crate::players`) — default 50 KG, spawns with
-//!   2x bread loaf + 1x water bottle. Every couch player owns one.
+//!   2x bread loaf + 1x water bottle + 1x machine gun. Every couch player
+//!   owns one.
 //! - [`InventoryFocus`] names whose sack the Tab window shows (player picker
 //!   row inside the window; defaults to P1).
 //! - [`InventoryUiOpen`] tracks whether the Tab window is shown.
@@ -72,10 +73,11 @@ impl PlayerInventory {
     }
 
     // Fresh starter sack: 50 KG with 2x bread loaf (id 1) + 1x water bottle
-    // (id 6). Missing ids just skip — never a crash.
+    // (id 6) + 1x machine gun (id 60, the hotbar starter). Missing ids just
+    // skip — never a crash.
     pub fn starter(defs: &ItemDefs) -> Self {
         let mut inv = Inventory::new(50.0);
-        for (id, qty) in [(1, 2), (6, 1)] {
+        for (id, qty) in [(1, 2), (6, 1), (60, 1)] {
             let _ = inv.add(defs, id, qty, 0.0);
         }
         PlayerInventory {
@@ -331,13 +333,13 @@ mod inventory_bridge_tests {
     use super::*;
 
     #[test]
-    fn starter_kit_is_bread_and_water() {
+    fn starter_kit_is_bread_water_and_gun() {
         let defs = ItemDefs::load_default();
         assert!(defs.len() >= 20, "need real items.xml, got {}", defs.len());
         let player = PlayerInventory::starter(&defs);
-        // 2x0.5 + 0.6 = 1.6kg.
-        assert!((player.total_weight() - 1.6).abs() < 1e-9);
-        assert_eq!(player.weight_line(), "1.6/50 kg");
+        // 2x0.5 + 0.6 + 3.5 (machine gun id 60) = 5.1kg.
+        assert!((player.total_weight() - 5.1).abs() < 1e-9);
+        assert_eq!(player.weight_line(), "5.1/50 kg");
     }
 
     #[test]
@@ -359,7 +361,7 @@ mod inventory_bridge_tests {
         let b = PlayerInventory::starter(&defs);
         let a_defs = a.defs.clone();
         assert!(a.inv.add(&a_defs, 1, 1, 0.0).unwrap());
-        assert!((a.total_weight() - 2.1).abs() < 1e-9);
-        assert!((b.total_weight() - 1.6).abs() < 1e-9);
+        assert!((a.total_weight() - 5.6).abs() < 1e-9);
+        assert!((b.total_weight() - 5.1).abs() < 1e-9);
     }
 }

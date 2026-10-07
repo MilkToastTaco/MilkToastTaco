@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    usable_items.xml - MTT usable-item behaviors (item_system).
+
+    The *behavior* side of items. Carrying facts (weight, value) always come
+    from data/items.xml by matching <item_id>; this file adds what a carried
+    item DOES when highlighted in the 5-slot hotbar:
+
+    - kind "gun": hold/press trigger to spray <gun> ballistics (tune here,
+      not in code). Art paths are under the root assets/ dir.
+    - kind "tool" / "generic": foundation rows for the next items (the
+      hotbar shows them; use-effects land later).
+
+    Lenient loader: one bad row warns + is skipped, a missing file falls
+    back to the built-in machine gun (see item_defs.rs).
+-->
+<usable_items>
+
+    <usable_item>
+        <item_id>60</item_id>
+        <name>machine gun</name>
+        <kind>gun</kind>
+        <gun fire_interval="0.12"
+             bullet_speed="900"
+             bullet_lifetime="1.1"
+             damage="10"
+             muzzle_offset="42"
+             side_offset="25"
+             spread_deg="2.5"
+             auto="true"
+             gun_art="2D/world/objects/misc/semi_automatic_machine_gun_with_handle_left.png"
+             bullet_art="2D/world/objects/misc/bullet1.png" />
+    </usable_item>
+
+</usable_items>

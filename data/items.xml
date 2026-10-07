@@ -355,5 +355,18 @@
             <tag>construction</tag>
         </tags>
     </item>
+    <item>
+        <item_name>machine gun</item_name>
+        <item_id>60</item_id>
+        <value>250</value>
+        <item_description>Semi-automatic with a handle. Points where you look — hotbar slot 1.</item_description>
+        <weight>3.5</weight>
+        <category>weapon</category>
+        <tags>
+            <tag>weapon</tag>
+            <tag>gun</tag>
+            <tag>usable</tag>
+        </tags>
+    </item>
 
 </items>

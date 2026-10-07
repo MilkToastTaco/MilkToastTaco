@@ -1,0 +1,618 @@
+//! Usable-items Bevy bridge (`usable_items`).
+//!
+//! Renders the `item_system` sim (`game/systems/gameplay/item_system/`):
+//! - [`PlayerHotbar`] — per-player 5-slot bar (component on the player
+//!   entity, like bodies). Seeded with the machine gun in slot 1.
+//! - [`PlayerAim`] — per-player aim bearing (mouse world-delta for keyboard
+//!   owners, right stick for pad owners). The gun orbits the walker.
+//! - [`PlayerGun`] — per-player fire-rate cooldown.
+//! - Gun sprite per player (orbits the walker, visible on foot while a gun
+//!   is highlighted) + bullet entities (visual-only flight, no damage yet).
+//! - Bottom hotbar panel: 5 slots per live player (`1`–`5` / wheel / `LB`
+//!   `RB` to switch, `LMB` / `RT` to fire on foot).
+//!
+//! Inventory tie-in: slots hold inventory `item_id`s and the panel shows the
+//! live sack count (`xN`); firing itself is infinite-ammo (locked scope).
+
+use crate::avatar::AvatarMode;
+use crate::item_system::item_aim::{aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim};
+use crate::item_system::item_defs::UsableItemDefs;
+use crate::item_system::item_gun::GunState;
+use crate::item_system::item_hotbar::{Hotbar, HOTBAR_SLOTS};
+use crate::item_system::item_system::{
+    BULLET_FILE_FALLBACK, GUN_FILE_FALLBACK, MACHINE_GUN_ITEM_ID, can_fire, fire_bullet,
+};
+use crate::players::{Player, PlayerId};
+use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
+use bevy::input::mouse::MouseWheel;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+
+// Asset paths (under root `assets/`) for the v1 gun + bullet.
+pub const GUN_FILE: &str = GUN_FILE_FALLBACK;
+pub const BULLET_FILE: &str = BULLET_FILE_FALLBACK;
+
+// Display sizes, px. The gun rides at the walker's hip; bullets streak
+// short + thin (30% smaller than the v1 20x10 so they read as tracers).
+pub const GUN_SIZE: Vec2 = Vec2::new(72.0, 28.0);
+pub const BULLET_SIZE: Vec2 = Vec2::new(14.0, 7.0);
+pub const BULLET_Z: f32 = 5.0;
+pub const GUN_Z: f32 = 4.0;
+
+// Right-stick slop before the aim swings (shares the sim deadzone).
+pub const AIM_DEADZONE: f32 = 0.25;
+// Analog trigger squeeze that counts as "held".
+pub const FIRE_TRIGGER_HELD: f32 = 0.4;
+
+// Live usable defs (from `data/usable_items.xml`, fallback gun included).
+#[derive(Resource, Debug, Clone, Default)]
+pub struct UsableDefs(pub UsableItemDefs);
+
+// One player's hotbar. Component on the player entity (per-player state
+// lives on bodies — see `crate::players`).
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct PlayerHotbar {
+    pub hotbar: Hotbar,
+}
+
+// One player's aim bearing, radians (`0` = +X). Component on the player.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct PlayerAim {
+    pub angle: f32,
+}
+
+// One player's fire-rate cooldown. Component on the player.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct PlayerGun {
+    pub state: GunState,
+}
+
+// Gun sprite marker, linked to its owning player slot.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GunSprite {
+    pub owner: PlayerId,
+}
+
+// One live bullet (visual-only flight — no collision/damage yet).
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Bullet {
+    pub vel: Vec2,
+    pub age: f32,
+    pub lifetime: f32,
+}
+
+// Bevy plugin: owns the defs resource, per-player loadout seeding, aim +
+// fire + bullet flight, gun sprites, and the bottom hotbar panel.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct UsableItemsPlugin;
+
+impl Plugin for UsableItemsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, setup_usable_defs)
+            .add_systems(
+                Update,
+                (
+                    ensure_player_loadout,
+                    hotbar_select_system,
+                    aim_system,
+                    fire_system,
+                    bullet_system,
+                    gun_render_system,
+                )
+                    .chain(),
+            )
+            .add_systems(EguiPrimaryContextPass, hotbar_ui_system);
+    }
+}
+
+// Minimal fallback so the gun always exists (missing XML = still playable).
+const FALLBACK_XML: &str = "<usable_items><usable_item><item_id>60</item_id>\
+    <name>machine gun</name><kind>gun</kind>\
+    <gun fire_interval=\"0.12\" bullet_speed=\"900\" bullet_lifetime=\"1.1\" \
+    damage=\"10\" muzzle_offset=\"42\" side_offset=\"14\" spread_deg=\"2.5\" auto=\"true\" \
+    gun_art=\"2D/world/objects/misc/semi_automatic_machine_gun_with_handle_left.png\" \
+    bullet_art=\"2D/world/objects/misc/bullet1.png\" /></usable_item></usable_items>";
+
+// Startup: load `data/usable_items.xml` (missing file = built-in machine
+// gun, never an empty catalog).
+fn setup_usable_defs(mut commands: Commands) {
+    let mut defs = UsableItemDefs::load_default();
+    if defs.get(MACHINE_GUN_ITEM_ID).is_none() {
+        let warn: std::sync::Arc<dyn Fn(String) + Send + Sync> =
+            std::sync::Arc::new(|_| {});
+        defs.load_str(FALLBACK_XML, &warn);
+    }
+    commands.insert_resource(UsableDefs(defs));
+}
+
+// First gun id in load order (hotbar starter). Falls back to the machine
+// gun id so the bar is never empty-headed.
+fn starter_gun_id(defs: &UsableItemDefs) -> i32 {
+    defs.ids()
+        .first()
+        .copied()
+        .unwrap_or(MACHINE_GUN_ITEM_ID)
+}
+
+// Every frame: players missing loadout pieces get them (covers startup +
+// lobby joins), plus one gun sprite each. Only touches the world on gaps.
+fn ensure_player_loadout(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    defs: Option<Res<UsableDefs>>,
+    missing_bars: Query<Entity, (With<Player>, Without<PlayerHotbar>)>,
+    missing_aims: Query<Entity, (With<Player>, Without<PlayerAim>)>,
+    missing_guns: Query<Entity, (With<Player>, Without<PlayerGun>)>,
+    players: Query<&Player>,
+    sprites: Query<&GunSprite>,
+) {
+    let gun_id = defs
+        .as_ref()
+        .map(|d| starter_gun_id(&d.0))
+        .unwrap_or(MACHINE_GUN_ITEM_ID);
+    for entity in &missing_bars {
+        commands.entity(entity).insert(PlayerHotbar {
+            hotbar: Hotbar::with_starter(gun_id),
+        });
+    }
+    for entity in &missing_aims {
+        commands.entity(entity).insert(PlayerAim { angle: 0.0 });
+    }
+    for entity in &missing_guns {
+        commands.entity(entity).insert(PlayerGun {
+            state: GunState::new(),
+        });
+    }
+    // One orbiting gun sprite per live player.
+    let sprited: Vec<PlayerId> = sprites.iter().map(|g| g.owner).collect();
+    let gun_art = defs
+        .as_ref()
+        .and_then(|d| d.0.get(gun_id))
+        .and_then(|d| d.gun.as_ref())
+        .map(|g| g.gun_art.clone())
+        .unwrap_or_else(|| GUN_FILE.to_string());
+    for player in &players {
+        if sprited.contains(&player.id) {
+            continue;
+        }
+        commands.spawn((
+            Sprite {
+                image: asset_server.load(gun_art.clone()),
+                color: Color::WHITE,
+                custom_size: Some(GUN_SIZE),
+                ..default()
+            },
+            Transform::from_xyz(0.0, 0.0, GUN_Z),
+            Visibility::Hidden,
+            GunSprite { owner: player.id },
+        ));
+    }
+}
+
+// Per-frame hotbar switching. Keyboard owners: `1`–`5` jump, wheel cycles.
+// Pad owners: shoulder `LB`/`RB` cycle. Yields while typing or editing.
+#[allow(clippy::too_many_arguments)]
+fn hotbar_select_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: MessageReader<MouseWheel>,
+    gamepads: Query<(Entity, &Gamepad)>,
+    editor: Option<Res<crate::map_editor::EditorMode>>,
+    mut players: Query<
+        (
+            &Player,
+            &crate::players::PlayerInputSource,
+            &mut PlayerHotbar,
+        ),
+        With<Player>,
+    >,
+    mut contexts: EguiContexts,
+) {
+    if editor.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
+    let typing = crate::input::typing_in_text_field(&mut contexts);
+    let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+    pads.sort_by_key(|(e, _)| e.to_bits());
+    let wheel_delta: f32 = wheel.read().map(|w| w.y).sum();
+    for (player, source, mut bar) in &mut players {
+        match *source {
+            crate::players::PlayerInputSource::Keyboard => {
+                if typing {
+                    continue;
+                }
+                for (i, key) in [
+                    KeyCode::Digit1,
+                    KeyCode::Digit2,
+                    KeyCode::Digit3,
+                    KeyCode::Digit4,
+                    KeyCode::Digit5,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if i < HOTBAR_SLOTS && keys.just_pressed(*key) {
+                        bar.hotbar.select(i);
+                    }
+                }
+                if wheel_delta > 0.0 {
+                    bar.hotbar.cycle_prev();
+                } else if wheel_delta < 0.0 {
+                    bar.hotbar.cycle_next();
+                }
+            }
+            crate::players::PlayerInputSource::Gamepad(n) => {
+                let Some((_, pad)) = pads.get(n) else {
+                    continue;
+                };
+                if pad.just_pressed(GamepadButton::LeftTrigger) {
+                    bar.hotbar.cycle_prev();
+                }
+                if pad.just_pressed(GamepadButton::RightTrigger) {
+                    bar.hotbar.cycle_next();
+                }
+                let _ = player;
+            }
+        }
+    }
+}
+
+// Per-frame aim. Keyboard owners track the mouse (world cursor minus walker
+// pos); pad owners swing the right stick (deadzoned — centered sticks keep
+// the old bearing). On-foot only; driving keeps the last aim.
+#[allow(clippy::too_many_arguments)]
+fn aim_system(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform)>,
+    gamepads: Query<(Entity, &Gamepad)>,
+    editor: Option<Res<crate::map_editor::EditorMode>>,
+    mut players: Query<
+        (
+            &Player,
+            &crate::players::PlayerInputSource,
+            &AvatarMode,
+            &crate::walk::WalkState,
+            &mut PlayerAim,
+        ),
+        With<Player>,
+    >,
+) {
+    if editor.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
+    let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+    pads.sort_by_key(|(e, _)| e.to_bits());
+    // Mouse world cursor (keyboard aim). Missing window/camera/cursor =
+    // no mouse aim this frame (pads unaffected).
+    let cursor_world: Option<Vec2> = (|| {
+        let Ok(window) = windows.single() else {
+            return None;
+        };
+        let cursor = window.cursor_position()?;
+        let (camera, cam_xform) = cameras.iter().next()?;
+        camera.viewport_to_world_2d(cam_xform, cursor).ok()
+    })();
+    for (_, source, avatar, walker, mut aim) in &mut players {
+        if !avatar.on_foot() {
+            continue;
+        }
+        match *source {
+            crate::players::PlayerInputSource::Keyboard => {
+                if let Some(cursor) = cursor_world {
+                    let dx = cursor.x - walker.pos.x;
+                    let dy = cursor.y - walker.pos.y;
+                    if let Some(a) = aim_from_world_delta(dx, dy) {
+                        aim.angle = a;
+                    }
+                }
+            }
+            crate::players::PlayerInputSource::Gamepad(n) => {
+                let Some((_, pad)) = pads.get(n) else {
+                    continue;
+                };
+                let x = pad.get(GamepadAxis::RightStickX).unwrap_or(0.0);
+                let y = pad.get(GamepadAxis::RightStickY).unwrap_or(0.0);
+                // Deadzone + normalization share the input convention.
+                let len = (x * x + y * y).sqrt();
+                if len >= AIM_DEADZONE {
+                    if let Some(a) = aim_from_stick(x, y, AIM_DEADZONE) {
+                        aim.angle = a;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Per-frame firing: tick cooldowns, read triggers (`LMB` / analog `RT`),
+// and spawn visual-only bullets at the muzzle through the pure sim.
+#[allow(clippy::too_many_arguments)]
+fn fire_system(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    time: Res<Time>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    gamepads: Query<(Entity, &Gamepad)>,
+    editor: Option<Res<crate::map_editor::EditorMode>>,
+    defs: Option<Res<UsableDefs>>,
+    mut players: Query<
+        (
+            &Player,
+            &crate::players::PlayerInputSource,
+            &AvatarMode,
+            &crate::walk::WalkState,
+            &PlayerHotbar,
+            &PlayerAim,
+            &mut PlayerGun,
+        ),
+        With<Player>,
+    >,
+    mut contexts: EguiContexts,
+) {
+    if editor.as_ref().is_some_and(|m| m.active) {
+        return;
+    }
+    let Some(defs) = defs.as_ref() else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+    pads.sort_by_key(|(e, _)| e.to_bits());
+    // Clicking egui (hotbar buttons, inventory `+1`, …) must never discharge
+    // the gun behind the UI.
+    let over_ui = contexts
+        .ctx_mut()
+        .map(|ctx| {
+            ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer() || ctx.egui_wants_pointer_input()
+        })
+        .unwrap_or(false);
+    for (player, source, avatar, walker, bar, aim, mut gun) in &mut players {
+        gun.state.tick(dt);
+        let on_foot = avatar.on_foot();
+        if !can_fire(&defs.0, &bar.hotbar, on_foot) {
+            continue;
+        }
+        let (held, edge) = match *source {
+            crate::players::PlayerInputSource::Keyboard => {
+                if over_ui {
+                    (false, false)
+                } else {
+                    (mouse.pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Left))
+                }
+            }
+            crate::players::PlayerInputSource::Gamepad(n) => {
+                let Some((_, pad)) = pads.get(n) else {
+                    continue;
+                };
+                let rt = pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
+                (
+                    rt > FIRE_TRIGGER_HELD,
+                    pad.just_pressed(GamepadButton::RightTrigger2)
+                        || (rt > FIRE_TRIGGER_HELD && gun.state.ready()),
+                )
+            }
+        };
+        if !held && !edge {
+            continue;
+        }
+        if let Some(b) = fire_bullet(
+            &defs.0,
+            &bar.hotbar,
+            &mut gun.state,
+            walker.pos.x,
+            walker.pos.y,
+            aim.angle,
+            player.id.0,
+            on_foot,
+            held,
+            edge,
+        ) {
+            let ang = b.vel.1.atan2(b.vel.0);
+            commands.spawn((
+                Sprite {
+                    image: asset_server.load(BULLET_FILE),
+                    color: Color::WHITE,
+                    custom_size: Some(BULLET_SIZE),
+                    ..default()
+                },
+                Transform::from_xyz(b.pos.0, b.pos.1, BULLET_Z)
+                    .with_rotation(Quat::from_rotation_z(ang)),
+                Bullet {
+                    vel: Vec2::new(b.vel.0, b.vel.1),
+                    age: 0.0,
+                    lifetime: b.lifetime,
+                },
+            ));
+        }
+    }
+}
+
+// Advance bullets, despawning the expired (visual-only flight).
+fn bullet_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut bullets: Query<(Entity, &mut Transform, &mut Bullet)>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    for (entity, mut xf, mut b) in &mut bullets {
+        xf.translation.x += b.vel.x * dt;
+        xf.translation.y += b.vel.y * dt;
+        b.age += dt;
+        if b.age >= b.lifetime {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+// Orbit each gun sprite at its walker's hip: half the muzzle offset forward
+// plus the side offset right of the aim bearing (visible on foot while a
+// gun is highlighted, hidden otherwise).
+fn gun_render_system(
+    defs: Option<Res<UsableDefs>>,
+    players: Query<(&Player, &AvatarMode, &crate::walk::WalkState, &PlayerHotbar, &PlayerAim)>,
+    mut guns: Query<(&GunSprite, &mut Transform, &mut Visibility)>,
+) {
+    let modes: Vec<(PlayerId, Vec2, f32, bool, f32, f32)> = players
+        .iter()
+        .map(|(p, a, w, bar, aim)| {
+            let (offset, side) = bar
+                .hotbar
+                .selected_item()
+                .and_then(|id| defs.as_ref()?.0.get(id))
+                .and_then(|d| d.gun.as_ref())
+                .map(|g| (g.muzzle_offset, g.side_offset))
+                .unwrap_or((42.0, 14.0));
+            let show = a.on_foot()
+                && bar
+                    .hotbar
+                    .selected_item()
+                    .and_then(|id| defs.as_ref()?.0.get(id))
+                    .is_some_and(|d| d.kind == crate::item_system::item_defs::UsableKind::Gun);
+            (p.id, w.pos, aim.angle, show, offset, side)
+        })
+        .collect();
+    for (sprite, mut xf, mut vis) in &mut guns {
+        let Some((_, pos, aim, show, offset, side)) = modes.iter().find(|(id, _, _, _, _, _)| *id == sprite.owner) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        vis.set_if_neq(if *show {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        });
+        if !show {
+            continue;
+        }
+        let half = offset.max(0.0) * 0.5;
+        let (gx, gy) = gun_hold_pos(pos.x, pos.y, *aim, half, *side);
+        xf.translation.x = gx;
+        xf.translation.y = gy;
+        xf.rotation = Quat::from_rotation_z(gun_rotation_for_aim(*aim));
+    }
+}
+
+// Bottom hotbar panel: one row per live player — 5 slots (`1`–`5` click to
+// select) with live sack counts from the inventory. Deferred selection (the
+// panel closure only borrows the query immutably).
+#[allow(clippy::too_many_arguments)]
+fn hotbar_ui_system(
+    mut players: Query<(&Player, &mut PlayerHotbar, &PlayerAim)>,
+    sacks: Query<(&Player, &crate::inventory::PlayerInventory)>,
+    defs: Option<Res<UsableDefs>>,
+    mut contexts: EguiContexts,
+) -> Result {
+    if players.is_empty() {
+        return Ok(());
+    }
+    // Owned snapshot for display (the panel closure borrows nothing live).
+    let mut rows: Vec<(PlayerId, Hotbar, f32)> = players
+        .iter()
+        .map(|(p, bar, aim)| (p.id, bar.hotbar.clone(), aim.angle))
+        .collect();
+    rows.sort_by_key(|(id, _, _)| id.0);
+    let ctx = contexts.ctx_mut()?;
+    let mut picks: Vec<(PlayerId, usize)> = Vec::new();
+    // Root Ui on the background layer (same pattern as the overlay): panels
+    // anchor to it and the 2D scene shows through around them.
+    let mut viewport_ui = egui::Ui::new(
+        ctx.clone(),
+        "mtt_hotbar_viewport".into(),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    );
+    egui::Panel::bottom("mtt_hotbar").show(&mut viewport_ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Hotbar").strong());
+            ui.small("1–5/wheel · pads LB/RB · aim mouse/right-stick · fire LMB/RT (on foot)");
+        });
+        for (id, bar, aim) in &rows {
+            ui.horizontal(|ui| {
+                ui.label(format!("P{}", id.index() + 1));
+                for slot in 0..HOTBAR_SLOTS {
+                    let item = bar.slot(slot);
+                    let (name, count) = match item {
+                        Some(item_id) => {
+                            let label = defs
+                                .as_ref()
+                                .and_then(|d| d.0.get(item_id))
+                                .map(|d| d.name.clone())
+                                .unwrap_or_else(|| format!("item_{item_id}"));
+                            let n = sacks
+                                .iter()
+                                .find(|(p, _)| p.id == *id)
+                                .map(|(_, s)| s.inv.count(item_id))
+                                .unwrap_or(0);
+                            (label, n)
+                        }
+                        None => ("—".to_string(), 0),
+                    };
+                    let key = format!("{}", slot + 1);
+                    let text = match item {
+                        Some(_) => format!("[{key}] {name} x{count}"),
+                        None => format!("[{key}] —"),
+                    };
+                    if ui.selectable_label(slot == bar.selected(), text).clicked() {
+                        picks.push((*id, slot));
+                    }
+                }
+                ui.small(format!("aim {:03.0}°", aim.to_degrees().rem_euclid(360.0)));
+            });
+        }
+    });
+    // Deferred click-selection on the live bars.
+    for (id, slot) in picks {
+        for (p, mut bar, _) in &mut players {
+            if p.id == id {
+                bar.hotbar.select(slot);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod usable_items_bridge_tests {
+    use super::*;
+    use crate::item_system::item_defs::UsableItemDefs;
+    use std::sync::Arc;
+
+    fn defs_with_gun() -> UsableItemDefs {
+        let mut defs = UsableItemDefs::empty();
+        let warn: Arc<dyn Fn(String) + Send + Sync> = Arc::new(|_| {});
+        defs.load_str(FALLBACK_XML, &warn);
+        defs
+    }
+
+    #[test]
+    fn catalog_fallback_always_has_the_machine_gun() {
+        let defs = defs_with_gun();
+        let gun = defs.get(MACHINE_GUN_ITEM_ID).expect("fallback gun");
+        assert_eq!(gun.kind, crate::item_system::item_defs::UsableKind::Gun);
+        assert!(gun.gun.as_ref().is_some_and(|g| g.auto_fire));
+    }
+
+    #[test]
+    fn gun_and_bullet_art_exist_in_root_assets() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("game/ has a parent");
+        for file in [GUN_FILE, BULLET_FILE] {
+            let path = root.join("assets").join(file);
+            assert!(path.is_file(), "missing usable art: {}", path.display());
+        }
+    }
+
+    #[test]
+    fn starter_bar_preslots_the_gun() {
+        let defs = defs_with_gun();
+        let bar = Hotbar::with_starter(starter_gun_id(&defs));
+        assert_eq!(bar.selected_item(), Some(MACHINE_GUN_ITEM_ID));
+        assert!(can_fire(&defs, &bar, true));
+        assert!(!can_fire(&defs, &bar, false));
+    }
+}

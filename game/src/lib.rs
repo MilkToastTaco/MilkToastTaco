@@ -36,6 +36,7 @@ pub mod status;
 pub mod roads;
 pub mod scene;
 pub mod terrain;
+pub mod usable_items;
 pub mod vehicles;
 pub mod walk;
 
@@ -52,6 +53,13 @@ pub mod vehicle_system;
 #[path = "../systems/gameplay/inventory_system/mod.rs"]
 pub mod inventory_system;
 
+// The usable-item sim lives under
+// `game/systems/gameplay/item_system/` (hotbar, aim, guns, projectiles).
+// Wired here so the Bevy game can offer the 5-slot hotbar + mouse /
+// right-stick aiming from `data/usable_items.xml`.
+#[path = "../systems/gameplay/item_system/mod.rs"]
+pub mod item_system;
+
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
 pub use day_cycle::{DayCyclePlugin, TimeOfDay};
@@ -60,6 +68,7 @@ pub use input::{drive_input, enter_exit_pressed, walk_wish};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
 pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
 pub use inventory::{InventoryFocus, InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
+pub use usable_items::{Bullet, GunSprite, PlayerAim, PlayerGun, PlayerHotbar, UsableDefs, UsableItemsPlugin};
 pub use lighting::{DayNightCycle, HeadlightMode, LightingPlugin, PlayerLights};
 pub use overlay::OverlayPlugin;
 pub use players::{
@@ -112,6 +121,10 @@ pub fn run() {
         // tuples cap at 15 plugins, and the scene reads the roster at
         // startup either way (resources exist before `Startup` runs).
         .add_plugins(PlayersPlugin)
+        // 5-slot hotbar + mouse / right-stick gun aim + visual bullets from
+        // `data/usable_items.xml` (on foot only, infinite ammo). Separate
+        // call: the tuple below is already at the 15-plugin cap.
+        .add_plugins(usable_items::UsableItemsPlugin)
         .add_plugins((
             drive::DrivePlugin,
             walk::WalkPlugin,
