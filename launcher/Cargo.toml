@@ -6,5 +6,6 @@ edition = "2021"
 [dependencies]
 eframe = { workspace = true } # Core GUI framework
 image = { workspace = true } # Decode embedded logo PNG for egui texture
+roxmltree = { workspace = true } # Lenient plugin.xml parsing (src/plugins.rs)
 serde = { workspace = true } # Bridge protocol types
 serde_json = { workspace = true } # Python <-> Rust JSONL bridge (src/bridge.rs)

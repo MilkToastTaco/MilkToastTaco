@@ -8,6 +8,8 @@ use std::process::Command;
 mod bridge;
 // Patch notes loader (docs/patch_notes/DD_MM_YYYY.md -> formatted UI).
 mod patch_notes;
+// Plugin system backend (data/plugins/<official|community>/*/plugin.xml).
+mod plugins;
 
 const MAX_PROFILES: usize = 20;
 const MAX_PROFILE_NAME_LEN: usize = 32;
@@ -121,6 +123,24 @@ enum ActiveView {
     PatchNotes,
 }
 
+/// Plugin Browser tab: Official (ships with the game) vs Community
+/// (third-party downloads — empty until the browser gains downloads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum PluginBrowserTab {
+    #[default]
+    Official,
+    Community,
+}
+
+impl PluginBrowserTab {
+    fn label(self) -> &'static str {
+        match self {
+            PluginBrowserTab::Official => "Official",
+            PluginBrowserTab::Community => "Community",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct LauncherProfile {
     id: u8, // 1..=20
@@ -174,6 +194,12 @@ struct LauncherApp {
     patch_notes: Vec<patch_notes::PatchNote>,
     patch_notes_error: String,
     patch_notes_dir: String,
+    // --- Plugins (data/plugins/<official|community>/*/plugin.xml) ---
+    plugins: Vec<plugins::PluginInfo>,
+    plugins_warnings: Vec<String>,
+    show_plugin_browser: bool,
+    plugin_browser_tab: PluginBrowserTab,
+    plugin_search: String,
 }
 
 impl Default for LauncherApp {
@@ -209,6 +235,11 @@ impl Default for LauncherApp {
             patch_notes: Vec::new(),
             patch_notes_error: String::new(),
             patch_notes_dir: String::new(),
+            plugins: Vec::new(),
+            plugins_warnings: Vec::new(),
+            show_plugin_browser: false,
+            plugin_browser_tab: PluginBrowserTab::Official,
+            plugin_search: String::new(),
         }
     }
 }
@@ -245,7 +276,58 @@ impl LauncherApp {
         app.offline_mode = config.offline_mode;
         app.third_party_mod_repos = config.third_party_mod_repos;
         app.automatic_save_backups = config.automatic_save_backups;
+        app.refresh_plugins();
         app
+    }
+
+    // --- Plugins (data/plugins/<official|community>/*/plugin.xml) ---
+
+    /// (Re)scan installed plugins + state into the cached view model.
+    /// Never fails visibly: problems land in `plugins_warnings`/status.
+    fn refresh_plugins(&mut self) {
+        let root = game_root();
+        let (list, warnings) = plugins::scan_plugins(&root);
+        self.plugins = list;
+        self.plugins_warnings = warnings;
+    }
+
+    /// Flip one plugin's enabled flag, persist, and rescan state.
+    fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
+        match plugins::set_plugin_enabled(&game_root(), id, enabled) {
+            Ok(_) => {
+                if let Some(p) = self.plugins.iter_mut().find(|p| p.manifest.id == id) {
+                    p.enabled = enabled;
+                }
+                self.status_message = format!(
+                    "Plugin '{}' {}.",
+                    id,
+                    if enabled { "enabled" } else { "disabled" }
+                );
+            }
+            Err(e) => {
+                self.status_message = format!("Failed to save plugin state: {}", e);
+            }
+        }
+    }
+
+    fn plugin_enabled_count(&self) -> usize {
+        self.plugins.iter().filter(|p| p.enabled).count()
+    }
+
+    /// Case-insensitive search across id/name/author/description.
+    fn plugin_matches_search(plugin: &plugins::PluginInfo, needle: &str) -> bool {
+        if needle.is_empty() {
+            return true;
+        }
+        let hay = format!(
+            "{} {} {} {}",
+            plugin.manifest.id,
+            plugin.manifest.name,
+            plugin.manifest.author,
+            plugin.manifest.description
+        )
+        .to_lowercase();
+        hay.contains(needle)
     }
 
     /// Persist the current in-memory options to main_config.xml.
@@ -1515,6 +1597,385 @@ fn render_patch_section(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Plugins rendering (installed list + big Plugin Browser viewport).
+// ---------------------------------------------------------------------------
+
+/// Badge colour per plugin source.
+fn plugin_source_color(source: plugins::PluginSource) -> egui::Color32 {
+    match source {
+        plugins::PluginSource::Official => egui::Color32::from_rgb(120, 220, 120),
+        plugins::PluginSource::Community => egui::Color32::from_rgb(140, 180, 255),
+    }
+}
+
+/// Render one installed-plugin row: enable toggle + name/version/author +
+/// description + dependency/script warnings. Returns the desired enabled flag
+/// when the user clicked the toggle, else None (caller persists).
+fn render_plugin_row(
+    ui: &mut egui::Ui,
+    plugin: &plugins::PluginInfo,
+) -> Option<bool> {
+    let mut toggle_to: Option<bool> = None;
+    ui.horizontal(|ui| {
+        let mut enabled = plugin.enabled;
+        if ui.checkbox(&mut enabled, "").changed() {
+            toggle_to = Some(enabled);
+        }
+        ui.vertical(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(&plugin.manifest.name).strong());
+                ui.label(
+                    egui::RichText::new(format!("v{}", plugin.manifest.version))
+                        .small()
+                        .weak()
+                        .monospace(),
+                );
+                ui.label(
+                    egui::RichText::new(plugin.manifest.source.label())
+                        .small()
+                        .strong()
+                        .color(plugin_source_color(plugin.manifest.source)),
+                );
+                if plugin.enabled {
+                    ui.label(
+                        egui::RichText::new("Enabled")
+                            .small()
+                            .color(egui::Color32::from_rgb(120, 220, 120)),
+                    );
+                } else {
+                    ui.label(
+                        egui::RichText::new("Disabled")
+                            .small()
+                            .color(egui::Color32::from_rgb(160, 160, 160)),
+                    );
+                }
+            });
+            ui.label(
+                egui::RichText::new(format!(
+                    "by {} · id `{}`{}",
+                    plugin.manifest.author,
+                    plugin.manifest.id,
+                    if plugin.manifest.updated.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · updated {}", plugin.manifest.updated)
+                    }
+                ))
+                .small()
+                .weak(),
+            );
+            if !plugin.manifest.description.is_empty() {
+                ui.add(
+                    egui::Label::new(&plugin.manifest.description)
+                        .wrap(true),
+                );
+            }
+            if !plugin.missing_deps.is_empty() {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "⚠ Missing dependencies: {}",
+                        plugin.missing_deps.join(", ")
+                    ))
+                    .small()
+                    .color(egui::Color32::from_rgb(255, 180, 80)),
+                );
+            }
+            if !plugin.has_scripts {
+                ui.label(
+                    egui::RichText::new("No scripts/ yet — Lua comes later.")
+                        .small()
+                        .weak()
+                        .italics(),
+                );
+            }
+            for warn in plugin.warnings.iter() {
+                ui.label(
+                    egui::RichText::new(format!("• {}", warn))
+                        .small()
+                        .weak(),
+                );
+            }
+        });
+    });
+    toggle_to
+}
+
+/// Render one roomy browser card (same data as the row, plus dependency +
+/// compat + path details for the big window).
+fn render_plugin_card(
+    ui: &mut egui::Ui,
+    plugin: &plugins::PluginInfo,
+) -> Option<bool> {
+    let mut toggle_to: Option<bool> = None;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(&plugin.manifest.name)
+                            .strong()
+                            .size(15.0),
+                    );
+                    ui.label(
+                        egui::RichText::new(plugin.manifest.source.label())
+                            .small()
+                            .strong()
+                            .color(plugin_source_color(plugin.manifest.source)),
+                    );
+                });
+                ui.label(
+                    egui::RichText::new(format!(
+                        "v{} by {} · id `{}`",
+                        plugin.manifest.version,
+                        plugin.manifest.author,
+                        plugin.manifest.id
+                    ))
+                    .small()
+                    .weak()
+                    .monospace(),
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if plugin.enabled { "Disable" } else { "Enable" };
+                if ui.button(label).clicked() {
+                    toggle_to = Some(!plugin.enabled);
+                }
+            });
+        });
+        if !plugin.manifest.description.is_empty() {
+            ui.add(egui::Label::new(&plugin.manifest.description).wrap(true));
+        }
+        let mut meta: Vec<String> = Vec::new();
+        if !plugin.manifest.updated.is_empty() {
+            meta.push(format!("Updated {}", plugin.manifest.updated));
+        }
+        if let Some(game_min) = &plugin.manifest.game_min {
+            meta.push(format!("Game ≥ {}", game_min));
+        }
+        meta.push(if plugin.has_scripts {
+            "scripts/ present".to_string()
+        } else {
+            "scripts/ pending".to_string()
+        });
+        ui.label(
+            egui::RichText::new(meta.join(" · "))
+                .small()
+                .weak(),
+        );
+        if plugin.manifest.dependencies.is_empty() {
+            ui.label(
+                egui::RichText::new("No dependencies.")
+                    .small()
+                    .weak()
+                    .italics(),
+            );
+        } else {
+            let deps: Vec<String> = plugin
+                .manifest
+                .dependencies
+                .iter()
+                .map(|d| match &d.min_version {
+                    Some(v) => format!("{} (≥ {})", d.id, v),
+                    None => d.id.clone(),
+                })
+                .collect();
+            ui.label(
+                egui::RichText::new(format!("Depends on: {}", deps.join(", ")))
+                    .small(),
+            );
+        }
+        if !plugin.missing_deps.is_empty() {
+            ui.label(
+                egui::RichText::new(format!(
+                    "⚠ Missing: {} — install it first or this plugin may not work.",
+                    plugin.missing_deps.join(", ")
+                ))
+                .small()
+                .color(egui::Color32::from_rgb(255, 180, 80)),
+            );
+        }
+        ui.label(
+            egui::RichText::new(plugin.path.display().to_string())
+                .small()
+                .weak()
+                .monospace(),
+        );
+    });
+    toggle_to
+}
+
+impl LauncherApp {
+    /// Big Plugin Browser window (separate OS window, ~920x600).
+    /// Called every frame while `show_plugin_browser` is set; the viewport
+    /// closes itself via the OS close button (tracked with close_requested).
+    fn show_plugin_browser_window(&mut self, ctx: &egui::Context) {
+        // Close button on the OS window clears the flag next frame.
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("mtt-plugin-browser"),
+            egui::ViewportBuilder::default()
+                .with_title("Milk Toast Taco — Plugin Browser")
+                .with_inner_size([920.0, 600.0])
+                .with_min_inner_size([720.0, 440.0]),
+            |ctx, class| {
+                if class == egui::ViewportClass::Embedded {
+                    // Backend without multi-viewport support: fall back to a
+                    // large modal inside the launcher window.
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.label("Multi-window not supported here — showing embedded browser:");
+                        self.render_plugin_browser_contents(ui);
+                    });
+                    return;
+                }
+                ctx.set_visuals(egui::Visuals::dark());
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    self.show_plugin_browser = false;
+                }
+                egui::TopBottomPanel::top("browser_header").show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.heading("🧩 Plugin Browser");
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui.button("✕ Close").clicked() {
+                                    self.show_plugin_browser = false;
+                                }
+                                if ui.button("⟳ Refresh").clicked() {
+                                    self.refresh_plugins();
+                                }
+                            },
+                        );
+                    });
+                    ui.label(
+                        egui::RichText::new(
+                            "Explore Official (ships with the game) and Community (third-party) plugins.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Show:");
+                        ui.selectable_value(
+                            &mut self.plugin_browser_tab,
+                            PluginBrowserTab::Official,
+                            PluginBrowserTab::Official.label(),
+                        );
+                        ui.selectable_value(
+                            &mut self.plugin_browser_tab,
+                            PluginBrowserTab::Community,
+                            PluginBrowserTab::Community.label(),
+                        );
+                        ui.add_space(12.0);
+                        ui.label("Search:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.plugin_search)
+                                .hint_text("name, author, id…")
+                                .desired_width(220.0),
+                        );
+                        if !self.plugin_search.is_empty() && ui.small_button("Clear").clicked() {
+                            self.plugin_search.clear();
+                        }
+                    });
+                    ui.add_space(6.0);
+                });
+                egui::TopBottomPanel::bottom("browser_footer").show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} plugin(s) · {} enabled",
+                                self.plugins.len(),
+                                self.plugin_enabled_count()
+                            ))
+                            .small()
+                            .weak(),
+                        );
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Community downloads arrive later — drop folders under data/plugins/community/ for now.",
+                                    )
+                                    .small()
+                                    .weak()
+                                    .italics(),
+                                );
+                            },
+                        );
+                    });
+                });
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    self.render_plugin_browser_contents(ui);
+                });
+            },
+        );
+    }
+
+    /// Scrollable card list shared by the viewport + embedded fallback.
+    fn render_plugin_browser_contents(&mut self, ui: &mut egui::Ui) {
+        let needle = self.plugin_search.trim().to_lowercase();
+        let want_source = match self.plugin_browser_tab {
+            PluginBrowserTab::Official => plugins::PluginSource::Official,
+            PluginBrowserTab::Community => plugins::PluginSource::Community,
+        };
+        // Collect toggles first (borrow-safe), persist after the scroll area.
+        let mut toggles: Vec<(String, bool)> = Vec::new();
+        let mut shown = 0usize;
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut any_in_tab = false;
+            for plugin in self.plugins.iter().filter(|p| p.manifest.source == want_source) {
+                any_in_tab = true;
+                if !Self::plugin_matches_search(plugin, &needle) {
+                    continue;
+                }
+                shown += 1;
+                if let Some(to) = render_plugin_card(ui, plugin) {
+                    toggles.push((plugin.manifest.id.clone(), to));
+                }
+                ui.add_space(8.0);
+            }
+            if !any_in_tab {
+                ui.add_space(12.0);
+                match self.plugin_browser_tab {
+                    PluginBrowserTab::Official => {
+                        ui.label("No official plugins found. Reinstall or check data/plugins/official/.");
+                    }
+                    PluginBrowserTab::Community => {
+                        ui.label(
+                            egui::RichText::new("No community plugins installed yet.").strong(),
+                        );
+                        ui.label("Downloaded plugins will land under data/plugins/community/ — each a folder with a plugin.xml manifest.");
+                        ui.label(
+                            egui::RichText::new("One-click downloads are coming soon!")
+                                .small()
+                                .weak()
+                                .italics(),
+                        );
+                    }
+                }
+            } else if shown == 0 {
+                ui.label(format!("No matches for \"{}\".", self.plugin_search.trim()));
+            }
+            if !self.plugins_warnings.is_empty() {
+                ui.separator();
+                ui.label(egui::RichText::new("Scan warnings:").small().strong());
+                for warn in self.plugins_warnings.clone() {
+                    ui.label(
+                        egui::RichText::new(format!("• {}", warn))
+                            .small()
+                            .weak(),
+                    );
+                }
+            }
+        });
+        for (id, enabled) in toggles {
+            self.set_plugin_enabled(&id, enabled);
+        }
+    }
+}
+
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         ctx.set_visuals(egui::Visuals::dark());
@@ -1523,6 +1984,12 @@ impl eframe::App for LauncherApp {
         if self.quit_after_launch {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
+        }
+
+        // Big Plugin Browser lives in its own OS window (viewport) so it
+        // can be far larger than the fixed-size launcher window.
+        if self.show_plugin_browser {
+            self.show_plugin_browser_window(ctx);
         }
 
         // Very top bar: profile button pinned to the top-right corner.
@@ -1980,11 +2447,89 @@ impl eframe::App for LauncherApp {
                             ui.checkbox(&mut false, "Allow Unverified Mods");
                         }
                         ActiveView::Plugins => {
-                            ui.heading("Plugins");
+                            ui.horizontal(|ui| {
+                                ui.heading("Plugins");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("⟳ Refresh").clicked() {
+                                            self.refresh_plugins();
+                                            self.status_message = format!(
+                                                "Plugins refreshed ({} found, {} enabled).",
+                                                self.plugins.len(),
+                                                self.plugin_enabled_count()
+                                            );
+                                        }
+                                    },
+                                );
+                            });
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} installed · {} enabled · data/plugins/",
+                                    self.plugins.len(),
+                                    self.plugin_enabled_count()
+                                ))
+                                .small()
+                                .weak()
+                                .monospace(),
+                            );
                             ui.separator();
-                            ui.label("Active API Plugins:");
-                            ui.label("• Simulator Physics Core v2.1");
-                            ui.label("• Advanced AI Director v1.0");
+                            if ui
+                                .add_sized(
+                                    [260.0, 32.0],
+                                    egui::Button::new("🧩 Open Plugin Browser"),
+                                )
+                                .clicked()
+                            {
+                                self.show_plugin_browser = true;
+                            }
+                            ui.label(
+                                egui::RichText::new(
+                                    "Explore Official + Community plugins in a big window. Official ships with the game (toggle only); Community fills up via future downloads.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new("Installed plugins:").strong());
+                            // Toggle clicks are collected then persisted after
+                            // the scroll borrow ends.
+                            let mut toggles: Vec<(String, bool)> = Vec::new();
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                if self.plugins.is_empty() {
+                                    ui.label("No plugins found under data/plugins/. Hit Refresh!");
+                                }
+                                // Clone-free iteration: render rows by index so
+                                // the toggle borrow stays inside the closure.
+                                for idx in 0..self.plugins.len() {
+                                    if let Some(to) =
+                                        render_plugin_row(ui, &self.plugins[idx])
+                                    {
+                                        toggles.push((
+                                            self.plugins[idx].manifest.id.clone(),
+                                            to,
+                                        ));
+                                    }
+                                    ui.separator();
+                                }
+                                if !self.plugins_warnings.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("Scan warnings:")
+                                            .small()
+                                            .strong(),
+                                    );
+                                    for warn in self.plugins_warnings.clone() {
+                                        ui.label(
+                                            egui::RichText::new(format!("• {}", warn))
+                                                .small()
+                                                .weak(),
+                                        );
+                                    }
+                                }
+                            });
+                            for (id, enabled) in toggles {
+                                self.set_plugin_enabled(&id, enabled);
+                            }
                         }
                         ActiveView::Tools => {
                             ui.heading("Tools");

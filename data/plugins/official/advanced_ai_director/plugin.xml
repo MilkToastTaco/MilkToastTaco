@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Milk Toast Taco plugin manifest: Advanced AI Director (official). -->
+<plugin id="advanced_ai_director" name="Advanced AI Director" version="1.0.0" author="Milk Toast Taco Team" updated="2026-09-15" source="official">
+    <description>Directs ambient AI traffic and event pacing. Ships with the game; safe to disable for a quiet world.</description>
+    <depends>
+        <plugin id="simulator_physics_core" min_version="2.0.0" />
+    </depends>
+    <scripts entry="scripts/main.lua" />
+    <compat game_min="0.1.0" />
+</plugin>

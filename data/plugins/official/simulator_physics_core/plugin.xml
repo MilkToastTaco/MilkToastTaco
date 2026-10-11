@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Milk Toast Taco plugin manifest: Simulator Physics Core (official). -->
+<!-- One folder per plugin under data/plugins/<official|community>/.        -->
+<!-- Canonical fields: id, name, version, author, updated + description,     -->
+<!-- depends (other plugin ids), scripts entry (Lua, not executed yet).      -->
+<plugin id="simulator_physics_core" name="Simulator Physics Core" version="2.1.0" author="Milk Toast Taco Team" updated="2026-10-01" source="official">
+    <description>Core vehicle simulation physics: engine, drivetrain and arcade handling hooks. Ships with the game.</description>
+    <depends>
+    </depends>
+    <scripts entry="scripts/main.lua" />
+    <compat game_min="0.1.0" />
+</plugin>
