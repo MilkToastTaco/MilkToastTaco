@@ -40,54 +40,54 @@
 
 
 # Extra List (Unsorted)
-
+*(`✓` = Tom Approved. No `✓` = Not sure about it/Not yet)
 🚗 Vehicles & Driving
-- Add manual transmission with clutch simulation.
-- Add automatic, semi-automatic and sequential gearboxes.
+✓ - Add manual transmission with clutch simulation.
+✓ - Add automatic, semi-automatic and sequential gearboxes.
 - Add realistic gear ratios for every vehicle.
 - Add engine braking.
 - Add exhaust braking for heavy trucks.
 - Add Jake brakes for compatible diesel engines.
-- Add turbocharger simulation.
-- Add turbo lag and boost pressure.
-- Add superchargers.
-- Add naturally aspirated, turbocharged and twin-turbo engine configurations.
-- Add engine temperature simulation.
-- Add oil temperature and oil pressure.
+✓ - Add turbocharger simulation.
+✓ - Add turbo lag and boost pressure.
+✓ - Add superchargers.
+✓ - Add naturally aspirated, turbocharged and twin-turbo engine configurations.
+✓ - Add engine temperature simulation.
+✓ - Add oil temperature and oil pressure.
 - Add engine wear.
-- Add engine damage from over-revving.
-- Add overheating from excessive load.
+✓ - Add engine damage from over-revving.
+✓ - Add overheating from excessive load.
 - Add coolant leaks.
 - Add oil leaks.
 - Add fuel leaks.
 - Add engine failure.
-- Add engine starting and stopping sequences.
+✓ - Add engine starting and stopping sequences.
 - Add cold starts.
 - Add glow plugs for diesel engines.
 - Add starter motor failures.
-- Add battery charge and voltage.
+✓ - Add battery charge and voltage.
 - Add alternator failures.
-- Add realistic engine idle behaviour.
+✓ - Add realistic engine idle behaviour.
 - Add engine sound variation based on RPM and load.
 - Add exhaust smoke based on engine condition.
 - Add diesel smoke under heavy acceleration.
 - Add configurable exhaust systems.
-- Add selectable engine governors.
-- Add speed limiters.
-- Add cruise control.
-- Add adaptive cruise control for supported vehicles.
+✓ - Add selectable engine governors.
+✓ - Add speed limiters.
+✓ - Add cruise control.
+✓ - Add adaptive cruise control for supported vehicles.
 - Add hill-start assist.
-- Add traction control.
-- Add ABS.
-- Add electronic stability control.
-- Add selectable 2WD, 4WD and AWD modes.
-- Add low-range transfer cases.
-- Add locking differentials.
-- Add limited-slip differentials.
-- Add open differentials.
+✓ - Add traction control.
+✓ - Add ABS.
+✓ - Add electronic stability control.
+✓ - Add selectable 2WD, 4WD and AWD modes.
+✓ - Add low-range transfer cases.
+✓ - Add locking differentials.
+✓ - Add limited-slip differentials.
+✓ - Add open differentials.
 - Add selectable differential ratios.
 - Add drivetrain losses.
-- Add realistic torque curves.
+✓ - Add realistic torque curves.
 - Add power-to-weight calculations.
 - Add realistic vehicle centre-of-mass calculations.
 - Add configurable suspension geometry.
