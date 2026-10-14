@@ -35,3 +35,2579 @@
 - [ ] **Vehicle futureproofing** Strict `vehicle.validate` + auto-tested data tree, `extends=` inheritance (vehicles + parts), mount-standard fitment, authoring guide. `🟨 hp` `🟪 wip` (v1: `vehicle_validate.py` + `test_vehicle_data.py` + `docs/vehicle_authoring.md`)
 - [ ] **Cargo system** Volume + weight limits, dimensions, flatbed/box/tipper/tanker kinds, mass-scaled physics, delivery-job hooks. `🟨 hp` `🟪 wip` (v1: `cargo.py` + `data/cargo/` 11 types + `vehicle.load/unload/cargo` + `docs/cargo.md`)
 - [ ] **Toyota Troop Carrier (Troopy)** `⬜ vi`
+
+
+
+
+# Extra List (Unsorted)
+
+🚗 Vehicles & Driving
+- Add manual transmission with clutch simulation.
+- Add automatic, semi-automatic and sequential gearboxes.
+- Add realistic gear ratios for every vehicle.
+- Add engine braking.
+- Add exhaust braking for heavy trucks.
+- Add Jake brakes for compatible diesel engines.
+- Add turbocharger simulation.
+- Add turbo lag and boost pressure.
+- Add superchargers.
+- Add naturally aspirated, turbocharged and twin-turbo engine configurations.
+- Add engine temperature simulation.
+- Add oil temperature and oil pressure.
+- Add engine wear.
+- Add engine damage from over-revving.
+- Add overheating from excessive load.
+- Add coolant leaks.
+- Add oil leaks.
+- Add fuel leaks.
+- Add engine failure.
+- Add engine starting and stopping sequences.
+- Add cold starts.
+- Add glow plugs for diesel engines.
+- Add starter motor failures.
+- Add battery charge and voltage.
+- Add alternator failures.
+- Add realistic engine idle behaviour.
+- Add engine sound variation based on RPM and load.
+- Add exhaust smoke based on engine condition.
+- Add diesel smoke under heavy acceleration.
+- Add configurable exhaust systems.
+- Add selectable engine governors.
+- Add speed limiters.
+- Add cruise control.
+- Add adaptive cruise control for supported vehicles.
+- Add hill-start assist.
+- Add traction control.
+- Add ABS.
+- Add electronic stability control.
+- Add selectable 2WD, 4WD and AWD modes.
+- Add low-range transfer cases.
+- Add locking differentials.
+- Add limited-slip differentials.
+- Add open differentials.
+- Add selectable differential ratios.
+- Add drivetrain losses.
+- Add realistic torque curves.
+- Add power-to-weight calculations.
+- Add realistic vehicle centre-of-mass calculations.
+- Add configurable suspension geometry.
+- Add independent and solid-axle suspension.
+- Add suspension travel limits.
+- Add bump stops.
+- Add adjustable ride height.
+- Add air suspension.
+- Add hydraulic suspension.
+- Add leaf springs.
+- Add coil springs.
+- Add torsion bars.
+- Add shock absorber tuning.
+- Add wheel alignment settings.
+- Add adjustable caster, camber and toe.
+- Add tyre pressure simulation.
+- Add tyre temperature.
+- Add tyre wear.
+- Add tyre punctures.
+- Add tyre blowouts.
+- Add tyre sidewall deformation.
+- Add different tyre compounds.
+- Add road tyre, all-terrain, mud-terrain and rock-crawling tyres.
+- Add snow chains.
+- Add tyre swapping and rotation.
+- Add wheel balancing.
+- Add brake pad wear.
+- Add brake fade.
+- Add brake fluid temperature.
+- Add parking brake failures.
+- Add realistic steering ratios.
+- Add power steering.
+- Add hydraulic steering failures.
+- Add steering wheel animation.
+- Add configurable steering wheel positions.
+- Add vehicle weight affecting handling.
+- Add trailer weight affecting braking and acceleration.
+- Add realistic load transfer during cornering.
+- Add vehicle body roll.
+- Add suspension articulation.
+- Add wheel lift when cornering aggressively.
+- Add vehicle rollover physics.
+- Add recovery after rollovers.
+- Add vehicle recovery straps and winches.
+- Add tow bars and hitch compatibility.
+- Add fifth-wheel coupling.
+- Add gooseneck trailer coupling.
+- Add configurable vehicle wheelbases.
+- Add selectable chassis configurations.
+- Add single, dual and tri-axle setups.
+- Add vehicle speedometers with configurable units.
+- Add odometers.
+- Add trip meters.
+- Add engine-hour meters.
+- Add dashboard warning lights.
+- Add configurable digital dashboards.
+- Add realistic instrument clusters.
+- Add vehicle inspection and maintenance menus.
+- Add a vehicle history showing kilometres, repairs and previous owners.
+🚚 Vehicle Types
+- Add more Toyota LandCruiser 70 Series variants.
+- Add Toyota LandCruiser 75 Series single-cab tray.
+- Add Toyota LandCruiser 76 Series wagon.
+- Add Toyota LandCruiser 78 Series Troop Carrier.
+- Add Toyota LandCruiser 79 Series single-cab and dual-cab.
+- Add Toyota LandCruiser 100 Series.
+- Add Toyota LandCruiser 105 Series.
+- Add Toyota LandCruiser 200 Series.
+- Add Toyota LandCruiser 300 Series.
+- Add Toyota Hilux generations.
+- Add Toyota HiAce vans.
+- Add Toyota Prado generations.
+- Add Nissan Patrol GQ.
+- Add Nissan Patrol GU.
+- Add Nissan Patrol Y62.
+- Add Ford Ranger variants.
+- Add Ford F-150 variants.
+- Add Ford F-250 and F-350.
+- Add Chevrolet Silverado variants.
+- Add GMC Sierra variants.
+- Add Ram 1500, 2500 and 3500.
+- Add Isuzu D-Max.
+- Add Mazda BT-50.
+- Add Mitsubishi Triton.
+- Add Mitsubishi Pajero.
+- Add Suzuki Jimny.
+- Add classic Land Rovers.
+- Add Defender 90, 110 and 130.
+- Add Mercedes-Benz G-Class.
+- Add Jeep Wrangler.
+- Add Jeep Gladiator.
+- Add classic Australian utes.
+- Add Holden Commodore ute.
+- Add Ford Falcon ute.
+- Add classic Mini.
+- Add compact city cars.
+- Add family sedans.
+- Add station wagons.
+- Add panel vans.
+- Add campervans.
+- Add motorhomes.
+- Add minibuses.
+- Add school buses.
+- Add city buses.
+- Add articulated buses.
+- Add intercity coaches.
+- Add rigid delivery trucks.
+- Add light-duty trucks.
+- Add medium-duty trucks.
+- Add heavy rigid trucks.
+- Add prime movers.
+- Add sleeper-cab trucks.
+- Add cab-over-engine trucks.
+- Add bonneted American trucks.
+- Add logging trucks.
+- Add livestock trucks.
+- Add car carriers.
+- Add fuel tankers.
+- Add water tankers.
+- Add refrigerated trucks.
+- Add tipper trucks.
+- Add concrete mixers.
+- Add garbage trucks.
+- Add road sweepers.
+- Add tow trucks.
+- Add heavy recovery trucks.
+- Add fire engines.
+- Add ambulances.
+- Add police vehicles.
+- Add road maintenance vehicles.
+- Add mobile cranes.
+- Add forklifts.
+- Add skid steers.
+- Add wheel loaders.
+- Add excavators.
+- Add bulldozers.
+- Add graders.
+- Add articulated dump trucks.
+- Add agricultural tractors.
+- Add combine harvesters.
+- Add seeders and air carts.
+- Add sprayers.
+- Add agricultural trailers.
+- Add telehandlers.
+- Add side-by-sides.
+- Add quad bikes.
+- Add dirt bikes.
+- Add road motorcycles.
+- Add bicycles.
+- Add go-karts.
+- Add small boats.
+- Add workboats.
+- Add fishing boats.
+- Add barges.
+- Add ferries.
+- Add helicopters.
+- Add utility aircraft.
+- Add cargo aircraft.
+- Add trains as a possible long-term expansion.
+🔧 Vehicle Parts, Tuning & Customisation
+- Add a comprehensive vehicle parts catalogue.
+- Add OEM parts for real-world manufacturers.
+- Add aftermarket performance parts.
+- Add engine swaps.
+- Add gearbox swaps.
+- Add differential swaps.
+- Add axle swaps.
+- Add brake upgrades.
+- Add suspension lift kits.
+- Add suspension lowering kits.
+- Add body lifts.
+- Add chassis extensions.
+- Add wheel spacers.
+- Add selectable wheel offsets.
+- Add configurable wheel sizes.
+- Add interchangeable rims.
+- Add dual rear wheel conversions.
+- Add selectable tyre sizes.
+- Add bull bars.
+- Add nudge bars.
+- Add brush guards.
+- Add rock sliders.
+- Add side steps.
+- Add snorkels.
+- Add roof racks.
+- Add roof platforms.
+- Add rooftop tents.
+- Add awnings.
+- Add auxiliary fuel tanks.
+- Add long-range fuel tanks.
+- Add underbody protection.
+- Add winch bumpers.
+- Add electric and hydraulic winches.
+- Add recovery points.
+- Add tow hitches.
+- Add trailer brake controllers.
+- Add reversing cameras.
+- Add dash cameras.
+- Add parking sensors.
+- Add roof-mounted work lights.
+- Add light bars.
+- Add spotlights.
+- Add driving lights.
+- Add fog lights.
+- Add beacon lights.
+- Add configurable indicator patterns.
+- Add customisable vehicle liveries.
+- Add paint finishes.
+- Add metallic and matte paint.
+- Add paint wear and scratches.
+- Add rust and corrosion.
+- Add mud accumulation.
+- Add dust accumulation.
+- Add configurable number plates.
+- Add custom decals.
+- Add company logos.
+- Add fleet identification numbers.
+- Add interior customisation.
+- Add seat material selection.
+- Add steering wheel swaps.
+- Add dashboard accessories.
+- Add radio upgrades.
+- Add sound system upgrades.
+- Add window tinting.
+- Add configurable mirrors.
+- Add different headlight assemblies.
+- Add bull bars with different mounting options.
+- Add tray configurations.
+- Add flat trays.
+- Add dropside trays.
+- Add service bodies.
+- Add canopy bodies.
+- Add toolboxes.
+- Add under-tray drawers.
+- Add custom-built camper bodies.
+- Add tray-mounted cranes.
+- Add hydraulic tail lifts.
+- Add vehicle configuration presets.
+- Add saved tuning profiles.
+- Add a vehicle parts compatibility checker.
+- Add a visual vehicle configurator.
+- Add a vehicle comparison tool.
+- Add a dynamometer.
+- Add engine power and torque graphs.
+- Add a suspension testing area.
+- Add a braking distance test.
+- Add a vehicle weighbridge.
+- Add a dedicated vehicle workshop.
+- Add part installation animations.
+- Add mechanic labour costs.
+- Add parts ordering and delivery.
+- Add used parts and salvage components.
+- Add counterfeit or low-quality aftermarket parts as a gameplay challenge.
+- Add component serial numbers.
+- Add manufacturer-specific part compatibility.
+- Add vehicle build sheets.
+- Add a complete vehicle bill of materials.
+🚛 Trailers, Cargo & Transport
+- Add box trailers.
+- Add tandem-axle trailers.
+- Add gooseneck trailers.
+- Add car trailers.
+- Add enclosed trailers.
+- Add flatbed trailers.
+- Add low-loader trailers.
+- Add semi-trailers.
+- Add B-double combinations.
+- Add B-triples.
+- Add road trains.
+- Add livestock trailers.
+- Add refrigerated trailers.
+- Add fuel trailers.
+- Add water trailers.
+- Add tipper trailers.
+- Add logging trailers.
+- Add machinery trailers.
+- Add container trailers.
+- Add extendable heavy-haul trailers.
+- Add dolly trailers.
+- Add trailer articulation physics.
+- Add trailer sway.
+- Add trailer weight distribution.
+- Add cargo securing.
+- Add ratchet straps.
+- Add chains and binders.
+- Add load-securing inspections.
+- Add cargo shifting.
+- Add cargo damage.
+- Add load tipping and unloading.
+- Add realistic cargo mass and dimensions.
+- Add centre-of-gravity calculations for cargo.
+- Add liquid sloshing in tankers.
+- Add tanker compartment systems.
+- Add refrigerated cargo temperature.
+- Add fragile cargo.
+- Add dangerous-goods cargo categories.
+- Add oversized-load permits.
+- Add escort vehicles for oversized loads.
+- Add load limits for bridges.
+- Add axle-weight limits.
+- Add weigh stations.
+- Add overheight warnings.
+- Add route restrictions for heavy vehicles.
+- Add loading docks.
+- Add truck loading yards.
+- Add freight terminals.
+- Add container yards.
+- Add container cranes.
+- Add cargo forklifts.
+- Add pallet handling.
+- Add bulk material loading.
+- Add grain silos.
+- Add livestock loading ramps.
+- Add vehicle transport contracts.
+- Add return-load contracts.
+- Add multi-stop delivery routes.
+- Add time-sensitive freight.
+- Add cargo insurance.
+- Add delivery confirmation.
+- Add proof-of-delivery documents.
+- Add freight invoices.
+- Add cargo tracking.
+- Add vehicle and trailer coupling checks.
+- Add trailer electrical connections.
+- Add trailer air-brake connections.
+- Add trailer landing gear.
+- Add trailer dolly legs.
+- Add automatic trailer coupling assistance.
+- Add parking and reversing challenges.
+- Add a dedicated truck reversing training yard.
+🌍 World, Maps & Environment
+- Add enormous explorable maps.
+- Add multiple separate regions.
+- Add seamless travel between neighbouring regions.
+- Add Australian-inspired rural maps.
+- Add Western Australian wheatbelt regions.
+- Add coastal farming regions.
+- Add outback highways.
+- Add remote desert tracks.
+- Add mountain passes.
+- Add rainforest roads.
+- Add snowy mountain regions.
+- Add temperate forests.
+- Add dense scrubland.
+- Add small country towns.
+- Add large regional cities.
+- Add industrial cities.
+- Add mining towns.
+- Add port cities.
+- Add isolated settlements.
+- Add rural homesteads.
+- Add working farms.
+- Add abandoned properties.
+- Add abandoned industrial facilities.
+- Add old logging camps.
+- Add remote roadhouses.
+- Add highway rest stops.
+- Add truck stops.
+- Add caravan parks.
+- Add campgrounds.
+- Add service stations.
+- Add truck dealerships.
+- Add machinery dealerships.
+- Add parts shops.
+- Add vehicle wreckers.
+- Add mechanic workshops.
+- Add tyre shops.
+- Add fabrication workshops.
+- Add paint shops.
+- Add inspection centres.
+- Add vehicle registration offices.
+- Add freight depots.
+- Add warehouses.
+- Add factories.
+- Add quarries.
+- Add mines.
+- Add sawmills.
+- Add timber plantations.
+- Add grain receival sites.
+- Add agricultural supply stores.
+- Add railway yards.
+- Add ports and shipping terminals.
+- Add airports and airstrips.
+- Add dirt airstrips in remote regions.
+- Add bridges with different load limits.
+- Add narrow rural bridges.
+- Add low-clearance bridges.
+- Add railway crossings.
+- Add cattle grids.
+- Add roadside drainage.
+- Add culverts.
+- Add floodways.
+- Add causeways.
+- Add gravel roads.
+- Add sealed rural roads.
+- Add multi-lane highways.
+- Add winding mountain roads.
+- Add logging tracks.
+- Add mining haul roads.
+- Add farm access tracks.
+- Add beach driving areas.
+- Add rocky off-road trails.
+- Add mud tracks.
+- Add river crossings.
+- Add creek crossings.
+- Add configurable road speed limits.
+- Add road markings.
+- Add road signs.
+- Add Australian-style warning signs.
+- Add roadworks and detours.
+- Add temporary traffic control.
+- Add dynamic road closures.
+- Add road damage.
+- Add potholes.
+- Add washouts.
+- Add landslides.
+- Add fallen trees.
+- Add debris after storms.
+- Add dynamic water levels.
+- Add rivers and lakes.
+- Add realistic shorelines.
+- Add beaches and tidal flats.
+- Add wetlands.
+- Add groundwater and drainage simulation.
+- Add terrain erosion.
+- Add deformable mud.
+- Add wheel ruts.
+- Add deformable sand.
+- Add snow accumulation.
+- Add ice on roads.
+- Add different soil types.
+- Add rocky terrain.
+- Add vegetation density controls.
+- Add regional vegetation palettes.
+- Add native Australian flora.
+- Add procedural forests.
+- Add grass that changes with seasons.
+- Add tree growth over time.
+- Add fallen branches and dead trees.
+- Add harvestable timber.
+- Add roadside litter.
+- Add dynamic construction sites.
+- Add map-specific economies.
+- Add discoverable locations.
+- Add points of interest.
+- Add landmarks.
+- Add exploration rewards.
+- Add map boundaries and out-of-bounds handling.
+- Add fast travel between discovered locations.
+- Add player-created map sharing.
+- Add terrain import tools.
+- Add map templates.
+- Add road network generation tools.
+- Add road spline junction tools.
+- Add roundabout editing.
+- Add intersection editing.
+- Add road elevation profiles.
+- Add bridges and tunnels in the map editor.
+- Add vegetation painting.
+- Add prop placement groups.
+- Add terrain height editing.
+- Add terrain sculpting.
+- Add map layers.
+- Add map version history.
+- Add map validation tools.
+- Add map performance analysis.
+- Add map streaming for huge worlds.
+- Add regional world streaming without visible loading screens.
+- Add editable world metadata and map descriptions.
+🌦️ Weather, Seasons & Natural Events
+- Add dynamic rain.
+- Add drizzle and heavy rain.
+- Add thunderstorms.
+- Add lightning flashes.
+- Add lightning strikes.
+- Add fog.
+- Add morning mist.
+- Add low cloud.
+- Add wind simulation.
+- Add crosswinds affecting tall vehicles.
+- Add dust storms.
+- Add sandstorms.
+- Add heat haze.
+- Add snowstorms.
+- Add blizzards.
+- Add hail.
+- Add frost.
+- Add black ice.
+- Add snow-covered roads.
+- Add melting snow.
+- Add seasonal weather patterns.
+- Add seasonal temperature changes.
+- Add realistic sunrise and sunset times.
+- Add astronomical day lengths.
+- Add moon phases.
+- Add changing star positions.
+- Add weather forecasts.
+- Add weather radar.
+- Add local weather stations.
+- Add barometric pressure.
+- Add humidity.
+- Add ambient temperature.
+- Add wind direction indicators.
+- Add weather-dependent cargo handling.
+- Add reduced visibility during storms.
+- Add puddles that accumulate during rain.
+- Add water splashes from tyres.
+- Add wet-road braking differences.
+- Add water spray behind vehicles.
+- Add drying roads after rain.
+- Add flooding in low-lying areas.
+- Add flash floods in creeks.
+- Add flood warnings.
+- Add bushfire weather conditions.
+- Add seasonal fire danger ratings.
+- Add lightning-caused bushfires.
+- Add storm-damaged roads.
+- Add weather-dependent job availability.
+- Add climate differences between map regions.
+- Add long-term climate settings for custom maps.
+- Add configurable weather simulation speed.
+- Add weather synchronisation in multiplayer.
+🚶 Player, Character & On-Foot Gameplay
+- Add first-person walking.
+- Add third-person walking.
+- Add configurable player appearance.
+- Add character clothing.
+- Add workwear and high-visibility clothing.
+- Add boots, gloves and safety helmets.
+- Add hats and sunglasses.
+- Add backpacks.
+- Add tool belts.
+- Add character height and body proportions.
+- Add player animations.
+- Add walking, jogging and sprinting.
+- Add crouching.
+- Add jumping.
+- Add climbing into truck cabins.
+- Add climbing into vehicle trays.
+- Add getting into trailers.
+- Add entering buildings.
+- Add opening and closing doors.
+- Add usable drawers and cupboards.
+- Add sitting in chairs.
+- Add sleeping in beds.
+- Add first-person hand animations.
+- Add configurable interaction distance.
+- Add contextual interaction prompts.
+- Add player stamina.
+- Add hunger and thirst as optional survival mechanics.
+- Add fatigue.
+- Add body temperature.
+- Add wet clothing.
+- Add dirt accumulation on clothing.
+- Add washable workwear.
+- Add player inventory weight affecting movement.
+- Add carrying tools.
+- Add carrying spare tyres.
+- Add carrying fuel cans.
+- Add lifting small cargo objects.
+- Add carrying boxes and pallets.
+- Add pushing vehicles.
+- Add hand winches.
+- Add portable jacks.
+- Add wheel chocks.
+- Add roadside repair animations.
+- Add vehicle inspection animations.
+- Add fuel-filling animations.
+- Add refuelling with jerry cans.
+- Add sleeping in vehicle cabins.
+- Add camping equipment.
+- Add portable cooking equipment.
+- Add campfires where appropriate.
+- Add tents and swags.
+- Add portable generators.
+- Add portable lighting.
+- Add player-owned tool collections.
+- Add a personal garage.
+- Add player housing.
+- Add purchasable houses.
+- Add rural properties.
+- Add player-owned sheds.
+- Add player-owned workshops.
+- Add player-owned storage yards.
+- Add character profiles.
+- Add player statistics.
+- Add character progression.
+- Add unlockable work clothing.
+- Add player titles.
+- Add achievements.
+- Add a photo mode.
+- Add emotes.
+- Add configurable player nameplates.
+- Add player identification cards.
+- Add player licences.
+- Add driver training.
+- Add vehicle inspection qualifications.
+- Add forklift licences.
+- Add heavy vehicle licences.
+- Add specialist machinery licences.
+🧑‍🔧 Jobs, Careers & Missions
+- Add a proper career mode.
+- Add a free-roam mode.
+- Add a sandbox mode.
+- Add a creative mode.
+- Add a survival-oriented mode.
+- Add a tutorial career.
+- Add a delivery driver career.
+- Add a truck driver career.
+- Add a courier career.
+- Add a bus driver career.
+- Add a taxi driver career.
+- Add a tow truck operator career.
+- Add a roadside assistance career.
+- Add a mechanic career.
+- Add a vehicle recovery career.
+- Add a heavy haulage career.
+- Add a livestock transport career.
+- Add a logging career.
+- Add a forestry contractor career.
+- Add a mining contractor career.
+- Add a farm contractor career.
+- Add a road maintenance career.
+- Add a construction contractor career.
+- Add a waste collection career.
+- Add a fuel delivery career.
+- Add a water carting career.
+- Add a freight company career.
+- Add a public transport career.
+- Add a vehicle dealership career.
+- Add a vehicle testing career.
+- Add a vehicle inspection career.
+- Add a custom fabrication career.
+- Add a mobile mechanic career.
+- Add an agricultural machinery operator career.
+- Add a crane operator career.
+- Add a warehouse operator career.
+- Add a port logistics career.
+- Add an emergency services career.
+- Add a search-and-rescue career.
+- Add a bushfire support career.
+- Add a road incident recovery career.
+- Add a courier package delivery system.
+- Add parcel pickup and drop-off locations.
+- Add scheduled freight contracts.
+- Add random job generation.
+- Add job boards.
+- Add contract bidding.
+- Add competing contractor companies.
+- Add customer satisfaction ratings.
+- Add delivery deadlines.
+- Add optional bonus objectives.
+- Add penalties for damaged cargo.
+- Add penalties for late deliveries.
+- Add fuel-efficiency bonuses.
+- Add safe-driving bonuses.
+- Add repeat customers.
+- Add contract chains.
+- Add multi-stage missions.
+- Add branching missions.
+- Add story missions.
+- Add random roadside events.
+- Add stranded motorists.
+- Add broken-down trucks.
+- Add stuck vehicles.
+- Add lost cargo.
+- Add emergency supply deliveries.
+- Add remote community resupply missions.
+- Add storm cleanup contracts.
+- Add flood recovery contracts.
+- Add road-clearing contracts.
+- Add bridge construction logistics.
+- Add mine supply contracts.
+- Add farm harvest transport contracts.
+- Add grain carting contracts.
+- Add livestock delivery contracts.
+- Add construction material delivery contracts.
+- Add oversized machinery transport.
+- Add vehicle transport contracts.
+- Add intercity freight routes.
+- Add dangerous-goods delivery missions.
+- Add fuel depot replenishment missions.
+- Add remote fuel delivery missions.
+- Add long-distance bus routes.
+- Add school bus routes.
+- Add tourist transport missions.
+- Add timed driving challenges.
+- Add off-road recovery challenges.
+- Add precision parking challenges.
+- Add heavy vehicle reversing challenges.
+- Add economy-based career progression.
+- Add career objectives and milestones.
+- Add a mission editor.
+- Add custom mission publishing.
+- Add mission difficulty settings.
+- Add mission prerequisites.
+- Add mission rewards and unlocks.
+- Add mission replay.
+- Add mission leaderboards.
+💰 Economy, Banking & Business
+- Add multiple bank providers.
+- Add cash and digital payments.
+- Add bank transfers.
+- Add account transaction histories.
+- Add bank statements.
+- Add business bank accounts.
+- Add business credit cards.
+- Add debit cards.
+- Add credit limits.
+- Add configurable loan interest rates.
+- Add loan repayment schedules.
+- Add late loan repayments.
+- Add business financing.
+- Add vehicle finance.
+- Add mortgages.
+- Add equipment leasing.
+- Add hire purchase.
+- Add insurance policies.
+- Add vehicle insurance.
+- Add cargo insurance.
+- Add property insurance.
+- Add business liability insurance.
+- Add fuel cards.
+- Add fleet fuel accounts.
+- Add toll accounts.
+- Add credit ratings.
+- Add bankruptcies.
+- Add debt collection.
+- Add personal budgets.
+- Add business budgets.
+- Add recurring expenses.
+- Add utility bills.
+- Add property rates.
+- Add registration fees.
+- Add road tolls.
+- Add fuel taxes.
+- Add vehicle purchase taxes.
+- Add business taxes.
+- Add payroll taxes.
+- Add configurable economic policies.
+- Add inflation.
+- Add fluctuating fuel prices.
+- Add regional fuel prices.
+- Add different supplier prices.
+- Add wholesale pricing.
+- Add retail pricing.
+- Add supply and demand.
+- Add regional shortages.
+- Add fluctuating cargo rates.
+- Add seasonal demand.
+- Add commodity markets.
+- Add grain prices.
+- Add livestock prices.
+- Add timber prices.
+- Add mining commodity prices.
+- Add construction material prices.
+- Add spare parts market pricing.
+- Add second-hand vehicle markets.
+- Add vehicle auctions.
+- Add salvage auctions.
+- Add trade-ins.
+- Add private vehicle sales.
+- Add dealership stock inventories.
+- Add vehicle depreciation.
+- Add resale value calculations.
+- Add vehicle finance comparisons.
+- Add employee wages.
+- Add employee contracts.
+- Add overtime payments.
+- Add contractor payments.
+- Add business operating expenses.
+- Add business profitability reports.
+- Add cash-flow statements.
+- Add balance sheets.
+- Add profit-and-loss reports.
+- Add business accounting software inside the game.
+- Add invoice generation.
+- Add purchase orders.
+- Add supplier accounts.
+- Add customer credit accounts.
+- Add overdue invoices.
+- Add business credit ratings.
+- Add company registration.
+- Add business names and logos.
+- Add sole trader businesses.
+- Add partnerships.
+- Add corporations.
+- Add subsidiaries.
+- Add parent companies.
+- Add company mergers.
+- Add company acquisitions.
+- Add company ownership transfers.
+- Add franchise businesses.
+- Add competing freight companies.
+- Add AI-owned businesses.
+- Add market share simulation.
+- Add company reputation.
+- Add business bankruptcy and liquidation.
+- Add player-owned fuel stations.
+- Add player-owned workshops.
+- Add player-owned dealerships.
+- Add player-owned freight depots.
+- Add player-owned warehouses.
+- Add player-owned farms.
+- Add player-owned quarries.
+- Add player-owned logging operations.
+- Add player-owned transport companies.
+- Add player-owned roadside assistance businesses.
+- Add employee management.
+- Add fleet procurement.
+- Add fleet maintenance budgets.
+- Add business expansion loans.
+- Add multiple business locations.
+- Add business dashboards.
+- Add automated recurring contracts.
+- Add business-to-business freight contracts.
+- Add subcontracting.
+- Add company reputations that affect available contracts.
+🏢 Company & Fleet Management
+- Add company headquarters.
+- Add company offices.
+- Add fleet depots.
+- Add vehicle parking assignments.
+- Add vehicle allocation to employees.
+- Add driver rosters.
+- Add shift scheduling.
+- Add employee availability.
+- Add employee fatigue management.
+- Add driver performance reports.
+- Add fleet fuel consumption reports.
+- Add maintenance schedules.
+- Add vehicle service intervals.
+- Add fleet replacement planning.
+- Add fleet purchase orders.
+- Add fleet insurance management.
+- Add fleet registration management.
+- Add fleet tracking.
+- Add GPS fleet maps.
+- Add live vehicle status.
+- Add remote vehicle diagnostics.
+- Add fuel monitoring.
+- Add odometer monitoring.
+- Add engine-hour monitoring.
+- Add vehicle fault reporting.
+- Add preventative maintenance alerts.
+- Add workshop work orders.
+- Add mechanic job assignments.
+- Add spare parts inventories.
+- Add tyre inventories.
+- Add vehicle inspection schedules.
+- Add defect reporting.
+- Add driver logbooks.
+- Add electronic delivery records.
+- Add vehicle utilisation statistics.
+- Add idle time statistics.
+- Add fuel economy rankings.
+- Add fleet cost-per-kilometre calculations.
+- Add fleet profit-per-vehicle calculations.
+- Add configurable fleet policies.
+- Add company radio channels.
+- Add employee uniforms.
+- Add employee ranks.
+- Add company vehicle liveries.
+- Add company signage.
+- Add company-specific depots.
+- Add employee recruitment.
+- Add employee training.
+- Add employee promotions.
+- Add employee dismissals.
+- Add AI drivers.
+- Add AI dispatchers.
+- Add AI mechanics.
+- Add AI warehouse workers.
+- Add subcontractor management.
+- Add multiple branches.
+- Add regional managers.
+- Add a company organisational chart.
+- Add fleet management permissions.
+- Add company financial reports.
+- Add company performance comparisons.
+- Add corporate contracts.
+- Add government contracts.
+- Add long-term maintenance contracts.
+- Add emergency response contracts.
+- Add a company headquarters construction system.
+🚦 Traffic, Roads & Road Rules
+- Add realistic AI traffic.
+- Add configurable traffic density.
+- Add different driving styles for NPCs.
+- Add cautious drivers.
+- Add aggressive drivers.
+- Add distracted drivers.
+- Add slow agricultural vehicles.
+- Add heavy trucks in traffic.
+- Add buses stopping at designated stops.
+- Add school buses with warning lights.
+- Add emergency vehicles.
+- Add ambulances responding to calls.
+- Add police patrols.
+- Add fire engines responding to incidents.
+- Add traffic lights.
+- Add pedestrian crossings.
+- Add roundabouts with correct traffic behaviour.
+- Add stop signs.
+- Add give-way signs.
+- Add road priority rules.
+- Add speed cameras.
+- Add mobile speed cameras.
+- Add police radar.
+- Add random police checkpoints.
+- Add vehicle inspections by authorities.
+- Add roadside breath-testing checkpoints as a simulated legal compliance mechanic.
+- Add traffic fines.
+- Add parking fines.
+- Add speeding fines.
+- Add red-light fines.
+- Add overweight vehicle fines.
+- Add defective vehicle fines.
+- Add unroadworthy vehicle penalties.
+- Add registration checks.
+- Add licence checks.
+- Add roadworthiness certificates.
+- Add vehicle registration renewals.
+- Add configurable traffic laws by map region.
+- Add left-hand traffic and right-hand traffic map settings.
+- Add country-specific road signs.
+- Add country-specific speed limits.
+- Add overtaking rules.
+- Add lane discipline.
+- Add highway merging.
+- Add traffic congestion.
+- Add traffic jams after accidents.
+- Add road closures.
+- Add temporary traffic lights.
+- Add construction zones.
+- Add roadworks vehicles.
+- Add road maintenance crews.
+- Add portable variable message signs.
+- Add roadside hazard warnings.
+- Add broken-down vehicles on shoulders.
+- Add abandoned vehicles.
+- Add random road accidents.
+- Add accident investigation.
+- Add vehicle recovery after collisions.
+- Add towing illegally parked vehicles.
+- Add parking enforcement.
+- Add parking meters.
+- Add parking garages.
+- Add truck parking restrictions.
+- Add designated rest areas for heavy vehicles.
+- Add truck-friendly navigation.
+- Add vehicle height restrictions.
+- Add vehicle width restrictions.
+- Add axle-weight restrictions.
+- Add bridge weight limits.
+- Add tunnel restrictions.
+- Add restricted-access roads.
+- Add private roads.
+- Add gated properties.
+- Add locked industrial gates.
+- Add road access permits.
+- Add toll roads.
+- Add electronic toll collection.
+- Add weighbridges.
+- Add roadside information signs.
+- Add highway service stations.
+- Add traffic statistics for map creators.
+- Add traffic flow debugging tools.
+- Add adjustable traffic spawn distances.
+- Add traffic vehicle despawning rules.
+- Add persistent traffic for dedicated servers.
+- Add AI traffic rerouting around obstacles.
+- Add AI traffic rerouting around flooded roads.
+- Add AI traffic rerouting around accidents.
+🚜 Farming, Forestry, Mining & Construction
+- Add a proper agricultural simulation.
+- Add purchasable farmland.
+- Add field boundaries.
+- Add field ownership.
+- Add soil quality.
+- Add soil moisture.
+- Add crop growth.
+- Add crop rotation.
+- Add fertiliser application.
+- Add lime spreading.
+- Add weed control.
+- Add pest management.
+- Add seeding seasons.
+- Add harvesting seasons.
+- Add wheat farming.
+- Add barley farming.
+- Add canola farming.
+- Add oats.
+- Add hay production.
+- Add silage production.
+- Add pasture management.
+- Add livestock grazing.
+- Add livestock feeding.
+- Add water troughs.
+- Add livestock fencing.
+- Add gates and cattle grids.
+- Add animal transport.
+- Add livestock auctions.
+- Add farm machinery servicing.
+- Add tractor implements.
+- Add ploughs.
+- Add cultivators.
+- Add disc seeders.
+- Add air seeders.
+- Add grain augers.
+- Add grain chaser bins.
+- Add headers and harvesters.
+- Add balers.
+- Add mowers.
+- Add rakes.
+- Add hay tedders.
+- Add sprayers.
+- Add spreaders.
+- Add irrigation systems.
+- Add grain storage silos.
+- Add grain handling equipment.
+- Add farm fuel storage.
+- Add farm workshops.
+- Add farm employee management.
+- Add agricultural contracting jobs.
+- Add crop transport contracts.
+- Add seasonal harvest campaigns.
+- Add droughts.
+- Add crop failures.
+- Add farm insurance.
+- Add farm equipment finance.
+- Add forestry plantations.
+- Add tree planting.
+- Add tree harvesting.
+- Add chainsaw operations.
+- Add logging machinery.
+- Add log sorting.
+- Add log loading.
+- Add log transport.
+- Add sawmill production.
+- Add timber grading.
+- Add timber sales.
+- Add forest road construction.
+- Add sustainable forestry management.
+- Add mining exploration.
+- Add mining leases.
+- Add open-cut mines.
+- Add underground mines as a possible later expansion.
+- Add mining haul trucks.
+- Add drill rigs.
+- Add excavators.
+- Add loaders.
+- Add dozers.
+- Add graders.
+- Add water carts.
+- Add mining support vehicles.
+- Add ore stockpiles.
+- Add crushing plants.
+- Add screening plants.
+- Add conveyor systems.
+- Add weigh stations at mines.
+- Add mine access control.
+- Add worker transport.
+- Add mining camp logistics.
+- Add fuel deliveries to remote sites.
+- Add mining supply contracts.
+- Add quarry operations.
+- Add sand and gravel extraction.
+- Add aggregate grading.
+- Add concrete production.
+- Add asphalt production.
+- Add road construction contracts.
+- Add earthmoving contracts.
+- Add excavation jobs.
+- Add trench digging.
+- Add pipe laying.
+- Add drainage construction.
+- Add bridge construction.
+- Add building construction.
+- Add demolition contracts.
+- Add rubble removal.
+- Add construction waste recycling.
+- Add site traffic management.
+- Add temporary access roads.
+- Add construction machinery rental.
+- Add equipment delivery and collection.
+- Add machinery recovery missions.
+- Add remote construction camps.
+- Add material stockpile management.
+- Add construction project budgets.
+- Add project scheduling.
+- Add construction milestones.
+- Add equipment utilisation reports.
+🛠️ Vehicle Damage, Recovery & Maintenance
+- Add component-by-component damage.
+- Add cosmetic damage.
+- Add dents and deformation.
+- Add cracked windscreens.
+- Add broken windows.
+- Add damaged mirrors.
+- Add broken headlights.
+- Add damaged indicators.
+- Add damaged radiators.
+- Add damaged cooling fans.
+- Add damaged suspension components.
+- Add bent steering components.
+- Add damaged driveshafts.
+- Add broken axles.
+- Add differential failures.
+- Add gearbox failures.
+- Add clutch failures.
+- Add electrical failures.
+- Add battery failures.
+- Add alternator failures.
+- Add starter motor failures.
+- Add punctured tyres.
+- Add wheel detachment under extreme failure conditions.
+- Add fuel system damage.
+- Add brake line damage.
+- Add air-brake system faults.
+- Add hydraulic system faults.
+- Add coolant loss.
+- Add oil starvation.
+- Add overheating damage.
+- Add water ingestion into engines.
+- Add recovery after water damage.
+- Add vehicle fire risks from severe damage.
+- Add realistic vehicle repair costs.
+- Add temporary roadside repairs.
+- Add emergency repair kits.
+- Add spare wheel storage.
+- Add jack placement.
+- Add wheel-changing procedures.
+- Add tyre repair kits.
+- Add portable air compressors.
+- Add jump-starting.
+- Add battery charging.
+- Add fuel transfer pumps.
+- Add towing bars.
+- Add snatch straps.
+- Add kinetic recovery ropes.
+- Add recovery winches.
+- Add pulley blocks.
+- Add ground anchors.
+- Add tree-protection straps.
+- Add traction boards.
+- Add recovery shovels.
+- Add recovery sand ladders.
+- Add air jacks.
+- Add hydraulic jacks.
+- Add workshop hoists.
+- Add vehicle lifts.
+- Add pit inspections.
+- Add diagnostic scanners.
+- Add fault codes.
+- Add ECU diagnostics.
+- Add service manuals.
+- Add parts diagrams.
+- Add mechanic tool inventories.
+- Add repair labour estimates.
+- Add workshop quotations.
+- Add customer approval for repairs.
+- Add repair invoices.
+- Add vehicle maintenance histories.
+- Add scheduled servicing.
+- Add pre-trip inspections.
+- Add post-trip inspections.
+- Add safety defect reports.
+- Add vehicle roadworthiness tests.
+- Add vehicle modification inspections.
+- Add rebuildable salvage vehicles.
+- Add restoration projects.
+- Add barn finds.
+- Add abandoned vehicles to recover.
+- Add vehicle auctions for damaged vehicles.
+- Add insurance write-offs.
+- Add salvage parts recovery.
+- Add scrapyards.
+- Add vehicle recycling.
+- Add vehicle dismantling.
+- Add engine rebuilds.
+- Add gearbox rebuilds.
+- Add differential rebuilds.
+- Add tyre fitting machines.
+- Add wheel balancing machines.
+- Add parts cleaning equipment.
+- Add welding and fabrication.
+- Add custom exhaust fabrication.
+- Add custom tray fabrication.
+- Add workshop project vehicles.
+🎒 Inventory, Items & Crafting
+- Add separate player inventories.
+- Add vehicle storage inventories.
+- Add glovebox storage.
+- Add cabin storage.
+- Add under-seat storage.
+- Add toolboxes.
+- Add tray cargo storage.
+- Add canopy storage.
+- Add trailer cargo inventories.
+- Add warehouse inventories.
+- Add personal storage lockers.
+- Add weight limits.
+- Add volume limits.
+- Add inventory grid layouts.
+- Add stackable items.
+- Add item durability.
+- Add item condition.
+- Add item quality.
+- Add item rarity where appropriate.
+- Add item categories.
+- Add searchable inventories.
+- Add inventory sorting.
+- Add quick-access item slots.
+- Add hotkeys for frequently used tools.
+- Add item transfer between players.
+- Add item transfer between vehicles.
+- Add item transfer into warehouses.
+- Add item pickup and placement physics.
+- Add boxes that can be carried.
+- Add pallets that can be moved by forklifts.
+- Add drums and barrels.
+- Add liquid containers.
+- Add fuel cans.
+- Add water containers.
+- Add spare parts as physical items.
+- Add repair components.
+- Add consumable repair supplies.
+- Add tools with individual functions.
+- Add configurable tool compatibility.
+- Add equipment rental.
+- Add item purchase orders.
+- Add warehouse stock management.
+- Add crafting recipes.
+- Add component assembly.
+- Add simple workshop manufacturing.
+- Add fabrication of vehicle parts.
+- Add custom signage manufacturing.
+- Add pallet assembly.
+- Add packaging materials.
+- Add cargo packaging.
+- Add fragile-item packaging.
+- Add item labels.
+- Add barcodes.
+- Add QR-coded cargo labels.
+- Add item serial numbers.
+- Add inventory valuation.
+- Add stocktaking.
+- Add stock shortages.
+- Add stock replenishment.
+- Add inventory spoilage for perishable goods.
+- Add temperature-sensitive inventory.
+- Add hazardous-material storage requirements.
+- Add tool maintenance.
+- Add shared workshop inventories.
+- Add company-owned equipment.
+- Add equipment checkout and return.
+- Add lost or misplaced equipment.
+- Add inventory audit logs.
+🌐 Multiplayer & Online World
+- Add dedicated multiplayer servers.
+- Add server browser.
+- Add server search and filtering.
+- Add server favourites.
+- Add server history.
+- Add password-protected servers.
+- Add private sessions.
+- Add public sessions.
+- Add friends-only sessions.
+- Add invite codes.
+- Add server administration tools.
+- Add server-side permissions.
+- Add server moderators.
+- Add server bans.
+- Add temporary bans.
+- Add player kicks.
+- Add mute controls.
+- Add player reporting.
+- Add server rules and descriptions.
+- Add server welcome messages.
+- Add configurable player limits.
+- Add server tick-rate settings.
+- Add network performance diagnostics.
+- Add server latency indicators.
+- Add connection quality indicators.
+- Add automatic reconnection.
+- Add reconnecting after a temporary network failure.
+- Add synchronised game time.
+- Add synchronised weather.
+- Add synchronised vehicle physics.
+- Add synchronised cargo.
+- Add synchronised inventories.
+- Add synchronised traffic.
+- Add persistent multiplayer worlds.
+- Add server-hosted career saves.
+- Add persistent player-owned vehicles.
+- Add persistent businesses.
+- Add persistent player properties.
+- Add player permissions for owned vehicles.
+- Add vehicle access locks.
+- Add shared company fleets.
+- Add shared garages.
+- Add shared warehouses.
+- Add shared map markers.
+- Add multiplayer job contracts.
+- Add cooperative missions.
+- Add company-based multiplayer.
+- Add player-run transport companies.
+- Add player-run workshops.
+- Add player-run dealerships.
+- Add player-run recovery services.
+- Add cooperative construction projects.
+- Add cooperative heavy hauling.
+- Add convoy driving.
+- Add convoy route planning.
+- Add convoy radio channels.
+- Add convoy leader markers.
+- Add shared navigation.
+- Add shared cargo contracts.
+- Add shared delivery rewards.
+- Add configurable job reward splitting.
+- Add company payroll between players.
+- Add player-to-player payments.
+- Add player trading.
+- Add player vehicle sales.
+- Add player vehicle auctions.
+- Add player-owned shops.
+- Add player-owned fuel stations.
+- Add player-owned depots.
+- Add player-owned maps.
+- Add server-specific economies.
+- Add server-specific rules.
+- Add server-specific plugins.
+- Add server-specific mods.
+- Add server mod compatibility checks.
+- Add server content manifests.
+- Add automatic mod downloads with consent.
+- Add server version compatibility checks.
+- Add server save backups.
+- Add scheduled world backups.
+- Add server save restoration.
+- Add world rollback tools.
+- Add server event scheduling.
+- Add server announcements.
+- Add scheduled maintenance notices.
+- Add server uptime statistics.
+- Add server player statistics.
+- Add optional roleplay servers.
+- Add realistic economy servers.
+- Add creative building servers.
+- Add hardcore survival servers.
+- Add public transport roleplay servers.
+- Add multiplayer racing events.
+- Add multiplayer off-road challenges.
+- Add multiplayer construction challenges.
+- Add multiplayer logistics competitions.
+- Add server-owned NPC companies.
+- Add AI workers in multiplayer.
+- Add shared-screen multiplayer improvements.
+- Add configurable split-screen layouts.
+- Add per-player controller assignments.
+- Add per-player control settings.
+- Add per-player camera settings.
+- Add local co-op with online players.
+- Add spectator mode.
+- Add server replay recording.
+- Add server event logs.
+- Add server-side anti-cheat checks.
+- Add rate limits for network requests.
+- Add validation of client-submitted game actions.
+- Add optional dedicated-server command-line management.
+- Add headless server builds.
+- Add server configuration files.
+- Add server API for approved integrations.
+🧑‍🤝‍🧑 NPCs, AI & Living World
+- Add pedestrians.
+- Add pedestrians crossing roads.
+- Add pedestrians entering shops.
+- Add pedestrians visiting workplaces.
+- Add NPC workers.
+- Add NPC mechanics.
+- Add NPC truck drivers.
+- Add NPC bus drivers.
+- Add NPC delivery drivers.
+- Add NPC farmers.
+- Add NPC construction workers.
+- Add NPC warehouse staff.
+- Add NPC emergency services.
+- Add NPC business owners.
+- Add NPC customers.
+- Add NPC suppliers.
+- Add NPC contractors.
+- Add NPC company managers.
+- Add NPC job applicants.
+- Add NPC employees with individual skills.
+- Add employee experience progression.
+- Add employee wages.
+- Add employee availability.
+- Add employee fatigue.
+- Add employee morale.
+- Add employee productivity.
+- Add employee training.
+- Add employee specialisations.
+- Add employee certifications.
+- Add employee performance reviews.
+- Add employee recruitment agencies.
+- Add NPC daily schedules.
+- Add NPC work shifts.
+- Add NPC commuting.
+- Add NPC shopping.
+- Add NPC recreation.
+- Add NPC homes.
+- Add NPC families as an optional world-living feature.
+- Add NPC conversations.
+- Add dialogue trees.
+- Add mission-giving NPCs.
+- Add NPC reputation.
+- Add customer relationships.
+- Add recurring customers.
+- Add NPC reactions to vehicle damage.
+- Add NPC reactions to road accidents.
+- Add NPC reactions to dangerous driving.
+- Add NPCs calling for roadside assistance.
+- Add NPCs reporting hazards.
+- Add NPCs requesting deliveries.
+- Add NPCs requesting vehicle repairs.
+- Add NPCs requesting towing.
+- Add NPCs requesting machinery transport.
+- Add NPC-owned vehicles.
+- Add NPC-owned properties.
+- Add NPC-owned businesses.
+- Add competing AI transport companies.
+- Add AI fleet procurement.
+- Add AI company expansion.
+- Add AI company bankruptcies.
+- Add AI supply chains.
+- Add AI cargo demand.
+- Add AI-controlled construction projects.
+- Add AI road maintenance.
+- Add AI forestry operations.
+- Add AI agricultural operations.
+- Add AI mining operations.
+- Add AI-controlled logistics hubs.
+- Add dynamic NPC populations.
+- Add regional employment levels.
+- Add regional labour shortages.
+- Add AI traffic that responds to weather.
+- Add AI drivers that respond to cargo weight.
+- Add AI drivers that obey vehicle restrictions.
+- Add AI drivers that use rest stops.
+- Add AI trucks that refuel.
+- Add AI vehicles that require maintenance.
+- Add AI vehicles that can break down.
+- Add AI vehicle recovery.
+- Add AI dispatch systems.
+- Add AI route planning.
+- Add AI route selection based on vehicle dimensions.
+- Add AI pathfinding around blocked roads.
+- Add configurable NPC density.
+- Add NPC simulation distance settings.
+- Add off-screen NPC simulation.
+- Add persistent NPC companies across save sessions.
+📻 Radio, Communications & Navigation
+- Add CB radio channels.
+- Add UHF radio channels.
+- Add configurable radio frequencies.
+- Add realistic radio range.
+- Add radio signal obstruction.
+- Add radio interference.
+- Add terrain-dependent signal strength.
+- Add antenna height affecting reception.
+- Add antenna types.
+- Add vehicle-mounted antennas.
+- Add handheld radios.
+- Add repeater stations.
+- Add radio dead zones.
+- Add radio squelch controls.
+- Add radio volume controls.
+- Add microphone gain.
+- Add radio channel scanning.
+- Add radio channel presets.
+- Add radio push-to-talk.
+- Add local proximity voice chat.
+- Add radio-based multiplayer voice chat.
+- Add private radio channels.
+- Add company radio channels.
+- Add dispatch frequencies.
+- Add emergency service frequencies.
+- Add radio call signs.
+- Add player-assigned call signs.
+- Add radio chatter from AI traffic.
+- Add trucking radio conversations.
+- Add radio announcements.
+- Add configurable radio etiquette settings.
+- Add radio equipment shops.
+- Add radio installation and tuning.
+- Add in-game music radio.
+- Add fictional radio stations.
+- Add local news broadcasts.
+- Add weather broadcasts.
+- Add road closure announcements.
+- Add traffic incident reports.
+- Add job dispatch calls.
+- Add incoming phone calls.
+- Add text messages.
+- Add business email.
+- Add in-game internet services.
+- Add electronic invoices.
+- Add a digital job dispatch terminal.
+- Add GPS navigation.
+- Add turn-by-turn directions.
+- Add truck-aware navigation.
+- Add route planning with multiple stops.
+- Add route avoidance settings.
+- Add fuel stop planning.
+- Add rest stop planning.
+- Add weighbridge locations.
+- Add vehicle height and weight restrictions.
+- Add offline maps.
+- Add map bookmarks.
+- Add custom map markers.
+- Add shared multiplayer waypoints.
+- Add route import and export.
+- Add configurable GPS units.
+- Add dashboard-mounted navigation screens.
+- Add configurable navigation voice.
+- Add a fleet dispatch map.
+- Add live fleet tracking.
+- Add route history.
+- Add breadcrumb trails for off-road navigation.
+- Add compass navigation.
+- Add coordinate display.
+- Add grid references.
+- Add survey-grade positioning as a specialist feature.
+- Add a handheld GPS device.
+- Add a vehicle trip computer.
+- Add estimated arrival times.
+- Add traffic-aware route recalculation.
+- Add map search by address.
+- Add map search by business.
+- Add map search by coordinates.
+- Add points-of-interest databases.
+- Add player-created points of interest.
+- Add navigation destinations for custom maps.
+🧰 The MTT Plugin System
+- Add a formal plugin API specification.
+- Add plugin API versioning.
+- Add plugin compatibility checks.
+- Add plugin dependency declarations.
+- Add plugin load-order controls.
+- Add plugin conflict detection.
+- Add plugin error reporting.
+- Add plugin crash diagnostics.
+- Add plugin logging.
+- Add plugin configuration files.
+- Add plugin-specific settings pages.
+- Add plugin enable and disable controls.
+- Add plugin reload support where safe.
+- Add plugin installation from local folders.
+- Add plugin removal tools.
+- Add plugin update notifications for official plugins.
+- Add official plugin signing.
+- Add official plugin version histories.
+- Add official plugin documentation.
+- Add example plugin projects.
+- Add a minimal plugin template.
+- Add a plugin development kit.
+- Add a plugin debugging mode.
+- Add a plugin API reference viewer.
+- Add plugin performance monitoring.
+- Add plugin load-time measurements.
+- Add plugin memory usage diagnostics.
+- Add plugin permission declarations.
+- Add plugin access to approved game events.
+- Add plugin access to approved game data.
+- Add plugin registration for new systems.
+- Add plugin-defined UI panels.
+- Add plugin-defined launcher tools.
+- Add plugin-defined game settings.
+- Add plugin-defined statistics.
+- Add plugin-defined economy integrations.
+- Add plugin-defined job systems.
+- Add plugin-defined simulation systems.
+- Add plugin-defined telemetry interfaces.
+- Add plugin-defined diagnostic interfaces.
+- Add a clean separation between official and unofficial plugins.
+- Add warnings before enabling unverified community plugins.
+- Add a plugin compatibility report after game updates.
+- Add a plugin troubleshooting guide.
+- Add plugin sandboxing research.
+- Add a clear statement that community plugins are unofficial.
+- Add a policy prohibiting plugins from silently modifying saves.
+- Add safe plugin failure handling.
+- Add a recovery mode that starts MTT without optional plugins.
+- Add a launcher option to start with all community plugins disabled.
+- Add a plugin development branch for experimental API features.
+- Add official plugins for advanced weather.
+- Add official plugins for additional economic systems.
+- Add official plugins for advanced diagnostics.
+- Add official plugins for extra accessibility options.
+- Add official plugins for additional telemetry displays.
+- Add official plugins for experimental simulation features.
+- Add official plugins for optional game modes.
+- Add official plugins for dedicated-server administration.
+- Keep plugins separate from Workshop-distributed mods and creations.
+🧩 The MTT Modding System
+- Add a dedicated mod manager.
+- Add a built-in mod editor.
+- Add mod project templates.
+- Add mod metadata files.
+- Add mod manifests.
+- Add mod versioning.
+- Add mod dependency declarations.
+- Add mod compatibility checks.
+- Add mod conflict detection.
+- Add mod load-order controls.
+- Add mod validation tools.
+- Add mod preview images.
+- Add mod descriptions.
+- Add mod authorship information.
+- Add mod licences.
+- Add mod changelogs.
+- Add mod update notifications.
+- Add mod enable and disable controls.
+- Add mod import and export.
+- Add mod packaging.
+- Add mod testing mode.
+- Add mod error reports.
+- Add mod-specific configuration.
+- Add mod compatibility reports.
+- Add mod documentation.
+- Add an official modding guide.
+- Add sample mods.
+- Add a mod development kit.
+- Add a mod API reference.
+- Add an asset validation tool.
+- Add a vehicle part editor.
+- Add an engine specification editor.
+- Add a gearbox editor.
+- Add an axle editor.
+- Add a tyre definition editor.
+- Add a suspension definition editor.
+- Add a vehicle configuration editor.
+- Add a trailer definition editor.
+- Add a traffic vehicle editor.
+- Add an NPC definition editor.
+- Add an NPC dialogue editor.
+- Add a mission editor.
+- Add a story editor.
+- Add a job definition editor.
+- Add a map location editor.
+- Add a map content editor.
+- Add an item definition editor.
+- Add an inventory item editor.
+- Add a cargo type editor.
+- Add a cargo contract editor.
+- Add a company definition editor.
+- Add a dealership inventory editor.
+- Add a shop inventory editor.
+- Add a custom road sign editor.
+- Add a custom prop editor.
+- Add a building definition editor.
+- Add a sound definition editor.
+- Add an audio event editor.
+- Add custom vehicle liveries.
+- Add custom decals.
+- Add custom textures.
+- Add custom materials.
+- Add custom particle effects.
+- Add custom animations.
+- Add custom sound effects.
+- Add custom music.
+- Add custom UI assets.
+- Add custom fonts.
+- Add custom map icons.
+- Add custom loading screens.
+- Add a mod test environment.
+- Add automated mod validation.
+- Add mod dependency visualisation.
+- Add mod packaging checks.
+- Add mod migration tools for game updates.
+- Add backward compatibility rules.
+- Add Workshop publishing from the mod manager.
+- Add local-only mod testing before publishing.
+- Add mod version pinning for multiplayer servers.
+🏗️ The MTT Creation System
+- Add a dedicated in-game creation editor.
+- Add grid snapping.
+- Add free placement.
+- Add rotation snapping.
+- Add precision translation controls.
+- Add local and world coordinate modes.
+- Add selectable construction units.
+- Add copy and paste.
+- Add duplicate selection.
+- Add multi-selection.
+- Add grouping.
+- Add subassemblies.
+- Add reusable templates.
+- Add symmetry tools.
+- Add mirroring.
+- Add alignment tools.
+- Add distribution tools.
+- Add measurement tools.
+- Add distance and angle readouts.
+- Add object naming.
+- Add object tags.
+- Add colour selection.
+- Add material selection.
+- Add paint layers.
+- Add decals.
+- Add configurable part variants.
+- Add attachment points.
+- Add connection compatibility checks.
+- Add snap-to-connection behaviour.
+- Add structural connection visualisation.
+- Add mass and centre-of-mass displays.
+- Add balance checking.
+- Add part count limits.
+- Add performance warnings.
+- Add construction cost estimates.
+- Add a creation bill of materials.
+- Add creation dimensions.
+- Add creation weight.
+- Add creation statistics.
+- Add vehicle testing directly from the editor.
+- Add test-drive mode.
+- Add creation damage testing.
+- Add suspension articulation testing.
+- Add towing tests.
+- Add trailer compatibility tests.
+- Add a creation spawn menu.
+- Add creation favourites.
+- Add creation categories.
+- Add creation folders.
+- Add creation search.
+- Add creation thumbnails.
+- Add automatic preview renders.
+- Add custom creation descriptions.
+- Add creator credits.
+- Add creation version history.
+- Add creation duplication.
+- Add creation variants.
+- Add creation comparison.
+- Add creation import and export.
+- Add creation file validation.
+- Add creation integrity checks.
+- Add Workshop publishing.
+- Add creation visibility settings.
+- Add public, unlisted and private creations.
+- Add creation ratings.
+- Add creation reviews.
+- Add creation collections.
+- Add creator profiles.
+- Add featured creations.
+- Add creation update notifications.
+- Add creation compatibility information.
+- Add missing-part warnings.
+- Add alternative-part substitution options.
+- Add creation dependency manifests.
+- Add a creation repair tool.
+- Add a creation migration tool.
+- Add community construction competitions.
+- Add official building challenges.
+- Add vehicle design contests.
+- Add trailer design contests.
+- Add efficiency challenges.
+- Add off-road capability challenges.
+- Add heavy-haul creation challenges.
+- Add a creation gallery inside MTT.
+- Add a configurable Workshop moderation system.
+🛒 The MTT Workshop — NOT STEAM! 🤣
+- Build an independent MTT Workshop website.
+- Add an in-game Workshop browser.
+- Add Workshop search.
+- Add category filters.
+- Add tags.
+- Add creator profiles.
+- Add creation pages.
+- Add mod pages.
+- Add screenshots and preview images.
+- Add version histories.
+- Add changelogs.
+- Add download counts.
+- Add favourites.
+- Add collections.
+- Add ratings.
+- Add written reviews.
+- Add featured content.
+- Add curated collections.
+- Add official recommendations.
+- Add recently updated content.
+- Add trending content.
+- Add new releases.
+- Add content sorting.
+- Add author search.
+- Add compatibility filters.
+- Add game-version filters.
+- Add language filters.
+- Add moderation reports.
+- Add content removal requests.
+- Add creator verification.
+- Add clear content licensing.
+- Add attribution requirements.
+- Add copyright complaint handling.
+- Add automated file scanning.
+- Add content manifest validation.
+- Add download integrity checks.
+- Add versioned downloads.
+- Add rollback to previous versions.
+- Add content update notifications.
+- Add download queue management.
+- Add download pause and resume.
+- Add local content caching.
+- Add Workshop storage management.
+- Add offline access to installed content.
+- Add content backup and restore.
+- Add Workshop API documentation.
+- Add creator publishing tools.
+- Add draft uploads.
+- Add preview before publication.
+- Add publishing validation.
+- Add optional community review.
+- Add curated official content.
+- Add community-created maps.
+- Add community-created parts.
+- Add community-created missions.
+- Add community-created NPCs.
+- Add community-created traffic vehicles.
+- Add community-created stories.
+- Add community-created creations.
+- Add content bundles.
+- Add compatible content collections.
+- Add multiplayer server content lists.
+- Add server-required mod lists.
+- Add automatic detection of missing mods.
+- Add a one-click installation flow for required mods.
+- Add explicit permission before downloading server content.
+- Add clear warnings for incompatible content.
+- Keep executable plugins off the Workshop.
+- Keep the Workshop independent of Steam Workshop.
+- Add Workshop service status.
+- Add content availability monitoring.
+- Add Workshop account security.
+- Add creator dispute resolution.
+- Add a clear separation between official and community content.
+- Add optional donations to creators.
+- Add creator revenue-sharing as a possible future business model.
+- Add Workshop usage statistics.
+- Add an independent backup strategy for Workshop content.
+🖥️ Launcher, UI & Quality of Life
+- Add a polished launcher home page.
+- Add a news panel.
+- Add official announcements.
+- Add patch-note notifications.
+- Add an update history viewer.
+- Add update progress indicators.
+- Add update verification.
+- Add rollback to previous game versions where supported.
+- Add profile management.
+- Add profile icons.
+- Add profile-specific settings.
+- Add profile-specific mod lists.
+- Add profile-specific keybinds.
+- Add profile-specific controller layouts.
+- Add save backup management.
+- Add save restoration.
+- Add save export and import.
+- Add save integrity checks.
+- Add save migration tools.
+- Add a save browser.
+- Add save metadata.
+- Add playtime statistics.
+- Add last-played timestamps.
+- Add save screenshots.
+- Add a dedicated server configuration tool.
+- Add a mod management page.
+- Add a creation browser.
+- Add a Workshop browser.
+- Add a plugin management page.
+- Add an official tools page.
+- Add a vehicle configurator shortcut.
+- Add a map editor shortcut.
+- Add an in-game documentation browser.
+- Add a searchable help system.
+- Add a settings search box.
+- Add configurable UI scaling.
+- Add high-contrast mode.
+- Add colour-blind-friendly UI options.
+- Add configurable font sizes.
+- Add subtitle settings.
+- Add audio accessibility options.
+- Add keybind customisation.
+- Add controller remapping.
+- Add controller vibration settings.
+- Add mouse sensitivity settings.
+- Add camera sensitivity settings.
+- Add inversion options.
+- Add configurable dead zones.
+- Add input device selection.
+- Add automatic controller detection.
+- Add controller glyphs.
+- Add keyboard glyphs.
+- Add context-sensitive control prompts.
+- Add per-vehicle control presets.
+- Add separate walking and driving control schemes.
+- Add configurable units.
+- Add metric and imperial units.
+- Add kilometres per hour and miles per hour.
+- Add litres and US gallons.
+- Add kilograms and pounds.
+- Add Celsius and Fahrenheit.
+- Add 12-hour and 24-hour clocks.
+- Add date-format options.
+- Add localisation.
+- Add a proper pause menu.
+- Add a settings reset option.
+- Add graphics presets.
+- Add resolution selection.
+- Add windowed, borderless and fullscreen modes.
+- Add frame-rate limiting.
+- Add VSync options.
+- Add a performance overlay.
+- Add an FPS counter.
+- Add frame-time graphs.
+- Add CPU and GPU usage diagnostics.
+- Add memory usage diagnostics.
+- Add save-file diagnostics.
+- Add crash reports.
+- Add a log viewer.
+- Add a support bundle generator.
+- Add a safe mode for troubleshooting.
+- Add configurable autosave.
+- Add autosave notifications.
+- Add an optional developer console.
+- Add an optional command-line interface.
+- Add a launcher theme editor.
+- Add configurable UI accent colours.
+- Add official themes.
+- Add a dark industrial theme.
+- Add a retro CRT theme.
+- Add an in-game notification centre.
+- Add dismissible tutorial tips.
+- Add a first-run setup wizard.
+- Add a hardware detection tool.
+- Add a graphics settings recommendation tool.
+🎨 Graphics, Audio & Presentation
+- Add improved 2D lighting.
+- Add bloom.
+- Add subtle atmospheric fog.
+- Add light shafts.
+- Add improved shadow softness.
+- Add configurable shadow quality.
+- Add dynamic ambient lighting.
+- Add ambient occlusion where appropriate.
+- Add headlights with configurable beam patterns.
+- Add brake light glow.
+- Add indicator light animation.
+- Add reversing lights.
+- Add cabin lights.
+- Add dashboard illumination.
+- Add animated road reflections.
+- Add wet-surface reflections.
+- Add puddle reflections.
+- Add improved water rendering.
+- Add particle effects for dust.
+- Add tyre smoke.
+- Add gravel spray.
+- Add mud splashes.
+- Add water splashes.
+- Add exhaust particles.
+- Add rain particles.
+- Add snow particles.
+- Add leaf particles.
+- Add falling branches.
+- Add construction dust.
+- Add vehicle damage effects.
+- Add sparks from severe collisions.
+- Add fire and smoke effects.
+- Add improved vegetation animation.
+- Add wind-driven trees.
+- Add moving grass.
+- Add seasonal vegetation colours.
+- Add more detailed vehicle artwork.
+- Add multiple vehicle damage states.
+- Add animated wheels.
+- Add visible steering angles.
+- Add animated suspension.
+- Add vehicle articulation.
+- Add trailer articulation.
+- Add animated doors.
+- Add opening bonnets.
+- Add opening tailgates.
+- Add animated wipers.
+- Add rotating fans.
+- Add animated dashboard gauges.
+- Add animated machinery parts.
+- Add configurable camera smoothing.
+- Add multiple camera modes.
+- Add first-person vehicle cameras.
+- Add third-person vehicle cameras.
+- Add bonnet cameras.
+- Add cabin cameras.
+- Add reversing cameras.
+- Add trailer cameras.
+- Add free camera mode.
+- Add cinematic camera mode.
+- Add photo mode.
+- Add configurable camera shake.
+- Add motion blur as an optional effect.
+- Add dynamic resolution scaling.
+- Add level-of-detail systems.
+- Add sprite atlases.
+- Add asset streaming.
+- Add texture compression.
+- Add GPU instancing for repeated props.
+- Add vegetation culling.
+- Add efficient rendering of distant vehicles.
+- Add audio occlusion.
+- Add distance-based engine sounds.
+- Add engine audio layers.
+- Add exhaust audio variation.
+- Add turbo whistle.
+- Add transmission whine.
+- Add tyre noise based on surface.
+- Add suspension and chassis rattles.
+- Add wind noise.
+- Add cabin sound insulation differences.
+- Add road surface audio variation.
+- Add rain-on-roof sounds.
+- Add wiper sounds.
+- Add indicator clicking.
+- Add air-brake sounds.
+- Add air compressor sounds.
+- Add hydraulic pump sounds.
+- Add machinery operating sounds.
+- Add environmental ambience.
+- Add birds and insects.
+- Add distant traffic ambience.
+- Add industrial ambience.
+- Add wind through trees.
+- Add rain on different materials.
+- Add reverberation inside buildings.
+- Add spatial audio.
+- Add separate audio sliders.
+- Add vehicle-specific sound profiles.
+- Add audio recording tools for developers.
+- Add an in-game screenshot gallery.
+- Add replayable cinematic camera paths.
+📊 Simulation & Technical Systems
+- Add a central event bus.
+- Add a unified game clock.
+- Add a configurable time multiplier.
+- Add persistent world state.
+- Add scheduled world events.
+- Add simulation pause controls.
+- Add simulation tick-rate settings.
+- Add fixed-timestep physics.
+- Add configurable physics substeps.
+- Add deterministic simulation tests where practical.
+- Add a central vehicle physics interface.
+- Add common vehicle component definitions.
+- Add reusable physics material definitions.
+- Add configurable collision layers.
+- Add collision debugging tools.
+- Add physics performance profiling.
+- Add simulation performance profiling.
+- Add world entity inspection.
+- Add runtime entity identification.
+- Add a developer entity browser.
+- Add an event logging system.
+- Add structured diagnostic logs.
+- Add save migration versions.
+- Add atomic save writes.
+- Add save integrity checks.
+- Add automatic backup rotation.
+- Add crash-safe recovery.
+- Add background save processing where appropriate.
+- Add asynchronous asset loading.
+- Add asynchronous world loading.
+- Add asset caching.
+- Add data validation.
+- Add XML schema validation.
+- Add consistent data definitions.
+- Add a unified asset registry.
+- Add asset dependency tracking.
+- Add missing-asset diagnostics.
+- Add duplicate-asset detection.
+- Add unused-asset detection.
+- Add a content dependency graph.
+- Add a unified configuration system.
+- Add configuration validation.
+- Add configuration migration.
+- Add a robust input abstraction.
+- Add input rebinding.
+- Add multiplayer input validation.
+- Add a modular UI framework.
+- Add reusable UI components.
+- Add a localisation framework.
+- Add accessibility interfaces.
+- Add game-state serialisation.
+- Add entity component save support.
+- Add world streaming.
+- Add background simulation for distant regions.
+- Add efficient spatial queries.
+- Add broad-phase collision optimisation.
+- Add vehicle update scheduling.
+- Add AI update scheduling.
+- Add configurable simulation detail.
+- Add performance budgets for maps.
+- Add performance budgets for creations.
+- Add performance budgets for mods.
+- Add automated regression tests.
+- Add vehicle physics test cases.
+- Add save/load round-trip tests.
+- Add multiplayer synchronisation tests.
+- Add asset validation tests.
+- Add automated startup tests.
+- Add automated smoke tests.
+- Add continuous integration builds.
+- Add nightly development builds.
+- Add stable release builds.
+- Add reproducible release packages.
+- Add crash reproduction tools.
+- Add benchmark maps.
+- Add benchmark vehicles.
+- Add performance comparison reports.
+- Add a public roadmap.
+- Add a development changelog.
+- Add a technical architecture guide.
+- Add a contributor guide.
+- Add coding standards.
+- Add API stability policies.
+- Add deprecation notices for old APIs.
+- Add long-term save compatibility goals.
+- Add a dedicated test environment.
+- Add a content compatibility test suite.
+🏆 Progression, Achievements & Player Goals
+- Add a global player profile.
+- Add career statistics.
+- Add total distance driven.
+- Add total distance walked.
+- Add total cargo delivered.
+- Add total cargo weight transported.
+- Add total fuel consumed.
+- Add total money earned.
+- Add total money spent.
+- Add total vehicles owned.
+- Add total vehicles repaired.
+- Add total missions completed.
+- Add total hours worked.
+- Add longest delivery route.
+- Add largest cargo delivery.
+- Add heaviest vehicle operated.
+- Add most profitable business.
+- Add safest driver statistics.
+- Add fuel economy statistics.
+- Add off-road driving statistics.
+- Add vehicle recovery statistics.
+- Add multiplayer statistics.
+- Add achievements for exploration.
+- Add achievements for long-distance driving.
+- Add achievements for perfect deliveries.
+- Add achievements for safe driving.
+- Add achievements for business growth.
+- Add achievements for vehicle restoration.
+- Add achievements for vehicle construction.
+- Add achievements for map creation.
+- Add achievements for mod creation.
+- Add achievements for Workshop contributions.
+- Add career milestones.
+- Add licence progression.
+- Add specialist qualifications.
+- Add unlockable vehicle classes.
+- Add unlockable equipment.
+- Add unlockable job categories.
+- Add unlockable contracts.
+- Add reputation-based opportunities.
+- Add optional prestige progression.
+- Add challenge modes.
+- Add daily challenges.
+- Add weekly challenges.
+- Add seasonal events.
+- Add community competitions.
+- Add time trials.
+- Add fuel economy challenges.
+- Add vehicle recovery challenges.
+- Add cargo handling challenges.
+- Add precision driving challenges.
+- Add convoy challenges.
+- Add long-distance haulage challenges.
+- Add construction challenges.
+- Add player-created challenge scenarios.
+- Add leaderboards.
+- Add private server leaderboards.
+- Add friends-only leaderboards.
+- Add local multiplayer scoreboards.
+- Add challenge replay systems.
+- Add ghost vehicles for time trials.
+- Add achievement tracking for custom maps.
+- Add optional achievement rules for modded saves.
+🗺️ Map Editor & World Creation Tools
+- Add an improved spline road editor.
+- Add adjustable road width.
+- Add variable-width roads.
+- Add lane count configuration.
+- Add road shoulder configuration.
+- Add road surface selection.
+- Add road markings.
+- Add road elevation editing.
+- Add road banking.
+- Add automatic road junction generation.
+- Add roundabout generation.
+- Add bridge placement.
+- Add tunnel placement.
+- Add culvert placement.
+- Add drainage tools.
+- Add guardrail placement.
+- Add roadside barrier placement.
+- Add road sign libraries.
+- Add road furniture libraries.
+- Add terrain height painting.
+- Add terrain smoothing.
+- Add terrain flattening.
+- Add terrain erosion tools.
+- Add terrain texture blending.
+- Add procedural terrain generation.
+- Add terrain import and export.
+- Add heightmap import.
+- Add vegetation painting.
+- Add vegetation density settings.
+- Add forest generation.
+- Add forest thinning.
+- Add building placement.
+- Add building groups.
+- Add prop prefabs.
+- Add reusable map prefabs.
+- Add asset snapping.
+- Add grid snapping.
+- Add object alignment tools.
+- Add object duplication.
+- Add grouped selection.
+- Add map layers.
+- Add visibility toggles for layers.
+- Add layer locking.
+- Add editor bookmarks.
+- Add named camera positions.
+- Add map regions.
+- Add map streaming boundaries.
+- Add road network overlays.
+- Add terrain slope overlays.
+- Add elevation contour overlays.
+- Add collision visualisation.
+- Add traffic path visualisation.
+- Add AI navigation debugging.
+- Add map performance overlays.
+- Add road connectivity checks.
+- Add inaccessible-area detection.
+- Add spawn point validation.
+- Add job location validation.
+- Add map metadata editing.
+- Add map thumbnail generation.
+- Add map preview cameras.
+- Add map version history.
+- Add autosave.
+- Add backup snapshots.
+- Add undo and redo history.
+- Add crash recovery.
+- Add map packaging.
+- Add map dependency checks.
+- Add map export.
+- Add map import.
+- Add community map templates.
+- Add Workshop publishing for maps.
+- Add multiplayer map compatibility checks.
+- Add map-specific weather settings.
+- Add map-specific traffic settings.
+- Add map-specific economy settings.
+- Add map-specific time settings.
+- Add map-specific world rules.
+- Add map scripting through approved modding interfaces.
+- Add a built-in map testing mode.
+- Add one-click map launching from the editor.
+🏡 Property, Housing & World Ownership
+- Add purchasable houses.
+- Add rental properties.
+- Add purchasable land.
+- Add industrial land.
+- Add rural properties.
+- Add farms.
+- Add workshops.
+- Add storage sheds.
+- Add vehicle yards.
+- Add warehouses.
+- Add freight depots.
+- Add commercial premises.
+- Add fuel stations.
+- Add truck stops.
+- Add roadside cafes.
+- Add caravan parks.
+- Add campgrounds.
+- Add industrial estates.
+- Add property inspections.
+- Add property maintenance.
+- Add building repairs.
+- Add electricity bills.
+- Add water bills.
+- Add property rates.
+- Add rent payments.
+- Add mortgages.
+- Add commercial leases.
+- Add land development.
+- Add building permits.
+- Add planning approvals.
+- Add property zoning.
+- Add industrial zoning.
+- Add residential zoning.
+- Add agricultural zoning.
+- Add environmental restrictions.
+- Add access road requirements.
+- Add property fencing.
+- Add gates.
+- Add driveway construction.
+- Add yard surfacing.
+- Add parking spaces.
+- Add workshops with configurable equipment.
+- Add warehouse shelving.
+- Add storage capacity upgrades.
+- Add property security systems.
+- Add lighting installation.
+- Add backup generators.
+- Add solar panels.
+- Add battery storage.
+- Add water tanks.
+- Add rainwater collection.
+- Add septic systems where appropriate.
+- Add remote off-grid properties.
+- Add property renovation projects.
+- Add property resale.
+- Add commercial property investment.
+- Add property rental income.
+- Add industrial development contracts.
+- Add construction of new depots.
+- Add expansion of existing premises.
+- Add custom player-built structures as a possible later creation feature.
+📦 Other Systems & Quality-of-Life Ideas
+- Add a searchable in-game encyclopaedia.
+- Add a vehicle database.
+- Add a parts catalogue.
+- Add a manufacturer directory.
+- Add a world atlas.
+- Add a road atlas.
+- Add a cargo directory.
+- Add a job directory.
+- Add a business directory.
+- Add a map location directory.
+- Add a glossary of simulation terms.
+- Add vehicle specification sheets.
+- Add maintenance manuals.
+- Add driving tutorials.
+- Add recovery tutorials.
+- Add cargo securing tutorials.
+- Add map editor tutorials.
+- Add creation editor tutorials.
+- Add mod development tutorials.
+- Add plugin API tutorials.
+- Add interactive training scenarios.
+- Add configurable hints.
+- Add a built-in calculator.
+- Add a unit converter.
+- Add a vehicle payload calculator.
+- Add an axle-weight calculator.
+- Add a towing capacity calculator.
+- Add a fuel cost calculator.
+- Add a route cost calculator.
+- Add a freight quote calculator.
+- Add a vehicle finance calculator.
+- Add a loan repayment calculator.
+- Add a business profit calculator.
+- Add a trip planner.
+- Add a convoy planner.
+- Add a delivery manifest generator.
+- Add a vehicle inspection checklist.
+- Add a maintenance checklist.
+- Add a cargo loading checklist.
+- Add a pre-trip checklist.
+- Add a driver logbook.
+- Add a business document archive.
+- Add a searchable transaction ledger.
+- Add exportable financial reports.
+- Add exportable vehicle statistics.
+- Add exportable job histories.
+- Add exportable company reports.
+- Add a world event calendar.
+- Add scheduled maintenance reminders.
+- Add job reminders.
+- Add contract expiry notifications.
+- Add vehicle registration reminders.
+- Add insurance renewal reminders.
+- Add loan repayment reminders.
+- Add business invoice reminders.
+- Add a configurable notification system.
+- Add notification filtering.
+- Add notification history.
+- Add an in-game mail system.
+- Add an in-game phone.
+- Add contact lists.
+- Add company contacts.
+- Add customer contacts.
+- Add supplier contacts.
+- Add a personal diary.
+- Add a player journal.
+- Add mission notes.
+- Add waypoint notes.
+- Add save-specific notes.
+- Add configurable bookmarks.
+- Add a screenshot manager.
+- Add a replay browser.
+- Add a vehicle comparison garage.
+- Add a test track.
+- Add an off-road proving ground.
+- Add a heavy vehicle test facility.
+- Add a vehicle inspection lane.
+- Add a weighbridge testing area.
+- Add a vehicle emissions test area.
+- Add a driving school.
+- Add a truck reversing school.
+- Add a recovery training facility.
+- Add a machinery training yard.
+- Add a vehicle museum.
+- Add a transport history museum.
+- Add a manufacturer showroom.
+- Add an automotive auction house.
+- Add a public transport depot.
+- Add a freight museum.
+- Add an interactive world map.
+- Add a statistics dashboard.
+- Add a customisable dashboard.
+- Add a personal favourites menu.
+- Add configurable quick-access menus.
+- Add search across vehicles, parts, maps and jobs.
+- Add an in-game bug reporting tool.
+- Add a feedback submission tool.
+- Add a feature request tracker.
+- Add a known issues page.
+- Add a community FAQ.
+- Add a game status page.
+- Add an official development roadmap.
+- Add a public changelog archive.
+- Add a community wiki.
+- Add a modding wiki.
+- Add a creation building guide.
+- Add a dedicated server handbook.
+- Add a world editor handbook.
+🚀 Long-Term, Absolutely Ridiculous MTT Ideas
+- Add an enormous interconnected world spanning multiple continents.
+- Add a full-scale Australian map region.
+- Add a persistent world with real economic consequences.
+- Add thousands of kilometres of driveable roads.
+- Add seamless long-distance freight routes.
+- Add a complete road transport economy.
+- Add a fully simulated supply chain from raw materials to finished products.
+- Add farms supplying grain to mills.
+- Add mills supplying flour to food factories.
+- Add factories supplying products to warehouses.
+- Add warehouses supplying shops.
+- Add mines supplying quarries and factories.
+- Add timber plantations supplying sawmills.
+- Add sawmills supplying construction companies.
+- Add construction companies building new infrastructure.
+- Add infrastructure projects that permanently change the map.
+- Add player-built roads.
+- Add player-built bridges.
+- Add player-built industrial facilities.
+- Add a world where player businesses compete with AI companies.
+- Add a world economy that responds to player activity.
+- Add persistent player-owned fleets.
+- Add persistent player-owned factories.
+- Add persistent player-owned farms.
+- Add persistent player-owned logistics networks.
+- Add a player-driven second-hand vehicle market.
+- Add a player-driven cargo market.
+- Add a player-driven Workshop economy.
+- Add a massive collection of officially supported vehicle parts.
+- Add thousands of compatible vehicle configurations.
+- Add a huge library of official vehicles.
+- Add a fully configurable engine simulation.
+- Add a highly detailed vehicle construction system.
+- Add a modular vehicle architecture supporting community content.
+- Add realistic heavy vehicle physics.
+- Add realistic trailer physics.
+- Add advanced off-road simulation.
+- Add deformable terrain for selected surfaces.
+- Add realistic mud and sand recovery.
+- Add advanced vehicle damage.
+- Add a complete mechanic and workshop simulation.
+- Add a comprehensive company management simulation.
+- Add a detailed economic simulation.
+- Add an expansive mission and story system.
+- Add an in-game construction ecosystem.
+- Add an extensive official MTT Workshop.
+- Add a built-in modding ecosystem with extensive documentation.
+- Add a stable plugin API for official extensions.
+- Add community-hosted multiplayer servers.
+- Add massive multiplayer transport events.
+- Add dedicated roleplay servers.
+- Add persistent player-run transport companies.
+- Add large-scale cooperative construction projects.
+- Add regional multiplayer economies.
+- Add server-specific maps and content packs.
+- Add official seasonal events.
+- Add community creation competitions.
+- Add a complete in-game development sandbox.
+- Add an advanced scenario editor.
+- Add a replay and cinematic production system.
+- Add user-created careers and campaigns.
+- Add official expansion packs.
+- Add multiple distinct world regions with different economies.
+- Add long-term save compatibility across major updates.
+- Add an extensive in-game documentation system.
+- Add support for thousands of community creations and mods.
+- Add a huge official vehicle and machinery catalogue.
+- Add a complete virtual transport industry where almost everything can be owned, operated, repaired, built or delivered.
