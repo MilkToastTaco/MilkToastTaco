@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Milk Toast Taco plugin enable/disable state (global, not per-profile). -->
-<!-- Missing <plugin> entries default to enabled="true" so fresh installs   -->
-<!-- Just Work. The launcher rewrites this file on every toggle.            -->
-<plugins>
-    <plugin id="simulator_physics_core" enabled="true" />
-    <plugin id="advanced_ai_director" enabled="true" />
-</plugins>
