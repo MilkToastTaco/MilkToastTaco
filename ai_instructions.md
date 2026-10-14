@@ -10,7 +10,7 @@
 - When working on Milk Toast Taco systems, prioritise Modularity. Every system should be written with the thought of Modifying, rewriting, or deprecating things in future. all errors should be handled gracefully.
 - ALWAYS comment on your code with brief explanations of functionality and how functions or systems operate (if applicable)
 - Data should almost never be hard coded. Wherever possible, load from xml OR csv files from the `data/` directory.
-- After completion of work or a listed task on the to_do list, if your edits pass tests, commit them and write a release note under `docs/release_notes/` detailing all your changes, additions, etc.. 
+- After completion of work or a listed task on the to_do list, if your edits pass tests, commit them and write (or append to today's) player-facing patch note under `docs/patch_notes/` in `DD_MM_YYYY.md` format following `docs/patch_notes/patch_notes_instructions.md`. Never write technical dev details (no file paths, code names, test counts) — players read these in the Launcher. There are no release notes (MTT isn't released); never create anything under `docs/release_notes/`.
 - For major features, create new documentation for it under `docs/` (`.MD` files)
 
 

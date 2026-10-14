@@ -1,9 +1,30 @@
 # Patch Notes Instructions:
 
-- Patch note names are exactly: `DD_MM_YYYY.md` format. (Never use american date format!)
-- Always include patch note number in header.
-- Inside a patch note they can have a breif note/welcome message at the top.
-- Then they list new Features, then Bug fixes, and then Misc. Like this:
+Patch notes are PLAYER-FACING. They show up in the Launcher for players to
+read, so write them like you're telling a friend what changed in the game,
+not like a dev log. (MTT isn't released yet, so there are no "release
+notes" — patch notes are the one and only changelog. The old technical
+release notes live in `archive/release_notes/` for history. Never add to
+them or link players to them.)
+
+- File names are exactly `DD_MM_YYYY.md` (day first, never US order).
+  Example: `05_10_2026.md`. One file per date — if a note already exists
+  for today, append to it instead of making a second file.
+- Always include the next patch note number in the header (`# Patch Note #N
+  (DD/MM/YYYY)`). Check the newest note in the folder and count up by one.
+- Structure: short welcome line, then `## New Features:`, then
+  `## Bug Fixes:`, then `## Misc:`, then a sign-off line. Keep every
+  section even if it just says there was nothing (see example).
+- Player-facing language ONLY:
+  - Say WHAT changed for the player and HOW to use it (buttons, keys).
+  - NEVER mention file paths, function names, code modules, test counts,
+    clippy, refactors, or anything the player can't see in-game.
+  - NEVER write "v1", "v1.1", "framework", "scaffold", "backend", or
+    "architecture" — players don't care.
+  - Keep it cheerful and short. One line per bullet, plain words.
+- Group a whole day's work into the one note for that date, even if it
+  covers several features (e.g. multiplayer + controller fixes + new roads
+  all went in one 05/10 note).
 
 # Example:
 
@@ -19,7 +40,7 @@ This is a small update today! :D
 - Fixed the whole house exploding when you launched MTT...
 
 ## Misc:
-- Started work on new Rust vehicle system (Work in progress still!)
+- Started work on a new vehicle (still a work in progress!)
 
 Thats it for todays update, See ya! :D
 ```
