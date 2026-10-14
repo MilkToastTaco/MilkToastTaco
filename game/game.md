@@ -70,7 +70,10 @@
   tint, moon fill trailing the camera), per-vehicle headlight cone
   (`<arcade headlight_*>` mount: origin ahead of the bumper, throw +
   spread per rig; see `docs/vehicle_authoring.md`), walker lantern + hand-held
-  flashlight cone on foot at night (own Auto/On/Off toggle), Darkness slider
+  flashlight cone on foot at night (own Auto/On/Off toggle), muzzle-flash pop
+  per gunshot (toggle), on-foot line-of-sight vision glow with Off/Night/
+  On-foot-dim/Always-dim policy (trees block view like they block light),
+  Darkness slider
   for how black nights get, and soft dynamic shadows from tree/truck/walker
   occluders.
   `L` opens the lighting window (clock slider, cycle speed, Auto/On/Off

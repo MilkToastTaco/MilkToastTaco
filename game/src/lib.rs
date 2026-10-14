@@ -80,7 +80,7 @@ pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
 pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
 pub use inventory::{InventoryFocus, InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
 pub use usable_items::{Bullet, GunSprite, PlayerAim, PlayerGun, PlayerHotbar, UsableDefs, UsableItemsPlugin};
-pub use lighting::{DayNightCycle, HeadlightMode, LightingPlugin, PlayerLights};
+pub use lighting::{DayNightCycle, HeadlightMode, LineOfSightMode, LightingPlugin, MuzzleFlash, PlayerLights, VisionLight};
 pub use overlay::OverlayPlugin;
 pub use players::{
     MAX_PLAYERS, MIN_PLAYERS, MultiplayerMenuOpen, Player, PlayerColor, PlayerConfig, PlayerId,

@@ -40,6 +40,24 @@ its calendar hour into `TimeOfDay` — lighting follows with zero changes.
   player entity): pad `Y` cycles your own (headlights while driving,
   flashlight on foot — Auto → On → Off); the `L` window sets everyone's at
   once (mixed states show `(mixed)`).
+- **Muzzle flash** — every bullet re-arms a short warm pop light parked at
+  the muzzle tip (240px, bright, ~0.09s fade, no shadow casting for
+  cheapness). One standing light per player, kicked to full bright on each
+  shot so full-auto sprays pop 1:1 with the bullets. Toggle `muzzle flash`
+  in the `L` window (default ON). Light only — no sprite, no new art.
+- **On-foot line of sight** — a shadow-casting all-directions vision glow
+  (700px) that follows each walker, so trunks hide whatever sits behind
+  them, like flashlight shadows but all around you. Policy radio in the `L`
+  window (default `Off`, so the current look is unchanged until toggled):
+  `Off` (nothing), `Night` (vision joins you on foot at night only, days
+  stay bright), `On-foot dim` (on foot: noon dims to an overcast 0.35
+  ceiling + vision lights up — driving restores full day), `Always dim`
+  (dims whenever on, even with nobody on foot). Vision itself is always
+  on-foot only — vehicles keep their headlights (car LOS is future work).
+  Why the dimming: the global ambient can't cast shadows, so bright noon
+  would wash the vision out; the ceiling leaves real nights untouched
+  (they already sit below it). The `L` readout shows the live dimmed
+  ambient so the modes are checkable without eyeballing it.
 - **Darkness slider** — `darkness` 0–100% governs the *whole* night: ambient
   floor (`night_floor_for`: 0% = bright 0.5 night, 100% = 0.0) *and* the moon
   wash (`moon_wash_for`: full 0.55 at 0%, zero at 100%). Default 80% lands
@@ -56,7 +74,8 @@ its calendar hour into `TimeOfDay` — lighting follows with zero changes.
   occluders carry the depth.
 - **Lighting window (`L`)** — clock slider, auto-cycle toggle + speed, headlight
   + flashlight Auto/On/Off applied to ALL players at once, darkness slider,
-  midnight shortcut (`N` jumps to `00:00` and opens the window),
+  muzzle-flash checkbox, line-of-sight policy radio (Off/Night/On-foot dim/
+  Always dim), midnight shortcut (`N` jumps to `00:00` and opens the window),
   plus a readout line (`ambient · cone throw · spread · mount`). Hints in the
   status bar mention `L`. Keyboard players use this window (pads get `Y`).
 
@@ -67,12 +86,16 @@ its calendar hour into `TimeOfDay` — lighting follows with zero changes.
 `HEADLIGHT_COLOR`/`HEADLIGHT_INTENSITY` (warm halogen — throw/spread stay
 per-vehicle), `LANTERN_RADIUS`/`LANTERN_INTENSITY` (subtle 0.7 glow),
 `FLASHLIGHT_*` (1.9 cone, 560px throw, 30°/60° spread, 25px ahead),
-`MOON_RADIUS`/`MOON_INTENSITY`.
+`MOON_RADIUS`/`MOON_INTENSITY`, `MUZZLE_FLASH_*` (4.0 warm omni, 240px,
+0.09s, shadowless, one standing light per player kicked per shot),
+`VISION_RADIUS`/`VISION_INTENSITY` (1.8 omni, 700px,
+shadow-casting), `LOS_DAY_DIM` (0.35 overcast ceiling).
 Pure clock math (`wrap_time`, `clock_label` in `day_cycle`; `sun_elevation`,
 `daylight_factor`, `night_floor_for`, `moon_wash_for`,
 `ambient_brightness_for`, `ambient_color_for`, `is_night`, `mode_wanted`,
-`headlight_origin` in `lighting`) is unit-tested (`day_cycle_tests` +
-`lighting_tests`, 12 tests) — no window needed.
+`headlight_origin`, `muzzle_flash_brightness`, `vision_wanted`,
+`los_dimmed_ambient` in `lighting`) is unit-tested (`day_cycle_tests` +
+`lighting_tests`, 20 tests) — no window needed.
 
 ## Firefly notes for future work
 

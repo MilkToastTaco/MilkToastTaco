@@ -8,6 +8,9 @@
 //! - [`PlayerGun`] — per-player fire-rate cooldown.
 //! - Gun sprite per player (orbits the walker, visible on foot while a gun
 //!   is highlighted) + bullet entities (visual-only flight, no damage yet).
+//! - Muzzle-flash light per bullet (the standing per-slot pop from
+//!   `crate::lighting` snaps to the muzzle tip + re-arms to full bright —
+//!   toggle in the `L` window, default ON).
 //! - Bottom hotbar panel: 5 slots per live player (`1`–`5` / wheel / `LB`
 //!   `RB` to switch, `LMB` / `RT` to fire on foot).
 //!
@@ -22,9 +25,11 @@ use crate::item_system::item_hotbar::{Hotbar, HOTBAR_SLOTS};
 use crate::item_system::item_system::{
     BULLET_FILE_FALLBACK, GUN_FILE_FALLBACK, MACHINE_GUN_ITEM_ID, can_fire, fire_bullet,
 };
+use crate::lighting::{DayNightCycle, MUZZLE_FLASH_Z, MuzzleFlash};
 use crate::players::{Player, PlayerId};
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy::input::mouse::MouseWheel;
+use bevy_firefly::prelude::PointLight2d;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -325,7 +330,11 @@ fn aim_system(
 }
 
 // Per-frame firing: tick cooldowns, read triggers (`LMB` / analog `RT`),
-// and spawn visual-only bullets at the muzzle through the pure sim.
+// spawn visual-only bullets at the muzzle through the pure sim, plus a
+// muzzle-flash kick per bullet (the standing per-slot pop owned by
+// `crate::lighting` snaps to the muzzle tip + re-arms to full bright, so
+// EVERY bullet flashes 1:1 even at full auto; skipped when its lighting
+// toggle is off).
 #[allow(clippy::too_many_arguments)]
 fn fire_system(
     mut commands: Commands,
@@ -335,6 +344,8 @@ fn fire_system(
     gamepads: Query<(Entity, &Gamepad)>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
     defs: Option<Res<UsableDefs>>,
+    cycle: Option<Res<DayNightCycle>>,
+    mut flashes: Query<(&mut MuzzleFlash, &mut Transform, &mut PointLight2d)>,
     mut players: Query<
         (
             &Player,
@@ -423,6 +434,24 @@ fn fire_system(
                     lifetime: b.lifetime,
                 },
             ));
+            // Muzzle kick for THIS bullet: snap the owner's standing pop to
+            // the muzzle tip (where this bullet spawned) + re-arm to full
+            // bright now (not next tick — the lighting fade may have
+            // already run this frame). A missing lighting resource reads
+            // as enabled so guns never go dark silently; a missing pop
+            // entity (headless/test without the lighting plugin) skips.
+            if cycle.as_ref().map(|c| c.muzzle_flash).unwrap_or(true) {
+                for (mut pop, mut xf, mut light) in &mut flashes {
+                    if pop.owner != player.id {
+                        continue;
+                    }
+                    pop.kick();
+                    xf.translation.x = b.pos.0;
+                    xf.translation.y = b.pos.1;
+                    xf.translation.z = MUZZLE_FLASH_Z;
+                    light.intensity = pop.peak;
+                }
+            }
         }
     }
 }

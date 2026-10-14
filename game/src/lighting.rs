@@ -2,12 +2,21 @@
 //!
 //! Real lights come from `bevy_firefly` (Firefly): one [`FireflyConfig`] on
 //! the follow camera drives the ambient day/night level, while entities carry
-//! [`PointLight2d`] (truck headlight cone, walker lantern + flashlight, moon
-//! fill) and [`Occluder2d`] (trees, truck, walker) for dynamic soft shadows.
+//! [`PointLight2d`] (truck headlight cone, walker lantern + flashlight,
+//! on-foot vision omni, per-shot muzzle pops, moon fill) and [`Occluder2d`]
+//! (trees, truck, walker) for dynamic soft shadows.
 //!
 //! The clock lives next door in [`crate::day_cycle`] ([`TimeOfDay`]) — this
 //! module only turns hours into light. The headlight cone mount is
 //! per-vehicle ([`HeadlightMount`], resolved from `<arcade headlight_*>`).
+//!
+//! Gunfeel ([`MuzzleFlash`]) is a standing pop light per slot that the
+//! usable-items bridge (`crate::usable_items`) re-kicks on every shot and
+//! that fades here; the on-foot
+//! line-of-sight omni ([`VisionLight`], [`LineOfSightMode`]) widens the
+//! walker view to all directions, dimming daylight to overcast while it
+//! matters (Firefly ambient can't cast shadows, so bright noon would wash
+//! the vision out — see [`los_dimmed_ambient`]).
 //!
 //! Pure sun math ([`sun_elevation`], [`ambient_brightness_for`], ...) is
 //! dependency-free and unit-tested below; the [`LightingPlugin`] only wires
@@ -44,6 +53,35 @@ pub const FLASHLIGHT_FORWARD_PX: f32 = 25.0;
 // would wash out the slider the way a porch light ruins star-gazing.
 pub const MOON_RADIUS: f32 = 1400.0;
 pub const MOON_INTENSITY: f32 = 0.55;
+// Muzzle flash: one PERSISTENT pop light per couch slot, parked at its
+// owner's muzzle tip. The gun bridge *kicks* it (see [`MuzzleFlash::kick`])
+// on every shot and the tick below fades it — light-only v1, no sprite, no
+// new art. Persistent on purpose: spawning a fresh light entity per shot
+// raced Firefly's visibility pipeline (first frame sits at the origin
+// until transform propagation + the 0.1s visibility timer, while the pop
+// only lived 0.07s), so rapid fire rendered erratically. A standing light
+// is always extracted + visible; only its intensity pulses. Bright + tiny
+// so it kicks the night without white-ing out the aim.
+pub const MUZZLE_FLASH_COLOR: (u8, u8, u8) = (255, 200, 110);
+pub const MUZZLE_FLASH_RADIUS: f32 = 240.0;
+pub const MUZZLE_FLASH_INTENSITY: f32 = 4.0;
+pub const MUZZLE_FLASH_LIFETIME: f32 = 0.09;
+// Flash rides above the other small lights so the pop never z-fights the
+// lantern cone on the same frame.
+pub const MUZZLE_FLASH_Z: f32 = 6.0;
+// On-foot line of sight: a shadow-casting omni "vision" light per walker.
+// Trees already occlude Firefly point lights, so a lit omni hides whatever
+// sits behind a trunk — the same way the flashlight cone does at night.
+// Daylight needs help though: Firefly ambient is unshadowed by design, so
+// at noon every vision light is invisible. The dim modes below pull the
+// global ambient down to an overcast ceiling while LOS matters, and the
+// vision pool re-reveals the ground around your feet (blocked by trunks).
+pub const VISION_RADIUS: f32 = 700.0;
+pub const VISION_INTENSITY: f32 = 1.8;
+// Overcast ceiling for the LOS dim modes: bright enough to walk by,
+// dark enough that trunk shadows read as hiding spots (ambient 1.0 noon
+// drops here while LOS dims; nights already sit below it, untouched).
+pub const LOS_DAY_DIM: f32 = 0.35;
 
 // Which headlight behavior the player picked in the lighting window.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +91,40 @@ pub enum HeadlightMode {
     Auto,
     On,
     Off,
+}
+
+// On-foot line-of-sight policy (lighting window, one world — one sky).
+// Firefly can only hide things behind occluders when the ambient is dim,
+// so every mode except `Off`/`NightOnly` pulls daylight down to
+// [`LOS_DAY_DIM`] while it matters. Vision itself is always on-foot only
+// (vehicles keep their headlights — car LOS is future work).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LineOfSightMode {
+    // Current look: no vision light, no dimming.
+    #[default]
+    Off,
+    // Vision omni joins the walker at night only; days stay bright
+    // (flashlight shadows already hide things after dark — this just
+    // widens the night view to all directions).
+    NightOnly,
+    // On foot: dim noon to overcast + light the vision omni, so trunks
+    // hide what sits behind them. Driving restores full daylight.
+    OnFootDim,
+    // Dim whenever the toggle is on, even with nobody on foot (stealth
+    // testing look — drivers lose their daylight too).
+    AlwaysDim,
+}
+
+impl LineOfSightMode {
+    // Short label for the lighting window radio row. Pure.
+    pub fn label(self) -> &'static str {
+        match self {
+            LineOfSightMode::Off => "Off",
+            LineOfSightMode::NightOnly => "Night",
+            LineOfSightMode::OnFootDim => "On-foot dim",
+            LineOfSightMode::AlwaysDim => "Always dim",
+        }
+    }
 }
 
 // Lighting preferences (the clock itself lives in `crate::day_cycle`).
@@ -66,6 +138,12 @@ pub struct DayNightCycle {
     pub darkness: f32,
     // Lighting window visibility (toggled with `L`).
     pub ui_open: bool,
+    // Per-shot muzzle-flash light (checkbox in the lighting window).
+    // Default ON: guns kick the night for a frame.
+    pub muzzle_flash: bool,
+    // On-foot line-of-sight policy (radio in the lighting window).
+    // Default OFF so the current look is unchanged until toggled.
+    pub los: LineOfSightMode,
 }
 
 impl Default for DayNightCycle {
@@ -73,6 +151,8 @@ impl Default for DayNightCycle {
         DayNightCycle {
             darkness: DEFAULT_DARKNESS,
             ui_open: false,
+            muzzle_flash: true,
+            los: LineOfSightMode::Off,
         }
     }
 }
@@ -159,6 +239,52 @@ pub fn mode_wanted(mode: HeadlightMode, time_hours: f32) -> bool {
     }
 }
 
+// Muzzle-flash brightness mid-pop: linear fade from `peak` to 0 over
+// `lifetime`. Garbage/expired reads as dark (never NaN out). Pure.
+pub fn muzzle_flash_brightness(age: f32, lifetime: f32, peak: f32) -> f32 {
+    if !age.is_finite() || !lifetime.is_finite() || !peak.is_finite() {
+        return 0.0;
+    }
+    if lifetime <= 0.0 || peak <= 0.0 || age < 0.0 || age >= lifetime {
+        return 0.0;
+    }
+    peak * (1.0 - age / lifetime)
+}
+
+// Whether this walker's vision omni should be lit: always on-foot only,
+// gated by policy (+ night for `NightOnly`). Pure.
+pub fn vision_wanted(mode: LineOfSightMode, on_foot: bool, time_hours: f32) -> bool {
+    if !on_foot {
+        return false;
+    }
+    match mode {
+        LineOfSightMode::Off => false,
+        LineOfSightMode::NightOnly => is_night(time_hours),
+        LineOfSightMode::OnFootDim | LineOfSightMode::AlwaysDim => true,
+    }
+}
+
+// Dimmed ambient for the LOS policy: `NightOnly`/`Off` never touch the
+// sky; `OnFootDim` ceilings daylight while anyone is on foot; `AlwaysDim`
+// ceilings it whenever the toggle is on. Nights already sit below the
+// ceiling, so `min` leaves them untouched. Pure.
+pub fn los_dimmed_ambient(base: f32, mode: LineOfSightMode, on_foot_any: bool) -> f32 {
+    if !base.is_finite() {
+        return base;
+    }
+    match mode {
+        LineOfSightMode::Off | LineOfSightMode::NightOnly => base,
+        LineOfSightMode::OnFootDim => {
+            if on_foot_any {
+                base.min(LOS_DAY_DIM)
+            } else {
+                base
+            }
+        }
+        LineOfSightMode::AlwaysDim => base.min(LOS_DAY_DIM),
+    }
+}
+
 // Headlight cone origin in world space: vehicle center pushed `forward`
 // along travel plus `side` lateral (+ = left of travel). Pure.
 pub fn headlight_origin(pos: Vec2, heading: f32, mount: &HeadlightMount) -> Vec2 {
@@ -191,6 +317,62 @@ pub struct WalkerFlashlight {
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct MoonFill;
 
+// Marker on an on-foot vision omni (one per couch slot, glued to its
+// owner's walker; lit per `vision_wanted`, blocked by trunk occluders).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VisionLight {
+    pub owner: crate::players::PlayerId,
+}
+
+// Standing muzzle pop for one couch slot (see the constant docs for why
+// it persists instead of spawning per shot). The gun bridge snaps the
+// transform to the muzzle tip + calls [`MuzzleFlash::kick`] on every shot;
+// the tick system fades `PointLight2d.intensity` via
+// `muzzle_flash_brightness` the rest of the time.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct MuzzleFlash {
+    pub owner: crate::players::PlayerId,
+    pub age: f32,
+    pub lifetime: f32,
+    pub peak: f32,
+}
+
+impl MuzzleFlash {
+    // Dark standing pop for this owner. Pure constructor (spawned once in
+    // `spawn_lights`; the bridge kicks it, the tick fades it).
+    pub fn fresh(owner: crate::players::PlayerId) -> Self {
+        MuzzleFlash {
+            owner,
+            age: f32::INFINITY,
+            lifetime: MUZZLE_FLASH_LIFETIME,
+            peak: MUZZLE_FLASH_INTENSITY,
+        }
+    }
+
+    // Re-arm to full `peak` brightness: called once per bullet fired, so
+    // every shot reads even when the previous pop hasn't faded yet. Pure.
+    pub fn kick(&mut self) {
+        self.age = 0.0;
+    }
+
+    // Point light for the pop: warm omni, no shadow casting (cheap —
+    // see the constant docs). Pure.
+    pub fn light() -> PointLight2d {
+        PointLight2d {
+            color: Color::srgb_u8(
+                MUZZLE_FLASH_COLOR.0,
+                MUZZLE_FLASH_COLOR.1,
+                MUZZLE_FLASH_COLOR.2,
+            ),
+            intensity: 0.0,
+            radius: MUZZLE_FLASH_RADIUS,
+            angle: LightAngle::FULL,
+            cast_shadows: false,
+            ..default()
+        }
+    }
+}
+
 // Bevy plugin: owns the lighting switches + light entities + per-frame
 // sync. The clock itself comes from `crate::day_cycle` (ticked before us
 // in `run()` — worst case the light lags the hour by one frame).
@@ -213,6 +395,8 @@ impl Plugin for LightingPlugin {
                     follow_truck_headlight,
                     follow_walker_lantern,
                     follow_walker_flashlight,
+                    follow_vision_light,
+                    tick_muzzle_flash,
                     follow_moon_fill,
                     tag_occluders,
                 ),
@@ -245,11 +429,12 @@ fn ensure_camera_config(
     }
 }
 
-// Spawn one headlight cone + lantern + flashlight per couch slot (up to
-// `MAX_PLAYERS`), each glued to its owner's body per frame. Spawn values
-// mirror [`HeadlightMount::default`] — the follow systems overwrite them per
-// frame, so a catalog-set mount applies from the first frame on. Slots with
-// no live player stay dark (intensity forced to 0 by the follow systems).
+// Spawn one headlight cone + lantern + flashlight + vision omni + muzzle
+// pop per couch slot (up to `MAX_PLAYERS`), each glued to its owner's body
+// per frame. Spawn values mirror [`HeadlightMount::default`] — the follow
+// systems overwrite them per frame, so a catalog-set mount applies from the
+// first frame on. Slots with no live player stay dark (intensity forced to
+// 0 by the follow systems; the muzzle pop starts dark until kicked).
 fn spawn_lights(mut commands: Commands) {
     // Headlight cone: Firefly aims `angle` around the entity UP (+Y), so the
     // per-frame follow system sets rotation = heading - PI/2 (see below).
@@ -304,6 +489,29 @@ fn spawn_lights(mut commands: Commands) {
             },
             Transform::from_xyz(0.0, 0.0, 5.0),
         ));
+        // LOS vision omni: all-directions "eyes" for the walker. Dark by
+        // default (`Off`); the follow system lights it per policy. Shadow
+        // casting is the whole point — trunks occlude it.
+        commands.spawn((
+            VisionLight { owner },
+            PointLight2d {
+                color: Color::srgb_u8(255, 240, 220),
+                intensity: 0.0,
+                radius: VISION_RADIUS,
+                angle: LightAngle::FULL,
+                cast_shadows: true,
+                ..default()
+            },
+            Transform::from_xyz(0.0, 0.0, 5.0),
+        ));
+        // Muzzle pop: standing light for this slot, dark until the gun
+        // bridge kicks it per shot (see `MuzzleFlash`). Slots with no live
+        // player are never kicked, so they stay dark.
+        commands.spawn((
+            MuzzleFlash::fresh(owner),
+            MuzzleFlash::light(),
+            Transform::from_xyz(0.0, 0.0, MUZZLE_FLASH_Z),
+        ));
     }
     // Moon fill: cool dim wash that trails the camera.
     commands.spawn((
@@ -356,15 +564,20 @@ fn toggle_player_lights(
     }
 }
 
-// Push the clock into the camera ambient + moon fill each frame.
+// Push the clock into the camera ambient + moon fill each frame. LOS dim
+// modes ceiling the ambient (see `los_dimmed_ambient`) so trunk shadows
+// can hide things on foot even at noon.
 fn sync_ambient(
     clock: Res<TimeOfDay>,
     cycle: Res<DayNightCycle>,
+    on_foot: Query<&crate::avatar::AvatarMode, With<crate::players::Player>>,
     mut configs: Query<&mut FireflyConfig>,
     mut moon: Query<&mut PointLight2d, With<MoonFill>>,
 ) {
     let floor = night_floor_for(cycle.darkness);
-    let brightness = ambient_brightness_for(clock.time_hours, floor);
+    let base = ambient_brightness_for(clock.time_hours, floor);
+    let on_foot_any = on_foot.iter().any(|a| a.on_foot());
+    let brightness = los_dimmed_ambient(base, cycle.los, on_foot_any);
     let rgb = ambient_color_for(clock.time_hours);
     for mut config in &mut configs {
         config.ambient_brightness = brightness;
@@ -493,6 +706,72 @@ fn follow_walker_flashlight(
     }
 }
 
+// Each walker's vision omni: glued to its owner's feet, lit per the LOS
+// policy (`vision_wanted`). On-foot only by design — vehicles keep their
+// headlights (car LOS is future work). Slots with no live player stay dark.
+fn follow_vision_light(
+    players: Query<
+        (
+            &crate::players::Player,
+            &crate::avatar::AvatarMode,
+            &crate::walk::WalkState,
+        ),
+        With<crate::players::Player>,
+    >,
+    clock: Res<TimeOfDay>,
+    cycle: Res<DayNightCycle>,
+    mut query: Query<(&VisionLight, &mut Transform, &mut PointLight2d)>,
+) {
+    let feet: Vec<(crate::players::PlayerId, Vec2, bool)> = players
+        .iter()
+        .map(|(p, a, w)| (p.id, w.pos, a.on_foot()))
+        .collect();
+    for (sight, mut transform, mut light) in &mut query {
+        match feet.iter().find(|(id, _, _)| *id == sight.owner) {
+            None => {
+                light.intensity = 0.0;
+            }
+            Some((_, pos, on_foot)) => {
+                transform.translation.x = pos.x;
+                transform.translation.y = pos.y;
+                light.intensity = if vision_wanted(cycle.los, *on_foot, clock.time_hours) {
+                    VISION_INTENSITY
+                } else {
+                    0.0
+                };
+            }
+        }
+    }
+}
+
+// Age every standing muzzle pop, fading its light linearly
+// (`muzzle_flash_brightness`). Never despawns — the bridge re-kicks to
+// full bright on every shot, so rapid fire re-pops instead of churning
+// entities through the render pipeline. A disabled toggle pins the pop
+// dark (the leftover fade never leaks a frame). Garbage `dt` is ignored
+// (the pop freezes a frame rather than jumping).
+fn tick_muzzle_flash(
+    time: Res<Time>,
+    cycle: Res<DayNightCycle>,
+    mut pops: Query<(&mut MuzzleFlash, &mut PointLight2d)>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 || !dt.is_finite() {
+        return;
+    }
+    for (mut pop, mut light) in &mut pops {
+        if !cycle.muzzle_flash {
+            pop.age = pop.lifetime;
+            light.intensity = 0.0;
+            continue;
+        }
+        // Bounded age: past `lifetime` the pop is fully dark, so freeze
+        // there instead of accumulating float error over a long session.
+        pop.age = (pop.age + dt).min(pop.lifetime);
+        light.intensity = muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak);
+    }
+}
+
 // Moon fill trails the follow camera so the lit region never ends at the
 // viewport edge on dark nights.
 fn follow_moon_fill(
@@ -562,6 +841,7 @@ fn lighting_ui_system(
     mut cycle: ResMut<DayNightCycle>,
     mount: Res<HeadlightMount>,
     mut switches: Query<&mut PlayerLights, With<crate::players::Player>>,
+    walkers: Query<&crate::avatar::AvatarMode, With<crate::players::Player>>,
     mut contexts: bevy_egui::EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
 ) {
@@ -676,15 +956,70 @@ fn lighting_ui_system(
             {
                 cycle.darkness = (darkness_pct / 100.0).clamp(0.0, 1.0);
             }
+            ui.separator();
+            // Gunfeel: one short light pop per shot at the muzzle tip.
+            ui.checkbox(&mut cycle.muzzle_flash, "muzzle flash").on_hover_text(
+                "Short warm light burst at the muzzle on every shot (light only, no sprite)",
+            );
+            // On-foot line of sight: which dim policy the vision omni uses.
+            // One world, one sky — the radio sets every couch player at once.
+            ui.horizontal(|ui| {
+                ui.label("line-of-sight:").on_hover_text(
+                    "On-foot vision blocked by trees (like flashlight shadows, but all around you). \
+                     Dim modes pull daylight to overcast so trunks hide things even at noon. \
+                     Vehicles keep headlights — car LOS is future work.",
+                );
+                for mode in [
+                    LineOfSightMode::Off,
+                    LineOfSightMode::NightOnly,
+                    LineOfSightMode::OnFootDim,
+                    LineOfSightMode::AlwaysDim,
+                ] {
+                    if ui
+                        .selectable_label(cycle.los == mode, mode.label())
+                        .on_hover_text(match mode {
+                            LineOfSightMode::Off => "Current look: no vision light, no dimming.",
+                            LineOfSightMode::NightOnly => {
+                                "Vision glow joins you on foot at night only; days stay bright."
+                            }
+                            LineOfSightMode::OnFootDim => {
+                                "On foot: dim noon to overcast + vision glow (trunks hide things). Driving restores full day."
+                            }
+                            LineOfSightMode::AlwaysDim => {
+                                "Dim whenever on, even with nobody on foot (drivers lose daylight too)."
+                            }
+                        })
+                        .clicked()
+                    {
+                        cycle.los = mode;
+                    }
+                }
+            });
+            if cycle.los != LineOfSightMode::Off {
+                ui.small(format!(
+                    "👁 {} · vision {:.0}px · day ceiling {:.2}",
+                    cycle.los.label(),
+                    VISION_RADIUS,
+                    LOS_DAY_DIM,
+                ));
+            }
             if ui.small_button("midnight (N)").clicked() {
                 clock.time_hours = 0.0;
             }
-            ui.small(format!(
-                "ambient {:.2} · moon {:.2} · cone {:.0}px · {:.0}°/{:.0}° · mount +{:.0}px",
+            // Live readout: ambient AFTER the LOS ceiling (what you see),
+            // so the dim modes are checkable without eyeballing it.
+            let on_foot_any = walkers.iter().any(|a| a.on_foot());
+            let live_ambient = los_dimmed_ambient(
                 ambient_brightness_for(
                     clock.time_hours,
                     night_floor_for(cycle.darkness)
                 ),
+                cycle.los,
+                on_foot_any,
+            );
+            ui.small(format!(
+                "ambient {:.2} · moon {:.2} · cone {:.0}px · {:.0}°/{:.0}° · mount +{:.0}px",
+                live_ambient,
                 moon_wash_for(clock.time_hours, cycle.darkness),
                 mount.radius_px,
                 mount.inner_deg,
@@ -819,5 +1154,124 @@ mod lighting_tests {
                 assert!((0.0..=1.0).contains(&c), "t={minutes}: {rgb:?}");
             }
         }
+    }
+
+    #[test]
+    fn new_toggles_default_to_flash_on_los_off() {
+        // Requested defaults: guns pop out of the box, vision stays off
+        // so the current look is unchanged until toggled.
+        let cycle = DayNightCycle::default();
+        assert!(cycle.muzzle_flash);
+        assert_eq!(cycle.los, LineOfSightMode::Off);
+    }
+
+    #[test]
+    fn muzzle_flash_fades_linearly_then_dies() {
+        let peak = MUZZLE_FLASH_INTENSITY;
+        let life = MUZZLE_FLASH_LIFETIME;
+        assert!((muzzle_flash_brightness(0.0, life, peak) - peak).abs() < 1e-6);
+        let half = muzzle_flash_brightness(life * 0.5, life, peak);
+        assert!((half - peak * 0.5).abs() < 1e-5, "half: {half}");
+        assert_eq!(muzzle_flash_brightness(life, life, peak), 0.0);
+        assert_eq!(muzzle_flash_brightness(life + 1.0, life, peak), 0.0);
+        // Garbage never lights (or NaNs out).
+        assert_eq!(muzzle_flash_brightness(f32::NAN, life, peak), 0.0);
+        assert_eq!(muzzle_flash_brightness(0.0, 0.0, peak), 0.0);
+        assert_eq!(muzzle_flash_brightness(-1.0, life, peak), 0.0);
+    }
+
+    #[test]
+    fn muzzle_pop_constructor_matches_constants() {
+        let pop = MuzzleFlash::fresh(crate::players::PlayerId(0));
+        assert_eq!(pop.owner, crate::players::PlayerId(0));
+        assert!((pop.lifetime - MUZZLE_FLASH_LIFETIME).abs() < 1e-9);
+        assert!((pop.peak - MUZZLE_FLASH_INTENSITY).abs() < 1e-6);
+        // Fresh pops spawn dark (kicks light them).
+        assert_eq!(muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak), 0.0);
+        let light = MuzzleFlash::light();
+        assert_eq!(light.intensity, 0.0);
+        assert!((light.radius - MUZZLE_FLASH_RADIUS).abs() < 1e-6);
+        assert!(!light.cast_shadows);
+    }
+
+    #[test]
+    fn muzzle_kick_rearms_full_bright_per_bullet() {
+        // Every bullet kicks, even mid-fade — this is the 1:1 guarantee:
+        // no shot can render dimmer just because the last pop lingered.
+        let mut pop = MuzzleFlash::fresh(crate::players::PlayerId(1));
+        pop.kick();
+        assert_eq!(pop.age, 0.0);
+        assert!((muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak) - pop.peak).abs() < 1e-6);
+        // Half-faded, then another bullet lands: back to full peak.
+        pop.age = pop.lifetime * 0.5;
+        pop.kick();
+        assert!((muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak) - pop.peak).abs() < 1e-6);
+    }
+
+    #[test]
+    fn vision_is_always_on_foot_only() {
+        // Driving never lights the omni — car LOS is future work.
+        for mode in [
+            LineOfSightMode::Off,
+            LineOfSightMode::NightOnly,
+            LineOfSightMode::OnFootDim,
+            LineOfSightMode::AlwaysDim,
+        ] {
+            assert!(!vision_wanted(mode, false, 0.0), "{mode:?}");
+            assert!(!vision_wanted(mode, false, 12.0), "{mode:?}");
+        }
+        // On foot: Off stays dark everywhere.
+        assert!(!vision_wanted(LineOfSightMode::Off, true, 0.0));
+        assert!(!vision_wanted(LineOfSightMode::Off, true, 12.0));
+        // NightOnly follows the night detector.
+        assert!(vision_wanted(LineOfSightMode::NightOnly, true, 0.0));
+        assert!(!vision_wanted(LineOfSightMode::NightOnly, true, 12.0));
+        // Dim modes light the omni day and night.
+        assert!(vision_wanted(LineOfSightMode::OnFootDim, true, 12.0));
+        assert!(vision_wanted(LineOfSightMode::OnFootDim, true, 0.0));
+        assert!(vision_wanted(LineOfSightMode::AlwaysDim, true, 12.0));
+    }
+
+    #[test]
+    fn los_dimming_ceilings_day_leaves_night() {
+        let noon = 1.0;
+        let night = 0.10;
+        // Off + NightOnly never touch the sky.
+        assert_eq!(los_dimmed_ambient(noon, LineOfSightMode::Off, true), noon);
+        assert_eq!(
+            los_dimmed_ambient(noon, LineOfSightMode::NightOnly, true),
+            noon
+        );
+        // OnFootDim: noon drops to the overcast ceiling on foot, stays
+        // bright behind the wheel; nights pass through either way.
+        assert!((los_dimmed_ambient(noon, LineOfSightMode::OnFootDim, true) - LOS_DAY_DIM).abs() < 1e-6);
+        assert_eq!(
+            los_dimmed_ambient(noon, LineOfSightMode::OnFootDim, false),
+            noon
+        );
+        assert_eq!(
+            los_dimmed_ambient(night, LineOfSightMode::OnFootDim, true),
+            night
+        );
+        // AlwaysDim ceilings even with nobody on foot.
+        assert!((los_dimmed_ambient(noon, LineOfSightMode::AlwaysDim, false) - LOS_DAY_DIM).abs() < 1e-6);
+        assert_eq!(
+            los_dimmed_ambient(night, LineOfSightMode::AlwaysDim, false),
+            night
+        );
+    }
+
+    #[test]
+    fn los_labels_cover_every_mode() {
+        // The window radio renders these — one distinct label each.
+        let mut labels = vec![
+            LineOfSightMode::Off.label(),
+            LineOfSightMode::NightOnly.label(),
+            LineOfSightMode::OnFootDim.label(),
+            LineOfSightMode::AlwaysDim.label(),
+        ];
+        labels.sort();
+        labels.dedup();
+        assert_eq!(labels.len(), 4, "{labels:?}");
     }
 }
