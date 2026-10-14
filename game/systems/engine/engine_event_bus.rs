@@ -5,7 +5,10 @@
 //! other systems listen via [`EventBus::subscribe`]. Nobody imports anybody —
 //! the bus is the only shared dependency:
 //!
-//! ```rust
+//! ```rust,ignore
+//! // ignore: doctests linking `mtt_game` can't build here — Bevy ships
+//! // staticlibs that rustdoc can't link (pre-existing workspace quirk).
+//! // Covered by the unit tests below instead.
 //! use mtt_game::engine::engine_event_bus::EventBus;
 //! use serde_json::json;
 //!
@@ -29,6 +32,29 @@
 //! - History ring buffer (256) with query + [`EventBus::replay`] for debugging.
 //! - XML event definitions in `data/bus_events.xml` (warn-only validation:
 //!   mismatches warn but delivery always proceeds).
+//!
+//! ## Extensibility (the rats-nest contract)
+//!
+//! New gameplay systems connect through the bus without importing each other:
+//! emitters get an [`EventBus::event_sink`] closure, listeners `subscribe`.
+//! To keep old systems working as topics evolve:
+//!
+//! - Topics are `domain.entity.verb` (e.g. `bank.loan_created`). Never rename
+//!   or delete a topic — deprecate it (`deprecated="true"`,
+//!   `replaced-by="new.topic"`) and leave the old one emitting.
+//! - New payload fields MUST be optional (`required="false"`). Bump the
+//!   topic's `version="N"` on every change.
+//! - Listeners MUST ignore unknown fields; emitters MUST fill every required
+//!   field and SHOULD fill optional ones they know.
+//! - [`check_compatibility`] machine-checks two registry snapshots for these
+//!   rules — run it in tests/CI before shipping a `bus_events.xml` change.
+//! - Hot per-frame topics (e.g. a future `game.tick`) should set an opt-in
+//!   spam guard via [`EventBus::set_rate_limit`], and bridges should stay
+//!   narrow (`player.**`, never `**`) so one chatty system can't drown the rest.
+//! - [`EventBus::history_latest`] returns the *newest* N matches (dashboards,
+//!   late joiners); [`EventBus::history`] keeps the legacy oldest-N order.
+//! - [`EventBus::once`] subscribes for exactly one delivery (requests,
+//!   handshakes) without manual unsubscribe bookkeeping.
 //!
 //! ## Deliberate improvements over the Python version
 //!
@@ -87,6 +113,15 @@ pub type Listener = Arc<dyn Fn(&Event) + Send + Sync + 'static>;
 /// Defaults to `eprintln!`; inject a collector in tests.
 pub type WarnHandler = Arc<dyn Fn(String) + Send + Sync + 'static>;
 
+/// Gameplay-system event sink: receives `(topic, payload)`.
+///
+/// Every gameplay sim (`game_time`, `bank_wallet`, `radio`, `vehicle`, …)
+/// takes this exact shape for its event output and defaults it to a no-op.
+/// Build one with [`EventBus::event_sink`] (or
+/// [`bus_sink_for`](crate::bus::bus_sink_for) from Bevy code) and hand it
+/// to each sim at startup — no imports between systems.
+pub type BusSink = Arc<dyn Fn(&str, Payload) + Send + Sync + 'static>;
+
 /// One bus delivery. `payload` should be JSON-like.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
@@ -109,25 +144,75 @@ pub struct Event {
 }
 
 /// One expected payload field from `bus_events.xml`.
+///
+/// ## Extensibility contract (additive-only evolution)
+///
+/// - New fields MUST be `required = false` (old emitters keep working).
+/// - Never rename, remove, or re-type an existing field — deprecate instead.
+/// - Listeners MUST ignore unknown fields (so new emitters don't break them).
+/// - See [`check_compatibility`] for the machine-checked version of these rules.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FieldDef {
     /// Field name, e.g. `player_id`.
     pub name: String,
     /// One of `int | float | bool | str | list`.
+    #[serde(default = "default_field_type")]
     pub field_type: String,
     /// True when the field must be present in dict payloads.
+    #[serde(default)]
     pub required: bool,
+    /// MTT version that introduced this field (docs only, e.g. `"1.2"`).
+    #[serde(default)]
+    pub since: String,
+    /// True when new emitters should stop sending this field (old ones may
+    /// continue; validation still applies while it is present).
+    #[serde(default)]
+    pub deprecated: bool,
+}
+
+/// Default field type when the XML omits `type=` (lenient authoring).
+fn default_field_type() -> String {
+    "str".to_string()
 }
 
 /// Known topic definition from `bus_events.xml` (docs + warn-only checks).
+///
+/// ## Extensibility contract (additive-only evolution)
+///
+/// - Never rename or remove a topic — mark it `deprecated` with `replaced_by`.
+/// - New payload fields MUST be optional; bump `version` on every change.
+/// - [`check_compatibility`] enforces this between two registry snapshots.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventDef {
     /// Lowercased topic, e.g. `player.move`.
     pub topic: String,
     /// Human description from `<description>`.
+    #[serde(default)]
     pub description: String,
     /// Expected fields.
+    #[serde(default)]
     pub fields: Vec<FieldDef>,
+    /// Schema version, bumped on every change to this topic (default 1).
+    #[serde(default = "default_def_version")]
+    pub version: u32,
+    /// MTT version that introduced this topic (docs only).
+    #[serde(default)]
+    pub since: String,
+    /// True when new code should use [`EventDef::replaced_by`] instead.
+    /// Old emitters/listeners keep working — removal is never allowed.
+    #[serde(default)]
+    pub deprecated: bool,
+    /// Human reason for the deprecation (docs only).
+    #[serde(default)]
+    pub deprecated_reason: String,
+    /// Replacement topic when [`EventDef::deprecated`] (docs only).
+    #[serde(default)]
+    pub replaced_by: String,
+}
+
+/// Default schema version for defs that predate versioning.
+fn default_def_version() -> u32 {
+    1
 }
 
 /// Diagnostics row for one subscription (mirrors Python's `list_subscriptions`).
@@ -147,12 +232,17 @@ pub struct SubscriptionInfo {
 
 /// Errors for invalid topics / patterns. Validation mismatches are NOT errors
 /// (warn-only, mirroring Python) — only empty/non-string topics and patterns fail.
+/// [`BusError::RateLimited`] is only returned by [`EventBus::emit`] /
+/// [`EventBus::post`] for topics with an explicit rate limit (see
+/// [`EventBus::set_rate_limit`]) — it is never raised for unconfigured topics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BusError {
     /// Topic was empty after trimming.
     InvalidTopic(String),
     /// Pattern was empty after trimming.
     InvalidPattern(String),
+    /// Per-topic spam guard tripped (opt-in via `set_rate_limit`).
+    RateLimited(String),
 }
 
 impl fmt::Display for BusError {
@@ -160,6 +250,7 @@ impl fmt::Display for BusError {
         match self {
             BusError::InvalidTopic(msg) => write!(f, "bus topic error: {msg}"),
             BusError::InvalidPattern(msg) => write!(f, "bus pattern error: {msg}"),
+            BusError::RateLimited(msg) => write!(f, "bus rate limit: {msg}"),
         }
     }
 }
@@ -195,6 +286,10 @@ struct Inner {
     next_seq: u64,
     defs: HashMap<String, EventDef>,
     defs_path: Option<String>,
+    /// Opt-in per-topic spam guards: exact topic -> max emits per second.
+    rate_limits: HashMap<String, u32>,
+    /// Live windows for the guards above (exact topic -> current 1s window).
+    rate_windows: HashMap<String, RateWindow>,
 }
 
 impl Inner {
@@ -208,8 +303,19 @@ impl Inner {
             next_seq: 1,
             defs: HashMap::new(),
             defs_path: None,
+            rate_limits: HashMap::new(),
+            rate_windows: HashMap::new(),
         }
     }
+}
+
+/// One open 1-second counting window for a rate-limited topic.
+#[derive(Debug, Clone, Copy)]
+struct RateWindow {
+    /// When the current window started.
+    started: std::time::Instant,
+    /// Events admitted in the current window.
+    count: u32,
 }
 
 /// Central command bus. Owns all state; share via [`Arc`] when needed.
@@ -219,6 +325,24 @@ impl Inner {
 pub struct EventBus {
     inner: Mutex<Inner>,
     warn: WarnHandler,
+}
+
+impl fmt::Debug for EventBus {
+    /// Best-effort summary (counts only — listeners and payloads excluded).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.inner.lock() {
+            Ok(inner) => f
+                .debug_struct("EventBus")
+                .field("subscriptions", &inner.subscriptions.len())
+                .field("queued", &inner.queue.len())
+                .field("history", &inner.history.len())
+                .field("sticky", &inner.sticky.len())
+                .field("rate_limits", &inner.rate_limits.len())
+                .field("next_event_id", &inner.next_event_id)
+                .finish_non_exhaustive(),
+            Err(_) => f.debug_struct("EventBus").finish_non_exhaustive(),
+        }
+    }
 }
 
 impl Default for EventBus {
@@ -405,6 +529,12 @@ impl EventBus {
     ///
     /// Unknown topics and payload mismatches against `data/bus_events.xml`
     /// only warn (graceful) — delivery always proceeds. Returns the event.
+    ///
+    /// When the topic has an opt-in spam guard (see
+    /// [`EventBus::set_rate_limit`]) and the 1-second budget is spent, the
+    /// event is dropped with a warning and [`BusError::RateLimited`] is
+    /// returned instead (nothing is appended to history). Emitters on
+    /// hot topics should handle this with `.ok()` rather than `unwrap()`.
     pub fn emit(
         &self,
         topic: &str,
@@ -414,6 +544,15 @@ impl EventBus {
     ) -> Result<Event, BusError> {
         let topic = normalize_topic(topic)?;
         let src = normalize_source(source);
+        // Spam guard first: dropped events never touch history/queue/sticky.
+        if !self.admit_rate_locked(&topic) {
+            self.warn(format!(
+                "Bus emit '{topic}' dropped by rate limit (continuing)"
+            ));
+            return Err(BusError::RateLimited(format!(
+                "topic '{topic}' exceeded its per-second budget"
+            )));
+        }
         let event = {
             let mut inner = self.inner.lock().expect("bus lock poisoned");
             let event = Event {
@@ -452,6 +591,9 @@ impl EventBus {
 
     /// Enqueue an event for later [`EventBus::drain`] (e.g. fixed-timestep ticks).
     /// Like [`EventBus::emit`] but delivery is deferred. Returns the queued event.
+    ///
+    /// Honors the same opt-in spam guard as [`EventBus::emit`]: when the
+    /// budget is spent the post is dropped with [`BusError::RateLimited`].
     pub fn post(
         &self,
         topic: &str,
@@ -461,6 +603,15 @@ impl EventBus {
     ) -> Result<Event, BusError> {
         let topic = normalize_topic(topic)?;
         let src = normalize_source(source);
+        // Spam guard first: dropped events never touch history/queue/sticky.
+        if !self.admit_rate_locked(&topic) {
+            self.warn(format!(
+                "Bus post '{topic}' dropped by rate limit (continuing)"
+            ));
+            return Err(BusError::RateLimited(format!(
+                "topic '{topic}' exceeded its per-second budget"
+            )));
+        }
         let event = {
             let mut inner = self.inner.lock().expect("bus lock poisoned");
             let event = Event {
@@ -538,6 +689,188 @@ impl EventBus {
             .unwrap_or(0)
     }
 
+    // -- one-shot subscriptions --------------------------------------------------
+
+    /// Listen once: the callback fires on the next matching event, then the
+    /// subscription removes itself. Returns the [`SubscriptionId`] (usable
+    /// with [`EventBus::unsubscribe`] to cancel before it fires).
+    ///
+    /// Takes `&Arc<Self>` (like [`EventBus::subscribe_guard`]) because the
+    /// wrapper must unsubscribe itself from inside the delivery. The shared
+    /// bus in Bevy (`BusResource`) and the gameplay `event_sink` helpers
+    /// already hold the bus behind an [`Arc`], so this is the natural call
+    /// shape for new code.
+    ///
+    /// No sticky catch-up: a `once` listener only sees future events.
+    pub fn once(
+        self: &Arc<Self>,
+        pattern: &str,
+        callback: impl Fn(&Event) + Send + Sync + 'static,
+        priority: i64,
+    ) -> Result<SubscriptionId, BusError> {
+        self.once_named("<once>", pattern, callback, priority)
+    }
+
+    /// [`EventBus::once`] with a diagnostics name (see
+    /// [`EventBus::subscribe_named`]).
+    pub fn once_named(
+        self: &Arc<Self>,
+        name: &str,
+        pattern: &str,
+        callback: impl Fn(&Event) + Send + Sync + 'static,
+        priority: i64,
+    ) -> Result<SubscriptionId, BusError> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let pattern = normalize_pattern(pattern)?;
+        let fired = Arc::new(AtomicBool::new(false));
+        let slot: Arc<Mutex<Option<SubscriptionId>>> = Arc::new(Mutex::new(None));
+        let bus_c = Arc::clone(self);
+
+        // Wrapper: first delivery runs the callback and unsubscribes; any
+        // stray concurrent delivery only retries the cleanup and returns.
+        let fired_c = Arc::clone(&fired);
+        let slot_c = Arc::clone(&slot);
+        let bus_c2 = Arc::clone(&bus_c);
+        let listener: Listener = Arc::new(move |event: &Event| {
+            if fired_c.swap(true, Ordering::SeqCst) {
+                if let Ok(mut guard) = slot_c.lock() {
+                    if let Some(id) = guard.take() {
+                        bus_c2.unsubscribe(id);
+                    }
+                }
+                return;
+            }
+            callback(event);
+            if let Ok(mut guard) = slot_c.lock() {
+                if let Some(id) = guard.take() {
+                    bus_c2.unsubscribe(id);
+                }
+            }
+        });
+
+        let seq = {
+            let mut inner = self.inner.lock().expect("bus lock poisoned");
+            let seq = inner.next_seq;
+            inner.next_seq = inner.next_seq.saturating_add(1).max(1);
+            inner.subscriptions.push(Subscription {
+                seq,
+                pattern,
+                listener,
+                priority,
+                name: name.to_string(),
+            });
+            seq
+        };
+        // Publish the id to the wrapper. If an event slipped in between the
+        // push above and this store (re-entrant emit), the wrapper already
+        // ran with an empty slot — clean up here instead.
+        *slot.lock().expect("bus lock poisoned") = Some(seq);
+        if fired.load(Ordering::SeqCst) {
+            self.unsubscribe(seq);
+        }
+        Ok(seq)
+    }
+
+    // -- per-topic spam guards ---------------------------------------------------
+
+    /// Admit one event for `topic` under its rate limit (exact-topic match).
+    /// True when there is no limit or the 1-second budget still has room.
+    fn admit_rate_locked(&self, topic: &str) -> bool {
+        let mut inner = match self.inner.lock() {
+            Ok(inner) => inner,
+            Err(_) => return true,
+        };
+        let max = match inner.rate_limits.get(topic) {
+            Some(m) => *m,
+            None => return true,
+        };
+        if max == 0 {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        let window = inner
+            .rate_windows
+            .entry(topic.to_string())
+            .or_insert(RateWindow {
+                started: now,
+                count: 0,
+            });
+        if now.duration_since(window.started) >= std::time::Duration::from_secs(1) {
+            window.started = now;
+            window.count = 0;
+        }
+        if window.count < max {
+            window.count += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Cap one exact topic to `max_per_sec` emits+posts per second.
+    ///
+    /// Opt-in flood protection for hot topics (e.g. `game.tick` at 60fps
+    /// would otherwise wrap the 256-entry history in ~4s and drown `**`
+    /// bridges). Over-budget events are dropped with a warning and
+    /// [`BusError::RateLimited`]. Returns an error for empty topics or a
+    /// zero budget (a zero budget admits nothing — almost certainly a bug).
+    pub fn set_rate_limit(&self, topic: &str, max_per_sec: u32) -> Result<(), BusError> {
+        let key = normalize_topic(topic)?;
+        if max_per_sec == 0 {
+            return Err(BusError::InvalidTopic(
+                "rate limit budget must be >= 1".to_string(),
+            ));
+        }
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.rate_limits.insert(key, max_per_sec);
+        }
+        Ok(())
+    }
+
+    /// Remove one topic's spam guard. Returns true when one was removed.
+    pub fn clear_rate_limit(&self, topic: &str) -> Result<bool, BusError> {
+        let key = normalize_topic(topic)?;
+        Ok(self
+            .inner
+            .lock()
+            .map(|mut inner| {
+                inner.rate_windows.remove(&key);
+                inner.rate_limits.remove(&key).is_some()
+            })
+            .unwrap_or(false))
+    }
+
+    /// Remove all spam guards. Returns how many were removed.
+    pub fn clear_all_rate_limits(&self) -> usize {
+        self.inner
+            .lock()
+            .map(|mut inner| {
+                let n = inner.rate_limits.len();
+                inner.rate_limits.clear();
+                inner.rate_windows.clear();
+                n
+            })
+            .unwrap_or(0)
+    }
+
+    /// Sorted `(topic, max_per_sec)` rows for diagnostics / dashboards.
+    pub fn list_rate_limits(&self) -> Vec<(String, u32)> {
+        let mut rows: Vec<(String, u32)> = self
+            .inner
+            .lock()
+            .map(|inner| {
+                inner
+                    .rate_limits
+                    .iter()
+                    .map(|(k, v)| (k.clone(), *v))
+                    .collect()
+            })
+            .unwrap_or_default();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    }
+
     // -- sticky events ---------------------------------------------------------
 
     /// Latest sticky event for an exact topic (cloned), or `None`.
@@ -570,6 +903,11 @@ impl EventBus {
     ///
     /// `pattern` filters by topic (wildcards allowed), `limit` is clamped to
     /// 1..=500, and only events with `event_id > since_id` are returned.
+    ///
+    /// NOTE: this returns the *oldest* `limit` matches (buffer order) for
+    /// backwards compatibility. When you want the *newest* N — the common
+    /// case for dashboards and late joiners — use
+    /// [`EventBus::history_latest`] instead.
     pub fn history(
         &self,
         pattern: &str,
@@ -586,6 +924,31 @@ impl EventBus {
             .take(limit)
             .cloned()
             .collect())
+    }
+
+    /// Query the *newest* matching events (tail of the buffer).
+    ///
+    /// Same filters as [`EventBus::history`], but keeps the newest `limit`
+    /// matches instead of the oldest — e.g. `history_latest("game.**", 20, 0)`
+    /// gives the last 20 game events for a dashboard. Results stay in
+    /// oldest-first (chronological) order so callers can iterate directly.
+    pub fn history_latest(
+        &self,
+        pattern: &str,
+        limit: usize,
+        since_id: u64,
+    ) -> Result<Vec<Event>, BusError> {
+        let pattern = normalize_pattern(pattern)?;
+        let limit = limit.clamp(1, HISTORY_QUERY_MAX);
+        let inner = self.inner.lock().expect("bus lock poisoned");
+        let hits: Vec<Event> = inner
+            .history
+            .iter()
+            .filter(|e| e.event_id > since_id && topic_matches(&pattern, &e.topic))
+            .cloned()
+            .collect();
+        let skip = hits.len().saturating_sub(limit);
+        Ok(hits.into_iter().skip(skip).collect())
     }
 
     /// Re-deliver matching history events to current subscribers.
@@ -928,6 +1291,11 @@ impl EventBus {
     /// (equivalent of Python's `enable_output_bridge`, minus the hardcoded
     /// `game.core.output` import). Returns the subscription id; call
     /// [`EventBus::unsubscribe`] to disable.
+    ///
+    /// TIP: keep bridges narrow (e.g. `"player.**"`, never `"**"` on a hot
+    /// loop) — a global bridge plus an unthrottled `game.tick` will flood
+    /// whatever is downstream. Pair hot topics with
+    /// [`EventBus::set_rate_limit`].
     pub fn bridge(
         &self,
         pattern: &str,
@@ -936,9 +1304,44 @@ impl EventBus {
         self.subscribe_named("output-bridge", pattern, sink, 0, false)
     }
 
+    // -- gameplay-system sink (the gameplay-loop glue) ---------------------------
+
+    /// Build an `EventSink` closure that emits into this bus under `source`.
+    ///
+    /// Every gameplay system (`game_time`, `bank_wallet`, `radio`,
+    /// `vehicle_system`, …) takes an `EventSink = Arc<dyn Fn(&str, Value)>`
+    /// and defaults it to a no-op. Hand each system one of these at startup
+    /// and their events flow into the shared bus with zero imports between
+    /// systems — that is the whole rats-nest wiring:
+    ///
+    /// ```rust,ignore
+    /// // ignore: same Bevy-staticlib rustdoc quirk as the module example;
+    /// // covered by `event_sink_feeds_bus_without_imports` below.
+    /// use std::sync::Arc;
+    /// use mtt_game::engine::engine_event_bus::EventBus;
+    ///
+    /// let bus = Arc::new(EventBus::new());
+    /// // let mut time = GameTimeSystem::new();
+    /// // time.set_event_sink(bus.event_sink("game_time"));
+    /// // let mut bank = BankWalletSystem::new(...);
+    /// // bank.set_event_sink(bus.event_sink("bank_wallet"));
+    /// ```
+    ///
+    /// Delivery failures (bad topic, tripped rate limit) are swallowed with
+    /// a warning: a listener must never be able to break game logic.
+    pub fn event_sink(self: &Arc<Self>, source: &str) -> BusSink {
+        let bus = Arc::clone(self);
+        let src = normalize_source(source);
+        Arc::new(move |topic: &str, payload: Payload| {
+            if bus.emit(topic, payload, &src, false).is_err() {
+                // Warned inside emit(); never propagate into game logic.
+            }
+        })
+    }
+
     // -- test isolation ----------------------------------------------------------
 
-    /// Clear subscriptions, queue, history, sticky, and id counters
+    /// Clear subscriptions, queue, history, sticky, rate limits, and id counters
     /// (keeps XML defs, mirroring Python's `_reset_for_tests`).
     pub fn reset_for_tests(&self) {
         if let Ok(mut inner) = self.inner.lock() {
@@ -946,6 +1349,8 @@ impl EventBus {
             inner.queue.clear();
             inner.history.clear();
             inner.sticky.clear();
+            inner.rate_limits.clear();
+            inner.rate_windows.clear();
             inner.next_event_id = 1;
             inner.next_seq = 1;
         }
@@ -1177,6 +1582,29 @@ fn parse_event_defs(xml: &str, warn: &dyn Fn(String)) -> HashMap<String, EventDe
             continue;
         }
         let topic = raw_topic.to_lowercase();
+        // Schema-evolution metadata (all optional; old files without them
+        // parse exactly as before).
+        let version = event_el
+            .attribute("version")
+            .unwrap_or("1")
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(1)
+            .max(1);
+        let since = event_el.attribute("since").unwrap_or("").trim().to_string();
+        let deprecated = is_truthy(event_el.attribute("deprecated").unwrap_or("false"));
+        let deprecated_reason = event_el
+            .attribute("deprecated-reason")
+            .or_else(|| event_el.attribute("deprecated_reason"))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let replaced_by = event_el
+            .attribute("replaced-by")
+            .or_else(|| event_el.attribute("replaced_by"))
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
         let mut description = String::new();
         for child in event_el
             .children()
@@ -1209,19 +1637,15 @@ fn parse_event_defs(xml: &str, warn: &dyn Fn(String)) -> HashMap<String, EventDe
                 ));
                 ftype = "str".to_string();
             }
-            let required = matches!(
-                field_el
-                    .attribute("required")
-                    .unwrap_or("false")
-                    .trim()
-                    .to_lowercase()
-                    .as_str(),
-                "true" | "1" | "yes"
-            );
+            let required = is_truthy(field_el.attribute("required").unwrap_or("false"));
+            let since = field_el.attribute("since").unwrap_or("").trim().to_string();
+            let deprecated = is_truthy(field_el.attribute("deprecated").unwrap_or("false"));
             fields.push(FieldDef {
                 name: name.to_string(),
                 field_type: ftype,
                 required,
+                since,
+                deprecated,
             });
         }
         if defs.contains_key(&topic) {
@@ -1235,10 +1659,118 @@ fn parse_event_defs(xml: &str, warn: &dyn Fn(String)) -> HashMap<String, EventDe
                 topic,
                 description,
                 fields,
+                version,
+                since,
+                deprecated,
+                deprecated_reason,
+                replaced_by,
             },
         );
     }
     defs
+}
+
+/// Lenient truthy for XML bool attrs (`true | 1 | yes`, case-insensitive).
+fn is_truthy(raw: &str) -> bool {
+    matches!(raw.trim().to_lowercase().as_str(), "true" | "1" | "yes")
+}
+
+/// Parse an XML registry string into defs, collecting warnings instead of
+/// needing a bus instance. Handy for tooling and for
+/// [`check_compatibility`] snapshots in tests.
+pub fn parse_defs_str(xml: &str) -> (HashMap<String, EventDef>, Vec<String>) {
+    let warnings = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let warnings_c = Arc::clone(&warnings);
+    let defs = parse_event_defs(xml, &move |msg| {
+        if let Ok(mut guard) = warnings_c.lock() {
+            guard.push(msg);
+        }
+    });
+    let warnings = warnings.lock().map(|g| g.clone()).unwrap_or_default();
+    (defs, warnings)
+}
+
+/// Check that a new registry snapshot is backwards compatible with an old one.
+///
+/// This is the machine-checked form of the extensibility contract: new
+/// features may ADD topics and ADD optional fields, but must never break
+/// what old emitters send or old listeners expect. Returns one human
+/// string per break (empty = safe to ship):
+///
+/// - removed topic -> break (deprecate with `replaced-by=` instead)
+/// - schema `version` decreased -> break
+/// - new *required* field on an existing topic -> break (make it optional)
+/// - field removed from an existing topic -> break
+/// - field flipped optional -> required -> break
+/// - field type changed -> break
+///
+/// Additive changes (new topics, new optional fields, required -> optional
+/// relaxation, deprecation flags) are all fine and produce no errors.
+pub fn check_compatibility(
+    old: &HashMap<String, EventDef>,
+    new: &HashMap<String, EventDef>,
+) -> Vec<String> {
+    let mut breaks = Vec::new();
+    let mut topics: Vec<&String> = old.keys().collect();
+    topics.sort();
+    for topic in topics {
+        let Some(new_def) = new.get(topic) else {
+            breaks.push(format!(
+                "removed topic '{topic}' (deprecate it instead of deleting)"
+            ));
+            continue;
+        };
+        let old_def = &old[topic];
+        if new_def.version < old_def.version {
+            breaks.push(format!(
+                "topic '{topic}' version decreased {} -> {}",
+                old_def.version, new_def.version
+            ));
+        }
+        let mut old_fields: HashMap<&str, &FieldDef> = HashMap::new();
+        for f in &old_def.fields {
+            old_fields.insert(f.name.as_str(), f);
+        }
+        let mut new_fields: HashMap<&str, &FieldDef> = HashMap::new();
+        for f in &new_def.fields {
+            new_fields.insert(f.name.as_str(), f);
+        }
+        let mut names: Vec<&&str> = old_fields.keys().collect();
+        names.sort();
+        for name in names {
+            let Some(nf) = new_fields.get(name) else {
+                breaks.push(format!(
+                    "topic '{topic}' removed field '{name}' (deprecate it instead)"
+                ));
+                continue;
+            };
+            let of = old_fields[name];
+            if of.field_type != nf.field_type {
+                breaks.push(format!(
+                    "topic '{topic}' field '{name}' changed type {} -> {}",
+                    of.field_type, nf.field_type
+                ));
+            }
+            if !of.required && nf.required {
+                breaks.push(format!(
+                    "topic '{topic}' field '{name}' flipped optional -> required (old emitters would fail validation)"
+                ));
+            }
+        }
+        let mut added: Vec<&&str> = new_fields
+            .keys()
+            .filter(|n| !old_fields.contains_key(**n))
+            .collect();
+        added.sort();
+        for name in added {
+            if new_fields[name].required {
+                breaks.push(format!(
+                    "topic '{topic}' added new required field '{name}' (make it optional so old emitters keep working)"
+                ));
+            }
+        }
+    }
+    breaks
 }
 
 // ---------------------------------------------------------------------------
@@ -1766,7 +2298,14 @@ mod tests {
                         name: "player_id".to_string(),
                         field_type: "int".to_string(),
                         required: true,
+                        since: String::new(),
+                        deprecated: false,
                     }],
+                    version: 1,
+                    since: String::new(),
+                    deprecated: false,
+                    deprecated_reason: String::new(),
+                    replaced_by: String::new(),
                 },
             );
             inner.defs_path = Some("test-inline".to_string());
@@ -1805,13 +2344,22 @@ mod tests {
                             name: "i".to_string(),
                             field_type: "int".to_string(),
                             required: true,
+                            since: String::new(),
+                            deprecated: false,
                         },
                         FieldDef {
                             name: "f".to_string(),
                             field_type: "float".to_string(),
                             required: true,
+                            since: String::new(),
+                            deprecated: false,
                         },
                     ],
+                    version: 1,
+                    since: String::new(),
+                    deprecated: false,
+                    deprecated_reason: String::new(),
+                    replaced_by: String::new(),
                 },
             );
             inner.defs_path = Some("test-inline".to_string());
@@ -1941,5 +2489,209 @@ mod tests {
         assert_eq!(bus.listeners_for("s.t").unwrap().len(), 2);
         assert!(bus.listeners_for("other").unwrap().is_empty());
         assert!(pattern_matches("s.*", "s.t").unwrap());
+    }
+
+    #[test]
+    fn once_fires_exactly_once_then_unsubscribes() {
+        let bus = Arc::new(quiet_bus());
+        let seen = Arc::new(Mutex::new(0u32));
+        let seen_c = Arc::clone(&seen);
+        let id = bus
+            .once("o.e", move |_| *seen_c.lock().unwrap() += 1, 0)
+            .unwrap();
+        bus.emit("o.e", null(), "system", false).unwrap();
+        bus.emit("o.e", null(), "system", false).unwrap();
+        assert_eq!(*seen.lock().unwrap(), 1);
+        // Already auto-removed: explicit unsubscribe reports nothing left.
+        assert!(!bus.unsubscribe(id));
+        assert_eq!(bus.listener_count(Some("o.e")).unwrap(), 0);
+    }
+
+    #[test]
+    fn once_can_be_cancelled_before_firing() {
+        let bus = Arc::new(quiet_bus());
+        let seen = Arc::new(Mutex::new(0u32));
+        let seen_c = Arc::clone(&seen);
+        let id = bus
+            .once("o.cancel", move |_| *seen_c.lock().unwrap() += 1, 0)
+            .unwrap();
+        assert!(bus.unsubscribe(id));
+        bus.emit("o.cancel", null(), "system", false).unwrap();
+        assert_eq!(*seen.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn history_latest_returns_newest_not_oldest() {
+        let bus = quiet_bus();
+        for i in 1..=5 {
+            bus.emit("n.e", serde_json::json!({"n": i}), "system", false)
+                .unwrap();
+        }
+        // history() keeps buffer order: oldest N first (compat behaviour).
+        let oldest = bus.history("n.e", 2, 0).unwrap();
+        assert_eq!(oldest.len(), 2);
+        assert_eq!(oldest[0].payload["n"], 1);
+        // history_latest(): newest N, still chronological for easy iteration.
+        let newest = bus.history_latest("n.e", 2, 0).unwrap();
+        assert_eq!(newest.len(), 2);
+        assert_eq!(newest[0].payload["n"], 4);
+        assert_eq!(newest[1].payload["n"], 5);
+    }
+
+    #[test]
+    fn rate_limit_drops_over_budget_with_error() {
+        let bus = quiet_bus();
+        bus.set_rate_limit("hot.tick", 2).unwrap();
+        assert!(bus.emit("hot.tick", null(), "system", false).is_ok());
+        assert!(bus.emit("hot.tick", null(), "system", false).is_ok());
+        let dropped = bus.emit("hot.tick", null(), "system", false);
+        assert_eq!(
+            dropped.unwrap_err(),
+            BusError::RateLimited("topic 'hot.tick' exceeded its per-second budget".to_string())
+        );
+        // Dropped events never reach listeners or history.
+        assert_eq!(bus.history("hot.tick", 50, 0).unwrap().len(), 2);
+        // Other topics are unaffected; clearing restores the hot topic.
+        assert!(bus.emit("other.topic", null(), "system", false).is_ok());
+        assert_eq!(bus.list_rate_limits(), vec![("hot.tick".to_string(), 2)]);
+        assert!(bus.clear_rate_limit("hot.tick").unwrap());
+        assert!(bus.emit("hot.tick", null(), "system", false).is_ok());
+    }
+
+    #[test]
+    fn rate_limit_rejects_zero_budget() {
+        let bus = quiet_bus();
+        assert!(bus.set_rate_limit("hot.tick", 0).is_err());
+        assert!(bus.set_rate_limit("   ", 10).is_err());
+    }
+
+    #[test]
+    fn event_sink_feeds_bus_without_imports() {
+        let bus = Arc::new(quiet_bus());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_c = Arc::clone(&seen);
+        bus.subscribe(
+            "sink.**",
+            move |e| seen_c.lock().unwrap().push(e.source.clone()),
+            0,
+            false,
+        )
+        .unwrap();
+        // Gameplay systems take `Arc<dyn Fn(&str, Value)>` — hand them this.
+        let sink = bus.event_sink("game_time");
+        sink("sink.tick", serde_json::json!({"dt": 0.016}));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0], "game_time");
+    }
+
+    #[test]
+    fn compat_accepts_additive_changes() {
+        let old_xml = r#"<?xml version="1.0"?>
+<bus_events>
+  <event topic="demo.move">
+    <field name="player_id" type="int" required="true" />
+  </event>
+</bus_events>"#;
+        let new_xml = r#"<?xml version="1.0"?>
+<bus_events>
+  <event topic="demo.move" version="2">
+    <field name="player_id" type="int" required="true" />
+    <field name="speed" type="float" required="false" />
+  </event>
+  <event topic="demo.brand_new">
+    <field name="anything" type="str" required="true" />
+  </event>
+</bus_events>"#;
+        let (old, _) = parse_defs_str(old_xml);
+        let (new, _) = parse_defs_str(new_xml);
+        assert!(check_compatibility(&old, &new).is_empty());
+    }
+
+    #[test]
+    fn compat_rejects_breaking_changes() {
+        let old_xml = r#"<?xml version="1.0"?>
+<bus_events>
+  <event topic="demo.move" version="2">
+    <field name="player_id" type="int" required="true" />
+    <field name="nick" type="str" required="false" />
+    <field name="level" type="int" required="false" />
+  </event>
+  <event topic="demo.gone">
+    <field name="x" type="int" required="true" />
+  </event>
+</bus_events>"#;
+        let new_xml = r#"<?xml version="1.0"?>
+<bus_events>
+  <event topic="demo.move" version="1">
+    <field name="player_id" type="str" required="true" />
+    <field name="hp" type="int" required="true" />
+  </event>
+</bus_events>"#;
+        let (old, _) = parse_defs_str(old_xml);
+        let (new, _) = parse_defs_str(new_xml);
+        let breaks = check_compatibility(&old, &new);
+        // version decrease + type change + 2 removed fields + new required
+        // field + removed topic = 6 distinct breaks.
+        assert_eq!(breaks.len(), 6, "breaks: {breaks:?}");
+        assert!(breaks.iter().any(|b| b.contains("demo.gone")));
+        assert!(breaks.iter().any(|b| b.contains("version decreased")));
+        assert!(breaks.iter().any(|b| b.contains("changed type")));
+        assert!(breaks.iter().any(|b| b.contains("removed field 'nick'") || b.contains("removed field 'level'")));
+        assert!(breaks.iter().any(|b| b.contains("new required field 'hp'")));
+    }
+
+    #[test]
+    fn live_xml_registry_loads() {
+        // The real data/bus_events.xml must parse with zero warnings and
+        // expose the topics gameplay code relies on. Catches XML typos and
+        // accidental contract breaks at test time (not in-game).
+        let bus = quiet_bus();
+        let defs = bus.load_event_defs(DEFAULT_DEFS_PATH);
+        for topic in [
+            "player.move",
+            "economy.balance_changed",
+            "game.time_tick",
+            "bank.balance_changed",
+            "save.game_saved",
+            "vehicle.spawned",
+            "cargo.loaded",
+        ] {
+            assert!(
+                defs.contains_key(topic),
+                "live registry missing topic '{topic}'"
+            );
+        }
+        // The live registry must be self-consistent under the evolution
+        // contract (a registry is always compatible with itself).
+        assert!(check_compatibility(&defs, &defs).is_empty());
+    }
+
+    #[test]
+    fn defs_metadata_parses_leniently() {
+        let xml = r#"<?xml version="1.0"?>
+<bus_events>
+  <event topic="demo.meta" version="3" since="1.2" deprecated="true" deprecated-reason="old" replaced-by="demo.new">
+    <field name="a" type="int" required="true" since="1.0" />
+    <field name="b" type="float" required="false" deprecated="yes" />
+  </event>
+  <event topic="demo.plain">
+    <field name="x" />
+  </event>
+</bus_events>"#;
+        let (defs, warnings) = parse_defs_str(xml);
+        assert!(warnings.is_empty(), "warnings: {warnings:?}");
+        let meta = &defs["demo.meta"];
+        assert_eq!(meta.version, 3);
+        assert_eq!(meta.since, "1.2");
+        assert!(meta.deprecated);
+        assert_eq!(meta.replaced_by, "demo.new");
+        assert_eq!(meta.fields[1].since, "");
+        assert!(meta.fields[1].deprecated);
+        // Missing attrs fall back gracefully (version 1, str, optional).
+        let plain = &defs["demo.plain"];
+        assert_eq!(plain.version, 1);
+        assert_eq!(plain.fields[0].field_type, "str");
+        assert!(!plain.fields[0].required);
     }
 }

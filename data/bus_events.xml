@@ -3,10 +3,30 @@
   bus_events.xml - MTT Central Command Bus known event definitions.
 
   Documents well-known topics so systems agree on payload shapes.
-  Validation is warn-only: emit()/post() still deliver on mismatch.
+  Validation is warn-only: emit()/post() still deliver on mismatch
+  (unless a topic trips its opt-in rate limit).
 
   Field types: int | float | bool | str | list
   required="true" fields must be present in dict payloads.
+
+  EXTENSIBILITY CONTRACT (how to add future features without breaking
+  old systems — enforced by check_compatibility() in engine_event_bus.rs):
+    1. NEVER rename or delete a topic. Deprecate instead:
+         <event topic="old.thing" deprecated="true"
+                deprecated-reason="..." replaced-by="new.thing">
+       and keep the old one emitting.
+    2. New fields MUST be optional: required="false". Old emitters that
+       don't send them must keep validating clean.
+    3. NEVER change a field's type, flip optional -> required, or remove
+       a field. (required -> optional relaxation is fine.)
+    4. Bump version="N" on every change to a topic.
+    5. Listeners MUST ignore unknown fields; emitters MUST fill every
+       required field.
+    6. New topics are always safe: pick a fresh domain.entity.verb name.
+  Optional metadata: version="1" since="..." deprecated="true|false"
+  deprecated-reason="..." replaced-by="..." on <event>; since="..."
+  deprecated="true|false" on <field>. Old entries without them parse
+  exactly as before (version defaults to 1).
 -->
 <bus_events>
   <!-- Player lifecycle (matches player_manager command shapes). -->

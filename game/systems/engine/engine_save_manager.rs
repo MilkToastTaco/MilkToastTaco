@@ -5,7 +5,9 @@
 //! in the [`SaveRegistry`](super::engine_save_registry::SaveRegistry) and the
 //! manager collects/restores their states:
 //!
-//! ```rust,no_run
+//! ```rust,ignore
+//! // ignore: doctests linking `mtt_game` can't build here — Bevy ships
+//! // staticlibs that rustdoc can't link (pre-existing workspace quirk).
 //! use mtt_game::engine::engine_save_manager::SaveManager;
 //! use mtt_game::engine::engine_save_registry::SaveRegistry;
 //! use std::path::PathBuf;

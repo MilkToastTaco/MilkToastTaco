@@ -21,6 +21,7 @@ use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 
 pub mod avatar;
+pub mod bus;
 pub mod collision;
 pub mod day_cycle;
 pub mod drive;
@@ -39,6 +40,15 @@ pub mod terrain;
 pub mod usable_items;
 pub mod vehicles;
 pub mod walk;
+
+// The central event bus + save codec/registry/manager live under
+// `game/systems/engine/` (pure logic, no Bevy dependency). Wired here so
+// the Bevy game shares one process-wide bus: systems shout via
+// `EventBus::emit`/`post`, others listen via `subscribe`, and gameplay
+// sims plug their `EventSink`s in with `bus.event_sink("source")` —
+// nobody imports anybody.
+#[path = "../systems/engine/mod.rs"]
+pub mod engine;
 
 // The data-driven vehicle sim lives under `game/systems/` (see
 // `game/systems/gameplay/vehicle_system/`). It is wired here so the Bevy
@@ -62,6 +72,7 @@ pub mod item_system;
 
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
+pub use bus::{BusResource, EventBusPlugin, bus_sink_for};
 pub use day_cycle::{DayCyclePlugin, TimeOfDay};
 pub use drive::{DriveInput, DriveParams, DriveState, HeadlightMount, PlayerTruck};
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
@@ -125,6 +136,11 @@ pub fn run() {
         // `data/usable_items.xml` (on foot only, infinite ammo). Separate
         // call: the tuple below is already at the 15-plugin cap.
         .add_plugins(usable_items::UsableItemsPlugin)
+        // Central event bus: one shared instance (`BusResource`) + a
+        // per-frame deferred-queue drain. Gameplay sims plug their
+        // `EventSink`s in with `bus_sink_for(&bus.0, "source")` — nobody
+        // imports anybody. Separate call: same 15-plugin tuple cap.
+        .add_plugins(bus::EventBusPlugin)
         .add_plugins((
             drive::DrivePlugin,
             walk::WalkPlugin,

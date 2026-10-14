@@ -7,7 +7,9 @@
 //! registry without ever importing individual systems directly. Wiring a new
 //! system up for saves is one `register` call in that system's own module.
 //!
-//! ```rust
+//! ```rust,ignore
+//! // ignore: doctests linking `mtt_game` can't build here — Bevy ships
+//! // staticlibs that rustdoc can't link (pre-existing workspace quirk).
 //! use mtt_game::engine::engine_save_registry::{FnProvider, SaveRegistry};
 //! use serde_json::json;
 //! use std::sync::{Arc, Mutex};
@@ -96,7 +98,9 @@ pub type LoadFn = Box<dyn Fn(&SaveState) -> Result<(), String> + Send + Sync>;
 
 /// Closure-based provider so systems don't need a newtype just to register.
 ///
-/// ```rust
+/// ```rust,ignore
+/// // ignore: doctests linking `mtt_game` can't build here (Bevy-staticlib
+/// // rustdoc quirk, pre-existing).
 /// use mtt_game::engine::engine_save_registry::{FnProvider, SaveProvider};
 /// use serde_json::json;
 /// let p = FnProvider::new("demo", || Ok(json!({})), |_| Ok(()), vec![]).unwrap();

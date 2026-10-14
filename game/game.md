@@ -58,6 +58,13 @@
 - Day clock: `src/day_cycle.rs` (`DayCyclePlugin`, `TimeOfDay` resource —
   24h wrap, auto-cycle + speed, paused in the editor). Lighting reads it;
   the dormant calendar sim can feed it later with one bridge system.
+- Event bus: `src/bus.rs` (`EventBusPlugin` + shared `BusResource`) over
+  `systems/engine/engine_event_bus.rs` — one pub/sub pipe every system
+  shouts/listen through (`emit` now, `post` for end-of-frame, drained in
+  `Last`). Gameplay sims plug their `EventSink`s in with
+  `bus_sink_for(&bus.0, "source")`, so new features connect without
+  importing (or breaking) old ones — see `docs/bus.md` for the
+  add-only evolution rules (`data/bus_events.xml`).
 - Lighting + shadows: `src/lighting.rs` (`LightingPlugin`, real-time 2D
   lights via `bevy_firefly`) — auto day/night cycle (ambient brightness +
   tint, moon fill trailing the camera), per-vehicle headlight cone
