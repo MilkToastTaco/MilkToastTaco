@@ -1,4 +1,12 @@
-# Fixes Needed:
+# Current To-Do:
+
+## 3D related:
+- [ ] Should improve the player controller. (Smoother movement, better physics, etc)
+
+
+# Old To-Do (Python Era ~):
+
+## Fixes Needed:
 - [x] Fix broken main:run → main:main entry point in pyproject.toml
 - [x] Fix missing Callable import in dashboardv5.py
 - [x] Fix incorrect orchestrator imports so package imports work reliably
@@ -31,7 +39,7 @@ bus.py:288-297,331-341: payload=payload, no copy. (Central Command Bus System)
 - [ ] history(limit=N) returns oldest N, not newest N (Central Command Bus System)
 
 
-# Command Bus System Problems:
+## Command Bus System Problems:
 - [ ] inventory.changed and game.tick are in bus_events.xml but have zero emitters. Next wiring: inventory_manager -> inventory.changed, gametime_manager -> game.tick.
 - [ ] list_subscriptions(include_internal=...) checks _mtt_diag_tap but nothing ever sets it — dead filter.
 - [ ] load_event_defs: empty registry isn't cached (if ... and _EVENT_DEFS), so missing file re-warns every emit. attach_world double-attach silently ignores new flags
@@ -39,5 +47,5 @@ bus.py:288-297,331-341: payload=payload, no copy. (Central Command Bus System)
 - [ ] No per-topic rate limit / spam guard — ecs.tick + ** bridge to output will flood dashboards. Keep bridge default-narrow, e.g. enable_output_bridge("player.**")
 
 
-# Rust <-> Python Bridge (`launcher/`)
+## Rust <-> Python Bridge (`launcher/`)
 - [ ] Confirm what happens if the python bridge dies. Should handle it gracefully and possibly auto restart it? :D
