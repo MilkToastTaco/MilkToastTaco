@@ -396,6 +396,9 @@ impl LauncherApp {
         self.patch_notes_error = error.unwrap_or_default();
     }
 
+    // Kept for the upcoming Experimental 3D button (direct launch,
+    // no save picker). Unused until the new renderer lands.
+    #[allow(dead_code)]
     fn launch_game(&mut self, mode_arg: &str) {
         self.launch_game_with_save(mode_arg, None, None);
     }
@@ -656,7 +659,9 @@ impl LauncherApp {
             self.save_menu_error = "No profile selected.".to_string();
             return;
         };
-        self.launch_game_with_save("career", Some(pid), Some(slot));
+        // Classic = the current 2D renderer (game ignores the mode string
+        // for now; "classic" keeps it distinct from the future 3D mode).
+        self.launch_game_with_save("classic", Some(pid), Some(slot));
     }
 
     fn delete_career_save(&mut self, slot: u8) {
@@ -2348,25 +2353,23 @@ impl eframe::App for LauncherApp {
                     ui.separator();
 
                     if ui
-                        .add_sized([220.0, 32.0], egui::Button::new("Play Career Mode"))
+                        .add_sized([220.0, 32.0], egui::Button::new("Play (Classic)"))
                         .clicked()
                     {
                         self.open_career_saves();
                     }
                     if ui
-                        .add_sized([220.0, 32.0], egui::Button::new("Play Multiplayer Mode"))
-                        .clicked()
-                    {
-                        self.launch_game("multiplayer");
-                    }
-                    if ui
                         .add_sized(
                             [220.0, 32.0],
-                            egui::Button::new("Play Military Campaigns"),
+                            egui::Button::new("Play (Experimental 3D)"),
                         )
                         .clicked()
                     {
-                        self.launch_game("military");
+                        // Future 3D renderer lives here — stubbed until the
+                        // new renderer lands (next step after this change).
+                        self.status_message =
+                            "Experimental 3D renderer is coming soon — stay tuned!"
+                                .to_string();
                     }
 
                     ui.add_space(15.0);
