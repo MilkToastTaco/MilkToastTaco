@@ -24,10 +24,17 @@
     sand/grass/rock/snow height paint with slope darkening, and planar UVs.
     Resolution is clamped (1..=256) so wild configs can't blow up. Pure +
     tested.
-  - `terrain/mod.rs`: `TerrainConfig` resource (size, resolution, height
-    scale, seed, octaves), `Terrain` component (live config copy for future
-    editor brushes), `TerrainPlugin` (spawn once + `T` regrows the land
-    with a fresh seed — same rebuild path the editor will use).
+  - `terrain/mod.rs`: `TerrainConfig` resource (total size, chunk tiling,
+    per-chunk resolution, height scale, seed, octaves), `Terrain` component
+    (live config copy for future editor brushes), `TerrainChunk` component
+    (which tile this entity draws), `TerrainPlugin` (spawns one mesh entity
+    per chunk + `T` regrows all tiles with a fresh seed — same rebuild path
+    the editor will use).
+- Chunking: the demo world tiles **5x5 chunks** over a 100x100 footprint
+  (64 quads per chunk side). Seams are invisible by construction — every
+  tile samples the same global noise at shared edge coordinates, so heights,
+  normals, and paint agree across borders with no stitching pass (pinned by
+  the `neighbour_chunks_share_seamless_edges` test).
 - Controls: `WASD`/arrows walk (screen-relative under the follow cam),
   `Shift` sprints, `Esc` quits (matches the 2D game), `T` grows a fresh
   landscape. Window is titled "Milk Toast Taco — Experimental 3D".

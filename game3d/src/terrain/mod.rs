@@ -19,7 +19,7 @@ pub mod height_source;
 pub mod mesh;
 
 pub use height_source::{FlatHeightSource, HeightSource, NoiseHeightSource};
-pub use mesh::{build_terrain_mesh, sample_normal};
+pub use mesh::{build_chunk_mesh, build_terrain_mesh, chunk_count, chunk_origin, chunk_size, sample_normal};
 
 // Grid resolution guards: 1 quad at minimum, 256 (66k verts) at maximum
 // so a typo'd config can't eat all the RAM.
@@ -28,11 +28,17 @@ pub const MAX_RESOLUTION: u32 = 256;
 
 /// Every knob that shapes the land. Edit the resource live (or per-entity
 /// via [`Terrain`]) then rebuild the mesh — nothing is baked or hardcoded.
+///
+/// `size` is the TOTAL footprint; it is tiled into `chunks` (x by z) chunk
+/// meshes, each `resolution` quads per side. `chunks` 1x1 is exactly the old
+/// single-mesh behaviour.
 #[derive(Resource, Clone, Debug)]
 pub struct TerrainConfig {
-    /// World-space footprint of the land (x by z).
+    /// Total world-space footprint of the land (x by z).
     pub size: Vec2,
-    /// Grid quads per side (verts = (resolution+1)^2).
+    /// Chunk tiling (x by z). 5x5 = 25 chunk meshes over `size`.
+    pub chunks: UVec2,
+    /// Grid quads per chunk side (verts per chunk = (resolution+1)^2).
     pub resolution: u32,
     /// Height amplitude: noise land spans roughly `0..=height_scale`.
     pub height_scale: f32,
@@ -45,8 +51,9 @@ pub struct TerrainConfig {
 impl Default for TerrainConfig {
     fn default() -> Self {
         Self {
-            size: Vec2::new(40.0, 40.0),
-            resolution: 96,
+            size: Vec2::new(100.0, 100.0),
+            chunks: UVec2::new(5, 5),
+            resolution: 64,
             height_scale: 3.0,
             seed: 1337,
             octaves: 4,
@@ -54,12 +61,19 @@ impl Default for TerrainConfig {
     }
 }
 
-/// Marker + live copy of the config on the terrain entity. Systems that
-/// want to reshape the land (editor brushes, erosion, ...) edit this and
-/// rebuild the entity's mesh with [`build_terrain_mesh`].
+/// Marker + live copy of the config on each terrain chunk entity. Systems
+/// that want to reshape the land (editor brushes, erosion, ...) edit this
+/// and rebuild the entity's mesh with [`build_chunk_mesh`].
 #[derive(Component, Clone, Debug)]
 pub struct Terrain {
     pub config: TerrainConfig,
+}
+
+/// Which tile of the [`TerrainConfig`] grid this chunk entity draws
+/// (`(0, 0)` is the min-x/min-z corner chunk).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerrainChunk {
+    pub coord: IVec2,
 }
 
 /// Build the [`NoiseHeightSource`] a config describes. One place maps
@@ -85,9 +99,9 @@ impl Plugin for TerrainPlugin {
     }
 }
 
-// One-shot: sample the configured source into a mesh entity. Base colour
-// stays white so the mesher's per-vertex landscape paint shows through
-// un-tinted; full roughness keeps the sun soft, not plasticky.
+// One-shot: tile the configured footprint into one mesh entity per chunk.
+// Base colour stays white so the mesher's per-vertex landscape paint shows
+// through un-tinted; full roughness keeps the sun soft, not plasticky.
 fn spawn_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -95,25 +109,35 @@ fn spawn_terrain(
     config: Res<TerrainConfig>,
 ) {
     let source = source_for(&config);
-    let mesh = build_terrain_mesh(&config, &source);
-    commands.spawn((
-        Terrain { config: config.clone() },
-        Mesh3d(meshes.add(mesh)),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            perceptual_roughness: 1.0,
-            ..default()
-        })),
-    ));
+    let count = chunk_count(&config);
+    // One shared material for every chunk (same paint everywhere).
+    let material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        perceptual_roughness: 1.0,
+        ..default()
+    });
+    for cx in 0..count.x as i32 {
+        for cz in 0..count.y as i32 {
+            let coord = IVec2::new(cx, cz);
+            commands.spawn((
+                Terrain {
+                    config: config.clone(),
+                },
+                TerrainChunk { coord },
+                Mesh3d(meshes.add(build_chunk_mesh(&config, &source, coord))),
+                MeshMaterial3d(material.clone()),
+            ));
+        }
+    }
 }
 
 // Demo editing flow: `T` grows a whole new landscape (seed + 1) by
-// rebuilding the live mesh in place — same call path the future editor
-// brushes will use, just with a different config change.
+// rebuilding every live chunk mesh in place — same call path the future
+// editor brushes will use, just with a different config change.
 fn regenerate_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut config: ResMut<TerrainConfig>,
-    mut terrain: Query<(&mut Terrain, &Mesh3d)>,
+    mut terrain: Query<(&mut Terrain, &TerrainChunk, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     if !keys.just_pressed(KeyCode::KeyT) {
@@ -121,10 +145,10 @@ fn regenerate_on_key(
     }
     config.seed = config.seed.wrapping_add(1);
     let source = source_for(&config);
-    for (mut marker, handle) in terrain.iter_mut() {
+    for (mut marker, chunk, handle) in terrain.iter_mut() {
         marker.config = config.clone();
         if let Some(mut mesh) = meshes.get_mut(&handle.0) {
-            *mesh = build_terrain_mesh(&config, &source);
+            *mesh = build_chunk_mesh(&config, &source, chunk.coord);
         }
     }
 }
@@ -140,6 +164,8 @@ mod tests {
         assert!(config.size.x > 0.0 && config.size.y > 0.0);
         assert!((MIN_RESOLUTION..=MAX_RESOLUTION).contains(&config.resolution));
         assert!(config.height_scale > 0.0);
+        // The demo world tiles 5x5 chunks over the footprint.
+        assert_eq!(chunk_count(&config), UVec2::new(5, 5));
     }
 
     // Config maps 1:1 onto its noise source (spawn/regen agree by design).

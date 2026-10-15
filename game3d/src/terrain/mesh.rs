@@ -59,18 +59,83 @@ pub fn sample_normal(source: &dyn HeightSource, x: f32, z: f32, eps: f32) -> Vec
     Vec3::new(-dx / (2.0 * e), 1.0, -dz / (2.0 * e)).normalize()
 }
 
+/// How many chunk tiles per axis (1x1 minimum — zeros clamp up, so a
+/// half-filled config still draws the whole footprint as one chunk).
+pub fn chunk_count(config: &TerrainConfig) -> UVec2 {
+    UVec2::new(config.chunks.x.max(1), config.chunks.y.max(1))
+}
+
+/// World-space footprint of one chunk tile.
+pub fn chunk_size(config: &TerrainConfig) -> Vec2 {
+    let count = chunk_count(config).as_vec2();
+    Vec2::new(config.size.x / count.x, config.size.y / count.y)
+}
+
+/// World-space min corner of chunk `coord` (`(0, 0)` = min-x/min-z tile).
+/// Neighbouring chunks derive their shared edge from this same arithmetic
+/// over the same global source, so edge vertices coincide and heights,
+/// normals, and paint all agree — that shared sampling is what makes seams
+/// invisible (no stitching pass needed).
+pub fn chunk_origin(config: &TerrainConfig, coord: IVec2) -> Vec2 {
+    let size = chunk_size(config);
+    Vec2::new(
+        coord.x as f32 * size.x - config.size.x * 0.5,
+        coord.y as f32 * size.y - config.size.y * 0.5,
+    )
+}
+
 /// Build the terrain mesh for `config`, sampling `source`.
 ///
-/// Grid is centred on the origin, y-up, `resolution` quads per side
-/// (clamped to [`MIN_RESOLUTION`]..=[`MAX_RESOLUTION`] so a wild config
-/// can't allocate the moon). Vertex colours carry the landscape paint
-/// (Bevy's PBR multiplies them over the material automatically) with
-/// steeper slopes darkened for extra relief.
+/// Single grid centred on the origin covering the whole footprint, y-up,
+/// `resolution` quads per side (clamped to [`MIN_RESOLUTION`]
+/// ..=[`MAX_RESOLUTION`] so a wild config can't allocate the moon).
+/// Vertex colours carry the landscape paint (Bevy's PBR multiplies them
+/// over the material automatically) with steeper slopes darkened for extra
+/// relief. Kept for tests and one-shot previews; the game tiles
+/// [`build_chunk_mesh`] instead.
 pub fn build_terrain_mesh(config: &TerrainConfig, source: &dyn HeightSource) -> Mesh {
-    let res = config.resolution.clamp(MIN_RESOLUTION, MAX_RESOLUTION) as usize;
+    build_grid(
+        Vec2::new(-config.size.x * 0.5, -config.size.y * 0.5),
+        config.size,
+        config.resolution,
+        config.height_scale,
+        source,
+    )
+}
+
+/// Build one chunk tile's mesh: same grid as [`build_terrain_mesh`] but
+/// covering just `coord`'s tile of the footprint (see [`chunk_origin`]).
+/// Because every tile samples the same global source at shared edge
+/// coordinates, neighbouring tiles meet seamlessly.
+pub fn build_chunk_mesh(
+    config: &TerrainConfig,
+    source: &dyn HeightSource,
+    coord: IVec2,
+) -> Mesh {
+    build_grid(
+        chunk_origin(config, coord),
+        chunk_size(config),
+        config.resolution,
+        config.height_scale,
+        source,
+    )
+}
+
+// Shared grid builder: `origin` is the tile's min corner, `size` its
+// footprint, `resolution` its quads per side. Everything (positions,
+// heights, normals, paint) derives from sampling `source` at world
+// coordinates, so any two tiles covering the same point agree exactly.
+fn build_grid(
+    origin: Vec2,
+    size: Vec2,
+    resolution: u32,
+    height_scale: f32,
+    source: &dyn HeightSource,
+) -> Mesh {
+    let res = resolution.clamp(MIN_RESOLUTION, MAX_RESOLUTION) as usize;
     let n = res + 1; // verts per side
-    let cell_x = config.size.x / res as f32;
-    let cell_z = config.size.y / res as f32;
+    let cell_x = size.x / res as f32;
+    let cell_z = size.y / res as f32;
 
     let mut positions = Vec::with_capacity(n * n);
     let mut normals = Vec::with_capacity(n * n);
@@ -79,14 +144,14 @@ pub fn build_terrain_mesh(config: &TerrainConfig, source: &dyn HeightSource) -> 
 
     for iz in 0..n {
         for ix in 0..n {
-            // World-space sample point, grid centred on the origin.
-            let x = -config.size.x * 0.5 + ix as f32 * cell_x;
-            let z = -config.size.y * 0.5 + iz as f32 * cell_z;
+            // World-space sample point inside this tile.
+            let x = origin.x + ix as f32 * cell_x;
+            let z = origin.y + iz as f32 * cell_z;
             let h = source.height(x, z);
             let normal = sample_normal(source, x, z, cell_x.min(cell_z));
             // Normalised height for paint (guard a zero-scale config).
-            let h01 = if config.height_scale > 0.0 {
-                (h / config.height_scale).clamp(0.0, 1.0)
+            let h01 = if height_scale > 0.0 {
+                (h / height_scale).clamp(0.0, 1.0)
             } else {
                 0.0
             };
@@ -138,6 +203,7 @@ pub fn build_terrain_mesh(config: &TerrainConfig, source: &dyn HeightSource) -> 
 mod tests {
     use super::super::height_source::FlatHeightSource;
     use super::*;
+    use bevy::render::mesh::{MeshVertexAttribute, VertexAttributeValues};
 
     fn flat_config() -> TerrainConfig {
         TerrainConfig {
@@ -207,5 +273,109 @@ mod tests {
         let mesh = build_terrain_mesh(&config, &FlatHeightSource { height: 0.0 });
         let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
         assert_eq!(pos.len(), (MAX_RESOLUTION as usize + 1).pow(2));
+    }
+
+    fn chunked_config() -> TerrainConfig {
+        TerrainConfig {
+            size: Vec2::new(10.0, 10.0),
+            chunks: UVec2::new(2, 2),
+            resolution: 4,
+            height_scale: 5.0,
+            ..TerrainConfig::default()
+        }
+    }
+
+    // Read one attribute row (position/normal) out of a mesh.
+    fn attr_row(mesh: &Mesh, attr: MeshVertexAttribute, vert: usize) -> [f32; 3] {
+        mesh.attribute(attr).unwrap().as_float3().unwrap()[vert]
+    }
+
+    // Neighbouring chunk tiles share their edge exactly: same positions,
+    // same normals, same paint — no visible seam. The whole tiling stands
+    // on this test (heights come from one global source, sampled at shared
+    // edge coordinates, so both sides must agree).
+    #[test]
+    fn neighbour_chunks_share_seamless_edges() {
+        use super::super::height_source::NoiseHeightSource;
+        let config = chunked_config();
+        let src = NoiseHeightSource { height_scale: 5.0, seed: 42, octaves: 3 };
+        let n = config.resolution as usize + 1;
+        // West/east neighbours: left tile's max-x column vs right tile's
+        // min-x column, row by row.
+        let west = build_chunk_mesh(&config, &src, IVec2::new(0, 0));
+        let east = build_chunk_mesh(&config, &src, IVec2::new(1, 0));
+        for row in 0..n {
+            let a = row * n + (n - 1); // west tile, right column
+            let b = row * n; // east tile, left column
+            for attr in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+                let pa = attr_row(&west, attr, a);
+                let pb = attr_row(&east, attr, b);
+                for k in 0..3 {
+                    assert!(
+                        (pa[k] - pb[k]).abs() < 1e-4,
+                        "seam row {} attr {:?} differs: {:?} vs {:?}",
+                        row, attr, pa, pb
+                    );
+                }
+            }
+            // Paint agrees too (colour is float4).
+            let ca = mesh_attr4(&west, Mesh::ATTRIBUTE_COLOR, a);
+            let cb = mesh_attr4(&east, Mesh::ATTRIBUTE_COLOR, b);
+            for k in 0..4 {
+                assert!(
+                    (ca[k] - cb[k]).abs() < 1e-4,
+                    "seam row {} colour differs: {:?} vs {:?}",
+                    row, ca, cb
+                );
+            }
+        }
+        // South/north neighbours, same deal along z.
+        let south = build_chunk_mesh(&config, &src, IVec2::new(0, 0));
+        let north = build_chunk_mesh(&config, &src, IVec2::new(0, 1));
+        for col in 0..n {
+            let a = (n - 1) * n + col; // south tile, far-z row
+            let b = col; // north tile, near-z row
+            let pa = attr_row(&south, Mesh::ATTRIBUTE_POSITION, a);
+            let pb = attr_row(&north, Mesh::ATTRIBUTE_POSITION, b);
+            for k in 0..3 {
+                assert!(
+                    (pa[k] - pb[k]).abs() < 1e-4,
+                    "z-seam col {} differs: {:?} vs {:?}",
+                    col, pa, pb
+                );
+            }
+        }
+    }
+
+    // Read one float4 attribute row (vertex colours) out of a mesh.
+    fn mesh_attr4(mesh: &Mesh, attr: MeshVertexAttribute, vert: usize) -> [f32; 4] {
+        match mesh.attribute(attr).unwrap() {
+            VertexAttributeValues::Float32x4(rows) => rows[vert],
+            other => panic!("expected Float32x4 colours, got {:?}", other),
+        }
+    }
+
+    // Chunk tiles cover the footprint exactly: origins step by one chunk
+    // size, and the far tile's far edge lands on the footprint edge.
+    #[test]
+    fn chunk_tiling_covers_footprint() {
+        let config = chunked_config();
+        assert_eq!(chunk_count(&config), UVec2::new(2, 2));
+        assert_eq!(chunk_size(&config), Vec2::new(5.0, 5.0));
+        assert_eq!(chunk_origin(&config, IVec2::new(0, 0)), Vec2::new(-5.0, -5.0));
+        assert_eq!(chunk_origin(&config, IVec2::new(1, 1)), Vec2::new(0.0, 0.0));
+        // Far edge of the far tile == footprint edge.
+        let far = chunk_origin(&config, IVec2::new(1, 1)) + chunk_size(&config);
+        assert_eq!(far, Vec2::new(5.0, 5.0));
+    }
+
+    // Zero chunk counts clamp up to a single tile (no divide-by-zero).
+    #[test]
+    fn zero_chunks_clamp_to_one() {
+        let mut config = chunked_config();
+        config.chunks = UVec2::ZERO;
+        assert_eq!(chunk_count(&config), UVec2::ONE);
+        let mesh = build_chunk_mesh(&config, &FlatHeightSource { height: 1.0 }, IVec2::ZERO);
+        assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().len(), 5 * 5);
     }
 }
