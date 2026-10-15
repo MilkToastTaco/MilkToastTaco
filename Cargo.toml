@@ -5,6 +5,8 @@
 #   `--mode=`/`--profile=`/`--save=` to the game and spawns it).
 # - `game/`     — mtt_game, the game itself (Bevy 2D top-down driving +
 #   minimal egui overlay via bevy_egui).
+# - `game3d/`    — mtt_game3d, the experimental 3D renderer
+#   (Bevy 3D proof-of-concept: spinning-cube lighting demo).
 #
 # The eframe/egui game UI era is archived under `archive/game_eframe/`
 # (systems, configurator, detached-renderer protocol and all).
@@ -16,9 +18,10 @@
 # (bare `cargo build` only builds the default member below)
 # Run the launcher:   `cargo run` (default) or `cargo run -p mtt_launcher`
 # Run the game alone: `cargo run -p mtt_game`
+# Run the 3D demo:    `cargo run -p mtt_game3d`
 
 [workspace]
-members = ["launcher", "game"]
+members = ["launcher", "game", "game3d"]
 # Bare `cargo run` / `cargo build` / `cargo test` target the launcher,
 # which is the main entry point (it spawns the game itself).
 default-members = ["launcher"]

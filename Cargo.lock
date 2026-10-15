@@ -4815,6 +4815,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtt_game3d"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "mtt_launcher"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,16 @@
+[package]
+name = "mtt_game3d"
+version = "0.1.0"
+edition = "2021"
+description = "Milk Toast Taco — experimental 3D renderer (Bevy 3D proof-of-concept)."
+
+[[bin]]
+name = "mtt_game3d"
+path = "src/main.rs"
+
+[lib]
+name = "mtt_game3d"
+path = "src/lib.rs"
+
+[dependencies]
+bevy = { workspace = true }
