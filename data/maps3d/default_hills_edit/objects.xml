@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<objects>
+    <object id="old-rock" kind="rock" x="6.000" y="2.616" z="9.000" yaw="0.500" scale="1.500" />
+    <object id="lone-pine" kind="tree" x="-7.000" y="1.317" z="-5.000" yaw="0.000" scale="2.000" />
+    <object id="hut" kind="house" x="12.000" y="4.000" z="-10.000" yaw="1.200" scale="2.500" />
+</objects>

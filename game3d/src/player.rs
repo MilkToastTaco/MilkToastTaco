@@ -14,7 +14,8 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
-use crate::terrain::Terrain;
+use crate::editor::EditorState;
+use crate::terrain::{HeightSource, Terrain};
 use crate::maps::TerrainHeights;
 
 // Walk speed in world units per second.
@@ -45,9 +46,9 @@ pub struct Player;
 #[derive(Component)]
 struct PlayerHeading(f32);
 
-/// Marker on the chase camera so the follow system finds it.
+/// Marker on the chase camera so follow + editor systems find it.
 #[derive(Component)]
-struct FollowCamera;
+pub struct FollowCamera;
 
 /// Read the WASD/arrows wish direction (x = strafe, y = forward/back).
 /// Screen-relative under the fixed follow cam: W is up-screen (-z).
@@ -133,7 +134,7 @@ fn spawn_player(
     mut materials: ResMut<Assets<StandardMaterial>>,
     heights: Res<TerrainHeights>,
 ) {
-    let y = heights.source.height(0.0, 6.0) + STAND_OFFSET;
+    let y = heights.height(0.0, 6.0) + STAND_OFFSET;
     commands.spawn((
         Player,
         PlayerHeading(0.0),
@@ -163,8 +164,13 @@ fn move_player(
     keys: Res<ButtonInput<KeyCode>>,
     terrain: Query<&Terrain>,
     heights: Res<TerrainHeights>,
+    editor: Res<EditorState>,
     mut players: Query<(&mut Transform, &mut PlayerHeading), With<Player>>,
 ) {
+    // Frozen while the editor is open (the orbit rig owns movement then).
+    if editor.open {
+        return;
+    }
     let Some(land) = terrain.iter().next() else {
         return;
     };
@@ -185,7 +191,7 @@ fn move_player(
         }
         // Feet on the hills, every frame (land may regrow under you on T).
         transform.translation.y =
-            heights.source.height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
+            heights.height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
     }
 }
 
@@ -194,8 +200,13 @@ fn move_player(
 fn follow_camera(
     time: Res<Time>,
     players: Query<&Transform, With<Player>>,
+    editor: Res<EditorState>,
     mut cameras: Query<&mut Transform, (With<FollowCamera>, Without<Player>)>,
 ) {
+    // Yields to the editor's orbit rig while open.
+    if editor.open {
+        return;
+    }
     let Some(body) = players.iter().next() else {
         return;
     };

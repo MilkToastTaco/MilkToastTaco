@@ -11,23 +11,26 @@
 //!
 //! [`run`] composes everything for the thin `src/main.rs` binary entry.
 //!
-//! The demo window pairs the spinning cube with two systems:
-//! [`terrain`] (heightmap hills the sun + shadows prove out on) and
-//! [`player`] (a WASD walker glued to those hills with a follow camera).
-//! [`maps`] loads the authored world (`data/maps3d/`) up front and feeds
-//! both systems their land.
+//! The demo window pairs the spinning cube with three systems:
+//! [`terrain`] (heightmap hills the sun + shadows prove out on),
+//! [`player`] (a WASD walker glued to those hills with a follow camera),
+//! and [`maps`] (the authored world both sample). [`editor`] opens an
+//! in-game sculpt panel over the top of it all.
 
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
+use bevy_egui::EguiPlugin;
 
+use editor::{EditorPlugin, EditorState};
 use maps::MapsPlugin;
 use player::PlayerPlugin;
 use terrain::TerrainPlugin;
 
-// The terrain + player + map systems live in their own modules (config +
-// height sources + mesher / walker + follow cam / authored map folders),
-// not inline here — they are meant to grow (smooth voxels, vehicles,
-// editor, ...) without touching this file.
+// The terrain + player + map + editor systems live in their own modules
+// (config + height sources + mesher / walker + follow cam / authored map
+// folders / sculpt panel), not inline here — they are meant to grow
+// (smooth voxels, vehicles, editor tools, ...) without touching this file.
+pub mod editor;
 pub mod maps;
 pub mod player;
 pub mod terrain;
@@ -106,18 +109,29 @@ fn spin_cube(time: Res<Time>, mut query: Query<(&mut Transform, &mut SpinAngle),
     }
 }
 
-// `Esc` quits the demo window (matches the 2D game's quit key).
-fn quit_on_esc(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>) {
+// `Esc` quits the demo window (matches the 2D game's quit key) — unless
+// the editor is open, which closes first like the 2D editor's manners.
+fn quit_on_esc(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut exit: MessageWriter<AppExit>,
+    mut editor: ResMut<EditorState>,
+) {
     if keys.just_pressed(KeyCode::Escape) {
-        exit.write(AppExit::Success);
+        if editor.open {
+            editor.open = false;
+            editor.sculpting = false;
+        } else {
+            exit.write(AppExit::Success);
+        }
     }
 }
 
 // Entry point shared by the binary: 3D Bevy window (titled as the
 // experimental renderer) + authored map + terrain land + walker + demo
-// cube + spin + follow cam + Esc-to-quit. `--map=<id>` picks the world,
-// `WASD`/arrows walk, `Shift` sprints, `T` regrows procedural land.
-// Blocking — `main` is the only caller.
+// cube + spin + follow cam + in-game sculpt editor + Esc-to-quit.
+// `--map=<id>` picks the world, `WASD`/arrows walk, `Shift` sprints,
+// `E` sculpts, `T` regrows procedural land. Blocking — `main` is the
+// only caller.
 pub fn run() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -130,6 +144,7 @@ pub fn run() {
         // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
         // build(), before terrain/player startup systems run.
         .add_plugins((MapsPlugin, TerrainPlugin, PlayerPlugin))
+        .add_plugins((EguiPlugin::default(), EditorPlugin))
         .add_systems(Startup, setup_scene)
         .add_systems(Update, (spin_cube, quit_on_esc))
         .run();

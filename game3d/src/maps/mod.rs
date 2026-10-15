@@ -21,7 +21,6 @@
 //! plugin's startup system runs, so terrain/player never race the map.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use bevy::prelude::*;
 
@@ -32,15 +31,16 @@ use crate::terrain::{
 pub mod heightmap;
 pub mod objects;
 
-pub use heightmap::{GridHeightSource, HeightGrid, parse_heights_csv};
-pub use objects::{MapObject, kind_color, parse_objects_xml};
+pub use heightmap::{BrushOp, GridHeightSource, HeightGrid, bake_grid, parse_heights_csv};
+pub use objects::{MapObject, kind_color, parse_objects_xml, serialize_objects};
 
 /// Active map when nothing (or nothing valid) is requested.
 pub const DEFAULT_MAP_ID: &str = "default_hills";
 
 // Only these characters survive into a map id (mirrors the 2D game's asset
-// stem sanitiser, so `--map=` can never escape `data/maps3d/`).
-fn sanitise_id(raw: &str) -> String {
+// stem sanitiser, so `--map=` and the editor's save field can never escape
+// `data/maps3d/`).
+pub fn sanitise_id(raw: &str) -> String {
     raw.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
         .collect()
@@ -172,11 +172,44 @@ impl MapDef {
 }
 
 /// The ONE active height function for the whole game: terrain meshes it,
-/// the player ground-clamps to it, future physics will too. Rebuilt on map
-/// load (and on `T` for procedural maps), never per-frame.
+/// the player ground-clamps to it, the editor sculpts it, future physics
+/// will too. Either live noise or a sculptable grid — the map loader picks
+/// at startup, the editor bakes noise into a grid on open. Rebuilt on map
+/// load (and on `T` for noise land), never per-frame.
 #[derive(Resource)]
 pub struct TerrainHeights {
-    pub source: Arc<dyn HeightSource>,
+    pub kind: HeightsKind,
+}
+
+/// The two shapes land takes. `Noise` is the procedural base (and the
+/// future editor's starting clay); `Grid` is authored/sculpted land the
+/// editor can push around cell by cell.
+pub enum HeightsKind {
+    Noise(NoiseHeightSource),
+    Grid(HeightGrid),
+}
+
+impl HeightSource for TerrainHeights {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        match &self.kind {
+            HeightsKind::Noise(source) => source.height(x, z),
+            HeightsKind::Grid(grid) => grid.sample(x, z),
+        }
+    }
+}
+
+impl TerrainHeights {
+    /// Borrow the active land as a plain [`HeightSource`] (mesher, ground
+    /// clamps, picking all take `&dyn HeightSource`).
+    pub fn as_source(&self) -> &dyn HeightSource {
+        self
+    }
+
+    /// True while the land is still live noise (only then does `T` regrow
+    /// anything and only then does the editor need to bake a grid first).
+    pub fn is_noise(&self) -> bool {
+        matches!(self.kind, HeightsKind::Noise(_))
+    }
 }
 
 // --- map.xml parsing (lenient: per-key fallbacks, never a hard fail) ---
@@ -266,7 +299,7 @@ pub fn parse_map_xml(text: &str, id: &str) -> Result<MapDef, String> {
 /// folders/files and bad data warn on the console and fall back (per
 /// piece: bad heightmap -> noise, bad objects -> none, bad map.xml ->
 /// full builtin), so the game always boots onto land.
-pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, Arc<dyn HeightSource>) {
+pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
     let map_file = maps_dir.join(id).join("map.xml");
     let text = match std::fs::read_to_string(&map_file) {
         Ok(text) => text,
@@ -286,14 +319,19 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, Arc<dyn HeightSource>) {
         }
     };
     // Authored heights (optional): one grid over the whole footprint.
-    if let Some(grid) = load_height_grid(maps_dir, id, &def) {
-        def.grid_active = true;
-        load_objects(maps_dir, id, &mut def);
-        return (def.clone(), Arc::new(GridHeightSource { grid }));
-    }
+    let heights = match load_height_grid(maps_dir, id, &def) {
+        Some(grid) => {
+            def.grid_active = true;
+            TerrainHeights {
+                kind: HeightsKind::Grid(grid),
+            }
+        }
+        None => TerrainHeights {
+            kind: HeightsKind::Noise(noise_for(&def)),
+        },
+    };
     load_objects(maps_dir, id, &mut def);
-    let def_clone = def.clone();
-    (def, Arc::new(noise_for(&def_clone)))
+    (def, heights)
 }
 
 // Noise source a def describes (fallback + future editor clay).
@@ -305,9 +343,14 @@ fn noise_for(def: &MapDef) -> NoiseHeightSource {
     }
 }
 
-fn builtin_heights(def: MapDef) -> (MapDef, Arc<dyn HeightSource>) {
-    let def_clone = def.clone();
-    (def, Arc::new(noise_for(&def_clone)))
+fn builtin_heights(def: MapDef) -> (MapDef, TerrainHeights) {
+    let noise = noise_for(&def);
+    (
+        def,
+        TerrainHeights {
+            kind: HeightsKind::Noise(noise),
+        },
+    )
 }
 
 // Optional height grid: referenced CSV must parse to exactly the chunk
@@ -408,7 +451,7 @@ impl Plugin for MapsPlugin {
             }
         );
         app.insert_resource(def.terrain_config());
-        app.insert_resource(TerrainHeights { source: heights });
+        app.insert_resource(heights);
         app.insert_resource(def);
         app.add_systems(Startup, spawn_object_markers);
     }
@@ -426,7 +469,7 @@ fn spawn_object_markers(
     heights: Res<TerrainHeights>,
 ) {
     for obj in def.objects.iter() {
-        let ground = heights.source.height(obj.x, obj.z);
+        let ground = heights.height(obj.x, obj.z);
         let size = 0.8 * obj.scale;
         commands.spawn((
             obj.clone(),

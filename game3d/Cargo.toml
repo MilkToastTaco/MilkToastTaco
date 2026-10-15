@@ -14,4 +14,5 @@ path = "src/lib.rs"
 
 [dependencies]
 bevy = { workspace = true }
+bevy_egui = { workspace = true } # Editor panel overlay
 roxmltree = { workspace = true } # Lenient map.xml / objects.xml parsing

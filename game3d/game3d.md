@@ -53,9 +53,21 @@
     sampled by terrain + player alike. `T` only regrows procedural maps;
     hand-made land stays put.
 - Controls: `--map=<id>` picks the world, `WASD`/arrows walk
-  (screen-relative under the follow cam), `Shift` sprints, `Esc` quits
-  (matches the 2D game), `T` grows a fresh landscape.
-  Window is titled "Milk Toast Taco — Experimental 3D".
+  (screen-relative under the follow cam), `Shift` sprints, `E` opens the
+  editor, `Esc` closes the editor first (then quits), `T` regrows
+  procedural land (editor closed). Window is titled
+  "Milk Toast Taco — Experimental 3D".
+- Editor (`src/editor.rs` — in-game sculpt panel, phase 1 tools only):
+  press `E`, the walker freezes and the camera becomes an orbit rig
+  (`RMB`-drag orbit, wheel zoom, `WASD` pan). `LMB` sculpts with raise /
+  lower / flatten / smooth brushes (radius + strength sliders, tool-tinted
+  ring cursor), picking ray-marches the live height math (no GPU picking).
+  Opening bakes noise maps into an editable grid; dabs re-mesh only
+  overlapped tiles; `Ctrl+Z` undoes whole strokes (25 deep). Saving offers
+  both "save as new map" (fresh folder, never clobbers) and two-click
+  "overwrite this map" (atomic writes, version bump, objects carried over
+  with ground-baked y). Brushes, picking, dirty-tile math, and both
+  serializers round-trip through tests.
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue
   capsule walker with kinematic arcade movement. Terrain "collision" is
   ground-clamping — feet sample the exact same `HeightSource` the mesher

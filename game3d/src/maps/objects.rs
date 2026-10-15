@@ -34,6 +34,38 @@ pub fn kind_color(kind: &str) -> Color {
     }
 }
 
+// XML-escape the tiny strings authors can type (ids/kinds).
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Serialize objects back to an objects XML document (the editor's save
+/// path). Every row carries an explicit `y` (callers bake ground-clamped
+/// rows first), three decimals, one row per line. Round-trips through
+/// [`parse_objects_xml`].
+pub fn serialize_objects(objects: &[MapObject]) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<objects>\n",
+    );
+    for obj in objects {
+        out.push_str(&format!(
+            "    <object id=\"{}\" kind=\"{}\" x=\"{:.3}\" y=\"{:.3}\" z=\"{:.3}\" yaw=\"{:.3}\" scale=\"{:.3}\" />\n",
+            xml_escape(&obj.id),
+            xml_escape(&obj.kind),
+            obj.x,
+            obj.y.unwrap_or(0.0),
+            obj.z,
+            obj.yaw,
+            obj.scale,
+        ));
+    }
+    out.push_str("</objects>\n");
+    out
+}
+
 // Parse one f32 attribute, warning-flavoured: `None` when missing/bad.
 fn num(node: &roxmltree::Node, key: &str) -> Option<f32> {
     node.attribute(key)?.trim().parse::<f32>().ok().filter(|v| v.is_finite())
@@ -152,5 +184,21 @@ mod tests {
         assert_eq!(kind_color("tree"), Color::srgb(0.15, 0.45, 0.15));
         assert_eq!(kind_color("ROCK"), Color::srgb(0.5, 0.5, 0.52));
         assert_eq!(kind_color("mystery"), Color::srgb(1.0, 0.55, 0.15));
+    }
+
+    // Serialize-then-parse round-trips every field.
+    #[test]
+    fn serialize_roundtrips() {
+        let objects = vec![
+            MapObject { id: "a&b".to_string(), kind: "rock".to_string(), x: 1.5, y: Some(2.25), z: -3.0, yaw: 0.5, scale: 1.5 },
+            MapObject { id: "floater".to_string(), kind: "tree".to_string(), x: 0.0, y: None, z: 0.0, yaw: 0.0, scale: 1.0 },
+        ];
+        let (back, warnings) = parse_objects_xml(&serialize_objects(&objects));
+        assert!(warnings.is_empty());
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].id, "a&b");
+        assert!((back[0].y.unwrap() - 2.25).abs() < 1e-3);
+        // y-less rows bake to 0.0 on the way out (callers ground-clamp first).
+        assert_eq!(back[1].y, Some(0.0));
     }
 }

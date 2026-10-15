@@ -1,0 +1,780 @@
+//! In-game terrain editor: sculpt the map you're standing in.
+//!
+//! Toggle with `E` (panel + orbit camera, walker freezes — same manners
+//! as the 2D editor). Phase 1 is sculpt-only: raise / lower / flatten /
+//! smooth brushes driven by the mouse, with dirty-chunk rebuilds (only
+//! touched tiles re-mesh), capped undo, and a save section offering both
+//! "save as new map" and "overwrite this map" (your call every time).
+//!
+//! How it hangs together: opening the editor bakes noise maps into a
+//! working [`HeightGrid`] (authored grids are already one); every dab
+//! mutates that grid and re-meshes overlapped tiles via the shared
+//! [`rebuild_chunk_mesh`](crate::terrain::rebuild_chunk_mesh); saving
+//! serializes the grid + objects back into a map folder. Picking
+//! ([`march_ray`]) and the dirty-tile math are pure and unit-tested.
+
+use bevy::ecs::message::MessageReader;
+use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+
+use crate::maps::{
+    BrushOp, HeightsKind, MapDef, TerrainHeights, bake_grid, find_maps_dir, sanitise_id,
+    serialize_objects,
+};
+use crate::player::{FollowCamera, Player};
+use crate::terrain::{
+    HeightSource, TerrainChunk, TerrainConfig, chunk_count, chunk_size,
+    rebuild_chunk_mesh,
+};
+
+// Brush defaults.
+const DEFAULT_RADIUS: f32 = 4.0;
+const DEFAULT_STRENGTH: f32 = 2.0; // height units per second at the centre
+// Orbit camera defaults/limits.
+const ORBIT_DIST: f32 = 25.0;
+const ORBIT_MIN_DIST: f32 = 4.0;
+const ORBIT_MAX_DIST: f32 = 80.0;
+const ORBIT_MIN_PITCH: f32 = 0.12;
+const ORBIT_MAX_PITCH: f32 = 1.45;
+// Ray-march stride (world units) and reach for brush picking.
+const MARCH_STEP: f32 = 0.5;
+const MARCH_MAX_DIST: f32 = 500.0;
+// Undo depth (whole-grid snapshots per stroke).
+const UNDO_DEPTH: usize = 25;
+
+/// Editor UI + camera + stroke state. `open` freezes the walker and hands
+/// the camera to the orbit rig; everything else only runs while open.
+#[derive(Resource)]
+pub struct EditorState {
+    pub open: bool,
+    pub tool: BrushOp,
+    pub radius: f32,
+    pub strength: f32,
+    /// Brush target the mouse currently points at (ring cursor + dab spot).
+    pub brush_point: Option<Vec3>,
+    /// True between LMB press and release (one undo entry per stroke).
+    pub(crate) sculpting: bool,
+    /// Orbit rig (live while open).
+    orbit_target: Vec3,
+    orbit_yaw: f32,
+    orbit_pitch: f32,
+    orbit_dist: f32,
+    /// Save-as folder name field.
+    pub save_name: String,
+    /// Overwrite needs two clicks (first arms, second writes).
+    arm_overwrite: bool,
+    /// Last save/error note shown in the panel.
+    pub status: String,
+}
+
+impl Default for EditorState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            tool: BrushOp::Raise,
+            radius: DEFAULT_RADIUS,
+            strength: DEFAULT_STRENGTH,
+            brush_point: None,
+            sculpting: false,
+            orbit_target: Vec3::ZERO,
+            orbit_yaw: 0.0,
+            orbit_pitch: 0.8,
+            orbit_dist: ORBIT_DIST,
+            save_name: String::new(),
+            arm_overwrite: false,
+            status: String::new(),
+        }
+    }
+}
+
+/// Capped undo stack: one whole-grid snapshot per sculpt stroke.
+#[derive(Resource, Default)]
+pub struct UndoStack {
+    grids: Vec<crate::maps::HeightGrid>,
+}
+
+impl UndoStack {
+    fn push(&mut self, grid: &crate::maps::HeightGrid) {
+        if self.grids.len() >= UNDO_DEPTH {
+            self.grids.remove(0);
+        }
+        self.grids.push(grid.clone());
+    }
+
+    fn pop(&mut self) -> Option<crate::maps::HeightGrid> {
+        self.grids.pop()
+    }
+}
+
+/// March a ray through a heightfield: stride until below the surface, then
+/// bisect to the crossing. Returns the hit point, or `None` for sky.
+/// Pure — the editor calls this with the mouse ray, tests with flat land.
+pub fn march_ray(
+    origin: Vec3,
+    dir: Vec3,
+    heights: &dyn HeightSource,
+    max_dist: f32,
+    step: f32,
+) -> Option<Vec3> {
+    let step = step.max(0.01);
+    let mut prev = origin;
+    let mut t = 0.0;
+    while t <= max_dist {
+        let p = origin + dir * t;
+        if p.y <= heights.height(p.x, p.z) {
+            let (mut lo, mut hi) = (prev, p);
+            for _ in 0..16 {
+                let mid = (lo + hi) * 0.5;
+                if mid.y <= heights.height(mid.x, mid.z) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            return Some((lo + hi) * 0.5);
+        }
+        prev = p;
+        t += step;
+    }
+    None
+}
+
+/// Chunk tiles overlapped by a brush disc (world centre + radius): only
+/// these re-mesh per dab. Pure — pinned by tests below.
+pub fn dirty_chunks(config: &TerrainConfig, center: Vec2, radius: f32) -> Vec<IVec2> {
+    let count = chunk_count(config);
+    let size = chunk_size(config);
+    let half = Vec2::new(config.size.x, config.size.y) * 0.5;
+    let to_chunk = |v: f32, half_axis: f32, cell: f32, max: i32| {
+        (((v + half_axis) / cell).floor() as i32).clamp(0, max)
+    };
+    let min_cx = to_chunk(center.x - radius, half.x, size.x, count.x as i32 - 1);
+    let max_cx = to_chunk(center.x + radius, half.x, size.x, count.x as i32 - 1);
+    let min_cz = to_chunk(center.y - radius, half.y, size.y, count.y as i32 - 1);
+    let max_cz = to_chunk(center.y + radius, half.y, size.y, count.y as i32 - 1);
+    let mut out = Vec::new();
+    for cx in min_cx..=max_cx {
+        for cz in min_cz..=max_cz {
+            out.push(IVec2::new(cx, cz));
+        }
+    }
+    out
+}
+
+/// Bevy glue: toggle, sculpt, orbit, ring, undo, panel. Everything runs
+/// chained in `EguiPrimaryContextPass` (never `Update`): bevy_egui only
+/// honours context calls inside its pass — drawing or even touching the
+/// context from `Update` panics on unapplied texture deltas (house rule,
+/// same as the 2D editor).
+pub struct EditorPlugin;
+
+impl Plugin for EditorPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<EditorState>()
+            .init_resource::<UndoStack>()
+            .add_systems(
+                EguiPrimaryContextPass,
+                (
+                    toggle_editor,
+                    sculpt_system,
+                    orbit_camera_system,
+                    draw_brush_marker,
+                    undo_system,
+                    editor_panel,
+                )
+                    .chain(),
+            );
+    }
+}
+
+// `E` opens/closes the editor (ignored while typing in the panel).
+// Opening bakes noise land into a working grid so there is always
+// something sculptable; the orbit rig starts over the walker.
+fn toggle_editor(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut heights: ResMut<TerrainHeights>,
+    config: Res<TerrainConfig>,
+    def: Res<MapDef>,
+    players: Query<&Transform, With<Player>>,
+) {
+    let typing = contexts
+        .ctx_mut()
+        .map(|ctx| ctx.egui_wants_keyboard_input())
+        .unwrap_or(false);
+    if typing || !keys.just_pressed(KeyCode::KeyE) {
+        return;
+    }
+    state.open = !state.open;
+    state.sculpting = false;
+    state.arm_overwrite = false;
+    if state.open {
+        // Sculpt needs a grid: bake live noise into one (authored grids
+        // are already sculptable, so this is a no-op for them).
+        if heights.is_noise() {
+            if let HeightsKind::Noise(noise) = &heights.kind {
+                let total = Vec2::new(config.size.x, config.size.y);
+                let count = chunk_count(&config);
+                heights.kind = HeightsKind::Grid(bake_grid(
+                    Vec2::new(-total.x * 0.5, -total.y * 0.5),
+                    total,
+                    count.x as usize * config.resolution.max(1) as usize + 1,
+                    count.y as usize * config.resolution.max(1) as usize + 1,
+                    noise,
+                ));
+                state.status = "Noise baked to an editable grid — sculpt away!".to_string();
+            }
+        } else {
+            state.status.clear();
+        }
+        state.save_name = format!("{}_edit", def.id);
+        state.orbit_target = players
+            .iter()
+            .next()
+            .map(|t| t.translation)
+            .unwrap_or(Vec3::ZERO);
+        state.orbit_dist = ORBIT_DIST;
+    }
+}
+
+// Mouse ray from the cursor through the follow camera (None when the
+// cursor leaves the window or the camera mis-projects).
+fn cursor_ray(
+    cameras: &Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    windows: &Query<&Window, With<PrimaryWindow>>,
+) -> Option<(Vec3, Vec3)> {
+    let cursor = windows.iter().next()?.cursor_position()?;
+    let (camera, transform) = cameras.iter().next()?;
+    let ray = camera.viewport_to_world(transform, cursor).ok()?;
+    Some((ray.origin, ray.get_point(1.0) - ray.origin))
+}
+
+// True while the pointer is busy with the panel (sculpt/orbit yield).
+fn pointer_busy(contexts: &mut EguiContexts) -> bool {
+    contexts
+        .ctx_mut()
+        .map(|ctx| ctx.egui_wants_pointer_input())
+        .unwrap_or(false)
+}
+
+// Per-frame sculpt: track the brush point under the cursor; while LMB is
+// held, dab the brush (dt-scaled) and re-mesh overlapped tiles. Stroke
+// start pushes one undo snapshot.
+#[allow(clippy::too_many_arguments)]
+fn sculpt_system(
+    time: Res<Time>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut heights: ResMut<TerrainHeights>,
+    config: Res<TerrainConfig>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    chunks: Query<(&TerrainChunk, &Mesh3d)>,
+    cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut undo: ResMut<UndoStack>,
+) {
+    if !state.open {
+        return;
+    }
+    // Hover preview always tracks (cheap march, drives the ring cursor).
+    state.brush_point = if pointer_busy(&mut contexts) {
+        None
+    } else {
+        cursor_ray(&cameras, &windows)
+            .and_then(|(origin, dir)| march_ray(origin, dir, heights.as_source(), MARCH_MAX_DIST, MARCH_STEP))
+    };
+    let holding = mouse.pressed(MouseButton::Left);
+    if !holding {
+        state.sculpting = false;
+        return;
+    }
+    let Some(point) = state.brush_point else {
+        state.sculpting = false;
+        return;
+    };
+    // The land must be a grid to sculpt (toggle ensures this; belt first).
+    let HeightsKind::Grid(grid) = &mut heights.kind else {
+        return;
+    };
+    if !state.sculpting {
+        undo.push(grid);
+        state.sculpting = true;
+    }
+    grid.apply_brush(
+        Vec2::new(point.x, point.z),
+        state.radius,
+        state.strength,
+        time.delta_secs(),
+        state.tool,
+    );
+    let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius);
+    for (chunk, handle) in chunks.iter() {
+        if dirty.contains(&chunk.coord) {
+            rebuild_chunk_mesh(&mut meshes, &config, heights.as_source(), chunk.coord, handle);
+        }
+    }
+}
+
+// Orbit rig while open: RMB-drag orbits, wheel zooms, WASD/arrows pan the
+// target across the ground. Yields to the panel like sculpting does.
+#[allow(clippy::too_many_arguments)]
+fn orbit_camera_system(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut motion: MessageReader<MouseMotion>,
+    mut wheel: MessageReader<MouseWheel>,
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut cameras: Query<&mut Transform, With<FollowCamera>>,
+) {
+    if !state.open {
+        return;
+    }
+    if pointer_busy(&mut contexts) {
+        return;
+    }
+    if mouse.pressed(MouseButton::Right) {
+        for event in motion.read() {
+            state.orbit_yaw -= event.delta.x * 0.005;
+            state.orbit_pitch = (state.orbit_pitch + event.delta.y * 0.005)
+                .clamp(ORBIT_MIN_PITCH, ORBIT_MAX_PITCH);
+        }
+    }
+    for event in wheel.read() {
+        state.orbit_dist = (state.orbit_dist * (1.0 - event.y * 0.1))
+            .clamp(ORBIT_MIN_DIST, ORBIT_MAX_DIST);
+    }
+    // Pan across the ground, yaw-relative, speed scaled to distance.
+    let mut pan = Vec2::ZERO;
+    if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) {
+        pan.y -= 1.0;
+    }
+    if keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown) {
+        pan.y += 1.0;
+    }
+    if keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft) {
+        pan.x -= 1.0;
+    }
+    if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) {
+        pan.x += 1.0;
+    }
+    if pan != Vec2::ZERO {
+        let (sin, cos) = state.orbit_yaw.sin_cos();
+        // Camera-relative ground axes (forward = away from camera).
+        let forward = Vec3::new(-sin, 0.0, -cos);
+        let right = Vec3::new(cos, 0.0, -sin);
+        let speed = state.orbit_dist * 0.8;
+        state.orbit_target += (right * pan.x - forward * pan.y).normalize_or_zero() * speed * time.delta_secs();
+    }
+    let (sin, cos) = state.orbit_yaw.sin_cos();
+    let offset = Vec3::new(
+        sin * state.orbit_pitch.cos(),
+        state.orbit_pitch.sin(),
+        cos * state.orbit_pitch.cos(),
+    ) * state.orbit_dist;
+    for mut cam in cameras.iter_mut() {
+        cam.translation = state.orbit_target + offset;
+        cam.look_at(state.orbit_target, Vec3::Y);
+    }
+}
+
+// Brush ring cursor: a ground-plane cross at the brush point, sized to the
+// brush radius and tinted per tool (gizmo lines — zero API risk, always
+// visible against the paint).
+fn draw_brush_marker(state: Res<EditorState>, mut gizmos: Gizmos) {
+    if !state.open {
+        return;
+    }
+    let Some(point) = state.brush_point else {
+        return;
+    };
+    let color = match state.tool {
+        BrushOp::Raise => Color::srgb(0.3, 1.0, 0.3),
+        BrushOp::Lower => Color::srgb(1.0, 0.35, 0.3),
+        BrushOp::Flatten => Color::srgb(0.35, 0.6, 1.0),
+        BrushOp::Smooth => Color::srgb(1.0, 0.9, 0.3),
+    };
+    let r = state.radius;
+    let p = point + Vec3::Y * 0.15;
+    gizmos.line(p + Vec3::new(-r, 0.0, 0.0), p + Vec3::new(r, 0.0, 0.0), color);
+    gizmos.line(p + Vec3::new(0.0, 0.0, -r), p + Vec3::new(0.0, 0.0, r), color);
+}
+
+// Ctrl+Z pops one stroke (grid snapshot) and re-meshes everything — full
+// rebuilds are slower than dab rebuilds, but undo is rare and correct
+// beats clever here.
+#[allow(clippy::too_many_arguments)]
+fn undo_system(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut contexts: EguiContexts,
+    state: Res<EditorState>,
+    mut heights: ResMut<TerrainHeights>,
+    config: Res<TerrainConfig>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    chunks: Query<(&TerrainChunk, &Mesh3d)>,
+    mut undo: ResMut<UndoStack>,
+) {
+    if !state.open {
+        return;
+    }
+    let typing = contexts
+        .ctx_mut()
+        .map(|ctx| ctx.egui_wants_keyboard_input())
+        .unwrap_or(false);
+    if typing {
+        return;
+    }
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    if !ctrl || !keys.just_pressed(KeyCode::KeyZ) {
+        return;
+    }
+    let Some(grid) = undo.pop() else {
+        return;
+    };
+    heights.kind = HeightsKind::Grid(grid);
+    for (chunk, handle) in chunks.iter() {
+        rebuild_chunk_mesh(&mut meshes, &config, heights.as_source(), chunk.coord, handle);
+    }
+}
+
+// Serialize a grid to heights CSV (ny rows, row-major from min-z — the
+// exact shape the loader validates against).
+fn serialize_heights_csv(grid: &crate::maps::HeightGrid) -> String {
+    let mut out = String::with_capacity(grid.heights.len() * 8);
+    for iz in 0..grid.ny {
+        for ix in 0..grid.nx {
+            if ix > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!("{:.4}", grid.heights[iz * grid.nx + ix]));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+// Serialize a map record (mirrors the shipped map.xml shape).
+fn serialize_map_xml(
+    id: &str,
+    name: &str,
+    def: &MapDef,
+    version: u32,
+    heightmap: Option<&str>,
+    objects: Option<&str>,
+) -> String {
+    let total = def.total_size();
+    let chunk_x = total.x / def.chunks.x.max(1) as f32;
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.push_str(&format!(
+        "<map id=\"{}\" name=\"{}\" author=\"{}\" version=\"{}\">\n",
+        id, name, def.author, version
+    ));
+    out.push_str(&format!("    <description>{}</description>\n", def.description));
+    out.push_str(&format!(
+        "    <chunks x=\"{}\" y=\"{}\" />\n",
+        def.chunks.x.max(1),
+        def.chunks.y.max(1)
+    ));
+    out.push_str(&format!("    <chunk_size>{:.3}</chunk_size>\n", chunk_x));
+    out.push_str(&format!("    <resolution>{}</resolution>\n", def.resolution));
+    out.push_str(&format!("    <height_scale>{:.3}</height_scale>\n", def.height_scale));
+    out.push_str(&format!("    <seed>{}</seed>\n", def.seed));
+    out.push_str(&format!("    <octaves>{}</octaves>\n", def.octaves));
+    if let Some(file) = heightmap {
+        out.push_str(&format!("    <heightmap file=\"{}\" />\n", file));
+    }
+    if let Some(file) = objects {
+        out.push_str(&format!("    <objects file=\"{}\" />\n", file));
+    }
+    out.push_str("</map>\n");
+    out
+}
+
+// Atomic file write (tmp + rename, the repo-standard save discipline).
+fn atomic_write(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path)
+}
+
+// "Save as new map": fresh folder under data/maps3d/ with map.xml +
+// heights.csv (+ objects.xml when there are objects). Refuses to clobber
+// an existing folder — pick another name or overwrite instead.
+fn save_as_new(
+    maps_dir: &std::path::Path,
+    name: &str,
+    def: &MapDef,
+    grid: &crate::maps::HeightGrid,
+    heights: &dyn HeightSource,
+) -> Result<String, String> {
+    let dir = maps_dir.join(name);
+    if dir.exists() {
+        return Err(format!("'{}' already exists — pick another name or overwrite", name));
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
+    let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
+    atomic_write(
+        &dir.join("map.xml"),
+        &serialize_map_xml(name, name, def, 1, Some("heights.csv"), objects_file),
+    )
+    .map_err(|e| format!("map.xml failed: {}", e))?;
+    atomic_write(&dir.join("heights.csv"), &serialize_heights_csv(grid))
+        .map_err(|e| format!("heights.csv failed: {}", e))?;
+    if !def.objects.is_empty() {
+        let baked: Vec<crate::maps::MapObject> = def
+            .objects
+            .iter()
+            .map(|obj| crate::maps::MapObject {
+                y: Some(obj.y.unwrap_or_else(|| heights.height(obj.x, obj.z))),
+                ..obj.clone()
+            })
+            .collect();
+        atomic_write(&dir.join("objects.xml"), &serialize_objects(&baked))
+            .map_err(|e| format!("objects.xml failed: {}", e))?;
+    }
+    Ok(format!("Saved as new map '{}' — now editing it!", name))
+}
+
+// "Overwrite this map": heights.csv (+ map.xml ref bump + objects) back
+// into the open map's folder. Creates the folder when the map was a
+// builtin fallback (first save christens it).
+fn overwrite_map(
+    maps_dir: &std::path::Path,
+    def: &mut MapDef,
+    grid: &crate::maps::HeightGrid,
+    heights: &dyn HeightSource,
+) -> Result<String, String> {
+    let dir = maps_dir.join(&def.id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
+    let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
+    atomic_write(
+        &dir.join("map.xml"),
+        &serialize_map_xml(&def.id.clone(), &def.name.clone(), def, def.version + 1, Some("heights.csv"), objects_file),
+    )
+    .map_err(|e| format!("map.xml failed: {}", e))?;
+    atomic_write(&dir.join("heights.csv"), &serialize_heights_csv(grid))
+        .map_err(|e| format!("heights.csv failed: {}", e))?;
+    if !def.objects.is_empty() {
+        let baked: Vec<crate::maps::MapObject> = def
+            .objects
+            .iter()
+            .map(|obj| crate::maps::MapObject {
+                y: Some(obj.y.unwrap_or_else(|| heights.height(obj.x, obj.z))),
+                ..obj.clone()
+            })
+            .collect();
+        atomic_write(&dir.join("objects.xml"), &serialize_objects(&baked))
+            .map_err(|e| format!("objects.xml failed: {}", e))?;
+    }
+    def.version += 1;
+    def.heightmap_file = Some("heights.csv".to_string());
+    def.objects_file = objects_file.map(|s| s.to_string());
+    def.grid_active = true;
+    Ok(format!("Overwrote '{}' (now v{})!", def.id, def.version))
+}
+
+// The editor panel: tool picker, brush sliders, undo, save section (name
+// field + save-as-new / two-click overwrite), hints. Skipped while closed.
+#[allow(clippy::too_many_arguments)]
+fn editor_panel(
+    mut contexts: EguiContexts,
+    mut state: ResMut<EditorState>,
+    mut def: ResMut<MapDef>,
+    heights: Res<TerrainHeights>,
+    undo: Res<UndoStack>,
+) {
+    if !state.open {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    egui::Window::new("Terrain Editor").show(ctx, |ui| {
+        ui.label(format!(
+            "Map: {} ({}x{} chunks, {} object{}) — {}",
+            def.name,
+            def.chunks.x.max(1),
+            def.chunks.y.max(1),
+            def.objects.len(),
+            if def.objects.len() == 1 { "" } else { "s" },
+            if heights.is_noise() { "noise land" } else { "authored land" },
+        ));
+        ui.separator();
+        ui.label("Tool:");
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut state.tool, BrushOp::Raise, "Raise");
+            ui.radio_value(&mut state.tool, BrushOp::Lower, "Lower");
+            ui.radio_value(&mut state.tool, BrushOp::Flatten, "Flatten");
+            ui.radio_value(&mut state.tool, BrushOp::Smooth, "Smooth");
+        });
+        ui.add(egui::Slider::new(&mut state.radius, 1.0..=15.0).text("Radius"));
+        ui.add(egui::Slider::new(&mut state.strength, 0.2..=8.0).text("Strength"));
+        ui.horizontal(|ui| {
+            // Undo pops through the panel too (same stack as Ctrl+Z).
+            ui.label(format!("Undo: {} stroke{}", undo.grids.len(), if undo.grids.len() == 1 { "" } else { "s" }));
+        });
+        ui.separator();
+        ui.label("Save:");
+        ui.horizontal(|ui| {
+            ui.label("Name:");
+            ui.text_edit_singleline(&mut state.save_name);
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Save as new map").clicked() {
+                let name = sanitise_id(&state.save_name.clone());
+                if name.is_empty() {
+                    state.status = "Give the new map a name first!".to_string();
+                } else if let HeightsKind::Grid(grid) = &heights.kind {
+                    match save_as_new(&find_maps_dir(), &name, &def, grid, heights.as_source()) {
+                        Ok(note) => {
+                            def.id = name.clone();
+                            def.name = name;
+                            def.version = 1;
+                            def.heightmap_file = Some("heights.csv".to_string());
+                            if !def.objects.is_empty() {
+                                def.objects_file = Some("objects.xml".to_string());
+                            }
+                            def.grid_active = true;
+                            state.save_name = format!("{}_edit", def.id);
+                            state.status = note;
+                        }
+                        Err(e) => state.status = e,
+                    }
+                }
+            }
+            // Two-click overwrite: first click arms, second writes.
+            let overwrite_label = if state.arm_overwrite {
+                format!("Click again to overwrite '{}'!", def.id)
+            } else {
+                format!("Overwrite '{}'", def.id)
+            };
+            if ui.button(overwrite_label).clicked() {
+                if !state.arm_overwrite {
+                    state.arm_overwrite = true;
+                    state.status = "Overwrite armed — click again to write!".to_string();
+                } else if let HeightsKind::Grid(grid) = &heights.kind {
+                    match overwrite_map(&find_maps_dir(), &mut def, grid, heights.as_source()) {
+                        Ok(note) => {
+                            state.status = note;
+                            state.arm_overwrite = false;
+                        }
+                        Err(e) => {
+                            state.status = e;
+                            state.arm_overwrite = false;
+                        }
+                    }
+                }
+            }
+        });
+        if !state.status.is_empty() {
+            ui.label(egui::RichText::new(&state.status).small());
+        }
+        ui.separator();
+        ui.label(
+            egui::RichText::new(
+                "LMB sculpt · RMB orbit · wheel zoom · WASD pan · Ctrl+Z undo · T regrows noise (editor closed) · E/Esc close",
+            )
+            .small()
+            .weak(),
+        );
+        if ui.button("Close editor").clicked() {
+            state.open = false;
+            state.sculpting = false;
+            state.arm_overwrite = false;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::maps::HeightGrid;
+    use crate::terrain::height_source::FlatHeightSource;
+
+    // Down rays hit flat land exactly; sky rays miss.
+    #[test]
+    fn march_hits_flat_and_misses_sky() {
+        let flat = FlatHeightSource { height: 2.0 };
+        let hit = march_ray(Vec3::new(1.0, 10.0, 3.0), Vec3::NEG_Y, &flat, 100.0, 0.5).unwrap();
+        assert!((hit.x - 1.0).abs() < 1e-3);
+        assert!((hit.z - 3.0).abs() < 1e-3);
+        assert!((hit.y - 2.0).abs() < 1e-3);
+        assert!(march_ray(Vec3::new(0.0, 10.0, 0.0), Vec3::Y, &flat, 100.0, 0.5).is_none());
+        assert!(march_ray(Vec3::new(0.0, 3.0, 0.0), Vec3::X, &flat, 100.0, 0.5).is_none());
+    }
+
+    fn chunky_config() -> TerrainConfig {
+        TerrainConfig {
+            size: Vec2::new(100.0, 100.0),
+            chunks: UVec2::new(5, 5),
+            resolution: 64,
+            ..TerrainConfig::default()
+        }
+    }
+
+    // Small brush in the middle dirties exactly one tile.
+    #[test]
+    fn small_brush_dirties_one_chunk() {
+        assert_eq!(dirty_chunks(&chunky_config(), Vec2::ZERO, 2.0), vec![IVec2::new(2, 2)]);
+    }
+
+    // Big brush dirties the whole board (25 tiles).
+    #[test]
+    fn big_brush_dirties_everything() {
+        assert_eq!(dirty_chunks(&chunky_config(), Vec2::ZERO, 100.0).len(), 25);
+    }
+
+    // Brush on a tile corner spills onto its neighbours (2x2 tiles).
+    #[test]
+    fn corner_brush_spills_to_neighbours() {
+        // Tile edges sit every 20 units: the (2,2)|(3,2)|(2,3)|(3,3)
+        // corner is at (10,10).
+        let mut dirty = dirty_chunks(&chunky_config(), Vec2::new(10.0, 10.0), 3.0);
+        dirty.sort_by_key(|c| (c.x, c.y));
+        assert_eq!(
+            dirty,
+            vec![IVec2::new(2, 2), IVec2::new(2, 3), IVec2::new(3, 2), IVec2::new(3, 3)]
+        );
+    }
+
+    // CSV serializes row-major and re-parses to the same numbers.
+    #[test]
+    fn heights_csv_roundtrips() {
+        use crate::maps::parse_heights_csv;
+        let grid = HeightGrid {
+            origin: Vec2::ZERO,
+            cell: 1.0,
+            nx: 3,
+            ny: 2,
+            heights: vec![1.0, 2.5, 3.0, 4.25, 5.0, 6.75],
+        };
+        let rows = parse_heights_csv(&serialize_heights_csv(&grid)).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].len(), 3);
+        for (i, row) in rows.iter().enumerate() {
+            for (j, v) in row.iter().enumerate() {
+                assert!((v - grid.heights[i * 3 + j]).abs() < 1e-3);
+            }
+        }
+    }
+
+    // map.xml serializes with the refs the loader expects.
+    #[test]
+    fn map_xml_carries_refs() {
+        use crate::maps::parse_map_xml;
+        let def = MapDef {
+            chunks: UVec2::new(4, 9),
+            ..MapDef::builtin("vale")
+        };
+        let text = serialize_map_xml("vale", "Vale", &def, 3, Some("heights.csv"), Some("objects.xml"));
+        let back = parse_map_xml(&text, "vale").unwrap();
+        assert_eq!(back.chunks, UVec2::new(4, 9));
+        assert_eq!(back.heightmap_file.as_deref(), Some("heights.csv"));
+        assert_eq!(back.version, 3);
+    }
+}
