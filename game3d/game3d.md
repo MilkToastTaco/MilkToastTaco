@@ -28,8 +28,17 @@
     scale, seed, octaves), `Terrain` component (live config copy for future
     editor brushes), `TerrainPlugin` (spawn once + `T` regrows the land
     with a fresh seed — same rebuild path the editor will use).
-- Controls: `Esc` quits (matches the 2D game), `T` grows a fresh landscape.
-  Window is titled "Milk Toast Taco — Experimental 3D".
+- Controls: `WASD`/arrows walk (screen-relative under the follow cam),
+  `Shift` sprints, `Esc` quits (matches the 2D game), `T` grows a fresh
+  landscape. Window is titled "Milk Toast Taco — Experimental 3D".
+- Player (`src/player.rs` — its own module, not inline in the demo): a blue
+  capsule walker with kinematic arcade movement. Terrain "collision" is
+  ground-clamping — feet sample the exact same `HeightSource` the mesher
+  drew, so you always stand on the visible hills (even ones regrown under
+  you with `T`). World-edge clamping keeps you on the land, facing eases
+  toward travel, and a smoothed fixed-offset camera trails behind. All the
+  math (wish dir, stepping, bounds, turning with wrap, camera damping) is
+  pure + tested.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Next steps (not built yet): real world content, player control, and

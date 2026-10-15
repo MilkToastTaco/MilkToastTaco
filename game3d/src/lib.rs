@@ -11,18 +11,20 @@
 //!
 //! [`run`] composes everything for the thin `src/main.rs` binary entry.
 //!
-//! The demo window pairs the spinning cube with the [`terrain`] system:
-//! heightmap land (rolling hills, smooth normals, height paint) under the
-//! same sun, so lighting + shadows prove out on real landscape too.
+//! The demo window pairs the spinning cube with two systems:
+//! [`terrain`] (heightmap hills the sun + shadows prove out on) and
+//! [`player`] (a WASD walker glued to those hills with a follow camera).
 
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 
+use player::PlayerPlugin;
 use terrain::TerrainPlugin;
 
-// The terrain system lives in its own module (config + height sources +
-// mesher), not inline here — it is meant to be grown into smooth voxels
-// and later a full density approach without touching this demo file.
+// The terrain + player systems live in their own modules (config + height
+// sources + mesher / walker + follow cam), not inline here — they are
+// meant to grow (smooth voxels, vehicles, ...) without touching this file.
+pub mod player;
 pub mod terrain;
 
 // How fast the demo cube spins (radians per second).
@@ -49,20 +51,16 @@ fn spin_step(current: f32, speed: f32, dt: f32) -> f32 {
     (current + speed * dt) % std::f32::consts::TAU
 }
 
-// One-shot scene setup: perspective camera, shadow-casting sun, soft
-// ambient fill, and the spinning cube. The ground itself comes from the
-// `TerrainPlugin` (heightmap hills, not a flat disc) — the cube's shadow
-// lands on real landscape, which is the lighting proof that matters.
+// One-shot scene setup: shadow-casting sun, soft ambient fill, and the
+// spinning cube landmark. The ground comes from the `TerrainPlugin`
+// (heightmap hills) and the camera from the `PlayerPlugin` (follow cam) —
+// the cube's shadow lands on real landscape, which is the lighting proof
+// that matters.
 fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Camera pulled back to frame both the hills and the hovering cube.
-    commands.spawn((
-        Camera3d::default(),
-        Transform::from_xyz(12.0, 10.0, 16.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
-    ));
     // Sun: warm directional light with shadow maps on (the cube's shadow
     // on the ground is the whole point of this demo).
     commands.spawn((
@@ -111,9 +109,9 @@ fn quit_on_esc(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>
 }
 
 // Entry point shared by the binary: 3D Bevy window (titled as the
-// experimental renderer) + terrain land + demo cube + spin + Esc-to-quit.
-// `T` regrows the landscape with a fresh seed. Blocking — `main` is the
-// only caller.
+// experimental renderer) + terrain land + walker + demo cube + spin +
+// follow cam + Esc-to-quit. `T` regrows the landscape with a fresh seed,
+// `WASD`/arrows walk, `Shift` sprints. Blocking — `main` is the only caller.
 pub fn run() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -123,7 +121,7 @@ pub fn run() {
             }),
             ..default()
         }))
-        .add_plugins(TerrainPlugin)
+        .add_plugins((TerrainPlugin, PlayerPlugin))
         .add_systems(Startup, setup_scene)
         .add_systems(Update, (spin_cube, quit_on_esc))
         .run();

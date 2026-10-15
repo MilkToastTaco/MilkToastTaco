@@ -63,8 +63,10 @@ pub struct Terrain {
 }
 
 /// Build the [`NoiseHeightSource`] a config describes. One place maps
-/// config -> source so spawn and regenerate can never disagree.
-fn source_for(config: &TerrainConfig) -> NoiseHeightSource {
+/// config -> source so spawn and regenerate can never disagree. Public so
+/// other systems (player ground-clamp, future physics, ...) sample the
+/// exact same hills the mesher drew.
+pub fn source_for(config: &TerrainConfig) -> NoiseHeightSource {
     NoiseHeightSource {
         height_scale: config.height_scale,
         seed: config.seed,
