@@ -1,7 +1,7 @@
 # Current To-Do:
 
 ## 3D related:
-- [ ] Should improve the player controller. (Smoother movement, better physics, etc)
+- [x] Should improve the player controller. (Smoother movement, better physics, etc) — done: accel/decel velocity smoothing, jump + gravity, camera-relative steering, click-capture mouse look, V-toggle first/third person.
 
 
 # Old To-Do (Python Era ~):

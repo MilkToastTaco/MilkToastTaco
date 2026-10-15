@@ -53,8 +53,10 @@
     sampled by terrain + player alike. `T` only regrows procedural maps;
     hand-made land stays put.
 - Controls: `--map=<id>` picks the world, `WASD`/arrows walk
-  (screen-relative under the follow cam), `Shift` sprints, `E` opens the
-  editor, `Esc` closes the editor first (then quits), `T` regrows
+  (camera-relative — `W` is away from you), `Shift` sprints, `Space`
+  jumps, click captures the mouse for looking, `V` flips first/third
+  person (first is the default), `E` opens the editor, `Esc` frees the
+  mouse first, then closes the editor, then quits, `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
 - Editor (`src/editor.rs` — in-game sculpt panel, phase 1 tools only):
@@ -69,13 +71,18 @@
   with ground-baked y). Brushes, picking, dirty-tile math, and both
   serializers round-trip through tests.
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue
-  capsule walker with kinematic arcade movement. Terrain "collision" is
+  capsule walker with smoothed kinematic arcade movement. Velocity ramps
+  toward the wish direction (snappy on the ground, floaty air control),
+  `Space` jumps under gravity, and terrain "collision" is
   ground-clamping — feet sample the exact same `HeightSource` the mesher
-  drew, so you always stand on the visible hills (even ones regrown under
+  drew, so you always land on the visible hills (even ones regrown under
   you with `T`). World-edge clamping keeps you on the land, facing eases
-  toward travel, and a smoothed fixed-offset camera trails behind. All the
-  math (wish dir, stepping, bounds, turning with wrap, camera damping) is
-  pure + tested.
+  toward travel (third person) or the look yaw (first). `V` toggles
+  first-person eyes (body hidden) and a smoothed third-person boom, both
+  steered by one click-to-capture mouse look; movement is always
+  camera-relative. All the math (wish dir, camera-relative steering,
+  acceleration, gravity/landing, look angles, bounds, turning with wrap,
+  camera damping) is pure + tested.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Next steps (not built yet): real world content, player control, and

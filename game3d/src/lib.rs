@@ -19,6 +19,7 @@
 
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::EguiPlugin;
 
 use editor::{EditorPlugin, EditorState};
@@ -109,14 +110,23 @@ fn spin_cube(time: Res<Time>, mut query: Query<(&mut Transform, &mut SpinAngle),
     }
 }
 
-// `Esc` quits the demo window (matches the 2D game's quit key) — unless
-// the editor is open, which closes first like the 2D editor's manners.
+// `Esc` walks a stack: captured mouse first, then the open editor, then
+// quit (matches the 2D game's quit key). Click captures the mouse for
+// first/third-person looking, so the first `Esc` always gives it back.
 fn quit_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
     mut editor: ResMut<EditorState>,
+    mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
+        if let Ok(mut cursor) = cursors.single_mut() {
+            if cursor.grab_mode != CursorGrabMode::None {
+                cursor.grab_mode = CursorGrabMode::None;
+                cursor.visible = true;
+                return;
+            }
+        }
         if editor.open {
             editor.open = false;
             editor.sculpting = false;
@@ -128,10 +138,11 @@ fn quit_on_esc(
 
 // Entry point shared by the binary: 3D Bevy window (titled as the
 // experimental renderer) + authored map + terrain land + walker + demo
-// cube + spin + follow cam + in-game sculpt editor + Esc-to-quit.
-// `--map=<id>` picks the world, `WASD`/arrows walk, `Shift` sprints,
-// `E` sculpts, `T` regrows procedural land. Blocking — `main` is the
-// only caller.
+// cube + spin + first/third-person cam + in-game sculpt editor +
+// Esc-to-quit. `--map=<id>` picks the world, `WASD`/arrows walk
+// (camera-relative), `Shift` sprints, `Space` jumps, click captures the
+// mouse for looking, `V` flips first/third person, `E` sculpts, `T`
+// regrows procedural land. Blocking — `main` is the only caller.
 pub fn run() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {

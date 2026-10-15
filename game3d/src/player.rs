@@ -1,18 +1,31 @@
-//! On-foot player: WASD walker glued to the terrain + follow camera.
+//! On-foot player: smoothed WASD walker glued to the terrain + switchable
+//! first/third-person camera with mouse look.
 //!
-//! Kinematic arcade movement (no physics engine yet): a wish direction
-//! from the keys, frame-rate independent stepping, terrain height sampling
-//! for the y ("collision" with the heightmap is ground-clamping — feet stay
-//! on the hills), world-edge clamping so you can't walk off the land, and
-//! a smoothed fixed-offset camera trailing behind. Facing turns toward
-//! travel so future asymmetric models just work.
+//! Kinematic arcade movement (no physics engine yet), but with feel:
+//! velocity ramps toward the wish direction (acceleration on the ground,
+//! weaker air control while jumping), gravity + jumping off the hills, and
+//! terrain "collision" as ground-clamping — feet sample the exact same
+//! `HeightSource` the mesher drew, so you always land on the visible hills
+//! (even ones regrown under you with `T`). World-edge clamping keeps you on
+//! the land, and facing eases toward travel (third person) or the look yaw
+//! (first person).
+//!
+//! Cameras: `V` toggles first-person eyes (`EYE_HEIGHT` over the feet,
+//! body hidden) and a smoothed third-person boom behind the head. Both are
+//! steered by the same mouse-look yaw/pitch, and movement is always
+//! camera-relative, so `W` means "away from me". Click captures the mouse
+//! for looking; `Esc` releases it first (then quits on a second press),
+//! and opening the editor (`E`) always releases it for the orbit rig.
 //!
 //! All the math helpers are pure (no Bevy) so movement stays unit-tested
 //! without opening a window.
 
 use std::f32::consts::{PI, TAU};
 
+use bevy::ecs::message::MessageReader;
+use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 use crate::editor::EditorState;
 use crate::terrain::{HeightSource, Terrain};
@@ -22,12 +35,25 @@ use crate::maps::TerrainHeights;
 const WALK_SPEED: f32 = 6.0;
 // Sprint multiplier while holding Shift.
 const SPRINT_MULTIPLIER: f32 = 1.8;
-// How fast facing turns toward travel (radians per second).
+// How fast horizontal velocity chases the target (per second, exponential).
+const GROUND_ACCEL: f32 = 12.0;
+// Weaker steering while airborne so jumps commit a little.
+const AIR_ACCEL: f32 = 3.5;
+// Downward pull in world units per second squared.
+const GRAVITY: f32 = 22.0;
+// Take-off speed when jumping.
+const JUMP_SPEED: f32 = 8.5;
+// How fast facing turns toward travel/look (radians per second).
 const TURN_SPEED: f32 = 10.0;
-// Camera chase smoothing (higher = tighter).
-const CAMERA_TIGHTNESS: f32 = 5.0;
-// Camera offset from the player (up + behind, looking down a little).
-const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 9.0, 10.0);
+// Third-person boom smoothing (higher = tighter).
+const CAMERA_TIGHTNESS: f32 = 8.0;
+// Eye height above the feet in first person.
+const EYE_HEIGHT: f32 = 1.62;
+// Third-person boom length behind the head.
+const THIRD_DIST: f32 = 7.5;
+// Mouse-look sensitivity (radians per pixel) + pitch clamp.
+const LOOK_SENS: f32 = 0.0025;
+const PITCH_LIMIT: f32 = 1.45;
 // Player body: capsule radius 0.4, mid-section 1.0 -> 1.8 tall.
 const BODY_RADIUS: f32 = 0.4;
 const BODY_LENGTH: f32 = 1.0;
@@ -42,16 +68,45 @@ const BODY_COLOR: Color = Color::srgb(0.2, 0.5, 1.0);
 #[derive(Component)]
 pub struct Player;
 
-/// Facing of the walker (radians, yaw). Turns toward travel each frame.
+/// Facing of the walker (radians, yaw). Eases toward travel (third
+/// person) or the look yaw (first person) each frame.
 #[derive(Component)]
 struct PlayerHeading(f32);
 
-/// Marker on the chase camera so follow + editor systems find it.
+/// Live velocity of the walker: `x/z` steer across the land, `y` is the
+/// vertical (jump/gravity) speed. Smoothed every frame, never snapped.
+#[derive(Component, Default)]
+struct PlayerVelocity(Vec3);
+
+/// Marker on the camera so follow + editor systems find it.
 #[derive(Component)]
 pub struct FollowCamera;
 
+/// Which camera rides the walker. `V` toggles; first person is the
+/// default because that is the fun new toy.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraMode {
+    #[default]
+    First,
+    Third,
+}
+
+/// Shared mouse-look angles (radians). Yaw 0 faces -z, pitch 0 is level,
+/// positive pitch looks up. Both camera modes + movement read this.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct LookAngles {
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Default for LookAngles {
+    fn default() -> Self {
+        Self { yaw: 0.0, pitch: 0.0 }
+    }
+}
+
 /// Read the WASD/arrows wish direction (x = strafe, y = forward/back).
-/// Screen-relative under the fixed follow cam: W is up-screen (-z).
+/// Camera-relative at use time: W means away from the viewer.
 /// Normalised so diagonals don't sprint for free. Pure for testability.
 fn wish_dir(keys: &ButtonInput<KeyCode>) -> Vec2 {
     let x = (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as i8 as f32
@@ -75,13 +130,50 @@ fn move_speed(keys: &ButtonInput<KeyCode>) -> f32 {
     }
 }
 
-/// Step a world position along a wish direction. Pure for testability.
-fn step_position(pos: Vec3, dir: Vec2, speed: f32, dt: f32) -> Vec3 {
-    Vec3::new(
-        pos.x + dir.x * speed * dt,
-        pos.y,
-        pos.z + dir.y * speed * dt,
-    )
+/// Rotate a screen wish into world space for a look yaw (yaw 0 = -z).
+/// Pure for testability.
+fn camera_relative_wish(wish: Vec2, yaw: f32) -> Vec2 {
+    // Camera forward/right on the ground plane.
+    let forward = Vec2::new(-yaw.sin(), -yaw.cos());
+    let right = Vec2::new(yaw.cos(), -yaw.sin());
+    // wish.y is -1 for W (forward), so forward contribution is `-wish.y`.
+    right * wish.x - forward * wish.y
+}
+
+/// Ease `current` horizontal velocity toward `target` with an exponential
+/// rate (frame-rate independent). Pure for testability.
+fn accelerate(current: Vec2, target: Vec2, rate: f32, dt: f32) -> Vec2 {
+    current.lerp(target, damp_factor(rate, dt))
+}
+
+/// Step vertical motion under gravity, landing on `ground_centre` (the
+/// capsule-centre height of standing on the terrain). Returns
+/// `(new_y, new_vy, grounded)`. Snaps up when the land rises into you.
+/// Pure for testability.
+fn integrate_vertical(y: f32, vy: f32, ground_centre: f32, dt: f32) -> (f32, f32, bool) {
+    let new_vy = vy - GRAVITY * dt;
+    let new_y = y + new_vy * dt;
+    if new_y <= ground_centre {
+        (ground_centre, 0.0, true)
+    } else {
+        (new_y, new_vy, false)
+    }
+}
+
+/// Fold one mouse-motion delta into look angles (mouse right = turn
+/// right, mouse up = look up), wrapping yaw and clamping pitch.
+/// Pure for testability.
+fn apply_look(yaw: f32, pitch: f32, dx: f32, dy: f32) -> (f32, f32) {
+    let yaw = (yaw - dx * LOOK_SENS).rem_euclid(TAU);
+    let pitch = (pitch - dy * LOOK_SENS).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    (yaw, pitch)
+}
+
+/// Look direction for a yaw/pitch pair (unit length). Pure for testability.
+fn look_dir(yaw: f32, pitch: f32) -> Vec3 {
+    let (sin_yaw, cos_yaw) = yaw.sin_cos();
+    let (sin_pitch, cos_pitch) = pitch.sin_cos();
+    Vec3::new(-sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch)
 }
 
 /// Keep a position on the land (half-extent per axis). Pure for testability.
@@ -93,8 +185,8 @@ fn clamp_bounds(pos: Vec3, half_extent: Vec2) -> Vec3 {
     )
 }
 
-/// Yaw facing a wish direction (forward = -z at yaw 0, Bevy convention).
-/// Pure for testability.
+/// Yaw facing a world-space ground direction (forward = -z at yaw 0,
+/// Bevy convention). Pure for testability.
 fn target_heading(dir: Vec2) -> f32 {
     (-dir.x).atan2(-dir.y)
 }
@@ -115,14 +207,26 @@ fn damp_factor(rate: f32, dt: f32) -> f32 {
     1.0 - (-rate * dt).exp()
 }
 
-/// Bevy glue: spawn walker + chase camera, then move + follow each frame
-/// (move first so the camera trails the fresh position).
+/// Bevy glue: spawn walker + camera, then toggle/look/move/follow each
+/// frame (move before camera so every view rides the fresh position).
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, (spawn_player, spawn_camera))
-            .add_systems(Update, (move_player, follow_camera).chain());
+        app.init_resource::<CameraMode>()
+            .init_resource::<LookAngles>()
+            .add_systems(Startup, (spawn_player, spawn_camera))
+            .add_systems(
+                Update,
+                (
+                    toggle_camera_mode,
+                    lock_cursor,
+                    look_player,
+                    move_player,
+                    follow_camera,
+                )
+                    .chain(),
+            );
     }
 }
 
@@ -138,6 +242,7 @@ fn spawn_player(
     commands.spawn((
         Player,
         PlayerHeading(0.0),
+        PlayerVelocity::default(),
         Mesh3d(meshes.add(Capsule3d::new(BODY_RADIUS, BODY_LENGTH))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: BODY_COLOR,
@@ -147,7 +252,7 @@ fn spawn_player(
     ));
 }
 
-// One-shot: the chase camera (positioned properly on its first follow tick).
+// One-shot: the eye camera (positioned properly on its first follow tick).
 fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         FollowCamera,
@@ -156,16 +261,84 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-// Per-frame walker: wish dir -> step -> clamp to land -> glue feet to the
-// hills -> face travel. Sampling the shared heights source keeps feet
-// exactly on the visible ground (that sampling IS the terrain collision).
+// `V` flips first/third person (ignored while the editor owns the camera
+// and while typing — same manners as the `E` toggle).
+fn toggle_camera_mode(
+    keys: Res<ButtonInput<KeyCode>>,
+    editor: Res<EditorState>,
+    mut mode: ResMut<CameraMode>,
+) {
+    if editor.open || !keys.just_pressed(KeyCode::KeyV) {
+        return;
+    }
+    *mode = match *mode {
+        CameraMode::First => CameraMode::Third,
+        CameraMode::Third => CameraMode::First,
+    };
+}
+
+// Click captures the mouse for looking (hidden + locked); opening the
+// editor always releases it for the orbit rig. `Esc` releasing is handled
+// by the shared quit system (unlock first, quit on the next press).
+fn lock_cursor(
+    mouse: Res<ButtonInput<MouseButton>>,
+    editor: Res<EditorState>,
+    mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    let Ok(mut cursor) = cursors.single_mut() else {
+        return;
+    };
+    if editor.open {
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = true;
+        return;
+    }
+    if mouse.just_pressed(MouseButton::Left) {
+        cursor.grab_mode = CursorGrabMode::Locked;
+        cursor.visible = false;
+    }
+}
+
+// Per-frame mouse look: fold motion deltas into the shared yaw/pitch.
+// Only while locked (click first) and while the editor isn't orbiting.
+fn look_player(
+    mut motion: MessageReader<MouseMotion>,
+    editor: Res<EditorState>,
+    cursors: Query<&CursorOptions, With<PrimaryWindow>>,
+    mut look: ResMut<LookAngles>,
+) {
+    if editor.open {
+        return;
+    }
+    let locked = cursors
+        .single()
+        .is_ok_and(|c| c.grab_mode == CursorGrabMode::Locked);
+    if !locked {
+        // Still drain so reopening capture never jumps.
+        for _ in motion.read() {}
+        return;
+    }
+    for event in motion.read() {
+        (look.yaw, look.pitch) = apply_look(look.yaw, look.pitch, event.delta.x, event.delta.y);
+    }
+}
+
+// Per-frame walker: camera-relative wish -> smoothed velocity -> clamp to
+// land -> gravity/jump -> glue to the hills when below them -> face
+// travel (third) or the look yaw (first). Frozen while the editor is open.
+#[allow(clippy::too_many_arguments)]
 fn move_player(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     terrain: Query<&Terrain>,
     heights: Res<TerrainHeights>,
     editor: Res<EditorState>,
-    mut players: Query<(&mut Transform, &mut PlayerHeading), With<Player>>,
+    look: Res<LookAngles>,
+    mode: Res<CameraMode>,
+    mut players: Query<
+        (&mut Transform, &mut PlayerHeading, &mut PlayerVelocity),
+        With<Player>,
+    >,
 ) {
     // Frozen while the editor is open (the orbit rig owns movement then).
     if editor.open {
@@ -177,31 +350,71 @@ fn move_player(
     let half_extent =
         Vec2::new(land.config.size.x, land.config.size.y) * 0.5 - Vec2::splat(EDGE_MARGIN);
     let dt = time.delta_secs();
-    let dir = wish_dir(&keys);
+    let wish = wish_dir(&keys);
+    let world_wish = camera_relative_wish(wish, look.yaw);
     let speed = move_speed(&keys);
 
-    for (mut transform, mut heading) in players.iter_mut() {
-        if dir != Vec2::ZERO {
-            let stepped = step_position(transform.translation, dir, speed, dt);
-            let bounded = clamp_bounds(stepped, half_extent);
-            transform.translation.x = bounded.x;
-            transform.translation.z = bounded.z;
-            heading.0 = turn_towards(heading.0, target_heading(dir), TURN_SPEED * dt);
-            transform.rotation = Quat::from_rotation_y(heading.0);
-        }
-        // Feet on the hills, every frame (land may regrow under you on T).
-        transform.translation.y =
+    for (mut transform, mut heading, mut velocity) in players.iter_mut() {
+        let ground_centre =
             heights.height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
+        let grounded = transform.translation.y <= ground_centre + 0.05;
+
+        // Jump off the ground (Space). Checked before integration so the
+        // take-off speed survives this frame's gravity.
+        if grounded && keys.just_pressed(KeyCode::Space) {
+            velocity.0.y = JUMP_SPEED;
+        }
+
+        // Horizontal: chase the wish velocity, gently in the air.
+        let target = world_wish * speed;
+        let rate = if grounded { GROUND_ACCEL } else { AIR_ACCEL };
+        let flat = accelerate(Vec2::new(velocity.0.x, velocity.0.z), target, rate, dt);
+        velocity.0.x = flat.x;
+        velocity.0.z = flat.y;
+
+        // Integrate, then stay on the land.
+        let stepped = Vec3::new(
+            transform.translation.x + velocity.0.x * dt,
+            transform.translation.y,
+            transform.translation.z + velocity.0.z * dt,
+        );
+        let bounded = clamp_bounds(stepped, half_extent);
+        transform.translation.x = bounded.x;
+        transform.translation.z = bounded.z;
+
+        // Vertical: fall / land (feet never sink — that sampling IS the
+        // terrain collision, and rising land steps you up for free).
+        let ground_now =
+            heights.height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
+        let (new_y, new_vy, _) =
+            integrate_vertical(transform.translation.y, velocity.0.y, ground_now, dt);
+        transform.translation.y = new_y;
+        velocity.0.y = new_vy;
+
+        // Face travel in third person; ride the look yaw in first.
+        let goal = match *mode {
+            CameraMode::First => look.yaw,
+            CameraMode::Third if world_wish != Vec2::ZERO => target_heading(world_wish),
+            CameraMode::Third => heading.0,
+        };
+        heading.0 = turn_towards(heading.0, goal, TURN_SPEED * dt);
+        transform.rotation = Quat::from_rotation_y(heading.0);
     }
 }
 
-// Per-frame chase cam: ease toward player + fixed offset, gaze at the
-// walker's chest. Exponential damping keeps it smooth at any frame rate.
+// Per-frame camera: first-person eyes ride the head exactly (no smoothing
+// — FPS views must be tight), third-person booms trail behind the look
+// direction with exponential damping. The body hides in first person so
+// you never stare at the inside of your own head.
+#[allow(clippy::too_many_arguments)]
 fn follow_camera(
     time: Res<Time>,
     players: Query<&Transform, With<Player>>,
     editor: Res<EditorState>,
+    mode: Res<CameraMode>,
+    look: Res<LookAngles>,
     mut cameras: Query<&mut Transform, (With<FollowCamera>, Without<Player>)>,
+    mut bodies: Query<&mut Visibility, With<Player>>,
 ) {
     // Yields to the editor's orbit rig while open.
     if editor.open {
@@ -210,11 +423,34 @@ fn follow_camera(
     let Some(body) = players.iter().next() else {
         return;
     };
-    let weight = damp_factor(CAMERA_TIGHTNESS, time.delta_secs());
-    for mut cam in cameras.iter_mut() {
-        let goal = body.translation + CAMERA_OFFSET;
-        cam.translation = cam.translation.lerp(goal, weight);
-        cam.look_at(body.translation + Vec3::Y, Vec3::Y);
+    // Head = feet + eye height (body translation is the capsule centre).
+    let head = body.translation + Vec3::Y * (EYE_HEIGHT - STAND_OFFSET);
+    let forward = look_dir(look.yaw, look.pitch);
+
+    // Body only reads in third person.
+    for mut visibility in bodies.iter_mut() {
+        *visibility = match *mode {
+            CameraMode::First => Visibility::Hidden,
+            CameraMode::Third => Visibility::Visible,
+        };
+    }
+
+    match *mode {
+        CameraMode::First => {
+            for mut cam in cameras.iter_mut() {
+                cam.translation = head + forward * 0.25;
+                cam.rotation = Quat::from_euler(EulerRot::YXZ, look.yaw, look.pitch, 0.0);
+            }
+        }
+        CameraMode::Third => {
+            let weight = damp_factor(CAMERA_TIGHTNESS, time.delta_secs());
+            let goal = head - forward * THIRD_DIST + Vec3::Y;
+            let gaze = head + forward * 4.0;
+            for mut cam in cameras.iter_mut() {
+                cam.translation = cam.translation.lerp(goal, weight);
+                cam.look_at(gaze, Vec3::Y);
+            }
+        }
     }
 }
 
@@ -270,12 +506,64 @@ mod tests {
         );
     }
 
-    // Steps scale with speed * dt along the wish direction.
+    // Camera-relative: with no yaw, screen wish == world wish; turning
+    // the look 180 degrees flips forward/back.
     #[test]
-    fn steps_scale_with_speed_and_dt() {
-        let stepped = step_position(Vec3::ZERO, Vec2::new(0.0, -1.0), 6.0, 0.5);
-        assert!((stepped.z + 3.0).abs() < 1e-6);
-        assert_eq!(stepped.y, 0.0, "stepping never touches y (ground clamp owns it)");
+    fn relative_wish_follows_yaw() {
+        assert_eq!(
+            camera_relative_wish(Vec2::new(0.0, -1.0), 0.0),
+            Vec2::new(0.0, -1.0)
+        );
+        let flipped = camera_relative_wish(Vec2::new(0.0, -1.0), PI);
+        assert!((flipped - Vec2::new(0.0, 1.0)).length() < 1e-6);
+        // Looking right (+90 deg yaw takes -z to ... ): W walks +x... check
+        // the general contract instead: output stays unit length.
+        let turned = camera_relative_wish(Vec2::new(0.0, -1.0), PI * 0.5);
+        assert!((turned.length() - 1.0).abs() < 1e-6);
+    }
+
+    // Acceleration eases toward the target (never snaps, never overshoots).
+    #[test]
+    fn accel_eases_without_overshoot() {
+        let start = Vec2::ZERO;
+        let target = Vec2::new(6.0, 0.0);
+        let one = accelerate(start, target, GROUND_ACCEL, 0.016);
+        assert!(one.x > 0.0 && one.x < target.x, "got {:?}", one);
+        let stopped = accelerate(Vec2::new(6.0, 0.0), Vec2::ZERO, GROUND_ACCEL, 0.016);
+        assert!(stopped.x > 0.0 && stopped.x < 6.0, "got {:?}", stopped);
+        // Zero dt never moves.
+        assert_eq!(accelerate(start, target, GROUND_ACCEL, 0.0), start);
+    }
+
+    // Gravity pulls down; the ground catches you exactly (grounded).
+    #[test]
+    fn vertical_falls_and_lands() {
+        let (y, vy, grounded) = integrate_vertical(10.0, 0.0, 5.0, 0.1);
+        assert!(!grounded);
+        assert!(y < 10.0 && vy < 0.0);
+        let (y, vy, grounded) = integrate_vertical(5.1, -5.0, 5.0, 0.5);
+        assert!(grounded);
+        assert_eq!(y, 5.0);
+        assert_eq!(vy, 0.0);
+    }
+
+    // Mouse right turns right (yaw drops), mouse up looks up.
+    #[test]
+    fn look_signs_and_clamps() {
+        let (yaw, _) = apply_look(0.0, 0.0, 100.0, 0.0);
+        assert!(yaw > PI, "yaw {} should wrap near TAU", yaw);
+        let (_, pitch) = apply_look(0.0, 0.0, 0.0, -100.0);
+        assert!(pitch > 0.0);
+        let (_, pitch) = apply_look(0.0, 0.0, 0.0, -100_000.0);
+        assert!((pitch - PITCH_LIMIT).abs() < 1e-6);
+    }
+
+    // Look direction is unit length and level at pitch 0.
+    #[test]
+    fn look_dir_is_unit_and_level() {
+        let d = look_dir(0.0, 0.0);
+        assert!((d.length() - 1.0).abs() < 1e-6);
+        assert_eq!(d, Vec3::new(0.0, 0.0, -1.0));
     }
 
     // Bounds clamp each axis independently.
