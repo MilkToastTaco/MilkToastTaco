@@ -14,3 +14,4 @@ path = "src/lib.rs"
 
 [dependencies]
 bevy = { workspace = true }
+roxmltree = { workspace = true } # Lenient map.xml / objects.xml parsing

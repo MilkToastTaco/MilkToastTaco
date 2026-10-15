@@ -4819,6 +4819,7 @@ name = "mtt_game3d"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "roxmltree",
 ]
 
 [[package]]

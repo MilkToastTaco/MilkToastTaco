@@ -14,16 +14,21 @@
 //! The demo window pairs the spinning cube with two systems:
 //! [`terrain`] (heightmap hills the sun + shadows prove out on) and
 //! [`player`] (a WASD walker glued to those hills with a follow camera).
+//! [`maps`] loads the authored world (`data/maps3d/`) up front and feeds
+//! both systems their land.
 
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 
+use maps::MapsPlugin;
 use player::PlayerPlugin;
 use terrain::TerrainPlugin;
 
-// The terrain + player systems live in their own modules (config + height
-// sources + mesher / walker + follow cam), not inline here — they are
-// meant to grow (smooth voxels, vehicles, ...) without touching this file.
+// The terrain + player + map systems live in their own modules (config +
+// height sources + mesher / walker + follow cam / authored map folders),
+// not inline here — they are meant to grow (smooth voxels, vehicles,
+// editor, ...) without touching this file.
+pub mod maps;
 pub mod player;
 pub mod terrain;
 
@@ -109,9 +114,10 @@ fn quit_on_esc(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>
 }
 
 // Entry point shared by the binary: 3D Bevy window (titled as the
-// experimental renderer) + terrain land + walker + demo cube + spin +
-// follow cam + Esc-to-quit. `T` regrows the landscape with a fresh seed,
-// `WASD`/arrows walk, `Shift` sprints. Blocking — `main` is the only caller.
+// experimental renderer) + authored map + terrain land + walker + demo
+// cube + spin + follow cam + Esc-to-quit. `--map=<id>` picks the world,
+// `WASD`/arrows walk, `Shift` sprints, `T` regrows procedural land.
+// Blocking — `main` is the only caller.
 pub fn run() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -121,7 +127,9 @@ pub fn run() {
             }),
             ..default()
         }))
-        .add_plugins((TerrainPlugin, PlayerPlugin))
+        // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
+        // build(), before terrain/player startup systems run.
+        .add_plugins((MapsPlugin, TerrainPlugin, PlayerPlugin))
         .add_systems(Startup, setup_scene)
         .add_systems(Update, (spin_cube, quit_on_esc))
         .run();

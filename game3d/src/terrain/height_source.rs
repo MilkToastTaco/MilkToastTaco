@@ -13,7 +13,9 @@
 /// Anything that can answer "how high is the land at (x, z)?" in world
 /// units. Implement this to add new terrain shapes (noises, islands,
 /// hand-painted maps, ...); the mesher only ever talks to this trait.
-pub trait HeightSource {
+/// `Send + Sync` so sources can live in shared resources (one active
+/// source sampled by terrain, player, and future physics alike).
+pub trait HeightSource: Send + Sync {
     fn height(&self, x: f32, z: f32) -> f32;
 }
 

@@ -14,8 +14,8 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
-use crate::terrain::{Terrain, source_for};
-use crate::terrain::HeightSource;
+use crate::terrain::Terrain;
+use crate::maps::TerrainHeights;
 
 // Walk speed in world units per second.
 const WALK_SPEED: f32 = 6.0;
@@ -131,13 +131,9 @@ fn spawn_player(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    terrain: Query<&Terrain>,
+    heights: Res<TerrainHeights>,
 ) {
-    let y = terrain
-        .iter()
-        .next()
-        .map(|t| source_for(&t.config).height(0.0, 6.0) + STAND_OFFSET)
-        .unwrap_or(STAND_OFFSET);
+    let y = heights.source.height(0.0, 6.0) + STAND_OFFSET;
     commands.spawn((
         Player,
         PlayerHeading(0.0),
@@ -160,18 +156,18 @@ fn spawn_camera(mut commands: Commands) {
 }
 
 // Per-frame walker: wish dir -> step -> clamp to land -> glue feet to the
-// hills -> face travel. Sampling the same source the mesher drew keeps feet
+// hills -> face travel. Sampling the shared heights source keeps feet
 // exactly on the visible ground (that sampling IS the terrain collision).
 fn move_player(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     terrain: Query<&Terrain>,
+    heights: Res<TerrainHeights>,
     mut players: Query<(&mut Transform, &mut PlayerHeading), With<Player>>,
 ) {
     let Some(land) = terrain.iter().next() else {
         return;
     };
-    let source = source_for(&land.config);
     let half_extent =
         Vec2::new(land.config.size.x, land.config.size.y) * 0.5 - Vec2::splat(EDGE_MARGIN);
     let dt = time.delta_secs();
@@ -188,8 +184,8 @@ fn move_player(
             transform.rotation = Quat::from_rotation_y(heading.0);
         }
         // Feet on the hills, every frame (land may regrow under you on T).
-        transform.translation.y = source.height(transform.translation.x, transform.translation.z)
-            + STAND_OFFSET;
+        transform.translation.y =
+            heights.source.height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
     }
 }
 

@@ -15,6 +15,8 @@
 
 use bevy::prelude::*;
 
+use crate::maps::{MapDef, TerrainHeights};
+
 pub mod height_source;
 pub mod mesh;
 
@@ -99,7 +101,9 @@ impl Plugin for TerrainPlugin {
     }
 }
 
-// One-shot: tile the configured footprint into one mesh entity per chunk.
+// One-shot: tile the ACTIVE map's footprint into one mesh entity per
+// chunk, sampling the shared [`TerrainHeights`] source (noise or authored
+// grid — the mesher can't tell the difference, which is the point).
 // Base colour stays white so the mesher's per-vertex landscape paint shows
 // through un-tinted; full roughness keeps the sun soft, not plasticky.
 fn spawn_terrain(
@@ -107,8 +111,8 @@ fn spawn_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     config: Res<TerrainConfig>,
+    heights: Res<TerrainHeights>,
 ) {
-    let source = source_for(&config);
     let count = chunk_count(&config);
     // One shared material for every chunk (same paint everywhere).
     let material = materials.add(StandardMaterial {
@@ -124,7 +128,7 @@ fn spawn_terrain(
                     config: config.clone(),
                 },
                 TerrainChunk { coord },
-                Mesh3d(meshes.add(build_chunk_mesh(&config, &source, coord))),
+                Mesh3d(meshes.add(build_chunk_mesh(&config, &*heights.source, coord))),
                 MeshMaterial3d(material.clone()),
             ));
         }
@@ -132,23 +136,30 @@ fn spawn_terrain(
 }
 
 // Demo editing flow: `T` grows a whole new landscape (seed + 1) by
-// rebuilding every live chunk mesh in place — same call path the future
-// editor brushes will use, just with a different config change.
+// rebuilding the shared heights source plus every live chunk mesh in
+// place — same call path the future editor brushes will use, just with a
+// different config change. Authored grids ignore `T` (hand-made land
+// doesn't regrow).
 fn regenerate_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut config: ResMut<TerrainConfig>,
+    def: Res<MapDef>,
+    mut heights: ResMut<TerrainHeights>,
     mut terrain: Query<(&mut Terrain, &TerrainChunk, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     if !keys.just_pressed(KeyCode::KeyT) {
         return;
     }
+    if !def.procedural() {
+        return;
+    }
     config.seed = config.seed.wrapping_add(1);
-    let source = source_for(&config);
+    heights.source = std::sync::Arc::new(source_for(&config));
     for (mut marker, chunk, handle) in terrain.iter_mut() {
         marker.config = config.clone();
         if let Some(mut mesh) = meshes.get_mut(&handle.0) {
-            *mesh = build_chunk_mesh(&config, &source, chunk.coord);
+            *mesh = build_chunk_mesh(&config, &*heights.source, chunk.coord);
         }
     }
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Milk Toast Taco 3D map: Default Hills (ships with the game). -->
+<!-- chunks: map size in tiles (x by z) — 5x5 = 25 chunks of land. -->
+<!-- No <heightmap> here on purpose: this map grows from seeded noise. -->
+<!-- Add <heightmap file="heights.csv" /> + the CSV to hand-author it. -->
+<map id="default_hills" name="Default Hills" author="MTT Team" version="1">
+    <description>Rolling starter hills around the old demo cube. Press T to regrow them!</description>
+    <chunks x="5" y="5" />
+    <chunk_size>20.0</chunk_size>
+    <resolution>64</resolution>
+    <height_scale>3.0</height_scale>
+    <seed>1337</seed>
+    <octaves>4</octaves>
+    <objects file="objects.xml" />
+</map>

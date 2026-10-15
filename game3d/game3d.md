@@ -35,9 +35,27 @@
   tile samples the same global noise at shared edge coordinates, so heights,
   normals, and paint agree across borders with no stitching pass (pinned by
   the `neighbour_chunks_share_seamless_edges` test).
-- Controls: `WASD`/arrows walk (screen-relative under the follow cam),
-  `Shift` sprints, `Esc` quits (matches the 2D game), `T` grows a fresh
-  landscape. Window is titled "Milk Toast Taco — Experimental 3D".
+- Maps (`src/maps/` — authored worlds, never procedural soup): each map is
+  a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
+  author, version, description, size in chunk tiles like 4x9 = 36 chunks,
+  chunk size, resolution, height scale, noise seed/octaves, optional
+  heightmap + objects file refs). Ships with `default_hills` (5x5 noise
+  hills + 3 demo props).
+  - `maps/heightmap.rs`: optional authored heights CSV (one big grid,
+    row-major from min-z); bilinear `GridHeightSource` speaks the plain
+    `HeightSource` dialect, so authored land plugs in with zero
+    special-casing. Missing/corrupt grids warn and fall back to noise.
+  - `maps/objects.rs`: static props with x/y/z (y optional → ground-clamped)
+    plus yaw/scale; `kind` is the future asset hook, drawn as colour-coded
+    marker cubes for now. Warn-and-skip rows, never a dead map.
+  - `maps/mod.rs`: total `load_map` (always boots — builtin hills on any
+    failure), `--map=<id>` picking, one shared `TerrainHeights` resource
+    sampled by terrain + player alike. `T` only regrows procedural maps;
+    hand-made land stays put.
+- Controls: `--map=<id>` picks the world, `WASD`/arrows walk
+  (screen-relative under the follow cam), `Shift` sprints, `Esc` quits
+  (matches the 2D game), `T` grows a fresh landscape.
+  Window is titled "Milk Toast Taco — Experimental 3D".
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue
   capsule walker with kinematic arcade movement. Terrain "collision" is
   ground-clamping — feet sample the exact same `HeightSource` the mesher
