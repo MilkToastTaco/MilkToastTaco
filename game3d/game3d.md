@@ -5,15 +5,31 @@
   (it takes none yet; shows a friendly status if the binary isn't built).
 - Or run directly: `cargo run -p mtt_game3d`
 - Current state is a lighting proof-of-concept, not a game yet: one warm
-  spinning cube (`src/lib.rs`: `setup_scene` + `spin_cube`) floating over a
-  matte ground plane, lit by a shadow-casting directional sun plus a cool
-  ambient fill (`GlobalAmbientLight`). The cube's shadow on the ground is
-  the proof the 3D lighting pipeline is live.
+  spinning cube (`src/lib.rs`: `setup_scene` + `spin_cube`) hovering over
+  rolling heightmap hills, lit by a shadow-casting directional sun plus a
+  cool ambient fill (`GlobalAmbientLight`). The cube's shadow on real
+  landscape is the proof the 3D lighting pipeline is live.
 - Spin math is pure + tested (`spin_step`: speed * dt with TAU wrap, so
   long sessions never drift); the system stores the angle in a `SpinAngle`
   component so rendering always goes through that one helper.
-- Controls: `Esc` quits (matches the 2D game). Window is titled
-  "Milk Toast Taco — Experimental 3D".
+- Terrain (`src/terrain/` — its own system, not inline in the demo): the
+  heightmap approach for now, built to grow into smooth voxels and later a
+  full density approach without rewrites.
+  - `terrain/height_source.rs`: the `HeightSource` trait (anything that can
+    answer "how high is the land here?") + `NoiseHeightSource` (seeded
+    fractal value noise, rolling hills in `0..=height_scale`, same seed =
+    same world) + `FlatHeightSource`. Pure + tested.
+  - `terrain/mesh.rs`: `build_terrain_mesh` samples any source on a grid
+    with smooth gradient normals (the "smooth" in smooth voxels),
+    sand/grass/rock/snow height paint with slope darkening, and planar UVs.
+    Resolution is clamped (1..=256) so wild configs can't blow up. Pure +
+    tested.
+  - `terrain/mod.rs`: `TerrainConfig` resource (size, resolution, height
+    scale, seed, octaves), `Terrain` component (live config copy for future
+    editor brushes), `TerrainPlugin` (spawn once + `T` regrows the land
+    with a fresh seed — same rebuild path the editor will use).
+- Controls: `Esc` quits (matches the 2D game), `T` grows a fresh landscape.
+  Window is titled "Milk Toast Taco — Experimental 3D".
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Next steps (not built yet): real world content, player control, and

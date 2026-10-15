@@ -10,16 +10,28 @@
 //! `cargo run -p mtt_game3d`. `Esc` quits.
 //!
 //! [`run`] composes everything for the thin `src/main.rs` binary entry.
+//!
+//! The demo window pairs the spinning cube with the [`terrain`] system:
+//! heightmap land (rolling hills, smooth normals, height paint) under the
+//! same sun, so lighting + shadows prove out on real landscape too.
 
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
+
+use terrain::TerrainPlugin;
+
+// The terrain system lives in its own module (config + height sources +
+// mesher), not inline here — it is meant to be grown into smooth voxels
+// and later a full density approach without touching this demo file.
+pub mod terrain;
 
 // How fast the demo cube spins (radians per second).
 const SPIN_SPEED: f32 = 1.0;
 // Size of the demo cube (world units, 1x1x1).
 const CUBE_SIZE: f32 = 1.5;
-// Size of the ground plane (world units, square).
-const GROUND_SIZE: f32 = 20.0;
+// Hover height of the demo cube: clears the default terrain peaks
+// (`height_scale` 3.0) with room to spare.
+const CUBE_HOVER_HEIGHT: f32 = 5.5;
 
 // Marker on the demo cube so the spin system only turns that one mesh.
 #[derive(Component)]
@@ -38,17 +50,18 @@ fn spin_step(current: f32, speed: f32, dt: f32) -> f32 {
 }
 
 // One-shot scene setup: perspective camera, shadow-casting sun, soft
-// ambient fill, the spinning cube, and a ground plane to catch the cube's
-// shadow (the shadow is the proof the lighting pipeline is live).
+// ambient fill, and the spinning cube. The ground itself comes from the
+// `TerrainPlugin` (heightmap hills, not a flat disc) — the cube's shadow
+// lands on real landscape, which is the lighting proof that matters.
 fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Camera looking slightly down at the origin from out + back.
+    // Camera pulled back to frame both the hills and the hovering cube.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(4.0, 4.0, 6.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(12.0, 10.0, 16.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
     ));
     // Sun: warm directional light with shadow maps on (the cube's shadow
     // on the ground is the whole point of this demo).
@@ -68,7 +81,7 @@ fn setup_scene(
         brightness: 400.0,
         ..default()
     });
-    // The star of the show: a warm-orange cube floating above the ground.
+    // The star of the show: a warm-orange cube hovering over the hills.
     commands.spawn((
         SpinningCube,
         SpinAngle(0.0),
@@ -77,22 +90,7 @@ fn setup_scene(
             base_color: Color::srgb(1.0, 0.55, 0.15),
             ..default()
         })),
-        Transform::from_xyz(0.0, 1.5, 0.0),
-    ));
-    // Ground plane: matte grey, catches the cube's shadow.
-    commands.spawn((
-        Mesh3d(
-            meshes.add(
-                Plane3d::default()
-                    .mesh()
-                    .size(GROUND_SIZE, GROUND_SIZE),
-            ),
-        ),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.25, 0.28, 0.3),
-            perceptual_roughness: 1.0,
-            ..default()
-        })),
+        Transform::from_xyz(0.0, CUBE_HOVER_HEIGHT, 0.0),
     ));
 }
 
@@ -113,8 +111,9 @@ fn quit_on_esc(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>
 }
 
 // Entry point shared by the binary: 3D Bevy window (titled as the
-// experimental renderer) + demo scene + spin + Esc-to-quit. Blocking —
-// `main` is the only caller.
+// experimental renderer) + terrain land + demo cube + spin + Esc-to-quit.
+// `T` regrows the landscape with a fresh seed. Blocking — `main` is the
+// only caller.
 pub fn run() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -124,6 +123,7 @@ pub fn run() {
             }),
             ..default()
         }))
+        .add_plugins(TerrainPlugin)
         .add_systems(Startup, setup_scene)
         .add_systems(Update, (spin_cube, quit_on_esc))
         .run();
