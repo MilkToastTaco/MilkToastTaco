@@ -38,6 +38,18 @@ pub mod terrain;
 
 // How fast the demo cube spins (radians per second).
 const SPIN_SPEED: f32 = 1.0;
+// Sky-blue background (daylight `SkyBlue` #4196b8) so the window reads as
+// day instead of apocalypse-black. Bevy renders `ClearColor` wherever no
+// mesh covers the camera, so this one resource is the whole sky for now
+// (a gradient skybox / sun disc can replace it later without touching
+// anything else).
+const SKY_BLUE: Color = Color::srgb(
+    65.0 / 255.0,  // 0x41
+    150.0 / 255.0, // 0x96
+    184.0 / 255.0, // 0xB8
+);
+
+
 // Size of the demo cube (world units, 1x1x1).
 const CUBE_SIZE: f32 = 1.5;
 // Hover height of the demo cube: clears the default terrain peaks
@@ -145,6 +157,7 @@ fn quit_on_esc(
 // regrows procedural land. Blocking — `main` is the only caller.
 pub fn run() {
     App::new()
+        .insert_resource(ClearColor(SKY_BLUE))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Milk Toast Taco — Experimental 3D".to_string(),
