@@ -1,45 +1,71 @@
-# CONTRIBUTING.md
+# Contributing to Milk Toast Taco 🥛🍞🌮
 
-Welcome to Milk Toast Taco! :D
+Thanks for wanting to help out! I'm honestly a bit surprised and very happy you're here. :D
 
-## Setup
+> [!IMPORTANT]
+> **Pull requests are not being accepted at this time.**
+> MTT is going through a major Rust rewrite, so the code is changing constantly and there's no license yet. Any PR would probably be out of date within days, and I don't want you to waste your time. **Issues, however, are very welcome!**
 
-Requires **Python 3.11+**.
+I have zero experience running a public repository, so please be patient with me while I figure this out. 🤣
 
-With the dashboard (terminal dev console):
+---
 
-```
-pip install -e ".[dashboard]"
-```
+## Ways you can help right now
 
-With everything (dashboard + Phase 2 web dashboard + dev tooling):
+### 💡 Suggest a feature
 
-```
-pip install -e ".[dashboard,web,dev]"
-```
+This is the best way to help, and my favourite pastime. Reading ideas I hadn't thought of is great fun.
 
-Core systems only need the standard library — no third-party packages are
-required to run or test them.
+1. Check [FEATURE_IDEAS.md](FEATURE_IDEAS.md) first to see if it's already listed (low priority, high priority or long term).
+2. If it's not there, [open a new issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new).
+3. Add the **`Feature Suggestion`** label.
 
-## Running tests
+A good suggestion includes:
 
-The project uses the built-in `unittest` framework:
+- **What** you'd like to see
+- **Why** it would make MTT more fun (or fix something other simulation games are missing)
+- Any examples from other games, if you have them
 
-```
-python -m unittest discover -s core -p "test_*.py"
-python -m unittest tests.test_player_manager
-```
+Not every idea will get added, and "might get added" is the honest answer for most of them, but I read every one.
 
-## Building
+### 🐛 Report a bug
 
-```
-python -m build
-```
+Please [open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new) with:
 
-## Project layout
+- **What happened** and **what you expected** to happen
+- **Steps to reproduce** it
+- **Full error text** from the terminal (copy and paste it, please, no screenshots of it)
+- Your **Windows version** and the output of `cargo --version`
+- Which **version of MTT** you downloaded (for example `MilkToastTaco-main.zip`, or the commit if you used Git)
 
-- `game/core/` — the main Python package (systems, loaders, etc.)
-- `tests/` — integration-style tests
-- `docs/` — design and planning documents
-- `releases/` — patch notes
-- `logs/` — runtime logs (gitignored)
+Since the rewrite is in progress, some things are broken or missing on purpose. If you're not sure whether something is a bug, open an issue anyway. The worst that happens is I say "yep, that's still being rewritten". 🤣
+
+### 🧪 Try it and tell me what you think
+
+Following the [install guide](README.md#install-windows) and telling me where you got stuck is genuinely useful. If any step was confusing, that's a bug in the README, so please tell me.
+
+---
+
+## Ground rules
+
+- **Be kind.** Everyone here is a human who loves games, and I'd like this to stay a nice place. Disagree with ideas, not people.
+- **Be patient.** I'm one person working on this alongside everything else, so replies might take a while.
+- **One idea per issue.** It keeps things easy to read, label and track.
+- **Search first.** Check existing issues and [FEATURE_IDEAS.md](FEATURE_IDEAS.md) to avoid duplicates.
+- **No pressure.** Nobody is obligated to contribute, and nobody is obligated to read this whole file. 🤣
+
+---
+
+## What about code contributions later?
+
+Once the rewrite settles and I've picked a license, I plan to open things up. When that happens, this file will be updated with:
+
+- How to set up a development environment
+- Code style and project structure
+- How to open a pull request
+
+Until then, watch the repo or check back here. Thanks for being interested, it means a lot. 🎉
+
+---
+
+*Questions that aren't covered here? Open an issue and ask. I'll probably add the answer to this file.*
