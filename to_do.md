@@ -1,5 +1,15 @@
 # Current To-Do:
 
+
+# Misc (Rust):
+- [ ] Create a new TEST_ALL system for the new Rust based game versions. (Like the old Python versions had)
+- [ ] Cleanup `docs/` (Archive old Python related docs, )
+
+
+# Launcher Related:
+- [ ] Improve the Launchers Mod Repository section (Currently just placeholders)
+
+
 ## 3D related:
 - [x] Should improve the player controller. (Smoother movement, better physics, etc) — done: accel/decel velocity smoothing, jump + gravity, camera-relative steering, click-capture mouse look, V-toggle first/third person.
 - [ ] Should make the sky more realistic, instead of just a blue color.
