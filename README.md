@@ -1,213 +1,136 @@
-<a href="#"><img width="2158" height="606" alt="MTT_Banner1" src="https://github.com/user-attachments/assets/d39e5e4d-90de-4570-aa64-61280af2994e" /></a>
+<a href="#"><img width="2158" height="606" alt="Milk Toast Taco banner" src="https://github.com/user-attachments/assets/d39e5e4d-90de-4570-aa64-61280af2994e" /></a>
+
 <p align="center">
-  <a href="#"><img width="450" alt="No Pull Requests will be accepted at this time notice." src="https://github.com/user-attachments/assets/a197dfe8-66b0-4bc6-96e2-1febaf3342e9" /></a>
+  <a href="#"><img width="450" alt="No Pull Requests will be accepted at this time." src="https://github.com/user-attachments/assets/a197dfe8-66b0-4bc6-96e2-1febaf3342e9" /></a>
 </p>
 
-Welcome to Milk Toast Taco!
+<h1 align="center">Milk Toast Taco</h1>
 
+<p align="center">
+  <em>A simulation game where you do whatever your heart desires.</em>
+</p>
 
-I honestly don't know how you found this... But your obviously here if your reading this!
-So i might as well tell you about Milk Toast Taco!
+> [!WARNING]
+> **Milk Toast Taco is currently undergoing a major Rust rewrite.** Things will be broken, moved or missing while this happens.
 
-### ⚠️⚠️⚠️ **Notice**: Milk Toast Taco is currently undergoing a Major Rust Rewrite.⚠️⚠️⚠️
-### Roadmap
-We dont really have a set Roadmap, but view ![FEATURE_IDEAS.md](FEATURE_IDEAS.md) to see low/high priority and long term ideas.
-If you have a idea you'd like to get added, you can submit a new [issue](https://github.com/MilkToastTaco/MilkToastTaco/issues/new), and label it with the `Feature Suggestion` label, and i might add it to the Feature List! :D
+Welcome to Milk Toast Taco! I honestly don't know how you found this... but you're obviously here, so you might as well find out what it is. :D
 
+**Jump to:** [What is MTT?](#what-is-milk-toast-taco) · [Install](#install-windows) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Story](#the-story) · [License](#license)
 
-### Install Milk Toast Taco
+---
 
-> **Note:** This guide is for **Windows only**. If you're using Mac or Linux, you'll have to work it out yourself...
+## What is Milk Toast Taco?
 
-First, you'll need **Rust** installed. 
+Milk Toast Taco (MTT) is a **simulation game**. I haven't nailed down all the details yet, but think along the lines of [Dwarf Fortress](https://www.bay12games.com/dwarves/).
 
-You can get Rust [here](https://rustup.rs/) if you don't already have it.
-> You can check if you already have it installed by running `cargo --version` in your terminal.
+I don't really have a hard goal like "done by X date". The aim isn't to beat Farming Simulator 22 or any big-budget Triple A title. It's to be **good enough at a lot of things** that it's fun to play and you can do whatever you like in it, and to make it easy for the community to bend, mod and build on.
 
-Once Rust is installed, go to the top of this page and find the big green **Code** button.
+> I like the ASCII art style, but I'm not sure it's detailed enough for all of MTT. If you have thoughts on the art style, [open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new) and help me decide!
 
-<a href="#"><img width="586" height="65" alt="Screenshot 2026-09-11 104725" src="https://github.com/user-attachments/assets/443f9e5e-37e4-483b-8061-1ae7b51591f6" /></a>
+## Roadmap
 
-Click the **Code** button and a dropdown menu will appear. At the very bottom, click **Download ZIP**.
+There's no formal roadmap, but [FEATURE_IDEAS.md](FEATURE_IDEAS.md) lists low priority, high priority and long-term ideas.
 
-<a href="#"><img width="515" height="506" alt="Screenshot 2026-09-11 104903" src="https://github.com/user-attachments/assets/fdbe6fb8-83ad-4eb4-a098-db6a039768e4" /></a>
+Got an idea? [Open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new) with the `Feature Suggestion` label and I might add it to the list. Reading feature ideas I hadn't thought of is one of my favourite pastimes. :D
 
-Clicking that will ask you where you want to save the MTT ZIP file.
+## Install (Windows)
 
-The file should be something like `MilkToastTaco-main.zip`, depending on which version of MTT you're downloading.
+> [!NOTE]
+> This guide is for **Windows only**. On Mac or Linux you'll have to work it out yourself... for now.
 
-You can save it pretty much anywhere you want. I normally put it on my Desktop, or leave it in Documents. Just make sure you can find it again. :D
+**You'll need:** [Rust](https://rustup.rs/). Check if you already have it by running `cargo --version` in a terminal.
 
-Once it's downloaded, open File Explorer and go to wherever you saved it.
+### Option A: Download the ZIP (no Git needed)
 
-Find the MTT `.zip` file, which should look something like:
+1. At the top of this page, click the big green **Code** button.
 
-`MilkToastTaco-main.zip`
+   <a href="#"><img width="586" alt="The green Code button" src="https://github.com/user-attachments/assets/443f9e5e-37e4-483b-8061-1ae7b51591f6" /></a>
 
-Right-click on the ZIP file and select **Extract All**.
+2. At the bottom of the dropdown, click **Download ZIP**.
 
-Windows will then extract MTT into a new folder. The folder will probably have the same name as the ZIP file.
+   <a href="#"><img width="515" alt="Download ZIP option" src="https://github.com/user-attachments/assets/fdbe6fb8-83ad-4eb4-a098-db6a039768e4" /></a>
 
-Open that new folder.
+3. Save it somewhere you'll remember (Desktop or Documents is fine). It'll be named something like `MilkToastTaco-main.zip`.
+4. In File Explorer, right-click the ZIP and choose **Extract All**, then open the new folder.
+5. Right-click an empty space inside the folder and choose **Open in Terminal**.
 
-Now, right-click somewhere empty inside the folder and select **Open in Terminal**.
+   <a href="#"><img width="340" alt="Open in Terminal" src="https://github.com/user-attachments/assets/be93958b-20d6-417c-9ae6-729bc9bd85ee" /></a>
 
-<a href="#"><img width="340" height="402" alt="Screenshot 2026-09-11 105555" src="https://github.com/user-attachments/assets/be93958b-20d6-417c-9ae6-729bc9bd85ee" /></a>
+6. Build it (this downloads dependencies and can take a while):
 
-A terminal window will open.
+   ```text
+   cargo build
+   ```
 
-From there, type:
+7. Run it:
+
+   ```text
+   cargo run
+   ```
+
+The MTT launcher should pop up. **You're all done! 🎉**
+
+### Option B: Git
 
 ```text
-cargo build
-```
-Hit enter. It will build the project (And download any needed dependencies). This might take awhile.
-
-After that has completed, then type in:
-```text
+git clone https://github.com/FunnyTom777/MilkToastTaco.git
+cd MilkToastTaco
 cargo run
 ```
 
-The MTT launcher should pop up!
+### Something went wrong?
 
-**You're all done! 🎉**
+- `cargo` isn't recognised: close and reopen your terminal after installing Rust.
+- Build errors: [open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new) and include the full error text.
 
-<br>
-<br>
-<br>
+## Contributing
+
+**No pull requests are being accepted at this time**, but issues are very welcome:
+
+- 💡 **Feature ideas:** use the `Feature Suggestion` label
+- 🎨 **Art style thoughts:** open an issue and tell me what you think
+- 🐛 **Bugs:** open an issue with what happened and what you expected
+
+I have zero experience running a public repository, so be patient with me. 🤣
+
+
+## The Story
+
+<details>
+<summary><strong>Click to read how a farming game and a shopping trip led to MTT</strong></summary>
 
 <p align="center">
-  <a href="#"><img width="400" alt="MTT_Banner1StoryTime" src="https://github.com/user-attachments/assets/7e1952cf-27da-428d-a6b5-4c596406f726" /></a>
+  <img width="400" alt="MTT story time banner" src="https://github.com/user-attachments/assets/7e1952cf-27da-428d-a6b5-4c596406f726" />
 </p>
 
-### Story...
+Let's rewind 3 years.
 
-So lets rewind to 3 years ago...
-I was driving around town, on my way to get takeout for dinner, and i was thinking about games...(of course, my 2 favorite things, Food and Games 🤣)
+I was driving into town to get takeout for dinner and thinking about games (my two favourite things: food and games 🤣). Specifically my all-time favourite, **Farming Simulator 22**. The funny part: I don't even like farming.
 
-And i was thinking about my all time favorite game, Farming Simulator 22!
-But i don't even like farming...
-I pre-ordered the Xbox One version the moment i heard about it, and i got it right after release and played it for about a week...
-And it was fun, yes, But Farming was all it was...
+I pre-ordered the Xbox One version the moment I heard about it, played it for about a week, and it was fun, but farming was all it was. Then it sat in a drawer under my Xbox for a few weeks.
 
-And then after that it sat in my drawer under my Xbox for a few weeks...
+Until one day a YouTube video came up about Farming Simulator. "Boring farming video, skip." Then I realised they were doing... public works? Dump trucks! Excavators! Replacing pipes and traffic lights! I figured they'd got the title wrong, but the description said Farming Simulator 22, with a link to the Giants website. Confused doesn't cover it.
 
-Until a day comes around and im looking on Youtube, and a video comes up about Farming Simulator...
-And i go 'boring farming video, continue...'
-And then i realize there doing.. Public works?
-And i watch the first few minutes of the video and for awhile im thinking they must have gotten the title wrong, this must be Construction Simulator or something....
-So i check the description and sure enough, 'Farming Simulator 22', even a link to the Giants website...
+A few days later I dug the game out of the drawer and found "Downloadable Content" on the main menu. (Giants, why couldn't you just call it *mods*?)
 
-And i am so confused.. They have Dump trucks! Excavators! Replacing pipes! traffic lights!
-There's NO WAY this is Farming Simulator!
+Long story short: today I still play FS22 almost daily with about **1,200 mods** installed. I don't even mind that the weird mods from random websites crash the game every few hours. At least I know the crashes are my own doing.
 
-And then a few days later i find my FS22 copy in my drawer, and decide to play around with it again...
-So i load it up and then i find something on the main menu..
-'Downloadable Content'? (Why giants.. why couldn't you just have it be 'mods'.....)
+Then FS25 was announced and I was so excited I stuck a sticky note with the release date on my bedroom door. I got it shortly after release (pre-orders always show up late anyway) and played it for a few hours. My verdict: FS22 is about 900% better. On my *very* expensive laptop, FS25 with no mods ran at roughly 30 FPS, which my Xbox One manages on FS22 with 1,200 mods. And the NPCs? I'm pretty sure Giants watched 30 psychological horror movies before designing them.
 
-And then long story short, today i still play FS22 almost daily with my 1200~ mods installed....
-And i don't even mind that the weird mods that i downloaded from some random website crash the game every few hours...
+I got past the performance and the creepy NPCs eventually and started reinstalling my usual mods as they came out, only to find the game lagging with just a few installed.
 
-At least i know that its the Mods i, myself have installed.
+...I'm getting carried away, aren't I?
 
-And then fast forward a few years and i hear that FS25 is coming out!
-And im so excited for it! (I stuck a sticky note on my bedroom door with the release date exited...)
+The takeaway: FS22 is great, and it wouldn't be the game it is without its **community**. The mod makers, often working for nothing, are why it didn't stay in my drawer. That's the spirit I want for MTT.
 
-And i get it a bit after release (Don't see the point of pre-orders, they always show up late anyway...)
+**And the name?** Back to driving around town. I think I was working out what to buy at Woolies for the next day: *Milk* for drinks, *Toast* for breakfast, and *Tacos* if it's Taco Tuesday. That's roughly where Milk Toast Taco came from, at least as I remember it.
 
-And i play around with it for a few hours and decide..
+</details>
 
-That FS22 is about 900% better than 25...
-GIANTS has released a brand new game that, without any mods installed, on my VERY expensive laptop, runs at about 30FPS.... my Xbox One on FS22 can hit that, with 1200 mods installed...
+## License
 
-And don't get me started on those NPCs.. Im pretty sure giants just watched 30 psychological horror moves before designing the NPCs...
+There's no license on MTT yet. That's not a mistake: picking one is complicated and I know nothing about legal stuff, so for now it's just no license. Suggestions are welcome, but I'd rather people didn't steal my work. 🤣
 
-And it takes me a few weeks but i eventually get past the rubbish performance and creepy NPCs, and i start installing my usual mods as the begin to get released...
-
-But then i find out that installing just a few mods, and the game already begins to lag just having a few!
-
-... Im getting a bit carried away aren't i?..
-
-Anyway, FS22 is god, FS25 is roadkill served on a silver platter in a 5 star hotel...
-
-And my goal with MTT is to.. not necessarily be better than FS22, or any other big budget Triple A studio title, But to just be good enough at alot of things that its fun to play, and something you can do whatever your heart desires.
-
-And i will even state, as a FS22 lover, That FS22 would not be the game it is without its Community.
-If it wasn't for FS22 mods, and the people who make them (Might i add for 0 payment most of the time!), it would have sat in my drawer to this day.
-
-Oh right, back to driving around Town and what Food has to do with MTT..
-well.. the name really..
-I cant remember exactly where the name came from, but im pretty sure i was thinking about what to buy at Woolies that afternoon for tomorrow...
-and i thought i need Milk for drinks, Toast for breakfast, and Tacos if we're having a Taco Tuesday...
-
-And.. that's kind of where the name came from... at least as i remember it...
-
-Anyway enough ranting about Farm Sim, This is a Milk Toast Taco Readme for goodness sake!
-
-### Milk Toast Taco Goals
-
-I wouldn't really say Milk Toast Taco has a definitive goal as such (Like where we want it to be in a certain amount of time or anything)
-
-But i do have thoughts for what systems i would like Milk Toast Taco to have eventually, and gameplay ideas, which ill get to soon...
-
-### Very small amount of Technical Gibberish
-
-Milk Toast Taco is going to be Python, for a few reasons:
-
-- Its all i really know in the world of programming, and I've used it a bit for other projects
-- If its easy for me, its Easy for other people, which is kind of the whole point of MTT is being easy to do whatever you want with it.
-- And a 3rd reason because 'a few' normally means more than 2 but i have no point for a 3rd reason, so just imagine this is a 3rd reason would ya?
-
-And yes i know all the haters are gonna hate (And probably lots of non-hater, people that are smarter than me and trying to be helpful), and everybody's gonna tell me that Python wont work for this, Python wont work for a big game, You cant make proper games with python!
-
-And if your a hater? i say.. _**I Don't `beeping` care**_...
-
-And to the people trying to be helpful?
-I appreciate it, but for the last 3 years that I've been _trying_ to develop MTT-
-
-> (Oh also quick note, i may or may not have just worked out you can do formatting in Markdown this far through writing this, so.... i don't know why I'm telling you this...)
-
-Where was i.... Oh right..
-So I've been trying to develop MTT for about 3 years, or at least _start_ developing MTT...
-So i did the normal developer thing (or not.. i don't actually know if this is what normal developers do or if I'm just weird 🤣) and went **Engine Shopping!**
-
-So i looked through all the nice fancy _hypothetical_ Game Engine shop windows, looking at all those fancy signs you see...
-
-_**Unreal Engine 5 supports Super Detailed textures for making really snazzy games!**_
-
-_**Godot is really easy to learn! I'm also open source! Use me!**_
-
-_**... Ill rip your games head off if you don't pay me per install- WAIT COME BACK! DONT LEAVE!**_
-
-(If you couldn't tell that's **Mr. Robbery Cheesecake McFace** who works at the Unity Store on Robbery Ave....)
-
-And yes i tried them all, plus some...
-
-And You know the saying? Throw poo at a wall and see what sticks? Well its entirely true with game engines...
-
-But for me, none of them stuck (and i had a very stinky wall after...)
-
-So i magically made my way full circle, right back to Python, which i had tried about a year beforehand (After somebody told me Scratch was not indeed considered a industry standard Game Engine.... **R.I.P.** Scratch...)
-
-And that's how we got to today...
-Milk Toast Taco, in **Python**.
-
-Are you still here? What? Your asleep? WAKE UP! I'm not done yet!
-
-Hmm.. Have i actually told you what kind of Game Milk Toast Taco is yet? Probably should clarify that... Its a pretty crucial part of a game i suppose 🤣
-
-So Milk Toast Taco is a Simulation Game!
-
-And i haven't really worked out many details, but think kind of [Dwarf Fortress](https://www.bay12games.com/dwarves/) style.
-(Though i do like the ASCII art style, i don't know if its detailed enough for all of Milk Toast Taco. If you have any thoughts, [open a issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new) and help me decide on a style for Milk Toast Taco!)
-
-So if you'd like to help me on this Monolith of a GitHub Repository, Go ahead! (Though i have 0 experience running a public GitHub repository, so you might have to explain it to me like I'm 5 🤣)
-And if you have any thoughts on Milk Toast Taco features, or really any feature you think most Simulation games are missing, [open a issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new)! Its a very nice pastime for me reading feature issues i might not have thought of myself :D
-I even made a special `Feature Suggestion` label just for your suggestion Issues!
-
-**Also if your wondering why there's no License on Milk Toast Taco yet...**
-Its not a mistake, i just cant decide on a license, and it also seems a bit complicated picking one, and i have 0 knowledge about legal stuff like that, so for now its just no license...
-Any suggestions for a license is welcome, but i kind of just don't want people stealing my work 🤣
-Oh no, i can already hear Linus Torvalds haunting my dreams.....
+Until a license is added, all rights are reserved.
 
 © 2026 FunnyTom777. All rights reserved.
