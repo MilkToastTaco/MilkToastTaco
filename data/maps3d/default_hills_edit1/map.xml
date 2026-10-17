@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map id="default_hills_edit1" name="default_hills_edit1" author="MTT Team" version="2">
+    <description>Rolling starter hills around the old demo cube. Press T to regrow them!</description>
+    <chunks x="5" y="5" />
+    <chunk_size>20.000</chunk_size>
+    <resolution>64</resolution>
+    <height_scale>3.000</height_scale>
+    <seed>1337</seed>
+    <octaves>4</octaves>
+    <heightmap file="heights.csv" />
+    <objects file="objects.xml" />
+</map>
