@@ -24,6 +24,7 @@ use crate::walk::WalkState;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use egui::CornerRadius;
 
 // Whether the vehicle switcher window is open (`V` or the top-bar button).
 // A resource (not a `Local`) so the session bar system and the switcher
@@ -409,6 +410,7 @@ fn nametag_system(
         &DriveState,
         &WalkState,
         &PlayerColor,
+        &PlayerStatus,
     )>,
     cameras: Query<(&Camera, &GlobalTransform)>,
     mut contexts: EguiContexts,
@@ -418,7 +420,7 @@ fn nametag_system(
         return Ok(());
     };
     let view = ctx.viewport_rect();
-    for (p, source, avatar, car, feet, tint) in &players {
+    for (p, source, avatar, car, feet, tint, status) in &players {
         let (base, lift) = if avatar.on_foot() {
             (feet.pos, 62.0)
         } else {
@@ -440,17 +442,56 @@ fn nametag_system(
         let c = tint.0.to_srgba();
         let color =
             egui::Color32::from_rgb((c.red * 255.0) as u8, (c.green * 255.0) as u8, (c.blue * 255.0) as u8);
+        // Health fraction for the bar (0..1).
+        let hp_frac = status.fraction();
         // Center-bottom pivot: the tag hangs centered over the avatar no
         // matter how wide the label is (no width wobble between Pn chips).
         egui::Area::new(format!("mtt_nametag_{}", p.id.0).into())
             .fixed_pos(point)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new(format!("P{} {}", p.id.index() + 1, input_chip(source)))
-                        .strong()
-                        .color(color),
-                );
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("P{} {}", p.id.index() + 1, input_chip(source)))
+                            .strong()
+                            .color(color),
+                    );
+                    // Red health bar under the name.
+                    let bar_width = 60.0;
+                    let bar_height = 6.0;
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::Vec2::new(bar_width, bar_height),
+                        egui::Sense::hover(),
+                    );
+                    let painter = ui.painter();
+                    let rounding = CornerRadius::same(2);
+                    // Background (dark).
+                    painter.rect_filled(
+                        rect,
+                        rounding,
+                        egui::Color32::from_rgb(60, 20, 20),
+                    );
+                    // Foreground (red, scaled by health).
+                    if hp_frac > 0.0 {
+                        let fill_width = bar_width * hp_frac;
+                        let fill_rect = egui::Rect::from_min_size(
+                            rect.min,
+                            egui::Vec2::new(fill_width, bar_height),
+                        );
+                        painter.rect_filled(
+                            fill_rect,
+                            rounding,
+                            egui::Color32::from_rgb(220, 50, 50),
+                        );
+                    }
+                    // Border.
+                    painter.rect_stroke(
+                        rect,
+                        rounding,
+                        egui::Stroke::new(1.0, egui::Color32::from_rgb(100, 30, 30)),
+                        egui::StrokeKind::Outside,
+                    );
+                });
             });
     }
     Ok(())

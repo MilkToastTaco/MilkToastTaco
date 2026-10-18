@@ -18,15 +18,18 @@
 //! live sack count (`xN`); firing itself is infinite-ammo (locked scope).
 
 use crate::avatar::AvatarMode;
-use crate::item_system::item_aim::{aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim};
+use crate::collision::WALKER_RADIUS;
 use crate::item_system::item_defs::UsableItemDefs;
 use crate::item_system::item_gun::GunState;
 use crate::item_system::item_hotbar::{Hotbar, HOTBAR_SLOTS};
 use crate::item_system::item_system::{
     BULLET_FILE_FALLBACK, GUN_FILE_FALLBACK, MACHINE_GUN_ITEM_ID, can_fire, fire_bullet,
 };
+use crate::item_system::item_aim::{aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim};
 use crate::lighting::{DayNightCycle, MUZZLE_FLASH_Z, MuzzleFlash};
 use crate::players::{Player, PlayerId};
+use crate::status::PlayerStatus;
+use crate::walk::WalkState;
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy::input::mouse::MouseWheel;
 use bevy_firefly::prelude::PointLight2d;
@@ -34,14 +37,15 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-// Asset paths (under root `assets/`) for the v1 gun + bullet.
+// Asset paths (under root `assets/`) for the v1 gun + bullet + impact.
 pub const GUN_FILE: &str = GUN_FILE_FALLBACK;
 pub const BULLET_FILE: &str = BULLET_FILE_FALLBACK;
+pub const IMPACT_EXPLOSION_FILE: &str = "2D/small_explosion1.png";
 
 // Display sizes, px. The gun rides at the walker's hip; bullets streak
-// short + thin (30% smaller than the v1 20x10 so they read as tracers).
+// short + thin (smaller so they read as tracers).
 pub const GUN_SIZE: Vec2 = Vec2::new(72.0, 28.0);
-pub const BULLET_SIZE: Vec2 = Vec2::new(14.0, 7.0);
+pub const BULLET_SIZE: Vec2 = Vec2::new(8.0, 4.0);
 pub const BULLET_Z: f32 = 5.0;
 pub const GUN_Z: f32 = 4.0;
 
@@ -79,12 +83,27 @@ pub struct GunSprite {
     pub owner: PlayerId,
 }
 
-// One live bullet (visual-only flight — no collision/damage yet).
+// One live bullet (visual-only flight — collision/damage applied on hit).
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Bullet {
     pub vel: Vec2,
     pub age: f32,
     pub lifetime: f32,
+    pub damage: f32,
+    pub owner: u8,
+}
+
+// Small explosion effect on bullet impact.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct ImpactExplosion {
+    pub age: f32,
+    pub lifetime: f32,
+}
+
+impl ImpactExplosion {
+    pub fn new(lifetime: f32) -> Self {
+        Self { age: 0.0, lifetime }
+    }
 }
 
 // Bevy plugin: owns the defs resource, per-player loadout seeding, aim +
@@ -103,6 +122,7 @@ impl Plugin for UsableItemsPlugin {
                     aim_system,
                     fire_system,
                     bullet_system,
+                    impact_explosion_system,
                     gun_render_system,
                 )
                     .chain(),
@@ -432,6 +452,8 @@ fn fire_system(
                     vel: Vec2::new(b.vel.0, b.vel.1),
                     age: 0.0,
                     lifetime: b.lifetime,
+                    damage: b.damage,
+                    owner: b.owner,
                 },
             ));
             // Muzzle kick for THIS bullet: snap the owner's standing pop to
@@ -456,21 +478,68 @@ fn fire_system(
     }
 }
 
-// Advance bullets, despawning the expired (visual-only flight).
+// Advance bullets, check player collisions, despawning on hit or expiry.
 fn bullet_system(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     time: Res<Time>,
     mut bullets: Query<(Entity, &mut Transform, &mut Bullet)>,
+    mut players: Query<(&Player, &WalkState, &mut PlayerStatus)>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
+    const BULLET_RADIUS: f32 = 4.0;
+    const HIT_EXPLOSION_LIFETIME: f32 = 0.15;
     for (entity, mut xf, mut b) in &mut bullets {
         xf.translation.x += b.vel.x * dt;
         xf.translation.y += b.vel.y * dt;
         b.age += dt;
-        if b.age >= b.lifetime {
+        let bullet_pos = Vec2::new(xf.translation.x, xf.translation.y);
+        let mut hit = false;
+        for (player, walker, mut status) in &mut players {
+            if player.id.0 == b.owner {
+                continue;
+            }
+            let dist = bullet_pos.distance(walker.pos);
+            if dist <= WALKER_RADIUS + BULLET_RADIUS {
+                status.damage(b.damage);
+                hit = true;
+                break;
+            }
+        }
+        if hit || b.age >= b.lifetime {
+            if hit {
+                commands.spawn((
+                    Sprite {
+                        image: asset_server.load(IMPACT_EXPLOSION_FILE),
+                        color: Color::WHITE,
+                        custom_size: Some(Vec2::new(32.0, 32.0)),
+                        ..default()
+                    },
+                    Transform::from_xyz(bullet_pos.x, bullet_pos.y, BULLET_Z + 1.0),
+                    ImpactExplosion::new(HIT_EXPLOSION_LIFETIME),
+                ));
+            }
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+// Tick impact explosions and despawn when done.
+fn impact_explosion_system(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut explosions: Query<(Entity, &mut ImpactExplosion)>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 {
+        return;
+    }
+    for (entity, mut exp) in &mut explosions {
+        exp.age += dt;
+        if exp.age >= exp.lifetime {
             commands.entity(entity).despawn();
         }
     }
