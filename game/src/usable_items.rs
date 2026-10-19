@@ -478,11 +478,12 @@ fn fire_system(
     }
 }
 
-// Advance bullets, check player collisions, despawning on hit or expiry.
+// Advance bullets, check player + prop collisions, despawning on hit or expiry.
 fn bullet_system(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     time: Res<Time>,
+    collision_world: Option<Res<crate::collision::CollisionWorld>>,
     mut bullets: Query<(Entity, &mut Transform, &mut Bullet)>,
     mut players: Query<(&Player, &WalkState, &mut PlayerStatus)>,
 ) {
@@ -498,6 +499,7 @@ fn bullet_system(
         b.age += dt;
         let bullet_pos = Vec2::new(xf.translation.x, xf.translation.y);
         let mut hit = false;
+        // Player hit — deals damage.
         for (player, walker, mut status) in &mut players {
             if player.id.0 == b.owner {
                 continue;
@@ -507,6 +509,25 @@ fn bullet_system(
                 status.damage(b.damage);
                 hit = true;
                 break;
+            }
+        }
+        // Prop hit — no damage, just stops the bullet with an explosion.
+        if !hit {
+            if let Some(ref world) = collision_world {
+                for s in &world.statics {
+                    let overlap = match s.shape {
+                        crate::collision::StaticShape::Circle { pos, radius } => {
+                            crate::collision::circle_vs_circle(bullet_pos, BULLET_RADIUS, pos, radius)
+                        }
+                        crate::collision::StaticShape::Rect { pos, angle, half } => {
+                            crate::collision::circle_vs_obb(bullet_pos, BULLET_RADIUS, pos, angle, half)
+                        }
+                    };
+                    if overlap.is_some() {
+                        hit = true;
+                        break;
+                    }
+                }
             }
         }
         if hit || b.age >= b.lifetime {
