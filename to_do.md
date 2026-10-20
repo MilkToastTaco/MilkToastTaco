@@ -19,7 +19,7 @@
 - [ ] Improve the Launchers Mod Repository section (Currently just placeholders)
 
 
-## 3D related:
+## 3D related: (Not under development anymore!)
 - [x] Should improve the player controller. (Smoother movement, better physics, etc) — done: accel/decel velocity smoothing, jump + gravity, camera-relative steering, click-capture mouse look, V-toggle first/third person.
 - [ ] Should make the sky more realistic, instead of just a blue color.
 - [ ] Ability to place static objects in the Map Editor.
