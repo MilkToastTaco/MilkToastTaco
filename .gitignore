@@ -5,6 +5,7 @@ scan_reports/
 .mtt_prompt_history
 main_config.xml
 plugins_state.xml
+assets/3D/blend/
 
 # AI
 .kiro/
