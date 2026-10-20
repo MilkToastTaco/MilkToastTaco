@@ -65,6 +65,11 @@ while calling out).
 `BusResource` drains automatically once per frame, so Bevy code can `post`
 freely and have it delivered at end of frame.
 
+The delivery system emits `delivery.job_accepted` and
+`delivery.job_completed` with player, endpoint, distance, and payment data.
+Other systems can subscribe without depending on the delivery UI; definitions
+live in `data/bus_events.xml`.
+
 ## Priorities
 
 Higher runs first; ties keep subscribe order. Sorting is `(-priority, seq)`.

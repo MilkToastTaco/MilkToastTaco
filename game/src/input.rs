@@ -8,7 +8,8 @@
 //! positive stick-X reads right while `DriveInput.steer` positive means
 //! LEFT, so pad steering is negated), D-pad steers (X) but never throttles,
 //! `X`/West hops in/out, `Y`/North toggles that player's lights
-//! (headlights driving, flashlight on foot).
+//! (headlights driving, flashlight on foot), and `F`/East (`B`) interacts
+//! with delivery locations.
 //!
 //! No pad connected means no pad input (never a panic), with a small stick
 //! deadzone so resting thumbs read as zero.
@@ -138,9 +139,11 @@ pub fn walk_wish_for(
             let down = |c: KeyCode| keys.pressed(c);
             let wish = Vec2::new(
                 ((down(KeyCode::KeyD) || down(KeyCode::ArrowRight)) as i8
-                    - (down(KeyCode::KeyA) || down(KeyCode::ArrowLeft)) as i8) as f32,
+                    - (down(KeyCode::KeyA) || down(KeyCode::ArrowLeft)) as i8)
+                    as f32,
                 ((down(KeyCode::KeyW) || down(KeyCode::ArrowUp)) as i8
-                    - (down(KeyCode::KeyS) || down(KeyCode::ArrowDown)) as i8) as f32,
+                    - (down(KeyCode::KeyS) || down(KeyCode::ArrowDown)) as i8)
+                    as f32,
             );
             if wish.length_squared() > 1.0 {
                 wish.normalize()
@@ -183,6 +186,25 @@ pub fn enter_exit_for(
             pads.sort_by_key(|(e, _)| e.to_bits());
             pads.get(n)
                 .is_some_and(|(_, pad)| pad.just_pressed(GamepadButton::West))
+        }
+    }
+}
+
+// Mission interaction: keyboard `F` or that player's pad `B`/East.
+pub fn interact_for(
+    source: crate::players::PlayerInputSource,
+    keys: &ButtonInput<KeyCode>,
+    typing: bool,
+    gamepads: &Query<(Entity, &Gamepad)>,
+) -> bool {
+    use crate::players::PlayerInputSource as Src;
+    match source {
+        Src::Keyboard => !typing && keys.just_pressed(KeyCode::KeyF),
+        Src::Gamepad(n) => {
+            let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+            pads.sort_by_key(|(e, _)| e.to_bits());
+            pads.get(n)
+                .is_some_and(|(_, pad)| pad.just_pressed(GamepadButton::East))
         }
     }
 }
@@ -238,5 +260,3 @@ pub fn enter_exit_pressed(
     }
     false
 }
-
-

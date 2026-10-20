@@ -2637,7 +2637,9 @@ mod tests {
         assert!(breaks.iter().any(|b| b.contains("demo.gone")));
         assert!(breaks.iter().any(|b| b.contains("version decreased")));
         assert!(breaks.iter().any(|b| b.contains("changed type")));
-        assert!(breaks.iter().any(|b| b.contains("removed field 'nick'") || b.contains("removed field 'level'")));
+        assert!(breaks
+            .iter()
+            .any(|b| b.contains("removed field 'nick'") || b.contains("removed field 'level'")));
         assert!(breaks.iter().any(|b| b.contains("new required field 'hp'")));
     }
 
@@ -2656,6 +2658,8 @@ mod tests {
             "save.game_saved",
             "vehicle.spawned",
             "cargo.loaded",
+            "delivery.job_accepted",
+            "delivery.job_completed",
         ] {
             assert!(
                 defs.contains_key(topic),

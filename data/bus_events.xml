@@ -313,6 +313,27 @@
     <field name="weight_kg" type="float" required="false" />
     <field name="volume_m3" type="float" required="false" />
   </event>
+  <!-- Delivery jobs (game/systems/gameplay/delivery_system/). -->
+  <event topic="delivery.job_accepted">
+    <description>A player accepted a generated delivery job.</description>
+    <field name="player_id" type="int" required="true" />
+    <field name="job_id" type="str" required="true" />
+    <field name="pickup_id" type="str" required="true" />
+    <field name="dropoff_id" type="str" required="true" />
+    <field name="distance" type="float" required="true" />
+    <field name="payment" type="int" required="true" />
+  </event>
+
+  <event topic="delivery.job_completed">
+    <description>A player completed a delivery job and earned its payment.</description>
+    <field name="player_id" type="int" required="true" />
+    <field name="job_id" type="str" required="true" />
+    <field name="pickup_id" type="str" required="true" />
+    <field name="dropoff_id" type="str" required="true" />
+    <field name="distance" type="float" required="true" />
+    <field name="payment" type="int" required="true" />
+  </event>
+
   <!-- Bank + wallet (game/systems/gameplay/bank_wallet_system/). -->
   <event topic="bank.balance_changed">
     <description>A finance owner's money snapshot changed (wallet, card debt, loan debt).</description>

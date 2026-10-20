@@ -25,6 +25,7 @@ pub mod bus;
 pub mod collision;
 pub mod config;
 pub mod day_cycle;
+pub mod delivery;
 pub mod drive;
 pub mod input;
 pub mod inventory;
@@ -55,6 +56,8 @@ pub mod engine;
 // `game/systems/gameplay/vehicle_system/`). It is wired here so the Bevy
 // game can list real `data/vehicles/` defs, derive per-vehicle arcade
 // tuning + art, and offer in-game switching — no hardcoded truck.
+#[path = "../systems/gameplay/delivery_system/mod.rs"]
+pub mod delivery_system;
 #[path = "../systems/gameplay/vehicle_system/mod.rs"]
 pub mod vehicle_system;
 
@@ -198,5 +201,6 @@ pub fn run() {
             MapEditorPlugin,
             OverlayPlugin,
         ))
+        .add_plugins(delivery::DeliveryPlugin)
         .run();
 }

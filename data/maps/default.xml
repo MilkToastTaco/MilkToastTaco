@@ -1609,4 +1609,8 @@
   <prop kind="tree_medium_1" x="-3981.6865" y="7025.8613" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="-4512.886" y="7013.0605" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="-4340.0864" y="7019.461" scale="1" rotation="0" />
+  <delivery_location id="location_1" name="Pickup 1" type="pickup" x="381.18237" y="-209.77124" />
+  <delivery_location id="location_2" name="Pickup 2" type="pickup" x="-13.974243" y="2317.8672" />
+  <delivery_location id="location_3" name="Pickup 3" type="pickup" x="3275.6255" y="-2622.9329" />
+  <delivery_location id="location_4" name="Pickup 4" type="dropoff" x="-2057.2175" y="-1521.7709" />
 </map>

@@ -3,8 +3,8 @@
 //! Pure data + XML for the in-game Map Editor: a named map holding road
 //! splines as plain control points, a ground base color, a terrain-paint
 //! palette (solid colors for now, real textures later), and the painted
-//! dabs referencing that palette. No Bevy here so the format stays
-//! unit-testable without opening a window.
+//! dabs referencing that palette, and named pickup/dropoff locations.
+//! The format stays unit-testable without opening a window.
 //!
 //! File layout (`data/maps/<name>.xml`):
 //! ```xml
@@ -16,6 +16,7 @@
 //!   </road>
 //!   <dab terrain="dirt" x="10.0" y="20.0" radius="80.0" />
 //!   <prop kind="tree_medium_1" x="120.0" y="-40.0" scale="1.0" rotation="0.0" />
+//!   <delivery_location id="yard" name="Farm Yard" type="pickup" x="250.0" y="300.0" />
 //! </map>
 //! ```
 //!
@@ -45,6 +46,7 @@
 //!   a terrain updates every dab painted with it, and deleting a palette
 //!   entry merely hides its dabs until an entry with that name returns.
 
+use crate::delivery_system::{DeliveryLocation, DeliveryLocationKind};
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -73,6 +75,10 @@ pub struct MapRoad {
     pub kind: RoadKind,
     pub points: Vec<Vec2>,
 }
+
+// Delivery offers are generated from pickup/dropoff pairs rather than saved
+// as static jobs.
+pub type MapDeliveryLocation = DeliveryLocation;
 
 impl MapRoad {
     pub fn new(name: impl Into<String>) -> Self {
@@ -173,6 +179,7 @@ impl MapProp {
 // Hard cap for placed props per map (keeps saves + restamps bounded; the
 // editor warns instead of growing past it).
 pub const MAX_PROPS: usize = 2000;
+pub const MAX_DELIVERY_LOCATIONS: usize = 500;
 
 // One saved map: a name, its ground color, its paint palette, its roads in
 // draw order, its painted dabs in paint order, and its placed props.
@@ -184,6 +191,7 @@ pub struct MapData {
     pub roads: Vec<MapRoad>,
     pub dabs: Vec<TerrainDab>,
     pub props: Vec<MapProp>,
+    pub delivery_locations: Vec<MapDeliveryLocation>,
 }
 
 impl MapData {
@@ -200,6 +208,7 @@ impl MapData {
             roads: Vec::new(),
             dabs: Vec::new(),
             props: Vec::new(),
+            delivery_locations: Vec::new(),
         }
     }
 
@@ -216,6 +225,10 @@ impl MapData {
     // Total placed props (status-bar bookkeeping).
     pub fn prop_count(&self) -> usize {
         self.props.len()
+    }
+
+    pub fn delivery_location_count(&self) -> usize {
+        self.delivery_locations.len()
     }
 
     // Dabs painted with the named palette entry (palette UI bookkeeping).
@@ -236,7 +249,10 @@ impl MapData {
             escape_attr(&self.name),
             MAP_FORMAT_VERSION
         ));
-        out.push_str(&format!("  <ground color=\"{}\" />\n", hex_of(self.ground_color)));
+        out.push_str(&format!(
+            "  <ground color=\"{}\" />\n",
+            hex_of(self.ground_color)
+        ));
         for terrain in &self.terrains {
             out.push_str(&format!(
                 "  <terrain name=\"{}\" color=\"{}\" layer=\"{}\" />\n",
@@ -276,6 +292,16 @@ impl MapData {
                 prop.rotation
             ));
         }
+        for location in &self.delivery_locations {
+            out.push_str(&format!(
+                "  <delivery_location id=\"{}\" name=\"{}\" type=\"{}\" x=\"{}\" y=\"{}\" />\n",
+                escape_attr(&location.id),
+                escape_attr(&location.name),
+                location.kind.as_str(),
+                location.pos.x,
+                location.pos.y
+            ));
+        }
         out.push_str("</map>\n");
         out
     }
@@ -292,10 +318,7 @@ impl MapData {
                 root.tag_name().name()
             ));
         }
-        let name = root
-            .attribute("name")
-            .unwrap_or("untitled")
-            .to_string();
+        let name = root.attribute("name").unwrap_or("untitled").to_string();
         // Start blank (NOT `new`, which seeds a starter palette): a file
         // with no palette rows means "no palette", and the editor decides
         // what to offer — the format must round-trip exactly what is there.
@@ -306,6 +329,7 @@ impl MapData {
             roads: Vec::new(),
             dabs: Vec::new(),
             props: Vec::new(),
+            delivery_locations: Vec::new(),
         };
         for el in root.children().filter(|n| n.is_element()) {
             match el.tag_name().name() {
@@ -391,7 +415,10 @@ impl MapData {
                         (Some(t), Some(xs), Some(ys), Some(rs)) => {
                             match (xs.parse::<f32>(), ys.parse::<f32>(), rs.parse::<f32>()) {
                                 (Ok(x), Ok(y), Ok(r))
-                                    if x.is_finite() && y.is_finite() && r.is_finite() && r > 0.0 =>
+                                    if x.is_finite()
+                                        && y.is_finite()
+                                        && r.is_finite()
+                                        && r > 0.0 =>
                                 {
                                     map.dabs.push(TerrainDab {
                                         terrain: t.to_string(),
@@ -408,11 +435,7 @@ impl MapData {
                 "prop" => {
                     // Unknown kinds are KEPT (a newer asset revives them);
                     // corrupt rows are skipped like bad points/dabs.
-                    match (
-                        el.attribute("kind"),
-                        el.attribute("x"),
-                        el.attribute("y"),
-                    ) {
+                    match (el.attribute("kind"), el.attribute("x"), el.attribute("y")) {
                         (Some(k), Some(xs), Some(ys)) => {
                             match (xs.parse::<f32>(), ys.parse::<f32>()) {
                                 (Ok(x), Ok(y)) if x.is_finite() && y.is_finite() => {
@@ -443,6 +466,68 @@ impl MapData {
                         _ => continue,
                     }
                 }
+                "delivery_location" => {
+                    if map.delivery_locations.len() >= MAX_DELIVERY_LOCATIONS {
+                        continue;
+                    }
+                    let (Some(xs), Some(ys)) = (el.attribute("x"), el.attribute("y")) else {
+                        continue;
+                    };
+                    let (Ok(x), Ok(y)) = (xs.parse::<f32>(), ys.parse::<f32>()) else {
+                        continue;
+                    };
+                    if !x.is_finite() || !y.is_finite() {
+                        continue;
+                    }
+                    let index = map.delivery_locations.len() + 1;
+                    let requested_id = el
+                        .attribute("id")
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("location_{index}"));
+                    let id = if map
+                        .delivery_locations
+                        .iter()
+                        .any(|location| location.id == requested_id)
+                    {
+                        let mut suffix = index;
+                        let unique_id = loop {
+                            let candidate = format!("location_{suffix}");
+                            if !map
+                                .delivery_locations
+                                .iter()
+                                .any(|location| location.id == candidate)
+                                && candidate != requested_id
+                            {
+                                break candidate;
+                            }
+                            suffix += 1;
+                        };
+                        bevy::log::warn!(
+                            "map: duplicate delivery location id '{requested_id}', using '{unique_id}'"
+                        );
+                        unique_id
+                    } else {
+                        requested_id
+                    };
+                    let name = el
+                        .attribute("name")
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("Location {index}"));
+                    let kind = el
+                        .attribute("type")
+                        .map(DeliveryLocationKind::from_id)
+                        .unwrap_or_default();
+                    map.delivery_locations.push(DeliveryLocation::new(
+                        id,
+                        name,
+                        kind,
+                        Vec2::new(x, y),
+                    ));
+                }
                 _ => continue,
             }
         }
@@ -467,8 +552,8 @@ impl MapData {
 
     // Read + parse a map file.
     pub fn load_from_file(path: &Path) -> Result<Self, String> {
-        let text =
-            std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         Self::from_xml_str(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
@@ -637,6 +722,20 @@ mod map_data_tests {
                     rotation: 1.0,
                 },
             ],
+            delivery_locations: vec![
+                DeliveryLocation::new(
+                    "yard&1",
+                    "Main \"yard\"",
+                    DeliveryLocationKind::Pickup,
+                    Vec2::new(30.0, -40.0),
+                ),
+                DeliveryLocation::new(
+                    "shop",
+                    "Shop",
+                    DeliveryLocationKind::Dropoff,
+                    Vec2::new(400.0, 100.0),
+                ),
+            ],
         }
     }
 
@@ -659,10 +758,62 @@ mod map_data_tests {
     }
 
     #[test]
+    fn legacy_maps_load_without_delivery_locations() {
+        let map =
+            MapData::from_xml_str("<map name=\"old\"><prop kind=\"tree\" x=\"0\" y=\"0\" /></map>")
+                .expect("legacy map parses");
+        assert!(map.delivery_locations.is_empty());
+    }
+
+    #[test]
+    fn delivery_locations_roundtrip_and_skip_bad_coordinates() {
+        let mut map = MapData::new("deliveries");
+        map.delivery_locations.push(DeliveryLocation::new(
+            "yard&1",
+            "Main \"yard\"",
+            DeliveryLocationKind::Pickup,
+            Vec2::new(10.0, 20.0),
+        ));
+        let xml = map.to_xml_string();
+        assert!(xml.contains("yard&amp;1"));
+        assert!(xml.contains("Main &quot;yard&quot;"));
+        assert_eq!(
+            MapData::from_xml_str(&xml)
+                .expect("roundtrip")
+                .delivery_locations,
+            map.delivery_locations
+        );
+
+        let bad =
+            MapData::from_xml_str("<map><delivery_location id=\"bad\" x=\"NaN\" y=\"0\" /></map>")
+                .expect("bad row is skipped");
+        assert!(bad.delivery_locations.is_empty());
+    }
+
+    #[test]
+    fn duplicate_delivery_ids_are_made_unique() {
+        let map = MapData::from_xml_str(
+            "<map><delivery_location id=\"same\" x=\"0\" y=\"0\" />\
+             <delivery_location id=\"same\" x=\"1\" y=\"1\" /></map>",
+        )
+        .expect("map parses");
+        assert_eq!(map.delivery_locations.len(), 2);
+        assert_ne!(map.delivery_locations[0].id, map.delivery_locations[1].id);
+    }
+
+    #[test]
     fn closed_parses_truthy_variants() {
-        for (raw, want) in [("true", true), ("True", true), ("1", true), ("false", false), ("yes", false)] {
-            let xml = format!("<map><road name=\"r\" closed=\"{raw}\"><point x=\"1\" y=\"2\"/></road></map>");
-        let map = MapData::from_xml_str(&xml).expect("parses");
+        for (raw, want) in [
+            ("true", true),
+            ("True", true),
+            ("1", true),
+            ("false", false),
+            ("yes", false),
+        ] {
+            let xml = format!(
+                "<map><road name=\"r\" closed=\"{raw}\"><point x=\"1\" y=\"2\"/></road></map>"
+            );
+            let map = MapData::from_xml_str(&xml).expect("parses");
             assert_eq!(map.roads[0].closed, want, "closed={raw}");
         }
     }
@@ -704,8 +855,10 @@ mod map_data_tests {
     #[test]
     fn missing_ground_and_palette_fall_back() {
         // Old files (roads only) load with the default green + empty palette.
-        let map = MapData::from_xml_str("<map name=\"old\"><road name=\"r\"><point x=\"1\" y=\"2\"/></road></map>")
-            .expect("parses");
+        let map = MapData::from_xml_str(
+            "<map name=\"old\"><road name=\"r\"><point x=\"1\" y=\"2\"/></road></map>",
+        )
+        .expect("parses");
         assert_eq!(map.ground_color, DEFAULT_GROUND_COLOR);
         assert!(map.terrains.is_empty());
         assert!(map.dabs.is_empty());
@@ -732,7 +885,10 @@ mod map_data_tests {
         // bad-color falls back to green, bad-layer to the default layer,
         // empty name gets a stable fallback — none of them kill the load.
         assert_eq!(map.terrains.len(), 4);
-        assert_eq!(map.terrains[0], TerrainDef::new("ok", [0x11, 0x22, 0x33], 0.3));
+        assert_eq!(
+            map.terrains[0],
+            TerrainDef::new("ok", [0x11, 0x22, 0x33], 0.3)
+        );
         assert_eq!(map.terrains[1].color, DEFAULT_GROUND_COLOR);
         assert_eq!(map.terrains[2].layer, DEFAULT_TERRAIN_LAYER);
         assert_eq!(map.terrains[3].name, "terrain_4");

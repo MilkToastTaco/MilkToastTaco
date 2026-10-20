@@ -4,8 +4,8 @@
 //! the world directly: `Draw` clicks append road control points to the
 //! selected road, `Select` clicks grab a point (or a placed prop) and drag
 //! it around, `Paint` stamps terrain dabs from the palette with a live
-//! brush, and `Props` clicks stamp decor sprites (trees, bushes) from the
-//! prop registry. Camera pans with WASD/arrows (or middle/right-drag) and
+//! brush, `Props` stamps decor sprites, and `Delivery locations` places
+//! pickup/dropoff markers for generated jobs. Camera pans with WASD/arrows (or middle/right-drag) and
 //! zooms with the wheel about the cursor while editing (in Paint the wheel
 //! sizes the brush instead — hold Ctrl to zoom there); Ctrl + `+`/`-`
 //! zooms from the keyboard anywhere.
@@ -19,18 +19,21 @@
 //! from `default.xml`. While driving with the editor closed, `default.xml`
 //! is hot-reloaded when it changes on disk — no restart needed anywhere.
 
+use crate::delivery_system::{DeliveryLocation, DeliveryLocationKind};
 use crate::map_data::{
-    MapData, MapProp, MapRoad, RoadKind, TerrainDab, TerrainDef, default_map_path,
-    list_map_files, MAX_PROPS,
+    default_map_path, list_map_files, MapData, MapProp, MapRoad, RoadKind, TerrainDab, TerrainDef,
+    MAX_DELIVERY_LOCATIONS, MAX_PROPS,
 };
 use crate::props::{
-    PreviewPropTile, PropCatalog, PropLayer, PropTextures, PropTile, active_prop_id,
-    stamp_props, DEFAULT_PROP_KIND,
+    active_prop_id, stamp_props, PreviewPropTile, PropCatalog, PropLayer, PropTextures, PropTile,
+    DEFAULT_PROP_KIND,
 };
-use crate::roads::{RoadSpline, sample_spline, splines_from_map, stamp_network, RoadTextures, RoadTile};
+use crate::roads::{
+    sample_spline, splines_from_map, stamp_network, RoadSpline, RoadTextures, RoadTile,
+};
 use crate::scene::RendererArgs;
 use crate::terrain::{
-    PreviewTerrainTile, TerrainLayer, TerrainRenderCache, TerrainTile, stamp_dabs,
+    stamp_dabs, PreviewTerrainTile, TerrainLayer, TerrainRenderCache, TerrainTile,
 };
 use bevy::camera::Projection;
 use bevy::input::mouse::MouseWheel;
@@ -39,7 +42,7 @@ use bevy::prelude::*;
 use bevy::sprite_render::ColorMaterial;
 use bevy::window::PrimaryWindow;
 use bevy_egui::input::EguiWantsInput;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 // Marker component for live preview road tiles (distinct from final RoadTile)
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +71,9 @@ pub enum EditorTool {
     // Every click stamps a prop of the active kind. Select it again with
     // the Select tool to move / nudge / delete it.
     Props,
+    // Every click places a mission pickup/dropoff location. Select it again
+    // with the Select tool to move, rename, change kind, or delete it.
+    DeliveryLocations,
 }
 
 // Brush size limits, px radius (slider + wheel clamp).
@@ -86,6 +92,7 @@ pub struct EditorState {
     // Selected prop index into `map.props` (mutually exclusive with
     // `selected_point` — one drag moves one thing).
     pub selected_prop: Option<usize>,
+    pub selected_delivery_location: Option<usize>,
     pub tool: EditorTool,
     pub status: String,
     // True between press and release of a point drag.
@@ -117,6 +124,7 @@ pub struct EditorState {
     // Props-tool registry selection: id into the live [`PropCatalog`]
     // (from `data/props.xml`; falls back to the default tree when unknown).
     pub active_prop: String,
+    pub active_delivery_kind: DeliveryLocationKind,
 }
 
 impl Default for EditorState {
@@ -127,6 +135,7 @@ impl Default for EditorState {
             selected_road: None,
             selected_point: None,
             selected_prop: None,
+            selected_delivery_location: None,
             tool: EditorTool::Select,
             status: String::new(),
             dragging: false,
@@ -139,6 +148,7 @@ impl Default for EditorState {
             brush_radius: DEFAULT_BRUSH_RADIUS,
             active_terrain: None,
             active_prop: DEFAULT_PROP_KIND.to_string(),
+            active_delivery_kind: DeliveryLocationKind::Pickup,
         }
     }
 }
@@ -184,8 +194,17 @@ impl EditorState {
                 }
             }
         }
-        if self.selected_prop.is_some_and(|i| i >= self.map.props.len()) {
+        if self
+            .selected_prop
+            .is_some_and(|i| i >= self.map.props.len())
+        {
             self.selected_prop = None;
+        }
+        if self
+            .selected_delivery_location
+            .is_some_and(|i| i >= self.map.delivery_locations.len())
+        {
+            self.selected_delivery_location = None;
         }
         self.generation = self.generation.wrapping_add(1);
         self.unsaved_changes = true;
@@ -232,7 +251,12 @@ impl Plugin for MapEditorPlugin {
             // egui lays out) left a one-frame gap where `over_ui` was stale.
             .add_systems(
                 EguiPrimaryContextPass,
-                (editor_ui_system, editor_pointer_system, live_road_preview_system).chain(),
+                (
+                    editor_ui_system,
+                    editor_pointer_system,
+                    live_road_preview_system,
+                )
+                    .chain(),
             );
     }
 }
@@ -240,7 +264,11 @@ impl Plugin for MapEditorPlugin {
 // Startup: honour `--editor` (open straight into the editor) and preload
 // `data/maps/default.xml` when it exists (missing file = blank map, never
 // an error — decor must not break the game, same rule as roads).
-fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, args: Res<RendererArgs>) {
+fn setup_editor(
+    mut mode: ResMut<EditorMode>,
+    mut state: ResMut<EditorState>,
+    args: Res<RendererArgs>,
+) {
     if args.editor {
         mode.active = true;
     }
@@ -266,6 +294,7 @@ fn setup_editor(mut mode: ResMut<EditorMode>, mut state: ResMut<EditorState>, ar
                     state.selected_road = None;
                     state.selected_point = None;
                     state.selected_prop = None;
+                    state.selected_delivery_location = None;
                     state.unsaved_changes = false;
                 }
                 Err(e) => {
@@ -539,6 +568,18 @@ fn editor_pointer_system(
                 state.history.pop();
             }
             state.selected_prop = None;
+            state.selected_delivery_location = None;
+        } else if let Some(li) = state.selected_delivery_location {
+            state.begin_change();
+            if li < state.map.delivery_locations.len() {
+                let name = state.map.delivery_locations[li].name.clone();
+                state.map.delivery_locations.remove(li);
+                state.status = format!("Deleted delivery location '{name}'");
+                state.touch();
+            } else {
+                state.history.pop();
+            }
+            state.selected_delivery_location = None;
         } else if let (Some(ri), Some(pt)) = (state.selected_road, state.selected_point) {
             state.begin_change();
             let removed = state.map.roads.get_mut(ri).and_then(|road| {
@@ -639,9 +680,21 @@ fn editor_pointer_system(
                     .and_then(|i| state.map.props.get(i))
                     .map(|p| p.pos.distance(world))
                     .unwrap_or(f32::MAX);
-                if prop.is_some() && prop_d <= point_d {
+                let location = nearest_delivery_location(&state.map, world, grab * 3.0);
+                let location_d = location
+                    .and_then(|i| state.map.delivery_locations.get(i))
+                    .map(|p| p.pos.distance(world))
+                    .unwrap_or(f32::MAX);
+                if location.is_some() && location_d <= point_d && location_d <= prop_d {
+                    state.begin_change();
+                    state.selected_delivery_location = location;
+                    state.selected_prop = None;
+                    state.selected_point = None;
+                    state.dragging = true;
+                } else if prop.is_some() && prop_d <= point_d {
                     state.begin_change();
                     state.selected_prop = prop;
+                    state.selected_delivery_location = None;
                     state.selected_point = None;
                     state.dragging = true;
                 } else {
@@ -651,11 +704,13 @@ fn editor_pointer_system(
                             state.selected_road = Some(ri);
                             state.selected_point = Some(pi);
                             state.selected_prop = None;
+                            state.selected_delivery_location = None;
                             state.dragging = true;
                         }
                         None => {
                             state.selected_point = None;
                             state.selected_prop = None;
+                            state.selected_delivery_location = None;
                             state.dragging = false;
                         }
                     }
@@ -668,6 +723,12 @@ fn editor_pointer_system(
                         // Drag moves refresh the preview + unsaved flag
                         // without pushing an undo snapshot per frame
                         // (the snapshot was taken on grab above).
+                        state.generation = state.generation.wrapping_add(1);
+                        state.unsaved_changes = true;
+                    }
+                } else if let Some(i) = state.selected_delivery_location {
+                    if let Some(location) = state.map.delivery_locations.get_mut(i) {
+                        location.pos = world;
                         state.generation = state.generation.wrapping_add(1);
                         state.unsaved_changes = true;
                     }
@@ -697,7 +758,10 @@ fn editor_pointer_system(
                     Some(i) if i < state.map.roads.len() => i,
                     _ => {
                         let i = state.map.roads.len();
-                        state.map.roads.push(MapRoad::new(format!("road_{}", i + 1)));
+                        state
+                            .map
+                            .roads
+                            .push(MapRoad::new(format!("road_{}", i + 1)));
                         state.selected_road = Some(i);
                         i
                     }
@@ -822,11 +886,63 @@ fn editor_pointer_system(
             state.begin_change();
             state.map.props.push(MapProp::new(kind.clone(), world));
             state.selected_prop = Some(state.map.props.len() - 1);
+            state.selected_delivery_location = None;
             state.selected_point = None;
             state.status = format!("Placed '{kind}' ({})", state.map.props.len());
             state.touch();
         }
+        EditorTool::DeliveryLocations => {
+            state.dragging = false;
+            if !mouse.just_pressed(MouseButton::Left) {
+                return;
+            }
+            if state.map.delivery_locations.len() >= MAX_DELIVERY_LOCATIONS {
+                state.status =
+                    format!("Delivery location limit reached ({MAX_DELIVERY_LOCATIONS}).");
+                return;
+            }
+            let index = state.map.delivery_locations.len() + 1;
+            let kind = state.active_delivery_kind;
+            let label = kind.label();
+            let mut suffix = index;
+            let id = loop {
+                let candidate = format!("location_{suffix}");
+                if !state
+                    .map
+                    .delivery_locations
+                    .iter()
+                    .any(|location| location.id == candidate)
+                {
+                    break candidate;
+                }
+                suffix += 1;
+            };
+            state.begin_change();
+            state.map.delivery_locations.push(DeliveryLocation::new(
+                id,
+                format!("{label} {index}"),
+                kind,
+                world,
+            ));
+            state.selected_delivery_location = Some(state.map.delivery_locations.len() - 1);
+            state.selected_prop = None;
+            state.selected_point = None;
+            state.status = format!("Placed {label} {index}");
+            state.touch();
+        }
     }
+}
+
+fn nearest_delivery_location(map: &MapData, world: Vec2, radius: f32) -> Option<usize> {
+    map.delivery_locations
+        .iter()
+        .enumerate()
+        .filter_map(|(index, location)| {
+            let distance = location.pos.distance(world);
+            (distance <= radius).then_some((index, distance))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(index, _)| index)
 }
 
 // Nearest placed prop within `radius` world units (screen-constant via
@@ -841,8 +957,6 @@ fn nearest_prop(map: &MapData, world: Vec2, radius: f32) -> Option<usize> {
     }
     best.map(|b| b.0)
 }
-
-
 
 // Nearest control point within `radius` world units (screen-constant via
 // the caller). Pure — unit-tested below.
@@ -889,7 +1003,9 @@ fn stroke_points(from: Vec2, to: Vec2, spacing: f32) -> Vec<Vec2> {
         return Vec::new();
     }
     let n = (dist / spacing).floor() as usize;
-    (1..=n).map(|k| from.lerp(to, k as f32 * spacing / dist)).collect()
+    (1..=n)
+        .map(|k| from.lerp(to, k as f32 * spacing / dist))
+        .collect()
 }
 
 // Preview rendering: every road's sampled spline as gizmo lines (selected
@@ -981,6 +1097,32 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
         };
         gizmos.circle_2d(Isometry2d::from_translation(prop.pos), radius, color);
     }
+    for (i, location) in state.map.delivery_locations.iter().enumerate() {
+        let selected = Some(i) == state.selected_delivery_location;
+        let color = if selected {
+            Color::srgb_u8(120, 220, 130)
+        } else {
+            match location.kind {
+                DeliveryLocationKind::Pickup => Color::srgb_u8(255, 190, 65),
+                DeliveryLocationKind::Dropoff => Color::srgb_u8(80, 200, 235),
+            }
+        };
+        gizmos.circle_2d(
+            Isometry2d::from_translation(location.pos),
+            if selected { 36.0 } else { 28.0 },
+            color,
+        );
+        gizmos.line_2d(
+            location.pos + Vec2::new(-12.0, 0.0),
+            location.pos + Vec2::new(12.0, 0.0),
+            color,
+        );
+        gizmos.line_2d(
+            location.pos + Vec2::new(0.0, -12.0),
+            location.pos + Vec2::new(0.0, 12.0),
+            color,
+        );
+    }
     // Props-tool ghost: ring at the cursor sized to the active prop.
     if state.tool == EditorTool::Props {
         if let Some(cursor) = state.cursor_world {
@@ -994,6 +1136,16 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
                 6.0,
                 Color::srgba_u8(90, 200, 190, 220),
             );
+        }
+    }
+    if state.tool == EditorTool::DeliveryLocations {
+        if let Some(cursor) = state.cursor_world {
+            let color = match state.active_delivery_kind {
+                DeliveryLocationKind::Pickup => Color::srgba_u8(255, 190, 65, 220),
+                DeliveryLocationKind::Dropoff => Color::srgba_u8(80, 200, 235, 220),
+            };
+            gizmos.circle_2d(Isometry2d::from_translation(cursor), 28.0, color);
+            gizmos.circle_2d(Isometry2d::from_translation(cursor), 7.0, color);
         }
     }
 }
@@ -1051,16 +1203,20 @@ fn editor_transition_system(
         for entity in base_props.iter() {
             commands.entity(entity).despawn();
         }
-        crate::terrain::despawn_base_terrain(&mut commands, terrain_tiles.iter().collect::<Vec<_>>());
+        crate::terrain::despawn_base_terrain(
+            &mut commands,
+            terrain_tiles.iter().collect::<Vec<_>>(),
+        );
         state.clear_armed = false;
         state.dragging = false;
         state.status = format!(
-            "Editing {} ({} roads, {} points, {} dabs, {} props) — driving layers hidden, preview live.",
+            "Editing {} ({} roads, {} points, {} dabs, {} props, {} delivery locations) — driving layers hidden, preview live.",
             state.file_name,
             state.map.roads.len(),
             state.map.point_count(),
             state.map.dab_count(),
             state.map.prop_count(),
+            state.map.delivery_location_count(),
         );
     } else {
         // Leaving: drop the previews, bring the saved world back.
@@ -1077,7 +1233,10 @@ fn editor_transition_system(
         if let Some(rt) = road_textures.as_ref() {
             let roads = crate::roads::active_roads();
             let tiles = crate::roads::stamp_network(&mut commands, rt, &roads);
-            bevy::log::info!("editor closed: restamped {tiles} tiles across {} roads", roads.len());
+            bevy::log::info!(
+                "editor closed: restamped {tiles} tiles across {} roads",
+                roads.len()
+            );
         }
         if let (Some(pt), Some(catalog)) =
             (prop_stamp.textures.as_ref(), prop_stamp.catalog.as_ref())
@@ -1117,6 +1276,7 @@ fn editor_transition_system(
         state.cursor_world = None;
         state.clear_armed = false;
         state.selected_prop = None;
+        state.selected_delivery_location = None;
         // Park on Select so a stale Draw/Paint tool can't surprise the next open.
         state.tool = EditorTool::Select;
     }
@@ -1213,7 +1373,13 @@ fn live_road_preview_system(
 
     // Props from the working map (missing art = skipped props). Preview
     // only — collisions rebuild from the base layer on close, never here.
-    stamp_props(&mut commands, catalog, pt, &state.map.props, PropLayer::Preview);
+    stamp_props(
+        &mut commands,
+        catalog,
+        pt,
+        &state.map.props,
+        PropLayer::Preview,
+    );
 }
 
 // Hot reload: while driving (editor closed), watch `default.xml` and
@@ -1254,9 +1420,7 @@ fn hot_reload_system(
     }
 
     // Check file modification time
-    let current_modified = match std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-    {
+    let current_modified = match std::fs::metadata(&path).and_then(|m| m.modified()) {
         Ok(time) => time,
         Err(_) => return,
     };
@@ -1305,7 +1469,11 @@ fn hot_reload_system(
             if let Some(rt) = road_textures.as_ref() {
                 let splines = splines_from_map(&map);
                 let tiles = stamp_network(&mut commands, rt, &splines);
-                bevy::log::info!("Hot reload: restamped {} tiles from {}", tiles, path.display());
+                bevy::log::info!(
+                    "Hot reload: restamped {} tiles from {}",
+                    tiles,
+                    path.display()
+                );
             }
 
             // Stamp new props if art is loaded (and keep collisions in
@@ -1340,7 +1508,12 @@ fn hot_reload_system(
             state.selected_road = None;
             state.selected_point = None;
             state.selected_prop = None;
-            if state.active_terrain.is_some_and(|i| i >= state.map.terrains.len()) {
+            state.selected_delivery_location = None;
+            state.selected_delivery_location = None;
+            if state
+                .active_terrain
+                .is_some_and(|i| i >= state.map.terrains.len())
+            {
                 state.active_terrain = None;
             }
             state.history.clear();
@@ -1406,6 +1579,11 @@ fn editor_ui_system(
                 ui.selectable_value(&mut state.tool, EditorTool::Draw, "Draw (2)");
                 ui.selectable_value(&mut state.tool, EditorTool::Paint, "Paint (3)");
                 ui.selectable_value(&mut state.tool, EditorTool::Props, "Props (4)");
+                ui.selectable_value(
+                    &mut state.tool,
+                    EditorTool::DeliveryLocations,
+                    "Jobs (5)",
+                );
                 // Undo lives next to the tools (Ctrl+Z works too).
                 let can_undo = !state.history.is_empty();
                 if ui
@@ -1428,6 +1606,7 @@ fn editor_ui_system(
                 EditorTool::Draw => "Click the map to append points. Right-click undoes one. Middle-drag pans.",
                 EditorTool::Paint => "Drag to paint the active terrain. Wheel sizes the brush (Ctrl+wheel zooms).",
                 EditorTool::Props => "Click the map to stamp the active prop. Select it again to move / delete it.",
+                EditorTool::DeliveryLocations => "Click to place pickup/dropoff locations. Select a marker to move or edit it.",
             });
             // Brush size lives under the tools so it is one glance away
             // while painting (wheel works too, same clamp).
@@ -1449,6 +1628,81 @@ fn editor_ui_system(
                     }
                     ui.small(format!("{:.0}px", state.brush_radius));
                 });
+            }
+            ui.separator();
+
+            ui.horizontal(|ui| {
+                ui.heading(format!(
+                    "Delivery locations ({})",
+                    state.map.delivery_location_count()
+                ));
+                ui.small("Jobs generate between these markers");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Place:");
+                ui.selectable_value(
+                    &mut state.active_delivery_kind,
+                    DeliveryLocationKind::Pickup,
+                    "Pickup",
+                );
+                ui.selectable_value(
+                    &mut state.active_delivery_kind,
+                    DeliveryLocationKind::Dropoff,
+                    "Dropoff",
+                );
+            });
+            egui::ScrollArea::vertical()
+                .id_salt("mtt_editor_delivery_locations")
+                .max_height(110.0)
+                .show(ui, |ui| {
+                    let mut selected = None;
+                    for (index, location) in state.map.delivery_locations.iter().enumerate() {
+                        let label = format!("{} · {}", location.kind.label(), location.name);
+                        if ui
+                            .selectable_label(
+                                state.selected_delivery_location == Some(index),
+                                label,
+                            )
+                            .clicked()
+                        {
+                            selected = Some(index);
+                        }
+                    }
+                    if let Some(index) = selected {
+                        state.selected_delivery_location = Some(index);
+                        state.selected_prop = None;
+                        state.selected_point = None;
+                    }
+                });
+            if let Some(index) = state.selected_delivery_location {
+                if let Some(location) = state.map.delivery_locations.get(index).cloned() {
+                    let mut name = location.name.clone();
+                    let mut kind = location.kind;
+                    ui.horizontal(|ui| {
+                        ui.label("Name");
+                        ui.text_edit_singleline(&mut name);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Type");
+                        ui.selectable_value(&mut kind, DeliveryLocationKind::Pickup, "Pickup");
+                        ui.selectable_value(&mut kind, DeliveryLocationKind::Dropoff, "Dropoff");
+                    });
+                    if name != location.name || kind != location.kind {
+                        state.begin_change();
+                        if let Some(snapshot) = state.history.last_mut() {
+                            if let Some(previous) =
+                                snapshot.delivery_locations.get_mut(index)
+                            {
+                                *previous = location;
+                            }
+                        }
+                        if let Some(current) = state.map.delivery_locations.get_mut(index) {
+                            current.name = name;
+                            current.kind = kind;
+                        }
+                        state.touch();
+                    }
+                }
             }
             ui.separator();
 
@@ -1903,6 +2157,7 @@ fn editor_ui_system(
                         state.selected_road = None;
                         state.selected_point = None;
                         state.selected_prop = None;
+                        state.selected_delivery_location = None;
                         state.status = "Cleared (unsaved — Save to keep it).".to_string();
                         state.touch();
                     }
@@ -1950,12 +2205,13 @@ fn editor_ui_system(
             ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · Ctrl + +/- zooms too · middle/right-drag pans · P closes · Esc deselects, then closes");
             ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point/prop · 1 Select · 2 Draw · 3 Paint · 4 Props");
             ui.small(format!(
-                "{} roads · {} points · {} terrains · {} dabs · {} props{}",
+                "{} roads · {} points · {} terrains · {} dabs · {} props · {} delivery locations{}",
                 state.map.roads.len(),
                 state.map.point_count(),
                 state.map.terrains.len(),
                 state.map.dab_count(),
                 state.map.prop_count(),
+                state.map.delivery_location_count(),
                 if state.unsaved_changes { " · ⚠ unsaved" } else { "" },
             ));
         });
@@ -1977,6 +2233,7 @@ fn editor_tool_keys_system(
         && !keys.just_pressed(KeyCode::Digit2)
         && !keys.just_pressed(KeyCode::Digit3)
         && !keys.just_pressed(KeyCode::Digit4)
+        && !keys.just_pressed(KeyCode::Digit5)
     {
         return;
     }
@@ -1989,8 +2246,10 @@ fn editor_tool_keys_system(
         state.tool = EditorTool::Draw;
     } else if keys.just_pressed(KeyCode::Digit3) {
         state.tool = EditorTool::Paint;
-    } else {
+    } else if keys.just_pressed(KeyCode::Digit4) {
         state.tool = EditorTool::Props;
+    } else {
+        state.tool = EditorTool::DeliveryLocations;
     }
 }
 
@@ -2015,18 +2274,20 @@ fn save_map(state: &mut EditorState) -> String {
             }
             state.unsaved_changes = false;
             state.clear_armed = false;
-            let live = if sanitized_file_name(&state.file_name) == crate::map_data::DEFAULT_MAP_FILE {
+            let live = if sanitized_file_name(&state.file_name) == crate::map_data::DEFAULT_MAP_FILE
+            {
                 "Live on close: driving restamps default.xml when you leave the editor."
             } else {
                 "Tip: only default.xml is driven — use Set active to drive this map."
             };
             format!(
-                "Saved {} ({} roads, {} points, {} dabs, {} props). {live}",
+                "Saved {} ({} roads, {} points, {} dabs, {} props, {} delivery locations). {live}",
                 path.display(),
                 map.roads.len(),
                 map.point_count(),
                 map.dab_count(),
                 map.prop_count(),
+                map.delivery_location_count(),
             )
         }
         Err(e) => format!("Save failed: {e}"),
@@ -2051,10 +2312,11 @@ fn save_copy_as_default(state: &mut EditorState) -> String {
             state.unsaved_changes = false;
             state.clear_armed = false;
             format!(
-                "Set active: copied {} roads + {} dabs + {} props to default.xml — driving restamps it on close.",
+                "Set active: copied {} roads + {} dabs + {} props + {} delivery locations to default.xml — driving restamps it on close.",
                 map.roads.len(),
                 map.dab_count(),
                 map.prop_count(),
+                map.delivery_location_count(),
             )
         }
         Err(e) => format!("Set active failed: {e}"),
@@ -2074,17 +2336,19 @@ fn load_map(state: &mut EditorState) {
         Ok(map) => {
             state.begin_change();
             state.status = format!(
-                "Loaded {} ({} roads, {} points, {} dabs, {} props)",
+                "Loaded {} ({} roads, {} points, {} dabs, {} props, {} delivery locations)",
                 path.display(),
                 map.roads.len(),
                 map.point_count(),
                 map.dab_count(),
                 map.prop_count(),
+                map.delivery_location_count(),
             );
             state.map = map;
             state.selected_road = None;
             state.selected_point = None;
             state.selected_prop = None;
+            state.selected_delivery_location = None;
             state.active_terrain = None;
             // Undo restores the pre-load work (the snapshot pushed above is
             // kept on purpose).
@@ -2104,17 +2368,17 @@ fn load_map(state: &mut EditorState) {
 // Bare file name only (letters, digits, `_`, `-`, one `.xml` suffix) — the
 // editor must never escape `data/maps/` no matter what is typed.
 fn sanitized_file_name(raw: &str) -> String {
-    let base = raw
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(raw)
-        .trim();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
     let base = base.strip_suffix(".xml").unwrap_or(base);
     let clean: String = base
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
         .collect();
-    let stem = if clean.is_empty() { "map".to_string() } else { clean };
+    let stem = if clean.is_empty() {
+        "map".to_string()
+    } else {
+        clean
+    };
     format!("{stem}.xml")
 }
 
@@ -2159,7 +2423,10 @@ mod map_editor_tests {
     fn nearest_point_picks_within_radius() {
         let map = two_road_map();
         assert_eq!(nearest_point(&map, Vec2::new(3.0, 4.0), 10.0), Some((0, 0)));
-        assert_eq!(nearest_point(&map, Vec2::new(500.0, 505.0), 10.0), Some((1, 0)));
+        assert_eq!(
+            nearest_point(&map, Vec2::new(500.0, 505.0), 10.0),
+            Some((1, 0))
+        );
         // Too far away grabs nothing.
         assert_eq!(nearest_point(&map, Vec2::new(300.0, 300.0), 10.0), None);
     }
@@ -2292,10 +2559,19 @@ mod map_editor_tests {
         let map = MapData::new("m");
         assert_eq!(map.terrains.len(), 2);
         // Explicit hit.
-        assert_eq!(active_terrain_def(&map, Some(1)).map(|t| t.name.as_str()), Some("dirt"));
+        assert_eq!(
+            active_terrain_def(&map, Some(1)).map(|t| t.name.as_str()),
+            Some("dirt")
+        );
         // Out-of-range falls back to entry 0 (never a dead brush).
-        assert_eq!(active_terrain_def(&map, Some(99)).map(|t| t.name.as_str()), Some("grass"));
-        assert_eq!(active_terrain_def(&map, None).map(|t| t.name.as_str()), Some("grass"));
+        assert_eq!(
+            active_terrain_def(&map, Some(99)).map(|t| t.name.as_str()),
+            Some("grass")
+        );
+        assert_eq!(
+            active_terrain_def(&map, None).map(|t| t.name.as_str()),
+            Some("grass")
+        );
         // Empty palette: no brush.
         let mut empty = MapData::new("e");
         empty.terrains.clear();
@@ -2333,6 +2609,31 @@ mod map_editor_tests {
     }
 
     #[test]
+    fn nearest_delivery_location_picks_within_radius() {
+        let mut map = two_road_map();
+        map.delivery_locations.push(DeliveryLocation::new(
+            "yard",
+            "Yard",
+            DeliveryLocationKind::Pickup,
+            Vec2::new(10.0, 10.0),
+        ));
+        map.delivery_locations.push(DeliveryLocation::new(
+            "shop",
+            "Shop",
+            DeliveryLocationKind::Dropoff,
+            Vec2::new(100.0, 100.0),
+        ));
+        assert_eq!(
+            nearest_delivery_location(&map, Vec2::new(9.0, 12.0), 10.0),
+            Some(0)
+        );
+        assert_eq!(
+            nearest_delivery_location(&map, Vec2::new(500.0, 500.0), 10.0),
+            None
+        );
+    }
+
+    #[test]
     fn active_prop_falls_back_to_default_tree() {
         // Catalog-backed picker: known ids stick, unknown ones fall back to
         // the default tree (the stamp never lands dead).
@@ -2342,7 +2643,10 @@ mod map_editor_tests {
             active_prop_id(&catalog, "traffic_cone_small1"),
             "traffic_cone_small1"
         );
-        assert_eq!(active_prop_id(&catalog, "mega_tree_9000"), DEFAULT_PROP_KIND);
+        assert_eq!(
+            active_prop_id(&catalog, "mega_tree_9000"),
+            DEFAULT_PROP_KIND
+        );
         assert_eq!(active_prop_id(&catalog, ""), DEFAULT_PROP_KIND);
     }
 

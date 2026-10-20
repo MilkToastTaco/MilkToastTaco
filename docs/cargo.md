@@ -2,8 +2,8 @@
 
 What fits in which truck, and how heavy it gets. Core in
 `game/core/systems/cargo.py`, data under `data/cargo/`, vehicles declare
-one `<cargo>` block. Standalone: no economy/jobs code — but every load is
-queryable and evented so the future delivery-job system plugs straight in.
+one `<cargo>` block. It is currently independent from the 2D delivery-job
+loop, but every load is queryable and evented for later cargo-aware jobs.
 
 ## Quick start
 
@@ -70,11 +70,15 @@ stops noticeably lazier; top speed stays drag-limited. Views report
 `cargo_kg`, `cargo_m3`, `total_mass_kg`; loads persist in `vehicle_sim`
 saves (graceful per-row, like everything else).
 
-## Delivery jobs (future)
+## Delivery jobs (future cargo integration)
 
-No job code exists yet, but the hooks are ready: `get_loaded(instance)`
+The 2D delivery system currently generates abstract pickup-to-dropoff jobs
+from map locations and pays by straight-line map distance. It does not yet
+load or unload physical cargo. The cargo hooks are ready for that next step:
+`get_loaded(instance)`
 for the ledger, `weight_for`/`volume_for` for payouts, and
 `cargo.loaded` / `cargo.unloaded` bus events carrying instance, cargo,
-amount, weight and volume. A job is roughly: pick cargo + dest, `load()`,
-drive, `unload()` at the marker, pay per kg·km. Trailer support lands the
-same way (a `<cargo>` block on a towed vehicle + combined mass).
+amount, weight and volume. A cargo-aware job can pick a load and destination,
+call `load()`, drive, `unload()` at the marker, and pay per kg·km. Trailer
+support lands the same way (a `<cargo>` block on a towed vehicle + combined
+mass).
