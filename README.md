@@ -25,7 +25,6 @@ Milk Toast Taco (MTT) is a **simulation game**. I haven't nailed down all the de
 
 I don't really have a hard goal like "done by X date". The aim isn't to beat Farming Simulator 22 or any big-budget Triple A title. It's to be **good enough at a lot of things** that it's fun to play and you can do whatever you like in it, and to make it easy for the community to bend, mod and build on.
 
-> I like the ASCII art style, but I'm not sure it's detailed enough for all of MTT. If you have thoughts on the art style, [open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new) and help me decide!
 
 ## Roadmap
 
