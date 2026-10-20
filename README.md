@@ -128,8 +128,8 @@ The takeaway: FS22 is great, and it wouldn't be the game it is without its **com
 
 ## License
 
-There's no license on MTT yet. That's not a mistake: picking one is complicated and I know nothing about legal stuff, so for now it's just no license. Suggestions are welcome, but I'd rather people didn't steal my work. 🤣
+Milk Toast Taco is source-available under the custom terms in [LICENSE.md](LICENSE.md); it is **not open source under the OSI definition**. You may view and study the project, but reuse, redistribution, and commercial exploitation of MTT's code and original assets are restricted unless the relevant copyright holder gives permission.
 
-Until a license is added, all rights are reserved.
+The license allows independent community mods under their creators' chosen terms, but that does not grant rights to reuse MTT's code or original assets. Third-party components may have separate licenses. Read [LICENSE.md](LICENSE.md) for the full terms.
 
-© 2026 FunnyTom777. All rights reserved.
+© 2026 FunnyTom777 and the respective contributors. All rights reserved.

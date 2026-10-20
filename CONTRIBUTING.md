@@ -4,7 +4,9 @@ Thanks for wanting to help out! I'm honestly a bit surprised and very happy you'
 
 > [!IMPORTANT]
 > **Pull requests are not being accepted at this time.**
-> MTT is going through a major Rust rewrite, so the code is changing constantly and there's no license yet. Any PR would probably be out of date within days, and I don't want you to waste your time. **Issues, however, are very welcome!**
+> MTT is going through a major Rust rewrite, so the code is changing constantly and any PR would probably be out of date within days. **Issues, however, are very welcome!**
+
+MTT uses the custom source-available terms in [LICENSE.md](LICENSE.md); it is not an OSI-approved open-source project. Please read the license before using or contributing to the project.
 
 I have zero experience running a public repository, so please be patient with me while I figure this out. 🤣
 
@@ -56,13 +58,15 @@ Following the [install guide](README.md#install-windows) and telling me where yo
 
 ---
 
-## What about code contributions later?
+## Code contributions
 
-Once the rewrite settles and I've picked a license, I plan to open things up. When that happens, this file will be updated with:
+When pull requests reopen, this file will be updated with:
 
 - How to set up a development environment
 - Code style and project structure
 - How to open a pull request
+
+Contributions to the official project may be incorporated and distributed under the terms in [LICENSE.md](LICENSE.md). The license explains how contributors retain copyright while granting the project permission to use and distribute their contributions.
 
 Until then, watch the repo or check back here. Thanks for being interested, it means a lot. 🎉
 
