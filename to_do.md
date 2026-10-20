@@ -4,6 +4,7 @@
 - [ ] make the configration (settings.json) in `APPDATA` use `.xml` instead of json.
 - [ ] Replace old Arcade vehicle handeling system with a new, much more realistic vehicle handeling/physics system(s)
 - [ ] Add distant object culling. Objects (Road sections, Trees, Props, etc) dont render when off screen. Adjustable LOD distance in config menu?
+- [ ] Ensure new player systems support multible player IDs (Make it easier to add mulitplayer later, when none of the systems are hardcoded to think theres only one player!)
 
 
 # Misc (Rust):
@@ -20,7 +21,7 @@
 - [ ] Should make the sky more realistic, instead of just a blue color.
 - [ ] Ability to place static objects in the Map Editor.
 - [ ] A better interface for Saving/Loading maps. Possibly a new 'M' Map menu (EGUI window) where you can view all avalible maps and load diffrent ones.
-- [ ] Ensure new player systems support multible player IDs (Make it easier to add mulitplayer later, when none of the systems are hardcoded to think theres only one player!)
+
 - [ ] Improve the chunk system with LOD (An adjustable chunk view distance, changes the ammount of chunks around the player that are loaded, any other chunks outside that are not loaded?)
 
 
