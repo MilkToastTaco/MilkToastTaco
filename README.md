@@ -19,12 +19,20 @@ Welcome to Milk Toast Taco! I honestly don't know how you found this... but you'
 
 ---
 
+> [!IMPORTANT]
+> **Milk Toast Taco is source-available, NOT open source.**
+>
+> The source code is publicly available for viewing, studying, and permitted development purposes. However, its use, modification, and redistribution are subject to the terms of the [Milk Toast Taco Source-Available Licence](LICENSE.md), which is included in the source of this repository.
+>
+> Please read `LICENSE.md` before using or redistributing any part of this project.
+>
+> **Publicly readable does not mean unrestricted use.**
+
 ## What is Milk Toast Taco?
 
 Milk Toast Taco (MTT) is a **simulation game**. I haven't nailed down all the details yet, but think along the lines of [Dwarf Fortress](https://www.bay12games.com/dwarves/) in terms of Systems Complexity.
 
 I don't really have a hard goal like "done by X date". The aim isn't to beat Farming Simulator 22 or any big-budget Triple A title. It's to be **good enough at a lot of things** that it's fun to play and you can do whatever you like in it, and to make it easy for the community to bend, mod and build on.
-
 
 ## Roadmap
 
