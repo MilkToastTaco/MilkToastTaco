@@ -53,7 +53,6 @@ fn overlay_ui_system(
         &PlayerInputSource,
         &AvatarMode,
         &DriveState,
-        &WalkState,
         &PlayerStatus,
         &PlayerColor,
     )>,
@@ -144,14 +143,13 @@ fn overlay_ui_system(
     if settings.show_speedometer || settings.show_health {
         let mut rows: Vec<_> = players
             .iter()
-            .map(|(player, source, avatar, car, feet, status, color)| {
+            .map(|(player, source, avatar, car, status, color)| {
                 (
                     player.id,
                     *source,
                     avatar.on_foot(),
                     car.speed_kmh().abs(),
                     car.heading,
-                    feet.pace(),
                     status.health,
                     color.0.to_srgba(),
                 )
@@ -166,7 +164,7 @@ fn overlay_ui_system(
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(egui::Margin::same((10.0 * scale) as i8))
                     .show(ui, |ui| {
-                        for (id, source, on_foot, kmh, heading, pace, health, tint) in rows {
+                        for (id, source, on_foot, kmh, heading, health, tint) in rows {
                             ui.horizontal(|ui| {
                                 let player_color = egui::Color32::from_rgb(
                                     (tint.red * 255.0) as u8,
@@ -200,17 +198,6 @@ fn overlay_ui_system(
                                     ui.label(
                                         egui::RichText::new("ON FOOT").small().weak().strong(),
                                     );
-                                    if settings.show_speedometer {
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{:.1} {}",
-                                                settings.speed_unit.from_kmh(pace * 0.15),
-                                                settings.speed_unit.label(),
-                                            ))
-                                            .small()
-                                            .monospace(),
-                                        );
-                                    }
                                 }
                                 if settings.show_health {
                                     ui.label(

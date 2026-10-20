@@ -188,6 +188,13 @@ wheelbase yourself.
 | `headlight_inner_deg` / `headlight_inner` | Cone hot-core spread, degrees | `10`–`120` (default `42`) |
 | `headlight_outer_deg` / `headlight_outer` | Cone falloff-edge spread, degrees | `20`–`150` (default `88`) |
 
+Arcade vehicle speeds are stored in px/s and displayed at `0.30 km/h` per
+px/s. For example, `max_forward="500"` gives a displayed cap of 150 km/h.
+When arcade speed is omitted, the cap is derived directly from
+`physics.top_speed_kmh`. Configuration applies shared multipliers to vehicle
+speed, acceleration, steering, grip, and braking. Arcade acceleration is
+scaled for a more progressive launch before those settings are applied.
+
 Omit the whole block (or any attribute) and the game derives sensible
 values from `<physics>` (`mass_kg`, `top_speed_kmh`, `accel_ms2`,
 `brake_ms2`) — light + powerful reads zippy, heavy reads barge-like — so

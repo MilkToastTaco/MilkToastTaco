@@ -20,7 +20,7 @@
          art like the Ram top-down). Unstated accel derives from rated
          engine power over mass; other missing attrs derive from
          <physics>; missing art falls back to the Ram top-down. -->
-    <arcade max_forward="230" max_reverse="80" accel="120" brake="372"
+    <arcade max_forward="140" max_reverse="49" accel="120" brake="372"
             rolling_drag="60" speed_drag="1.8" turn_rate="1.4"
             steer_deadband="40" grip_ramp="156" high_speed_fade="0.25"
             max_steer_angle_deg="32" steer_speed_deg_s="150"

@@ -60,6 +60,7 @@
 use super::vehicle_defs::VehicleDef;
 use super::vehicle_spec::{SpecMap, get_f};
 use super::vehicle_turbo::effective_power_kw;
+use crate::drive::PX_S_TO_KMH;
 
 /// Reference power-to-weight (kW per kg): a runabout at this ratio gets the
 /// baseline 340 px/s² launch. Calibrated so the Sim Sedan (the long-time
@@ -236,10 +237,18 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
         };
         return ArcadeSpec {
             max_forward,
-            max_reverse: pick(&a, &["max_reverse", "max_rev", "reverse_speed"], d.max_reverse as f64)
-                .max(1.0) as f32,
-            accel: pick(&a, &["accel", "acceleration", "accel_px_s2"], d.accel as f64).max(1.0)
-                as f32,
+            max_reverse: pick(
+                &a,
+                &["max_reverse", "max_rev", "reverse_speed"],
+                d.max_reverse as f64,
+            )
+            .max(1.0) as f32,
+            accel: pick(
+                &a,
+                &["accel", "acceleration", "accel_px_s2"],
+                d.accel as f64,
+            )
+            .max(1.0) as f32,
             brake: pick(&a, &["brake", "braking", "brake_px_s2"], d.brake as f64).max(1.0) as f32,
             rolling_drag: pick(&a, &["rolling_drag", "drag"], d.rolling_drag as f64).max(0.0)
                 as f32,
@@ -334,7 +343,6 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
     let brake_ms2 = get_f(&p, "brake_ms2", 10.0).clamp(1.0, 25.0);
     let mass_kg = get_f(&p, "mass_kg", 1500.0).clamp(300.0, 30000.0);
     let d = ArcadeSpec::default();
-    let pace_scale = (top_kmh / 150.0).clamp(0.5, 1.5);
     let power_kw = effective_power_kw(def).max(0.0);
     let ptw_scale = (power_kw / mass_kg / PTW_REF_KW_PER_KG).clamp(0.35, 1.8);
     let (lock_deg, rack_deg_s, return_deg_s) = steering_for(mass_kg, &def.category);
@@ -343,8 +351,9 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
     let wheelbase = (100.0 * scale).clamp(80.0, 220.0) as f32;
     let grip_mass = (1500.0 / mass_kg).clamp(0.6, 1.2);
     ArcadeSpec {
-        max_forward: (d.max_forward * pace_scale as f32).clamp(200.0, 650.0),
-        max_reverse: (d.max_reverse * pace_scale as f32).clamp(80.0, 180.0),
+        max_forward: top_kmh as f32 / PX_S_TO_KMH,
+        max_reverse: (top_kmh as f32 / PX_S_TO_KMH)
+            * (d.max_reverse / d.max_forward),
         accel: (d.accel * ptw_scale as f32).clamp(120.0, 620.0),
         brake: (d.brake * (brake_ms2 / 10.0) as f32).clamp(250.0, 900.0),
         rolling_drag: d.rolling_drag,

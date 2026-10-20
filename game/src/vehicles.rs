@@ -399,6 +399,18 @@ mod vehicles_tests {
             catalog.get("dodge_ram_2500").is_some(),
             "missing dodge_ram_2500"
         );
+        let ram = catalog.get("dodge_ram_2500").expect("Ram 2500");
+        let displayed_cap = ram.params.max_forward * crate::drive::PX_S_TO_KMH;
+        assert!(
+            (displayed_cap - 147.3).abs() < 0.1,
+            "Ram arcade cap should match the tuned 160 km/h spec, got {displayed_cap}"
+        );
+        let tractor = catalog.get("sim_tractor").expect("tractor");
+        let tractor_cap = tractor.params.max_forward * crate::drive::PX_S_TO_KMH;
+        assert!(
+            (tractor_cap - 42.0).abs() < 0.1,
+            "tractor cap should remain near its 42 km/h spec, got {tractor_cap}"
+        );
         let gmc = catalog
             .get("2025_gmc_sierra_denali_3500_hd")
             .expect("gmc denali");

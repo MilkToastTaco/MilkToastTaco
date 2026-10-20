@@ -29,15 +29,19 @@ use std::f32::consts::PI;
 
 // Shared steering-tighten helper (data layer owns it; physics mirrors it so
 // the bare default and every derived rig agree exactly).
+use crate::config::VehicleHandlingSettings;
 use crate::vehicle_system::vehicle_arcade::tighten_lock_deg;
 
 // Fixed yaw added to the physics heading so the sprite art (nose at -X)
 // points along the direction of travel. Entity rotation = heading + this.
 pub const SPRITE_BASE_ROTATION: f32 = -PI;
 
-// Display scale: arcade px/s -> dashboard-ish km/h for the overlay readout.
-// Purely cosmetic (documented here so the overlay + tests agree).
-pub const PX_S_TO_KMH: f32 = 0.15;
+// Vehicle arcade speed is authored in px/s. This conversion makes vehicle
+// caps line up with the top_speed_kmh values in vehicle data.
+pub const PX_S_TO_KMH: f32 = 0.30;
+// Legacy arcade acceleration values launch too quickly at the corrected
+// speed scale; keep a smoother baseline and let the config tune it.
+const ARCADE_ACCELERATION_SCALE: f32 = 0.20;
 
 // Arcade tuning knobs. One resource per game window (single truck).
 //
@@ -114,6 +118,21 @@ impl Default for DriveParams {
             steer_speed: 200.0_f32.to_radians(),
             steer_return_speed: 300.0_f32.to_radians(),
         }
+    }
+}
+
+impl DriveParams {
+    fn with_handling(self, handling: &VehicleHandlingSettings) -> Self {
+        let mut tuned = self;
+        tuned.max_forward *= handling.top_speed;
+        tuned.max_reverse *= handling.top_speed;
+        tuned.accel *= ARCADE_ACCELERATION_SCALE * handling.acceleration;
+        tuned.brake *= handling.braking;
+        tuned.steer_speed *= handling.steering;
+        tuned.steer_return_speed *= handling.steering;
+        tuned.max_steer_angle *= handling.steering;
+        tuned.lateral_grip *= handling.grip;
+        tuned
     }
 }
 
@@ -357,6 +376,7 @@ fn drive_truck_system(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<(Entity, &Gamepad)>,
     params: Res<DriveParams>,
+    handling: Res<VehicleHandlingSettings>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
     mut players: Query<
         (
@@ -388,7 +408,7 @@ fn drive_truck_system(
         }
         state.step(
             crate::input::drive_input_for(*source, &keys, &gamepads),
-            &params,
+            &params.with_handling(&handling),
             time.delta_secs(),
         );
     }
@@ -436,6 +456,29 @@ mod drive_tests {
         s.step(gas(), &params(), 10.0);
         assert!((s.speed - params().max_forward).abs() < 1e-4);
         assert!(s.pos.x > 0.0);
+    }
+
+    #[test]
+    fn vehicle_speed_conversion_matches_authored_kilometres_per_hour() {
+        let speedometer_state = DriveState {
+            speed: 491.0,
+            ..Default::default()
+        };
+        assert!((speedometer_state.speed_kmh() - 147.3).abs() < 0.01);
+
+        let handling = VehicleHandlingSettings::default();
+        let tuned = params().with_handling(&handling);
+        assert_eq!(tuned.max_forward, params().max_forward);
+        assert_eq!(tuned.accel, params().accel * ARCADE_ACCELERATION_SCALE);
+
+        let mut state = DriveState::default();
+        for _ in 0..60 {
+            state.step(gas(), &tuned, 1.0 / 60.0);
+        }
+        assert!(
+            state.speed < 100.0,
+            "one-second launch should stay well below the 460 px/s cap"
+        );
     }
 
     #[test]

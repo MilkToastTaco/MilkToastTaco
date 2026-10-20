@@ -49,6 +49,8 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
 - W/↑ gas, S/↓ brake & reverse, A/D or ←/→ steer (flips in reverse).
 - C opens Configuration → HUD (speed units, scale, speedometer, hotbar,
   health, and control-hint visibility).
+- Configuration → Vehicle Handling adjusts top speed, acceleration,
+  steering response, tire grip, and braking across all vehicles.
 - R resets to the orange spawn marker, Esc (or ✕ Close) quits.
 - HUD settings are saved to the user's MilkToastTaco config directory.
 

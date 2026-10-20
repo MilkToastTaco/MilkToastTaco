@@ -64,8 +64,72 @@ impl HudSettings {
     }
 }
 
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VehicleHandlingSettings {
+    pub top_speed: f32,
+    pub acceleration: f32,
+    pub steering: f32,
+    pub grip: f32,
+    pub braking: f32,
+}
+
+impl Default for VehicleHandlingSettings {
+    fn default() -> Self {
+        Self {
+            top_speed: 1.0,
+            acceleration: 1.0,
+            steering: 1.0,
+            grip: 1.0,
+            braking: 1.0,
+        }
+    }
+}
+
+impl VehicleHandlingSettings {
+    fn normalize(&mut self) {
+        for value in [
+            &mut self.top_speed,
+            &mut self.acceleration,
+            &mut self.steering,
+            &mut self.grip,
+            &mut self.braking,
+        ] {
+            *value = if value.is_finite() {
+                value.clamp(0.5, 1.5)
+            } else {
+                1.0
+            };
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct UserSettings {
+    #[serde(flatten)]
+    hud: HudSettings,
+    vehicle_handling: VehicleHandlingSettings,
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            hud: HudSettings::default(),
+            vehicle_handling: VehicleHandlingSettings::default(),
+        }
+    }
+}
+
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigMenuOpen(pub bool);
+
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum ConfigCategory {
+    #[default]
+    Hud,
+    VehicleHandling,
+}
 
 #[derive(Resource, Debug, Default)]
 struct ConfigSaveStatus(Option<String>);
@@ -76,8 +140,10 @@ pub struct ConfigPlugin;
 impl Plugin for ConfigPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudSettings>()
+            .init_resource::<VehicleHandlingSettings>()
             .init_resource::<ConfigMenuOpen>()
             .init_resource::<ConfigSaveStatus>()
+            .init_resource::<ConfigCategory>()
             .add_systems(Startup, load_hud_settings)
             .add_systems(EguiPrimaryContextPass, config_menu_system);
     }
@@ -99,7 +165,7 @@ fn settings_path() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no user config directory found"))
 }
 
-fn load_hud_settings(mut settings: ResMut<HudSettings>) {
+fn load_hud_settings(mut hud: ResMut<HudSettings>, mut handling: ResMut<VehicleHandlingSettings>) {
     let path = match settings_path() {
         Ok(path) => path,
         Err(error) => {
@@ -108,10 +174,12 @@ fn load_hud_settings(mut settings: ResMut<HudSettings>) {
         }
     };
     match std::fs::read_to_string(path) {
-        Ok(contents) => match serde_json::from_str::<HudSettings>(&contents) {
+        Ok(contents) => match serde_json::from_str::<UserSettings>(&contents) {
             Ok(mut loaded) => {
-                loaded.normalize();
-                *settings = loaded;
+                loaded.hud.normalize();
+                loaded.vehicle_handling.normalize();
+                *hud = loaded.hud;
+                *handling = loaded.vehicle_handling;
             }
             Err(error) => warn!("Could not parse HUD settings: {error}"),
         },
@@ -120,7 +188,7 @@ fn load_hud_settings(mut settings: ResMut<HudSettings>) {
     }
 }
 
-fn save_hud_settings(settings: &HudSettings) -> io::Result<()> {
+fn save_user_settings(settings: &UserSettings) -> io::Result<()> {
     let path = settings_path()?;
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "settings path has no parent")
@@ -134,7 +202,9 @@ fn save_hud_settings(settings: &HudSettings) -> io::Result<()> {
 fn config_menu_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut settings: ResMut<HudSettings>,
+    mut handling: ResMut<VehicleHandlingSettings>,
     mut open: ResMut<ConfigMenuOpen>,
+    mut category: ResMut<ConfigCategory>,
     mut save_status: ResMut<ConfigSaveStatus>,
     mut pending_save: Local<bool>,
     mut contexts: EguiContexts,
@@ -154,54 +224,112 @@ fn config_menu_system(
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_min_width(110.0);
-                        let _ = ui.selectable_label(true, "HUD");
+                        if ui
+                            .selectable_label(*category == ConfigCategory::Hud, "HUD")
+                            .clicked()
+                        {
+                            *category = ConfigCategory::Hud;
+                        }
+                        if ui
+                            .selectable_label(
+                                *category == ConfigCategory::VehicleHandling,
+                                "Vehicle Handling",
+                            )
+                            .clicked()
+                        {
+                            *category = ConfigCategory::VehicleHandling;
+                        }
                     });
                     ui.separator();
                     ui.vertical(|ui| {
-                        ui.heading("HUD");
-                        ui.label("Customize the on-screen driving and player display.");
-                        ui.separator();
-                        changed |= ui
-                            .checkbox(&mut settings.show_speedometer, "Show speedometer")
-                            .changed();
-                        changed |= ui
-                            .checkbox(&mut settings.show_hotbar, "Show hotbar")
-                            .changed();
-                        changed |= ui
-                            .checkbox(&mut settings.show_health, "Show player health")
-                            .changed();
-                        changed |= ui
-                            .checkbox(&mut settings.show_controls, "Show control hints")
-                            .changed();
-                        ui.horizontal(|ui| {
-                            ui.label("Speed units");
-                            egui::ComboBox::from_id_salt("mtt_hud_speed_unit")
-                                .selected_text(settings.speed_unit.label())
-                                .show_ui(ui, |ui| {
-                                    changed |= ui
-                                        .selectable_value(
-                                            &mut settings.speed_unit,
-                                            SpeedUnit::Kmh,
-                                            "Kilometres per hour",
-                                        )
-                                        .changed();
-                                    changed |= ui
-                                        .selectable_value(
-                                            &mut settings.speed_unit,
-                                            SpeedUnit::Mph,
-                                            "Miles per hour",
-                                        )
-                                        .changed();
+                        match *category {
+                            ConfigCategory::Hud => {
+                                ui.heading("HUD");
+                                ui.label("Customize the on-screen driving and player display.");
+                                ui.separator();
+                                changed |= ui
+                                    .checkbox(&mut settings.show_speedometer, "Show speedometer")
+                                    .changed();
+                                changed |= ui
+                                    .checkbox(&mut settings.show_hotbar, "Show hotbar")
+                                    .changed();
+                                changed |= ui
+                                    .checkbox(&mut settings.show_health, "Show player health")
+                                    .changed();
+                                changed |= ui
+                                    .checkbox(&mut settings.show_controls, "Show control hints")
+                                    .changed();
+                                ui.horizontal(|ui| {
+                                    ui.label("Speed units");
+                                    egui::ComboBox::from_id_salt("mtt_hud_speed_unit")
+                                        .selected_text(settings.speed_unit.label())
+                                        .show_ui(ui, |ui| {
+                                            changed |= ui
+                                                .selectable_value(
+                                                    &mut settings.speed_unit,
+                                                    SpeedUnit::Kmh,
+                                                    "Kilometres per hour",
+                                                )
+                                                .changed();
+                                            changed |= ui
+                                                .selectable_value(
+                                                    &mut settings.speed_unit,
+                                                    SpeedUnit::Mph,
+                                                    "Miles per hour",
+                                                )
+                                                .changed();
+                                        });
                                 });
-                        });
-                        changed |= ui
-                            .add(
-                                egui::Slider::new(&mut settings.scale, 0.75..=1.5).text("HUD size"),
-                            )
-                            .changed();
-                        if ui.button("Reset HUD to defaults").clicked() {
-                            settings.clone_from(&HudSettings::default());
-                            changed = true;
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut settings.scale, 0.75..=1.5)
+                                            .text("HUD size"),
+                                    )
+                                    .changed();
+                                if ui.button("Reset HUD to defaults").clicked() {
+                                    settings.clone_from(&HudSettings::default());
+                                    changed = true;
+                                }
+                            }
+                            ConfigCategory::VehicleHandling => {
+                                ui.heading("Vehicle Handling");
+                                ui.label("Tune the shared driving feel for every vehicle.");
+                                ui.separator();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut handling.top_speed, 0.5..=1.5)
+                                            .text("Top speed"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut handling.acceleration, 0.5..=1.5)
+                                            .text("Acceleration"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut handling.steering, 0.5..=1.5)
+                                            .text("Steering response"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut handling.grip, 0.5..=1.5)
+                                            .text("Tire grip"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut handling.braking, 0.5..=1.5)
+                                            .text("Braking"),
+                                    )
+                                    .changed();
+                                if ui.button("Reset handling to defaults").clicked() {
+                                    handling.clone_from(&VehicleHandlingSettings::default());
+                                    changed = true;
+                                }
+                            }
                         }
                         if let Some(message) = &save_status.0 {
                             ui.separator();
@@ -216,14 +344,19 @@ fn config_menu_system(
 
     if changed {
         settings.normalize();
+        handling.normalize();
         *pending_save = true;
     }
     if *pending_save && !ctx.input(|input| input.pointer.any_down()) {
-        match save_hud_settings(&settings) {
-            Ok(()) => save_status.0 = Some("HUD settings saved.".to_string()),
+        let user_settings = UserSettings {
+            hud: settings.clone(),
+            vehicle_handling: handling.clone(),
+        };
+        match save_user_settings(&user_settings) {
+            Ok(()) => save_status.0 = Some("Settings saved.".to_string()),
             Err(error) => {
-                save_status.0 = Some(format!("Could not save HUD settings: {error}"));
-                warn!("Could not save HUD settings: {error}");
+                save_status.0 = Some(format!("Could not save settings: {error}"));
+                warn!("Could not save settings: {error}");
             }
         }
         *pending_save = false;
@@ -252,5 +385,53 @@ mod tests {
         settings.scale = 2.0;
         settings.normalize();
         assert_eq!(settings.scale, 1.5);
+    }
+
+    #[test]
+    fn legacy_hud_settings_load_with_default_vehicle_handling() {
+        let settings: UserSettings =
+            serde_json::from_str(r#"{"show_speedometer":false,"speed_unit":"mph"}"#)
+                .expect("legacy HUD settings");
+        assert!(!settings.hud.show_speedometer);
+        assert_eq!(settings.hud.speed_unit, SpeedUnit::Mph);
+        assert_eq!(
+            settings.vehicle_handling,
+            VehicleHandlingSettings::default()
+        );
+    }
+
+    #[test]
+    fn handling_settings_roundtrip_with_hud_preferences() {
+        let original = UserSettings {
+            hud: HudSettings {
+                show_hotbar: false,
+                ..default()
+            },
+            vehicle_handling: VehicleHandlingSettings {
+                top_speed: 1.2,
+                acceleration: 0.8,
+                steering: 1.1,
+                grip: 0.9,
+                braking: 1.3,
+            },
+        };
+        let serialized = serde_json::to_string(&original).expect("serialize settings");
+        let restored: UserSettings =
+            serde_json::from_str(&serialized).expect("deserialize settings");
+        assert_eq!(restored, original);
+    }
+
+    #[test]
+    fn handling_settings_normalize_garbage_and_out_of_range_values() {
+        let mut settings = VehicleHandlingSettings {
+            top_speed: f32::INFINITY,
+            acceleration: 0.1,
+            steering: 2.0,
+            ..default()
+        };
+        settings.normalize();
+        assert_eq!(settings.top_speed, 1.0);
+        assert_eq!(settings.acceleration, 0.5);
+        assert_eq!(settings.steering, 1.5);
     }
 }
