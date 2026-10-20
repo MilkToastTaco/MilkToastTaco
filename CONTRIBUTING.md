@@ -12,6 +12,26 @@ I have zero experience running a public repository, so please be patient with me
 
 ---
 
+# Milk Toast Taco — Contributor Terms
+
+By submitting code, artwork, documentation, or other original work to the official Milk Toast Taco project, you agree to the following terms:
+
+1. **Ownership:** You retain copyright in your original contributions.
+
+2. **Project permission:** You grant the Milk Toast Taco project owner a perpetual, worldwide, non-exclusive, royalty-free licence to use, reproduce, modify, create derivative works from, distribute, display, and sublicense your contributions as part of Milk Toast Taco and related project releases.
+
+3. **Relicensing:** This permission includes the right to distribute your contributions under different licences in future versions of Milk Toast Taco, including commercial releases, provided the project owner has the necessary rights to do so.
+
+4. **Your rights:** You may continue to use your own contributions in other projects, subject to any third-party rights and obligations.
+
+5. **Authority:** You confirm that you have the right to submit the contribution and grant these permissions. You must identify any third-party material and applicable licence restrictions.
+
+6. **No employment relationship:** Submitting a contribution does not, by itself, make you an employee, partner, or owner of the Milk Toast Taco project.
+
+These terms apply to contributions submitted after the contributor has agreed to them. Separate written agreements may apply to particular contributions.
+
+---
+
 ## Ways you can help right now
 
 ### 💡 Suggest a feature
