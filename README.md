@@ -34,6 +34,11 @@ Milk Toast Taco (MTT) is a **simulation game**. I haven't nailed down all the de
 
 I don't really have a hard goal like "done by X date". The aim isn't to beat Farming Simulator 22 or any big-budget Triple A title. It's to be **good enough at a lot of things** that it's fun to play and you can do whatever you like in it, and to make it easy for the community to bend, mod and build on.
 
+## Current Status
+**🚩 2D (Classic)** - `Under Active Development` *(This is the most complete instance of Milk Toast Taco)*
+
+**⏸️ 3D (Experimental)** - `Development Paused`
+
 ## Roadmap
 
 There's no formal roadmap, but [FEATURE_IDEAS.md](FEATURE_IDEAS.md) lists low priority, high priority and long-term ideas.
