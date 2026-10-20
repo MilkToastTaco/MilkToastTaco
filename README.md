@@ -1,7 +1,9 @@
-<a href="#"><img width="2158" height="606" alt="Milk Toast Taco banner" src="https://github.com/user-attachments/assets/d39e5e4d-90de-4570-aa64-61280af2994e" /></a>
+<p align="center">
+  <a href="#"><img height="300" alt="New MTT Banner" src="https://github.com/user-attachments/assets/115a990a-66ea-4a75-bbb4-bef63827d9e1" /></a>
+</p>
 
 <p align="center">
-  <a href="#"><img width="450" alt="No Pull Requests will be accepted at this time." src="https://github.com/user-attachments/assets/a197dfe8-66b0-4bc6-96e2-1febaf3342e9" /></a>
+  <a href="#"><img width="250" alt="No Pull Requests will be accepted at this time." src="https://github.com/user-attachments/assets/a197dfe8-66b0-4bc6-96e2-1febaf3342e9" /></a>
 </p>
 
 <h1 align="center">Milk Toast Taco</h1>
