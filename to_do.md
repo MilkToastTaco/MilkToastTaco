@@ -1,5 +1,10 @@
 # Current To-Do:
 
+# 2D related:
+- [ ] make the configration (settings.json) in `APPDATA` use `.xml` instead of json.
+- [ ] Replace old Arcade vehicle handeling system with a new, much more realistic vehicle handeling/physics system(s)
+- [ ] Add distant object culling. Objects (Road sections, Trees, Props, etc) dont render when off screen. Adjustable LOD distance in config menu?
+
 
 # Misc (Rust):
 - [ ] Create a new TEST_ALL system for the new Rust based game versions. (Like the old Python versions had)
