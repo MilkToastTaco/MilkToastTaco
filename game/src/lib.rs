@@ -23,6 +23,7 @@ use bevy::prelude::*;
 pub mod avatar;
 pub mod bus;
 pub mod collision;
+pub mod config;
 pub mod day_cycle;
 pub mod drive;
 pub mod input;
@@ -33,9 +34,9 @@ pub mod map_editor;
 pub mod overlay;
 pub mod players;
 pub mod props;
-pub mod status;
 pub mod roads;
 pub mod scene;
+pub mod status;
 pub mod terrain;
 pub mod usable_items;
 pub mod vehicles;
@@ -72,24 +73,31 @@ pub mod item_system;
 
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
-pub use bus::{BusResource, EventBusPlugin, bus_sink_for};
+pub use bus::{bus_sink_for, BusResource, EventBusPlugin};
 pub use day_cycle::{DayCyclePlugin, TimeOfDay};
 pub use drive::{DriveInput, DriveParams, DriveState, HeadlightMount, PlayerTruck};
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
+pub use inventory::{
+    InventoryFocus, InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory,
+};
+pub use lighting::{
+    DayNightCycle, HeadlightMode, LightingPlugin, LineOfSightMode, MuzzleFlash, PlayerLights,
+    VisionLight,
+};
 pub use map_editor::{EditorMode, EditorState, EditorTool, MapEditorPlugin};
-pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
-pub use inventory::{InventoryFocus, InventoryPlugin, InventoryUiOpen, ItemCatalog, PlayerInventory};
-pub use usable_items::{Bullet, GunSprite, PlayerAim, PlayerGun, PlayerHotbar, UsableDefs, UsableItemsPlugin};
-pub use lighting::{DayNightCycle, HeadlightMode, LineOfSightMode, LightingPlugin, MuzzleFlash, PlayerLights, VisionLight};
 pub use overlay::OverlayPlugin;
 pub use players::{
-    MAX_PLAYERS, MIN_PLAYERS, MultiplayerMenuOpen, Player, PlayerColor, PlayerConfig, PlayerId,
-    PlayerInputSource, PlayersPlugin, PlayersRoster,
+    MultiplayerMenuOpen, Player, PlayerColor, PlayerConfig, PlayerId, PlayerInputSource,
+    PlayersPlugin, PlayersRoster, MAX_PLAYERS, MIN_PLAYERS,
 };
-pub use status::{MAX_HEALTH, PlayerStatus};
 pub use roads::RoadsPlugin;
-pub use scene::{DEFAULT_VEHICLE_FILE, RendererArgs, ScenePlugin, resolve_assets_dir};
+pub use scene::{resolve_assets_dir, RendererArgs, ScenePlugin, DEFAULT_VEHICLE_FILE};
+pub use status::{PlayerStatus, MAX_HEALTH};
+pub use usable_items::{
+    Bullet, GunSprite, PlayerAim, PlayerGun, PlayerHotbar, UsableDefs, UsableItemsPlugin,
+};
 pub use vehicles::{CurrentVehicle, VehicleCatalog, VehicleEntry, VehiclesPlugin};
+pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
 
 // Entry point shared by the binary: 2D Bevy window (titled as the game) +
 // frame-time diagnostics (feeds the overlay FPS readout) + driving world +
@@ -114,24 +122,28 @@ pub fn run() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
     );
     App::new()
-        .add_plugins(DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "Milk Toast Taco".to_string(),
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Milk Toast Taco".to_string(),
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(AssetPlugin {
+                    file_path: assets_dir.to_string_lossy().into_owned(),
                     ..default()
                 }),
-                ..default()
-            })
-            .set(AssetPlugin {
-                file_path: assets_dir.to_string_lossy().into_owned(),
-                ..default()
-            }))
+        )
         .add_plugins(bevy::diagnostic::FrameTimeDiagnosticsPlugin::default())
         .insert_resource(args)
         // Couch roster (player bodies + `M` lobby). Separate call: Bevy
         // tuples cap at 15 plugins, and the scene reads the roster at
         // startup either way (resources exist before `Startup` runs).
         .add_plugins(PlayersPlugin)
+        // Persistent HUD preferences and the `C` configuration menu.
+        .add_plugins(config::ConfigPlugin)
         // 5-slot hotbar + mouse / right-stick gun aim + visual bullets from
         // `data/usable_items.xml` (on foot only, infinite ammo). Separate
         // call: the tuple below is already at the 15-plugin cap.

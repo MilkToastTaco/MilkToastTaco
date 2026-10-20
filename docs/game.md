@@ -23,9 +23,9 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
     cam, Ram 2500 sprite from the root `assets/` dir, shadow plate
     (missing-art fallback), faint motion-reference dots on the flat
     ground, spawn marker, Esc-to-quit.
-  - `src/overlay.rs` — minimal overlay (`OverlayPlugin`): session bar +
-    bottom status bar with live speed/heading/position, art filename, and
-    FPS. No side panels.
+  - `src/overlay.rs` — compact floating HUD (`OverlayPlugin`): per-player
+    digital speedometer cards, a single action tray, and player nametags.
+  - `src/config.rs` — the `C` configuration menu and saved HUD preferences.
 - `assets/` (repo root) — the single art source for the whole project,
   no per-crate copies:
   - `assets/2D/vehicles_full/` — top-down rig art (e.g.
@@ -47,15 +47,17 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
 ## Controls (freeroam)
 
 - W/↑ gas, S/↓ brake & reverse, A/D or ←/→ steer (flips in reverse).
-- R resets to the orange spawn marker, Esc (or ❌ Close) quits.
-- Status bar shows arcade km/h + raw px/s, heading, position, art file.
+- C opens Configuration → HUD (speed units, scale, speedometer, hotbar,
+  health, and control-hint visibility).
+- R resets to the orange spawn marker, Esc (or ✕ Close) quits.
+- HUD settings are saved to the user's MilkToastTaco config directory.
 
 ## Conventions (Bevy 0.19 + bevy_egui 0.42)
 
 - UI systems run in `EguiPrimaryContextPass` and return `Result`
   (`contexts.ctx_mut()?` fails the system, never the app).
-- egui 0.36 panels: `egui::Panel::top/bottom(id).show(&mut viewport_ui, …)`
-  where `viewport_ui` is a background-layer `Ui` (see `overlay.rs`).
+- HUD and hotbar surfaces use floating egui `Area`s so they do not create
+  full-width bars or duplicate panel chrome in couch multiplayer.
 - Window close: `MessageWriter<AppExit>` (0.19 renamed events → messages).
 - Sprite art faces −X (nose left in the PNG) → entity yaw is
   `heading + SPRITE_BASE_ROTATION` (−π); see `drive.rs`.

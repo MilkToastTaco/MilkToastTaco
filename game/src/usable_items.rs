@@ -19,23 +19,26 @@
 
 use crate::avatar::AvatarMode;
 use crate::collision::WALKER_RADIUS;
+use crate::config::HudSettings;
+use crate::item_system::item_aim::{
+    aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim,
+};
 use crate::item_system::item_defs::UsableItemDefs;
 use crate::item_system::item_gun::GunState;
 use crate::item_system::item_hotbar::{Hotbar, HOTBAR_SLOTS};
 use crate::item_system::item_system::{
-    BULLET_FILE_FALLBACK, GUN_FILE_FALLBACK, MACHINE_GUN_ITEM_ID, can_fire, fire_bullet,
+    can_fire, fire_bullet, BULLET_FILE_FALLBACK, GUN_FILE_FALLBACK, MACHINE_GUN_ITEM_ID,
 };
-use crate::item_system::item_aim::{aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim};
-use crate::lighting::{DayNightCycle, MUZZLE_FLASH_Z, MuzzleFlash};
+use crate::lighting::{DayNightCycle, MuzzleFlash, MUZZLE_FLASH_Z};
 use crate::players::{Player, PlayerId};
 use crate::status::PlayerStatus;
 use crate::walk::WalkState;
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use bevy::input::mouse::MouseWheel;
-use bevy_firefly::prelude::PointLight2d;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_firefly::prelude::PointLight2d;
 
 // Asset paths (under root `assets/`) for the v1 gun + bullet + impact.
 pub const GUN_FILE: &str = GUN_FILE_FALLBACK;
@@ -144,8 +147,7 @@ const FALLBACK_XML: &str = "<usable_items><usable_item><item_id>60</item_id>\
 fn setup_usable_defs(mut commands: Commands) {
     let mut defs = UsableItemDefs::load_default();
     if defs.get(MACHINE_GUN_ITEM_ID).is_none() {
-        let warn: std::sync::Arc<dyn Fn(String) + Send + Sync> =
-            std::sync::Arc::new(|_| {});
+        let warn: std::sync::Arc<dyn Fn(String) + Send + Sync> = std::sync::Arc::new(|_| {});
         defs.load_str(FALLBACK_XML, &warn);
     }
     commands.insert_resource(UsableDefs(defs));
@@ -154,10 +156,7 @@ fn setup_usable_defs(mut commands: Commands) {
 // First gun id in load order (hotbar starter). Falls back to the machine
 // gun id so the bar is never empty-headed.
 fn starter_gun_id(defs: &UsableItemDefs) -> i32 {
-    defs.ids()
-        .first()
-        .copied()
-        .unwrap_or(MACHINE_GUN_ITEM_ID)
+    defs.ids().first().copied().unwrap_or(MACHINE_GUN_ITEM_ID)
 }
 
 // Every frame: players missing loadout pieces get them (covers startup +
@@ -394,7 +393,9 @@ fn fire_system(
     let over_ui = contexts
         .ctx_mut()
         .map(|ctx| {
-            ctx.is_pointer_over_egui() || ctx.egui_is_using_pointer() || ctx.egui_wants_pointer_input()
+            ctx.is_pointer_over_egui()
+                || ctx.egui_is_using_pointer()
+                || ctx.egui_wants_pointer_input()
         })
         .unwrap_or(false);
     for (player, source, avatar, walker, bar, aim, mut gun) in &mut players {
@@ -408,7 +409,10 @@ fn fire_system(
                 if over_ui {
                     (false, false)
                 } else {
-                    (mouse.pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Left))
+                    (
+                        mouse.pressed(MouseButton::Left),
+                        mouse.just_pressed(MouseButton::Left),
+                    )
                 }
             }
             crate::players::PlayerInputSource::Gamepad(n) => {
@@ -517,10 +521,21 @@ fn bullet_system(
                 for s in &world.statics {
                     let overlap = match s.shape {
                         crate::collision::StaticShape::Circle { pos, radius } => {
-                            crate::collision::circle_vs_circle(bullet_pos, BULLET_RADIUS, pos, radius)
+                            crate::collision::circle_vs_circle(
+                                bullet_pos,
+                                BULLET_RADIUS,
+                                pos,
+                                radius,
+                            )
                         }
                         crate::collision::StaticShape::Rect { pos, angle, half } => {
-                            crate::collision::circle_vs_obb(bullet_pos, BULLET_RADIUS, pos, angle, half)
+                            crate::collision::circle_vs_obb(
+                                bullet_pos,
+                                BULLET_RADIUS,
+                                pos,
+                                angle,
+                                half,
+                            )
                         }
                     };
                     if overlap.is_some() {
@@ -571,7 +586,13 @@ fn impact_explosion_system(
 // gun is highlighted, hidden otherwise).
 fn gun_render_system(
     defs: Option<Res<UsableDefs>>,
-    players: Query<(&Player, &AvatarMode, &crate::walk::WalkState, &PlayerHotbar, &PlayerAim)>,
+    players: Query<(
+        &Player,
+        &AvatarMode,
+        &crate::walk::WalkState,
+        &PlayerHotbar,
+        &PlayerAim,
+    )>,
     mut guns: Query<(&GunSprite, &mut Transform, &mut Visibility)>,
 ) {
     let modes: Vec<(PlayerId, Vec2, f32, bool, f32, f32)> = players
@@ -594,7 +615,9 @@ fn gun_render_system(
         })
         .collect();
     for (sprite, mut xf, mut vis) in &mut guns {
-        let Some((_, pos, aim, show, offset, side)) = modes.iter().find(|(id, _, _, _, _, _)| *id == sprite.owner) else {
+        let Some((_, pos, aim, show, offset, side)) =
+            modes.iter().find(|(id, _, _, _, _, _)| *id == sprite.owner)
+        else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
@@ -614,78 +637,120 @@ fn gun_render_system(
     }
 }
 
-// Bottom hotbar panel: one row per live player — 5 slots (`1`–`5` click to
-// select) with live sack counts from the inventory. Deferred selection (the
-// panel closure only borrows the query immutably).
+// Shared bottom hotbar surface: one row per live player, with 5 selectable
+// slots and live sack counts. Selection is deferred until after drawing.
 #[allow(clippy::too_many_arguments)]
 fn hotbar_ui_system(
-    mut players: Query<(&Player, &mut PlayerHotbar, &PlayerAim)>,
+    mut players: Query<(&Player, &mut PlayerHotbar)>,
     sacks: Query<(&Player, &crate::inventory::PlayerInventory)>,
     defs: Option<Res<UsableDefs>>,
+    settings: Res<HudSettings>,
     mut contexts: EguiContexts,
 ) -> Result {
-    if players.is_empty() {
+    if players.is_empty() || !settings.show_hotbar {
         return Ok(());
     }
-    // Owned snapshot for display (the panel closure borrows nothing live).
-    let mut rows: Vec<(PlayerId, Hotbar, f32)> = players
+    // Owned snapshot for display (the UI closure borrows nothing live).
+    let mut rows: Vec<(PlayerId, Hotbar)> = players
         .iter()
-        .map(|(p, bar, aim)| (p.id, bar.hotbar.clone(), aim.angle))
+        .map(|(p, bar)| (p.id, bar.hotbar.clone()))
         .collect();
-    rows.sort_by_key(|(id, _, _)| id.0);
+    rows.sort_by_key(|(id, _)| id.0);
     let ctx = contexts.ctx_mut()?;
     let mut picks: Vec<(PlayerId, usize)> = Vec::new();
-    // Root Ui on the background layer (same pattern as the overlay): panels
-    // anchor to it and the 2D scene shows through around them.
-    let mut viewport_ui = egui::Ui::new(
-        ctx.clone(),
-        "mtt_hotbar_viewport".into(),
-        egui::UiBuilder::new()
-            .layer_id(egui::LayerId::background())
-            .max_rect(ctx.viewport_rect()),
-    );
-    egui::Panel::bottom("mtt_hotbar").show(&mut viewport_ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Hotbar").strong());
-            ui.small("1–5/wheel · pads LB/RB · aim mouse/right-stick · fire LMB/RT (on foot)");
-        });
-        for (id, bar, aim) in &rows {
-            ui.horizontal(|ui| {
-                ui.label(format!("P{}", id.index() + 1));
-                for slot in 0..HOTBAR_SLOTS {
-                    let item = bar.slot(slot);
-                    let (name, count) = match item {
-                        Some(item_id) => {
-                            let label = defs
-                                .as_ref()
-                                .and_then(|d| d.0.get(item_id))
-                                .map(|d| d.name.clone())
-                                .unwrap_or_else(|| format!("item_{item_id}"));
-                            let n = sacks
-                                .iter()
-                                .find(|(p, _)| p.id == *id)
-                                .map(|(_, s)| s.inv.count(item_id))
-                                .unwrap_or(0);
-                            (label, n)
+    let viewport = ctx.viewport_rect();
+    egui::Area::new("mtt_hotbar".into())
+        .fixed_pos(egui::pos2(viewport.center().x, viewport.bottom() - 12.0))
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_black_alpha(205))
+                .corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::same((10.0 * settings.scale) as i8))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        for (id, bar) in &rows {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("P{}", id.index() + 1))
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(255, 190, 75)),
+                                );
+                                for slot in 0..HOTBAR_SLOTS {
+                                    let item = bar.slot(slot);
+                                    let (name, count) = match item {
+                                        Some(item_id) => {
+                                            let label = defs
+                                                .as_ref()
+                                                .and_then(|d| d.0.get(item_id))
+                                                .map(|d| d.name.clone())
+                                                .unwrap_or_else(|| format!("item_{item_id}"));
+                                            let n = sacks
+                                                .iter()
+                                                .find(|(p, _)| p.id == *id)
+                                                .map(|(_, s)| s.inv.count(item_id))
+                                                .unwrap_or(0);
+                                            (label, n)
+                                        }
+                                        None => ("Empty".to_string(), 0),
+                                    };
+                                    let key = format!("{}", slot + 1);
+                                    let text = if item.is_some() {
+                                        format!("{key}\n{name}\nx{count}")
+                                    } else {
+                                        format!("{key}\n—")
+                                    };
+                                    let selected = slot == bar.selected();
+                                    let fill = if selected {
+                                        egui::Color32::from_rgb(87, 62, 28)
+                                    } else {
+                                        egui::Color32::from_rgb(35, 39, 45)
+                                    };
+                                    let stroke = egui::Stroke::new(
+                                        if selected { 2.0 } else { 1.0 },
+                                        if selected {
+                                            egui::Color32::from_rgb(255, 190, 75)
+                                        } else {
+                                            egui::Color32::from_gray(75)
+                                        },
+                                    );
+                                    let button = egui::Button::new(
+                                        egui::RichText::new(text)
+                                            .size(12.0 * settings.scale),
+                                    )
+                                    .fill(fill)
+                                    .stroke(stroke)
+                                    .corner_radius(egui::CornerRadius::same(7));
+                                    if ui
+                                        .add_sized(
+                                            [
+                                                86.0 * settings.scale,
+                                                62.0 * settings.scale,
+                                            ],
+                                            button,
+                                        )
+                                        .clicked()
+                                    {
+                                        picks.push((*id, slot));
+                                    }
+                                }
+                            });
                         }
-                        None => ("—".to_string(), 0),
-                    };
-                    let key = format!("{}", slot + 1);
-                    let text = match item {
-                        Some(_) => format!("[{key}] {name} x{count}"),
-                        None => format!("[{key}] —"),
-                    };
-                    if ui.selectable_label(slot == bar.selected(), text).clicked() {
-                        picks.push((*id, slot));
-                    }
-                }
-                ui.small(format!("aim {:03.0}°", aim.to_degrees().rem_euclid(360.0)));
-            });
-        }
-    });
+                        if settings.show_controls {
+                            ui.label(
+                                egui::RichText::new(
+                                    "1–5 / wheel · LB/RB · aim mouse/right stick · fire LMB/RT on foot",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                        }
+                    });
+                });
+        });
     // Deferred click-selection on the live bars.
     for (id, slot) in picks {
-        for (p, mut bar, _) in &mut players {
+        for (p, mut bar) in &mut players {
             if p.id == id {
                 bar.hotbar.select(slot);
             }
