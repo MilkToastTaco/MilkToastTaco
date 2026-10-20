@@ -194,6 +194,8 @@ When arcade speed is omitted, the cap is derived directly from
 `physics.top_speed_kmh`. Configuration applies shared multipliers to vehicle
 speed, acceleration, steering, grip, and braking. Arcade acceleration is
 scaled for a more progressive launch before those settings are applied.
+The Advanced driving model limits tire forces while cornering and uses the
+traction-control, stability-assist, and ABS options from Configuration.
 
 Omit the whole block (or any attribute) and the game derives sensible
 values from `<physics>` (`mass_kg`, `top_speed_kmh`, `accel_ms2`,

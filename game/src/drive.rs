@@ -29,7 +29,7 @@ use std::f32::consts::PI;
 
 // Shared steering-tighten helper (data layer owns it; physics mirrors it so
 // the bare default and every derived rig agree exactly).
-use crate::config::VehicleHandlingSettings;
+use crate::config::{HandlingMode, VehicleHandlingSettings};
 use crate::vehicle_system::vehicle_arcade::tighten_lock_deg;
 
 // Fixed yaw added to the physics heading so the sprite art (nose at -X)
@@ -41,7 +41,8 @@ pub const SPRITE_BASE_ROTATION: f32 = -PI;
 pub const PX_S_TO_KMH: f32 = 0.30;
 // Legacy arcade acceleration values launch too quickly at the corrected
 // speed scale; keep a smoother baseline and let the config tune it.
-const ARCADE_ACCELERATION_SCALE: f32 = 0.20;
+const ARCADE_ACCELERATION_SCALE: f32 = 0.12;
+const ADVANCED_TIRE_ACCELERATION: f32 = 760.0;
 
 // Arcade tuning knobs. One resource per game window (single truck).
 //
@@ -196,28 +197,66 @@ impl DriveState {
     // Advance the state by `dt` seconds. Pure: no Bevy systems involved,
     // so the whole driving feel is covered by the unit tests below.
     pub fn step(&mut self, input: DriveInput, params: &DriveParams, dt: f32) {
+        self.step_internal(input, params, dt, None);
+    }
+
+    pub fn step_with_handling(
+        &mut self,
+        input: DriveInput,
+        params: &DriveParams,
+        dt: f32,
+        handling: &VehicleHandlingSettings,
+    ) {
+        self.step_internal(input, &params.with_handling(handling), dt, Some(handling));
+    }
+
+    fn step_internal(
+        &mut self,
+        input: DriveInput,
+        params: &DriveParams,
+        dt: f32,
+        handling: Option<&VehicleHandlingSettings>,
+    ) {
         if dt <= 0.0 {
             return;
         }
         let throttle = input.throttle.clamp(-1.0, 1.0);
         let steer = input.steer.clamp(-1.0, 1.0);
+        let advanced = handling.is_some_and(|h| h.mode == HandlingMode::Advanced);
+        let tire_acceleration = ADVANCED_TIRE_ACCELERATION * handling.map_or(1.0, |h| h.grip);
+        let wheelbase = params.wheelbase.clamp(60.0, 300.0);
+        let cornering_demand = self.speed.abs().powi(2) * self.steer_angle.tan().abs() / wheelbase;
+        let longitudinal_grip = if advanced && handling.is_some_and(|h| h.traction_control) {
+            (1.0 - (cornering_demand / tire_acceleration).powi(2))
+                .max(0.0)
+                .sqrt()
+        } else {
+            1.0
+        };
+        let braking_grip = if advanced && handling.is_some_and(|h| h.abs) {
+            (1.0 - (cornering_demand / tire_acceleration).powi(2))
+                .max(0.0)
+                .sqrt()
+        } else {
+            1.0
+        };
 
         // --- Longitudinal: throttle / brake / coast ---
         if throttle > 0.0 {
             if self.speed < 0.0 {
                 // Rolling backwards while flooring it: brake first.
-                self.speed = (self.speed + params.brake * throttle * dt).min(0.0);
+                self.speed = (self.speed + params.brake * throttle * dt * braking_grip).min(0.0);
             } else {
-                self.speed =
-                    (self.speed + params.accel * throttle * dt).min(params.max_forward);
+                self.speed = (self.speed + params.accel * throttle * dt * longitudinal_grip)
+                    .min(params.max_forward);
             }
         } else if throttle < 0.0 {
             if self.speed > 0.0 {
                 // Rolling forwards while holding S: brake toward standstill.
-                self.speed = (self.speed + params.brake * throttle * dt).max(0.0);
+                self.speed = (self.speed + params.brake * throttle * dt * braking_grip).max(0.0);
             } else {
-                self.speed =
-                    (self.speed + params.accel * throttle * dt).max(-params.max_reverse);
+                self.speed = (self.speed + params.accel * throttle * dt * longitudinal_grip)
+                    .max(-params.max_reverse);
             }
         } else {
             // Coasting: constant + proportional decay toward exactly 0.
@@ -243,8 +282,8 @@ impl DriveState {
             params.steer_speed
         }
         .max(0.0);
-        self.steer_angle = move_toward(self.steer_angle, target, rack_rate * dt)
-            .clamp(-max_lock, max_lock);
+        self.steer_angle =
+            move_toward(self.steer_angle, target, rack_rate * dt).clamp(-max_lock, max_lock);
 
         // --- Lateral: kinematic bicycle with drift ---
         // Yaw comes from the LIVE front-wheel angle through the wheelbase:
@@ -258,12 +297,25 @@ impl DriveState {
         let pace = self.speed.abs();
         let mut yaw_rate = 0.0;
         if pace > params.steer_deadband {
-            let base = params.wheelbase.clamp(60.0, 300.0);
+            let base = wheelbase;
             let ramp = params.grip_ramp.max(1.0);
             let fade = params.high_speed_fade.clamp(0.0, 0.9);
             let top = params.max_forward.max(1.0);
             let grip = (pace / ramp).min(1.0) * (1.0 - fade * (pace / top).min(1.0));
             yaw_rate = self.speed / base * self.steer_angle.tan() * grip;
+            if advanced {
+                if handling.is_some_and(|h| h.stability_assist) {
+                    let old_forward = Vec2::new(self.heading.cos(), self.heading.sin());
+                    let old_side = Vec2::new(-old_forward.y, old_forward.x);
+                    let slip_angle = self
+                        .vel
+                        .dot(old_side)
+                        .atan2(self.vel.dot(old_forward).abs().max(1.0));
+                    yaw_rate -= slip_angle * 1.4;
+                }
+                let max_yaw_rate = tire_acceleration / pace.max(1.0);
+                yaw_rate = yaw_rate.clamp(-max_yaw_rate, max_yaw_rate);
+            }
             self.heading += yaw_rate * dt;
         }
 
@@ -275,8 +327,21 @@ impl DriveState {
         // spinning on its center.
         let fwd = Vec2::new(self.heading.cos(), self.heading.sin());
         let side = Vec2::new(-fwd.y, fwd.x);
-        let lr = params.wheelbase.clamp(60.0, 300.0) * 0.5;
+        let lr = wheelbase * 0.5;
         let target = fwd * self.speed + side * (yaw_rate * lr);
+        if advanced {
+            let grip_rate = params.lateral_grip.clamp(1.0, 30.0);
+            let blend = 1.0 - (-grip_rate * dt).exp();
+            let forward_speed = self.vel.dot(fwd);
+            let lateral_speed = self.vel.dot(side);
+            let forward_delta = (self.speed - forward_speed) * blend;
+            let lateral_delta = (target.dot(side) - lateral_speed)
+                .clamp(-tire_acceleration * dt, tire_acceleration * dt);
+            self.vel =
+                fwd * (forward_speed + forward_delta) + side * (lateral_speed + lateral_delta);
+            self.pos += self.vel * dt;
+            return;
+        }
         // Drift: the body chases the rolling target at `lateral_grip`.
         // High grip ~= glued (lag ~1/grip seconds); low grip lets the
         // tail hang out through quick transitions, then regrip.
@@ -363,7 +428,10 @@ impl Plugin for DrivePlugin {
         app.init_resource::<DriveParams>()
             .init_resource::<DriveVisual>()
             .init_resource::<HeadlightMount>()
-            .add_systems(Update, (drive_truck_system, sync_truck_transform_system).chain());
+            .add_systems(
+                Update,
+                (drive_truck_system, sync_truck_transform_system).chain(),
+            );
     }
 }
 
@@ -406,10 +474,11 @@ fn drive_truck_system(
         if avatar.on_foot() {
             continue;
         }
-        state.step(
+        state.step_with_handling(
             crate::input::drive_input_for(*source, &keys, &gamepads),
-            &params.with_handling(&handling),
+            &params,
             time.delta_secs(),
+            &handling,
         );
     }
 }
@@ -478,6 +547,134 @@ mod drive_tests {
         assert!(
             state.speed < 100.0,
             "one-second launch should stay well below the 460 px/s cap"
+        );
+    }
+
+    #[test]
+    fn advanced_handling_limits_cornering_force() {
+        let params = params();
+        let mut state = DriveState {
+            speed: 500.0,
+            vel: Vec2::new(500.0, 0.0),
+            steer_angle: params.max_steer_angle,
+            ..Default::default()
+        };
+        let settings = VehicleHandlingSettings {
+            stability_assist: false,
+            traction_control: false,
+            ..default()
+        };
+        state.step_with_handling(
+            DriveInput {
+                throttle: 0.0,
+                steer: 1.0,
+            },
+            &params,
+            1.0 / 60.0,
+            &settings,
+        );
+        let max_yaw = ADVANCED_TIRE_ACCELERATION / state.speed.abs();
+        assert!(state.heading > 0.0);
+        assert!(
+            state.heading <= max_yaw / 60.0 + 1e-4,
+            "cornering exceeded the tire-force limit: {}",
+            state.heading
+        );
+    }
+
+    #[test]
+    fn traction_control_reduces_throttle_when_cornering_at_the_limit() {
+        let params = params();
+        let initial = DriveState {
+            speed: 400.0,
+            vel: Vec2::new(400.0, 0.0),
+            steer_angle: params.max_steer_angle,
+            ..Default::default()
+        };
+        let mut assisted = initial;
+        let mut unassisted = initial;
+        let mut settings = VehicleHandlingSettings {
+            stability_assist: false,
+            ..default()
+        };
+        assisted.step_with_handling(gas(), &params, 1.0 / 60.0, &settings);
+        settings.traction_control = false;
+        unassisted.step_with_handling(gas(), &params, 1.0 / 60.0, &settings);
+        assert!(
+            assisted.speed < unassisted.speed,
+            "traction control should trade throttle for cornering grip"
+        );
+    }
+
+    #[test]
+    fn stability_assist_counters_yaw_when_vehicle_is_sliding() {
+        let params = params();
+        let initial = DriveState {
+            speed: 300.0,
+            vel: Vec2::new(300.0, 90.0),
+            steer_angle: 0.3,
+            ..Default::default()
+        };
+        let mut assisted = initial;
+        let mut unassisted = initial;
+        let settings = VehicleHandlingSettings {
+            traction_control: false,
+            abs: false,
+            ..default()
+        };
+        assisted.step_with_handling(DriveInput::default(), &params, 0.1, &settings);
+        let unassisted_settings = VehicleHandlingSettings {
+            stability_assist: false,
+            ..settings
+        };
+        unassisted.step_with_handling(DriveInput::default(), &params, 0.1, &unassisted_settings);
+        assert!(
+            assisted.heading < unassisted.heading,
+            "stability assist should counter excess yaw while sliding"
+        );
+    }
+
+    #[test]
+    fn abs_preserves_cornering_grip_under_braking() {
+        let params = params();
+        let initial = DriveState {
+            speed: 400.0,
+            vel: Vec2::new(400.0, 0.0),
+            steer_angle: params.max_steer_angle,
+            ..Default::default()
+        };
+        let mut abs = initial;
+        let mut no_abs = initial;
+        let settings = VehicleHandlingSettings {
+            traction_control: false,
+            stability_assist: false,
+            ..default()
+        };
+        abs.step_with_handling(
+            DriveInput {
+                throttle: -1.0,
+                steer: 0.0,
+            },
+            &params,
+            1.0 / 60.0,
+            &settings,
+        );
+        let no_abs_settings = VehicleHandlingSettings {
+            abs: false,
+            ..settings
+        };
+        no_abs.step_with_handling(
+            DriveInput {
+                throttle: -1.0,
+                steer: 0.0,
+            },
+            &params,
+            1.0 / 60.0,
+            &no_abs_settings,
+        );
+        assert!(
+            abs.speed > no_abs.speed,
+            "ABS should limit braking when the tires are already cornering"
         );
     }
 

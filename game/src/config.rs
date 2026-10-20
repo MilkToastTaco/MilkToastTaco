@@ -67,21 +67,37 @@ impl HudSettings {
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VehicleHandlingSettings {
+    pub mode: HandlingMode,
     pub top_speed: f32,
     pub acceleration: f32,
     pub steering: f32,
     pub grip: f32,
     pub braking: f32,
+    pub traction_control: bool,
+    pub stability_assist: bool,
+    pub abs: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandlingMode {
+    Arcade,
+    #[default]
+    Advanced,
 }
 
 impl Default for VehicleHandlingSettings {
     fn default() -> Self {
         Self {
+            mode: HandlingMode::Advanced,
             top_speed: 1.0,
             acceleration: 1.0,
             steering: 1.0,
             grip: 1.0,
             braking: 1.0,
+            traction_control: true,
+            stability_assist: true,
+            abs: true,
         }
     }
 }
@@ -169,7 +185,7 @@ fn load_hud_settings(mut hud: ResMut<HudSettings>, mut handling: ResMut<VehicleH
     let path = match settings_path() {
         Ok(path) => path,
         Err(error) => {
-            warn!("Could not locate HUD settings: {error}");
+            warn!("Could not locate settings: {error}");
             return;
         }
     };
@@ -181,10 +197,10 @@ fn load_hud_settings(mut hud: ResMut<HudSettings>, mut handling: ResMut<VehicleH
                 *hud = loaded.hud;
                 *handling = loaded.vehicle_handling;
             }
-            Err(error) => warn!("Could not parse HUD settings: {error}"),
+            Err(error) => warn!("Could not parse settings: {error}"),
         },
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => warn!("Could not read HUD settings: {error}"),
+        Err(error) => warn!("Could not read settings: {error}"),
     }
 }
 
@@ -293,8 +309,52 @@ fn config_menu_system(
                             }
                             ConfigCategory::VehicleHandling => {
                                 ui.heading("Vehicle Handling");
-                                ui.label("Tune the shared driving feel for every vehicle.");
+                                ui.label(
+                                    "Choose how vehicles respond, then tune their shared feel.",
+                                );
                                 ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.label("Driving model");
+                                    egui::ComboBox::from_id_salt("mtt_handling_mode")
+                                        .selected_text(match handling.mode {
+                                            HandlingMode::Arcade => "Arcade",
+                                            HandlingMode::Advanced => "Advanced",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            changed |= ui
+                                                .selectable_value(
+                                                    &mut handling.mode,
+                                                    HandlingMode::Arcade,
+                                                    "Arcade",
+                                                )
+                                                .changed();
+                                            changed |= ui
+                                                .selectable_value(
+                                                    &mut handling.mode,
+                                                    HandlingMode::Advanced,
+                                                    "Advanced",
+                                                )
+                                                .changed();
+                                        });
+                                });
+                                if handling.mode == HandlingMode::Advanced {
+                                    changed |= ui
+                                        .checkbox(
+                                            &mut handling.traction_control,
+                                            "Traction control",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .checkbox(
+                                            &mut handling.stability_assist,
+                                            "Stability assist",
+                                        )
+                                        .changed();
+                                    changed |= ui
+                                        .checkbox(&mut handling.abs, "Anti-lock braking (ABS)")
+                                        .changed();
+                                    ui.separator();
+                                }
                                 changed |= ui
                                     .add(
                                         egui::Slider::new(&mut handling.top_speed, 0.5..=1.5)
@@ -408,11 +468,15 @@ mod tests {
                 ..default()
             },
             vehicle_handling: VehicleHandlingSettings {
+                mode: HandlingMode::Arcade,
                 top_speed: 1.2,
                 acceleration: 0.8,
                 steering: 1.1,
                 grip: 0.9,
                 braking: 1.3,
+                traction_control: false,
+                stability_assist: false,
+                abs: false,
             },
         };
         let serialized = serde_json::to_string(&original).expect("serialize settings");
