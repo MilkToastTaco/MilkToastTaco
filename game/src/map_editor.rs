@@ -343,6 +343,12 @@ fn editor_camera_system(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<(&Camera, &GlobalTransform, &mut Transform, &mut Projection), With<Camera>>,
     state: Res<EditorState>,
+    players: Query<(
+        &crate::players::Player,
+        &crate::drive::DriveState,
+        &crate::walk::WalkState,
+        &crate::avatar::AvatarMode,
+    )>,
     wants: Option<Res<EguiWantsInput>>,
     mut contexts: EguiContexts,
     mut was_active: Local<bool>,
@@ -363,10 +369,24 @@ fn editor_camera_system(
         return;
     }
     if !*was_active {
-        // Freshly opened: frame the map (centroid of all points, or the
-        // origin for a blank map) at a comfortable zoom.
-        transform.translation.x = map_centroid(&state.map).x;
-        transform.translation.y = map_centroid(&state.map).y;
+        // Freshly opened: start the editor where the players actually are
+        // (the couch's shared centre), not at the map's geometric centroid —
+        // opening across the map from where you're standing meant every
+        // edit began with a long pan. Falls back to the centroid when
+        // nobody is spawned (headless / pre-spawn frames).
+        let positions: Vec<Vec2> = players
+            .iter()
+            .map(|(_, drive, walk, avatar)| {
+                if avatar.on_foot() {
+                    walk.pos
+                } else {
+                    drive.pos
+                }
+            })
+            .collect();
+        let focus = editor_focus(&positions, &state.map);
+        transform.translation.x = focus.x;
+        transform.translation.y = focus.y;
         proj.scale = 1.0;
         *was_active = true;
     }
@@ -466,6 +486,17 @@ fn map_centroid(map: &MapData) -> Vec2 {
         Vec2::ZERO
     } else {
         sum / n as f32
+    }
+}
+
+// Where the editor camera should look the moment it opens: the couch's
+// shared centre (where the players are standing) with the map centroid as
+// the fallback for a world with nobody in it yet. Pure — unit-tested.
+fn editor_focus(players: &[Vec2], map: &MapData) -> Vec2 {
+    if players.is_empty() {
+        map_centroid(map)
+    } else {
+        crate::players::shared_center(players)
     }
 }
 
@@ -2471,6 +2502,25 @@ mod map_editor_tests {
     fn centroid_averages_all_points() {
         assert_eq!(map_centroid(&two_road_map()), Vec2::new(200.0, 500.0 / 3.0));
         assert_eq!(map_centroid(&MapData::new("blank")), Vec2::ZERO);
+    }
+
+    #[test]
+    fn editor_opens_where_the_players_are() {
+        // The editor must start at the couch's shared centre, not at the
+        // map's geometric centroid (which is usually far away).
+        let players = vec![Vec2::new(100.0, 200.0), Vec2::new(300.0, 200.0)];
+        assert_eq!(
+            editor_focus(&players, &two_road_map()),
+            Vec2::new(200.0, 200.0)
+        );
+    }
+
+    #[test]
+    fn editor_falls_back_to_the_map_when_nobody_is_around() {
+        assert_eq!(
+            editor_focus(&[], &two_road_map()),
+            map_centroid(&two_road_map())
+        );
     }
 
     #[test]

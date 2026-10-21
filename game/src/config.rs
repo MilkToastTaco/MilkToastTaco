@@ -1,12 +1,32 @@
-//! In-game configuration menu and persisted HUD preferences.
+//! In-game configuration menu and persisted user settings.
+//!
+//! The `C` menu has three tabs:
+//!
+//! - **HUD** — what the overlay shows (speedometer, hotbar, health,
+//!   control hints), the speed unit, and the HUD scale.
+//! - **Vehicle Handling** — the driving model (Arcade / Advanced) plus
+//!   the shared handling sliders and the driver assists.
+//! - **Time** — when the world starts, how fast a day passes, and whether
+//!   the day/night cycle runs at all.
+//!
+//! Settings live in an XML file in the user's config folder
+//! (`%APPDATA%\MilkToastTaco\settings.xml` on Windows). The file is
+//! hand-rolled (not serde) so it stays human-readable and forgiving: a
+//! missing section or one bad value falls back to its default instead of
+//! throwing the whole file away. The pre-XML `settings.json` is still
+//! read once (and migrated) so nobody loses their setup.
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::io;
 use std::path::PathBuf;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+// The time preferences live with the clock (see `crate::day_cycle`) so the
+// two never disagree about what "start time" means.
+use crate::day_cycle::TimeSettings;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeedUnit {
     #[default]
@@ -28,10 +48,18 @@ impl SpeedUnit {
             Self::Mph => "mph",
         }
     }
+
+    // Parse a unit name from the settings file (`kmh` / `mph`).
+    pub fn from_setting(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "kmh" | "km/h" | "kph" => Some(Self::Kmh),
+            "mph" | "mi/h" => Some(Self::Mph),
+            _ => None,
+        }
+    }
 }
 
-#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Resource, Debug, Clone, PartialEq)]
 pub struct HudSettings {
     pub show_speedometer: bool,
     pub show_hotbar: bool,
@@ -64,8 +92,7 @@ impl HudSettings {
     }
 }
 
-#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Resource, Debug, Clone, PartialEq, Deserialize)]
 pub struct VehicleHandlingSettings {
     pub mode: HandlingMode,
     pub top_speed: f32,
@@ -78,7 +105,7 @@ pub struct VehicleHandlingSettings {
     pub abs: bool,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HandlingMode {
     Arcade,
@@ -120,21 +147,26 @@ impl VehicleHandlingSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+// Everything the game remembers between launches.
+#[derive(Debug, Clone, PartialEq, Default)]
 struct UserSettings {
-    #[serde(flatten)]
     hud: HudSettings,
     vehicle_handling: VehicleHandlingSettings,
+    time: TimeSettings,
 }
 
-impl Default for UserSettings {
-    fn default() -> Self {
-        Self {
-            hud: HudSettings::default(),
-            vehicle_handling: VehicleHandlingSettings::default(),
-        }
-    }
+// The pre-XML on-disk format. Read once (and migrated into the XML file)
+// so an existing setup survives the switch. Flat HUD fields + a nested
+// `vehicle_handling` object — exactly what the old writer produced.
+#[derive(Deserialize, Default)]
+struct LegacyJsonSettings {
+    show_speedometer: Option<bool>,
+    show_hotbar: Option<bool>,
+    show_health: Option<bool>,
+    show_controls: Option<bool>,
+    speed_unit: Option<SpeedUnit>,
+    scale: Option<f32>,
+    vehicle_handling: Option<VehicleHandlingSettings>,
 }
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +177,7 @@ enum ConfigCategory {
     #[default]
     Hud,
     VehicleHandling,
+    Time,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -157,15 +190,19 @@ impl Plugin for ConfigPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudSettings>()
             .init_resource::<VehicleHandlingSettings>()
+            .init_resource::<TimeSettings>()
             .init_resource::<ConfigMenuOpen>()
             .init_resource::<ConfigSaveStatus>()
             .init_resource::<ConfigCategory>()
-            .add_systems(Startup, load_hud_settings)
+            .add_systems(Startup, load_user_settings)
             .add_systems(EguiPrimaryContextPass, config_menu_system);
     }
 }
 
-fn settings_path() -> io::Result<PathBuf> {
+// --- settings file location -------------------------------------------------
+
+// The user's config folder (`%APPDATA%\MilkToastTaco` on Windows).
+fn settings_dir() -> io::Result<PathBuf> {
     #[cfg(windows)]
     let root = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
         std::env::var_os("USERPROFILE")
@@ -177,11 +214,27 @@ fn settings_path() -> io::Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
 
-    root.map(|path| path.join("MilkToastTaco").join("settings.json"))
+    root.map(|path| path.join("MilkToastTaco"))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no user config directory found"))
 }
 
-fn load_hud_settings(mut hud: ResMut<HudSettings>, mut handling: ResMut<VehicleHandlingSettings>) {
+// The current settings file (XML).
+fn settings_path() -> io::Result<PathBuf> {
+    Ok(settings_dir()?.join("settings.xml"))
+}
+
+// The pre-XML settings file — read once, then left alone.
+fn legacy_settings_path() -> io::Result<PathBuf> {
+    Ok(settings_dir()?.join("settings.json"))
+}
+
+// --- load / save ------------------------------------------------------------
+
+fn load_user_settings(
+    mut hud: ResMut<HudSettings>,
+    mut handling: ResMut<VehicleHandlingSettings>,
+    mut time: ResMut<TimeSettings>,
+) {
     let path = match settings_path() {
         Ok(path) => path,
         Err(error) => {
@@ -189,18 +242,60 @@ fn load_hud_settings(mut hud: ResMut<HudSettings>, mut handling: ResMut<VehicleH
             return;
         }
     };
-    match std::fs::read_to_string(path) {
-        Ok(contents) => match serde_json::from_str::<UserSettings>(&contents) {
-            Ok(mut loaded) => {
-                loaded.hud.normalize();
-                loaded.vehicle_handling.normalize();
+    // 1) The XML file (the current format).
+    if let Ok(contents) = std::fs::read_to_string(&path) {
+        match settings_from_xml(&contents) {
+            Some(mut loaded) => {
+                loaded.normalize();
                 *hud = loaded.hud;
                 *handling = loaded.vehicle_handling;
+                *time = loaded.time;
+                return;
             }
-            Err(error) => warn!("Could not parse settings: {error}"),
-        },
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => warn!("Could not read settings: {error}"),
+            None => warn!("Could not parse settings file: {}", path.display()),
+        }
+    }
+    // 2) The legacy JSON file (migrated on the next save).
+    let legacy = match legacy_settings_path() {
+        Ok(path) => path,
+        Err(_) => return,
+    };
+    let Ok(contents) = std::fs::read_to_string(&legacy) else {
+        return;
+    };
+    match serde_json::from_str::<LegacyJsonSettings>(&contents) {
+        Ok(parsed) => {
+            let mut loaded = UserSettings {
+                hud: HudSettings {
+                    show_speedometer: parsed.show_speedometer.unwrap_or(true),
+                    show_hotbar: parsed.show_hotbar.unwrap_or(true),
+                    show_health: parsed.show_health.unwrap_or(true),
+                    show_controls: parsed.show_controls.unwrap_or(true),
+                    speed_unit: parsed.speed_unit.unwrap_or_default(),
+                    scale: parsed.scale.unwrap_or(1.0),
+                },
+                vehicle_handling: parsed.vehicle_handling.unwrap_or_default(),
+                time: TimeSettings::default(),
+            };
+            loaded.normalize();
+            *hud = loaded.hud;
+            *handling = loaded.vehicle_handling;
+            *time = loaded.time;
+            bevy::log::info!(
+                "Migrated legacy settings from {} — the new file is settings.xml",
+                legacy.display()
+            );
+        }
+        Err(error) => warn!("Could not parse legacy settings: {error}"),
+    }
+}
+
+// Keep every section inside its valid range (bad values fall back).
+impl UserSettings {
+    fn normalize(&mut self) {
+        self.hud.normalize();
+        self.vehicle_handling.normalize();
+        self.time.normalize();
     }
 }
 
@@ -210,20 +305,170 @@ fn save_user_settings(settings: &UserSettings) -> io::Result<()> {
         io::Error::new(io::ErrorKind::InvalidInput, "settings path has no parent")
     })?;
     std::fs::create_dir_all(parent)?;
-    let contents = serde_json::to_vec_pretty(settings)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    std::fs::write(path, contents)
+    std::fs::write(path, settings_to_xml(settings))
 }
 
+// --- XML format -------------------------------------------------------------
+
+// The settings file, in full:
+//
+//   <settings version="1">
+//     <hud show_speedometer="true" show_hotbar="true" show_health="true"
+//          show_controls="true" speed_unit="kmh" scale="1.0" />
+//     <vehicle_handling mode="advanced" top_speed="1.0" acceleration="1.0"
+//          steering="1.0" grip="1.0" braking="1.0" traction_control="true"
+//          stability_assist="true" abs="true" />
+//     <time start_hour="10" day_minutes="6" auto_cycle="true" />
+//   </settings>
+//
+// Hand-rolled so the file stays readable (and editable) by hand, and so
+// one broken value never costs the player the whole file.
+fn settings_to_xml(settings: &UserSettings) -> String {
+    let hud = &settings.hud;
+    let handling = &settings.vehicle_handling;
+    let time = &settings.time;
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!-- Milk Toast Taco settings. Safe to edit by hand: any value you\n\
+         \x20    leave out (or get wrong) falls back to its default. -->\n\
+         <settings version=\"1\">\n\
+         \x20   <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
+         \x20   <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
+         \x20   <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
+         </settings>\n",
+        hud.show_speedometer,
+        hud.show_hotbar,
+        hud.show_health,
+        hud.show_controls,
+        match hud.speed_unit {
+            SpeedUnit::Kmh => "kmh",
+            SpeedUnit::Mph => "mph",
+        },
+        hud.scale,
+        match handling.mode {
+            HandlingMode::Arcade => "arcade",
+            HandlingMode::Advanced => "advanced",
+        },
+        handling.top_speed,
+        handling.acceleration,
+        handling.steering,
+        handling.grip,
+        handling.braking,
+        handling.traction_control,
+        handling.stability_assist,
+        handling.abs,
+        time.start_hour,
+        time.day_minutes,
+        time.auto_cycle,
+    )
+}
+
+// Read the XML settings back. `None` when the file is not a settings
+// document at all (the caller then falls back to defaults / legacy).
+fn settings_from_xml(xml: &str) -> Option<UserSettings> {
+    let document = roxmltree::Document::parse(xml).ok()?;
+    let root = document.root_element();
+    if root.tag_name().name() != "settings" {
+        warn!(
+            "settings: unexpected root <{}> — ignoring the file",
+            root.tag_name().name()
+        );
+        return None;
+    }
+    let mut settings = UserSettings::default();
+    if let Some(node) = root.children().find(|n| n.has_tag_name("hud")) {
+        let mut hud = HudSettings::default();
+        hud.show_speedometer = attr_bool(node, "show_speedometer", hud.show_speedometer);
+        hud.show_hotbar = attr_bool(node, "show_hotbar", hud.show_hotbar);
+        hud.show_health = attr_bool(node, "show_health", hud.show_health);
+        hud.show_controls = attr_bool(node, "show_controls", hud.show_controls);
+        hud.speed_unit = attr_string(node, "speed_unit")
+            .and_then(|raw| SpeedUnit::from_setting(&raw))
+            .unwrap_or(hud.speed_unit);
+        hud.scale = attr_f32(node, "scale", hud.scale);
+        settings.hud = hud;
+    }
+    if let Some(node) = root
+        .children()
+        .find(|n| n.has_tag_name("vehicle_handling"))
+    {
+        let mut handling = VehicleHandlingSettings::default();
+        handling.mode = attr_string(node, "mode")
+            .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+                "arcade" => Some(HandlingMode::Arcade),
+                "advanced" => Some(HandlingMode::Advanced),
+                _ => None,
+            })
+            .unwrap_or(handling.mode);
+        handling.top_speed = attr_f32(node, "top_speed", handling.top_speed);
+        handling.acceleration = attr_f32(node, "acceleration", handling.acceleration);
+        handling.steering = attr_f32(node, "steering", handling.steering);
+        handling.grip = attr_f32(node, "grip", handling.grip);
+        handling.braking = attr_f32(node, "braking", handling.braking);
+        handling.traction_control = attr_bool(node, "traction_control", handling.traction_control);
+        handling.stability_assist =
+            attr_bool(node, "stability_assist", handling.stability_assist);
+        handling.abs = attr_bool(node, "abs", handling.abs);
+        settings.vehicle_handling = handling;
+    }
+    if let Some(node) = root.children().find(|n| n.has_tag_name("time")) {
+        let mut time = TimeSettings::default();
+        time.start_hour = attr_f32(node, "start_hour", time.start_hour);
+        time.day_minutes = attr_f32(node, "day_minutes", time.day_minutes);
+        time.auto_cycle = attr_bool(node, "auto_cycle", time.auto_cycle);
+        settings.time = time;
+    }
+    Some(settings)
+}
+
+// Lenient attribute readers: a missing or unusable value keeps the
+// default (and says so in the log) instead of failing the whole file.
+fn attr_bool(node: roxmltree::Node, name: &str, fallback: bool) -> bool {
+    let Some(raw) = node.attribute(name) else {
+        return fallback;
+    };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => true,
+        "false" | "0" | "no" | "off" => false,
+        other => {
+            warn!("settings: '{other}' is not a yes/no value for '{name}' — using the default");
+            fallback
+        }
+    }
+}
+
+fn attr_f32(node: roxmltree::Node, name: &str, fallback: f32) -> f32 {
+    let Some(raw) = node.attribute(name) else {
+        return fallback;
+    };
+    match raw.trim().parse::<f32>() {
+        Ok(value) if value.is_finite() => value,
+        _ => {
+            warn!("settings: '{raw}' is not a number for '{name}' — using the default");
+            fallback
+        }
+    }
+}
+
+fn attr_string(node: roxmltree::Node, name: &str) -> Option<String> {
+    node.attribute(name).map(|raw| raw.trim().to_string())
+}
+
+// --- the menu ---------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
 fn config_menu_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut settings: ResMut<HudSettings>,
     mut handling: ResMut<VehicleHandlingSettings>,
+    mut time: ResMut<TimeSettings>,
     mut open: ResMut<ConfigMenuOpen>,
     mut category: ResMut<ConfigCategory>,
     mut save_status: ResMut<ConfigSaveStatus>,
     mut pending_save: Local<bool>,
     mut contexts: EguiContexts,
+    clock: Option<Res<crate::day_cycle::TimeOfDay>>,
+    mut clock_mut: Option<ResMut<crate::day_cycle::TimeOfDay>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if keys.just_pressed(KeyCode::KeyC) && !ctx.text_edit_focused() {
@@ -234,7 +479,7 @@ fn config_menu_system(
     if open.0 {
         egui::Window::new("Configuration")
             .id("mtt_config_menu".into())
-            .default_size([560.0, 390.0])
+            .default_size([560.0, 430.0])
             .resizable(false)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -254,6 +499,12 @@ fn config_menu_system(
                             .clicked()
                         {
                             *category = ConfigCategory::VehicleHandling;
+                        }
+                        if ui
+                            .selectable_label(*category == ConfigCategory::Time, "Time")
+                            .clicked()
+                        {
+                            *category = ConfigCategory::Time;
                         }
                     });
                     ui.separator();
@@ -390,6 +641,64 @@ fn config_menu_system(
                                     changed = true;
                                 }
                             }
+                            ConfigCategory::Time => {
+                                ui.heading("Time");
+                                ui.label("Set when the world starts and how fast a day passes.");
+                                ui.separator();
+                                // Start time (0-24 h). The label shows the
+                                // clock face, the slider is in hours.
+                                let mut start = time.start_hour;
+                                let start_label = crate::day_cycle::clock_label(start);
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut start, 0.0..=24.0)
+                                            .text("Start time")
+                                            .custom_formatter(|value, _| {
+                                                crate::day_cycle::clock_label(value as f32)
+                                            }),
+                                    )
+                                    .changed()
+                                {
+                                    time.start_hour = crate::day_cycle::wrap_time(start);
+                                    changed = true;
+                                }
+                                ui.small(format!("World opens at {start_label}."));
+                                // Day length: real minutes for a full 24h.
+                                let mut minutes = time.day_minutes;
+                                if ui
+                                    .add(
+                                        egui::Slider::new(&mut minutes, 1.0..=120.0)
+                                            .text("Minutes per in-game day"),
+                                    )
+                                    .changed()
+                                {
+                                    time.day_minutes = minutes;
+                                    changed = true;
+                                }
+                                changed |= ui
+                                    .checkbox(&mut time.auto_cycle, "Run the day/night cycle")
+                                    .changed();
+                                ui.separator();
+                                // Live clock readout + a shortcut to the
+                                // configured start time (handy for testing
+                                // night driving without waiting for dusk).
+                                if let Some(clock) = clock.as_ref() {
+                                    ui.label(format!(
+                                        "World time: {}",
+                                        crate::day_cycle::clock_label(clock.time_hours)
+                                    ));
+                                }
+                                if ui.button("Jump to start time").clicked() {
+                                    if let Some(clock) = clock_mut.as_mut() {
+                                        clock.time_hours = crate::day_cycle::wrap_time(time.start_hour);
+                                        changed = true;
+                                    }
+                                }
+                                if ui.button("Reset time to defaults").clicked() {
+                                    time.clone_from(&TimeSettings::default());
+                                    changed = true;
+                                }
+                            }
                         }
                         if let Some(message) = &save_status.0 {
                             ui.separator();
@@ -405,12 +714,14 @@ fn config_menu_system(
     if changed {
         settings.normalize();
         handling.normalize();
+        time.normalize();
         *pending_save = true;
     }
     if *pending_save && !ctx.input(|input| input.pointer.any_down()) {
         let user_settings = UserSettings {
             hud: settings.clone(),
             vehicle_handling: handling.clone(),
+            time: *time,
         };
         match save_user_settings(&user_settings) {
             Ok(()) => save_status.0 = Some("Settings saved.".to_string()),
@@ -448,23 +759,29 @@ mod tests {
     }
 
     #[test]
-    fn legacy_hud_settings_load_with_default_vehicle_handling() {
-        let settings: UserSettings =
-            serde_json::from_str(r#"{"show_speedometer":false,"speed_unit":"mph"}"#)
-                .expect("legacy HUD settings");
-        assert!(!settings.hud.show_speedometer);
-        assert_eq!(settings.hud.speed_unit, SpeedUnit::Mph);
-        assert_eq!(
-            settings.vehicle_handling,
-            VehicleHandlingSettings::default()
-        );
+    fn handling_settings_normalize_garbage_and_out_of_range_values() {
+        let mut settings = VehicleHandlingSettings {
+            top_speed: f32::INFINITY,
+            acceleration: 0.1,
+            steering: 2.0,
+            ..default()
+        };
+        settings.normalize();
+        assert_eq!(settings.top_speed, 1.0);
+        assert_eq!(settings.acceleration, 0.5);
+        assert_eq!(settings.steering, 1.5);
     }
 
+    // --- XML round trip ---
+
     #[test]
-    fn handling_settings_roundtrip_with_hud_preferences() {
+    fn settings_round_trip_through_xml() {
         let original = UserSettings {
             hud: HudSettings {
                 show_hotbar: false,
+                show_speedometer: false,
+                speed_unit: SpeedUnit::Mph,
+                scale: 1.25,
                 ..default()
             },
             vehicle_handling: VehicleHandlingSettings {
@@ -478,24 +795,71 @@ mod tests {
                 stability_assist: false,
                 abs: false,
             },
+            time: TimeSettings {
+                start_hour: 6.5,
+                day_minutes: 12.0,
+                auto_cycle: false,
+            },
         };
-        let serialized = serde_json::to_string(&original).expect("serialize settings");
-        let restored: UserSettings =
-            serde_json::from_str(&serialized).expect("deserialize settings");
+        let xml = settings_to_xml(&original);
+        assert!(xml.contains("<settings"));
+        let restored = settings_from_xml(&xml).expect("settings parse");
         assert_eq!(restored, original);
     }
 
     #[test]
-    fn handling_settings_normalize_garbage_and_out_of_range_values() {
-        let mut settings = VehicleHandlingSettings {
-            top_speed: f32::INFINITY,
-            acceleration: 0.1,
-            steering: 2.0,
-            ..default()
-        };
-        settings.normalize();
-        assert_eq!(settings.top_speed, 1.0);
-        assert_eq!(settings.acceleration, 0.5);
-        assert_eq!(settings.steering, 1.5);
+    fn broken_values_fall_back_to_defaults() {
+        // A hand-edited file with junk in it must not lose the whole setup.
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <settings version="1">
+          <hud show_speedometer="banana" scale="not-a-number" speed_unit="furlongs" show_hotbar="no" />
+          <vehicle_handling mode="teleport" top_speed="1.4" />
+          <time start_hour="99" day_minutes="0" auto_cycle="yes" />
+        </settings>"#;
+        let settings = settings_from_xml(xml).expect("settings parse");
+        assert!(settings.hud.show_speedometer, "bad bool should fall back");
+        assert!(!settings.hud.show_hotbar, "'no' should read as false");
+        assert_eq!(settings.hud.speed_unit, SpeedUnit::Kmh);
+        assert_eq!(settings.hud.scale, 1.0);
+        assert_eq!(settings.vehicle_handling.mode, HandlingMode::Advanced);
+        assert_eq!(settings.vehicle_handling.top_speed, 1.4);
+        assert_eq!(settings.time.auto_cycle, true);
+        // Out-of-range values are caught by the normalizer (99h wraps to 03:00).
+        let mut normalized = settings;
+        normalized.normalize();
+        assert!((normalized.time.start_hour - 3.0).abs() < 1e-6);
+        assert_eq!(normalized.time.day_minutes, 1.0);
+    }
+
+    #[test]
+    fn a_file_that_is_not_settings_is_ignored() {
+        assert!(settings_from_xml("<map name=\"default\"></map>").is_none());
+        assert!(settings_from_xml("not xml at all <<<").is_none());
+    }
+
+    #[test]
+    fn missing_sections_keep_their_defaults() {
+        let xml = r#"<settings version="1"><hud show_hotbar="false" /></settings>"#;
+        let settings = settings_from_xml(xml).expect("settings parse");
+        assert!(!settings.hud.show_hotbar);
+        assert!(settings.hud.show_speedometer, "absent value keeps its default");
+        assert_eq!(settings.vehicle_handling, VehicleHandlingSettings::default());
+        assert_eq!(settings.time, TimeSettings::default());
+    }
+
+    // --- legacy JSON migration ---
+
+    #[test]
+    fn legacy_json_settings_are_read() {
+        let legacy = r#"{"show_speedometer":false,"speed_unit":"mph","scale":1.2,
+            "vehicle_handling":{"mode":"arcade","top_speed":1.1,"acceleration":1.0,
+            "steering":1.0,"grip":1.0,"braking":1.0,"traction_control":false,
+            "stability_assist":false,"abs":false}}"#;
+        let parsed: LegacyJsonSettings = serde_json::from_str(legacy).expect("legacy settings");
+        assert_eq!(parsed.show_speedometer, Some(false));
+        assert_eq!(parsed.speed_unit, Some(SpeedUnit::Mph));
+        assert_eq!(parsed.scale, Some(1.2));
+        let handling = parsed.vehicle_handling.expect("legacy handling");
+        assert_eq!(handling.mode, HandlingMode::Arcade);
     }
 }

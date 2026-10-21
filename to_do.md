@@ -1,15 +1,15 @@
 # Current To-Do:
 
 ## 2D related:
-- [ ] make the configration (settings.json) in `APPDATA` use `.xml` instead of json.
+- [x] make the configration (settings.json) in `APPDATA` use `.xml` instead of json. — done: `settings.xml` (hand-editable, lenient), legacy `settings.json` still read + migrated once.
 - [ ] Replace old Arcade vehicle handeling system with a new, much more realistic vehicle handeling/physics system(s)
 - [ ] Add distant object culling. Objects (Road sections, Trees, Props, etc) dont render when off screen. Adjustable LOD distance in config menu?
 - [ ] Ensure new player systems support multible player IDs (Make it easier to add mulitplayer later, when none of the systems are hardcoded to think theres only one player!)
-- [ ] The top menu bar is very jittery, with the FPS reader sitting at 90-100, when the extra digit appears, the bar extends to fit it, and this happens about 15 times per second, making it constantly resize and jitter.
-- [ ] Make the World Editor open where the player is, instead of on the other side of the map.
-- [ ] Make the Speedometer HUD hide when the world editor is opened (Right now it overlaps with the editor UI)
+- [x] The top menu bar is very jittery, with the FPS reader sitting at 90-100, when the extra digit appears, the bar extends to fit it, and this happens about 15 times per second, making it constantly resize and jitter. — done: the FPS readout is a fixed-width field, so the bar never resizes.
+- [x] Make the World Editor open where the player is, instead of on the other side of the map. — done: opens on the couch's shared centre (map centroid only as fallback).
+- [x] Make the Speedometer HUD hide when the world editor is opened (Right now it overlaps with the editor UI) — done: the player cards hide while the editor is open.
 - [ ] Add a small light to where the small explosion is (when a machine gun bullet impacts somthing). Right now if its dark, you cant see the explosions unless there within the light area of the player because its dark.
-- [ ] Add a new category to the `C` Configuration menu called `Time`, so you can configure default time speed, default time (the time the game starts at when you first load), etc.
+- [x] Add a new category to the `C` Configuration menu called `Time`, so you can configure default time speed, default time (the time the game starts at when you first load), etc. — done: start time, minutes per in-game day, auto day/night cycle, live clock + "jump to start time".
 
 
 ## Misc (Rust):

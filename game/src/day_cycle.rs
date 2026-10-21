@@ -15,8 +15,54 @@ use bevy::prelude::*;
 
 // Full day length at the default speed: 24 game-hours over 6 real minutes.
 pub const DEFAULT_DAY_SPEED: f32 = 24.0 / 360.0;
+// The same day length in real minutes (the friendly unit the `C` menu and
+// the settings file use).
+pub const DEFAULT_DAY_MINUTES: f32 = 6.0;
 // Game-hour the world starts at (late morning, bright).
 pub const DEFAULT_START_HOUR: f32 = 10.0;
+
+// User-facing time preferences. Persisted in the settings file and edited
+// in the `C` menu's Time tab (see [`crate::config`]); the clock reads them
+// so "the world starts at 06:00" survives a restart.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct TimeSettings {
+    // Game hour the world starts at (0-24).
+    pub start_hour: f32,
+    // Real minutes for a full 24-hour in-game day.
+    pub day_minutes: f32,
+    // Whether the day/night cycle runs at all.
+    pub auto_cycle: bool,
+}
+
+impl Default for TimeSettings {
+    fn default() -> Self {
+        Self {
+            start_hour: DEFAULT_START_HOUR,
+            day_minutes: DEFAULT_DAY_MINUTES,
+            auto_cycle: true,
+        }
+    }
+}
+
+impl TimeSettings {
+    // Game hours advanced per real second (the clock's own unit).
+    pub fn hours_per_second(&self) -> f32 {
+        24.0 / (self.day_minutes.clamp(0.5, 240.0) * 60.0)
+    }
+
+    // Keep the values inside their valid ranges (a bad file or a
+    // hand-edited value never breaks the clock).
+    pub fn normalize(&mut self) {
+        if !self.start_hour.is_finite() {
+            self.start_hour = DEFAULT_START_HOUR;
+        }
+        self.start_hour = wrap_time(self.start_hour);
+        if !self.day_minutes.is_finite() {
+            self.day_minutes = DEFAULT_DAY_MINUTES;
+        }
+        self.day_minutes = self.day_minutes.clamp(1.0, 120.0);
+    }
+}
 
 // Wall-clock of the world. Single resource (one world, one sun).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -59,8 +105,40 @@ pub struct DayCyclePlugin;
 impl Plugin for DayCyclePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TimeOfDay>()
-            .add_systems(Update, tick_day_cycle);
+            .add_systems(
+                Update,
+                (apply_time_settings, tick_day_cycle).chain(),
+            );
     }
+}
+
+// Keep the live clock in step with the user's Time settings (the `C` menu
+// tab, persisted in the settings file).
+//
+// - The start hour is applied once, when the world loads.
+// - The day length and the auto-cycle toggle follow the settings live.
+//
+// Only re-applied when the settings actually change: the `L` lighting
+// window can toggle the cycle on the clock itself, and a per-frame
+// overwrite would fight that toggle.
+fn apply_time_settings(
+    settings: Option<Res<TimeSettings>>,
+    mut clock: ResMut<TimeOfDay>,
+    mut applied: Local<Option<TimeSettings>>,
+) {
+    let Some(settings) = settings else {
+        return;
+    };
+    if *applied == Some(*settings) {
+        return;
+    }
+    let first_run = applied.is_none();
+    *applied = Some(*settings);
+    if first_run {
+        clock.time_hours = wrap_time(settings.start_hour);
+    }
+    clock.speed = settings.hours_per_second();
+    clock.auto_cycle = settings.auto_cycle;
 }
 
 // Advance the clock when auto-cycle is on. Paused while the Map Editor owns
@@ -104,5 +182,38 @@ mod day_cycle_tests {
         assert!(clock.auto_cycle);
         // Full day in about 6 real minutes.
         assert!((24.0 / clock.speed - 360.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn time_settings_convert_minutes_to_hours_per_second() {
+        let settings = TimeSettings {
+            day_minutes: 6.0,
+            ..default()
+        };
+        // 24 game hours over 6 real minutes = 0.0667 h/s.
+        assert!((settings.hours_per_second() - DEFAULT_DAY_SPEED).abs() < 1e-6);
+        let quick = TimeSettings {
+            day_minutes: 1.0,
+            ..default()
+        };
+        assert!((quick.hours_per_second() - 0.4).abs() < 1e-6);
+    }
+
+    #[test]
+    fn time_settings_normalize_garbage() {
+        let mut settings = TimeSettings {
+            start_hour: f32::NAN,
+            day_minutes: f32::INFINITY,
+            ..default()
+        };
+        settings.normalize();
+        assert!((settings.start_hour - DEFAULT_START_HOUR).abs() < 1e-6);
+        assert!((settings.day_minutes - DEFAULT_DAY_MINUTES).abs() < 1e-6);
+        // Out-of-range but finite values clamp instead of vanishing.
+        settings.start_hour = 30.0;
+        settings.day_minutes = 0.0;
+        settings.normalize();
+        assert!((settings.start_hour - 6.0).abs() < 1e-6);
+        assert_eq!(settings.day_minutes, 1.0);
     }
 }

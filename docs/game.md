@@ -25,7 +25,9 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
     ground, spawn marker, Esc-to-quit.
   - `src/overlay.rs` — compact floating HUD (`OverlayPlugin`): per-player
     digital speedometer cards, a single action tray, and player nametags.
-  - `src/config.rs` — the `C` configuration menu and saved HUD preferences.
+  - `src/config.rs` — the `C` configuration menu (HUD / Vehicle Handling /
+    Time tabs) and the persisted user settings (`settings.xml` in the
+    user's config folder — see `docs/config.md`).
   - `src/delivery.rs` — on-foot delivery interactions, offer UI, and map
     marker presentation; reusable job rules live under
     `game/systems/gameplay/delivery_system/`.
@@ -51,7 +53,9 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
 
 - W/↑ gas, S/↓ brake & reverse, A/D or ←/→ steer (flips in reverse).
 - C opens Configuration → HUD (speed units, scale, speedometer, hotbar,
-  health, and control-hint visibility).
+  health, and control-hint visibility), Vehicle Handling (Arcade or
+  Advanced driving + shared handling sliders) and Time (start hour, day
+  length, auto day/night cycle).
 - On foot, press F (gamepad B/East) at a pickup marker to browse generated
   delivery jobs; accept one, then reach its dropoff and press F to collect
   the distance-based payment.

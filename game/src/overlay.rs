@@ -78,6 +78,10 @@ fn overlay_ui_system(
         .map(|e| e.name.clone())
         .unwrap_or_else(|| "Ram 2500".to_string());
     let scale = settings.scale;
+    // The World Editor's panel owns the left edge of the screen — the same
+    // edge the player cards (speedometer + health) live on. Hide the cards
+    // while editing so they stop overlapping the editor UI.
+    let editor_open = editor.as_ref().is_some_and(|mode| mode.active);
 
     // Floating action tray, not a full-width session bar.
     egui::Area::new("mtt_hud_actions".into())
@@ -140,7 +144,8 @@ fn overlay_ui_system(
 
     // One speedometer card per active player, with no repeated status-bar
     // chrome. Independent speed readouts are useful on a shared screen.
-    if settings.show_speedometer || settings.show_health {
+    // (Hidden while the World Editor is open — see `editor_open` above.)
+    if (settings.show_speedometer || settings.show_health) && !editor_open {
         let mut rows: Vec<_> = players
             .iter()
             .map(|(player, source, avatar, car, status, color)| {
@@ -489,10 +494,50 @@ fn input_chip(source: &PlayerInputSource) -> &'static str {
 }
 
 // Human FPS readout for the action tray ("—" until diagnostics warm up).
+//
+// FIXED WIDTH on purpose: the readout sits inside the action tray, so a
+// readout that grew a character ("99 fps" -> "100 fps") widened the tray
+// and the whole bar visibly resized ~15 times a second. The number is
+// padded to a fixed three-column field so the tray never changes width.
 fn fps_text(diagnostics: &DiagnosticsStore) -> String {
-    diagnostics
+    let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
-        .and_then(|fps| fps.smoothed())
-        .map(|fps| format!("{:.0} fps", fps))
-        .unwrap_or_else(|| "— fps".to_string())
+        .and_then(|fps| fps.smoothed());
+    fps_label(fps)
+}
+
+// The FPS label itself, split out so the width rule is unit-testable
+// without a live diagnostics store.
+fn fps_label(fps: Option<f64>) -> String {
+    let value = match fps {
+        Some(fps) if fps.is_finite() => format!("{fps:3.0}"),
+        _ => "  —".to_string(),
+    };
+    format!("{value} fps")
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    #[test]
+    fn fps_label_keeps_a_constant_width() {
+        // The action tray resizes with its content, so a readout that
+        // changed width (99 -> 100) made the whole bar jitter.
+        let widths: Vec<usize> = [None, Some(9.0), Some(59.0), Some(99.0), Some(100.0), Some(999.0)]
+            .iter()
+            .map(|fps| fps_label(*fps).chars().count())
+            .collect();
+        assert!(
+            widths.windows(2).all(|pair| pair[0] == pair[1]),
+            "FPS label width changed: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn fps_label_falls_back_when_diagnostics_are_cold() {
+        assert!(fps_label(None).contains("—"));
+        assert!(fps_label(Some(f64::NAN)).contains("—"));
+        assert!(fps_label(Some(60.0)).contains("60"));
+    }
 }
