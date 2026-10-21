@@ -10,7 +10,12 @@
 - [x] Make the Speedometer HUD hide when the world editor is opened (Right now it overlaps with the editor UI) — done: the player cards hide while the editor is open.
 - [x] Add a small light to where the small explosion is (when a machine gun bullet impacts somthing). Right now if its dark, you cant see the explosions unless there within the light area of the player because its dark. — done: every impact pops a small warm light (a pool of standing lights, so it shows on the frame it happens).
 - [x] Add a new category to the `C` Configuration menu called `Time`, so you can configure default time speed, default time (the time the game starts at when you first load), etc. — done: start time, minutes per in-game day, auto day/night cycle, live clock + "jump to start time".
-
+- [ ] Fix zoom in world editor. Right now you can zoom out but cant zoom back in.
+- [ ] fix Lag when moving objects in the world editor.
+- [ ] Fix on-foot players flashlight flickering when walking (i think it might be the light colliding with the player itself?)
+- [ ] Make the machine gun flash (the light flash around the player that is, not the bullet) less fast (its quite flickery, hard on the eyes.) Should make it more like the Bullet explosion light that is softer.
+- [ ] Make somthing happen when the player loses all there health.
+- [ ] Add a wallet system (modular! so future systems can use it) so you actually earn money from deliveries.
 
 ## Misc (Rust):
 - [ ] Create a new TEST_ALL system for the new Rust based game versions. (Like the old Python versions had)
