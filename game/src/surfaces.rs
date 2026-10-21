@@ -327,10 +327,10 @@ fn sync_surface_map(
     mut map: ResMut<SurfaceMap>,
 ) {
     let editing = editor.as_ref().is_some_and(|mode| mode.active);
-    // The map's generation counter doubles as the "already baked for this
-    // revision" marker, so an edit that does not touch the roads (a prop
-    // move, say) does not re-bake the grid.
-    let revision = state.generation;
+    // The surfaces ARE the roads, so only the roads layer matters: moving
+    // a prop or painting must not re-bake the whole surface grid (that
+    // was editor lag).
+    let revision = state.roads_revision;
     if map.revision == revision && map.built_for_editor == editing {
         return;
     }

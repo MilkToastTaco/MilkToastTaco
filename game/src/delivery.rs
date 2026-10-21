@@ -54,7 +54,10 @@ fn sync_delivery_locations(
     mut runtime: ResMut<DeliveryRuntime>,
 ) {
     let editing = editor.as_ref().is_some_and(|mode| mode.active);
-    if runtime.map_generation == Some((state.generation, editing)) {
+    // Only the LOCATIONS layer matters here: dragging a prop or a road
+    // point must not rebuild the delivery network (that was editor lag).
+    let key = (state.locations_revision, editing);
+    if runtime.map_generation == Some(key) {
         return;
     }
     let locations = if editing {
@@ -71,7 +74,7 @@ fn sync_delivery_locations(
         Vec::new()
     };
     runtime.manager.set_locations(locations);
-    runtime.map_generation = Some((state.generation, editing));
+    runtime.map_generation = Some(key);
     if runtime.menu.as_ref().is_some_and(|menu| {
         !runtime
             .manager

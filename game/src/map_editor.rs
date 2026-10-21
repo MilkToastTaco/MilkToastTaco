@@ -81,6 +81,16 @@ pub const MIN_BRUSH_RADIUS: f32 = 8.0;
 pub const MAX_BRUSH_RADIUS: f32 = 600.0;
 pub const DEFAULT_BRUSH_RADIUS: f32 = 80.0;
 
+// Which part of the working map a change belongs to. The preview
+// re-stamps per layer, so a change only costs what it touches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapLayer {
+    Roads,
+    Terrain,
+    Props,
+    Locations,
+}
+
 // All editor working state. `map` starts as `data/maps/default.xml` when it
 // exists so the editor opens on the same roads the game is stamping.
 #[derive(Resource, Debug, Clone)]
@@ -105,6 +115,19 @@ pub struct EditorState {
     // when this changes (not every frame), so big maps don't churn hundreds
     // of sprite spawns per second.
     pub generation: u64,
+    // Per-layer revisions. The working map has four independent layers
+    // (roads, terrain paint, props, delivery locations) and each one only
+    // re-stamps its own preview: dragging a prop must NOT re-stamp the
+    // thousands of road tiles (that was the editor lag), and the systems
+    // that mirror the map (the delivery markers, the surface map) watch
+    // their own layer instead of every change.
+    pub roads_revision: u64,
+    pub terrain_revision: u64,
+    pub props_revision: u64,
+    pub locations_revision: u64,
+    // The road whose preview is stale (None = every road). A road-point
+    // drag sets it, so only THAT road's tiles re-stamp.
+    pub dirty_road: Option<usize>,
     // Undo stack: snapshots of `map` taken before each structural change
     // (append/delete/drag-start/new-road/clear/load). Capped to keep memory
     // flat; Ctrl+Z pops one.
@@ -142,6 +165,11 @@ impl Default for EditorState {
             last_modified: None,
             unsaved_changes: false,
             generation: 0,
+            roads_revision: 0,
+            terrain_revision: 0,
+            props_revision: 0,
+            locations_revision: 0,
+            dirty_road: None,
             history: Vec::new(),
             cursor_world: None,
             clear_armed: false,
@@ -175,6 +203,41 @@ impl EditorState {
         self.generation = self.generation.wrapping_add(1);
         self.unsaved_changes = true;
         self.clear_armed = false;
+    }
+
+    // The map changed in ONE layer. The preview re-stamps only that layer
+    // (and the systems mirroring the map only watch their own layer), so
+    // moving a prop never re-stamps the road tiles.
+    fn touch_layer(&mut self, layer: MapLayer) {
+        match layer {
+            MapLayer::Roads => self.roads_revision = self.roads_revision.wrapping_add(1),
+            MapLayer::Terrain => {
+                self.terrain_revision = self.terrain_revision.wrapping_add(1)
+            }
+            MapLayer::Props => self.props_revision = self.props_revision.wrapping_add(1),
+            MapLayer::Locations => {
+                self.locations_revision = self.locations_revision.wrapping_add(1)
+            }
+        }
+        self.touch();
+    }
+
+    // The roads changed: only the named road's preview is stale (None =
+    // every road, for a structural change like adding a road).
+    fn touch_road(&mut self, road: Option<usize>) {
+        self.dirty_road = road;
+        self.touch_layer(MapLayer::Roads);
+    }
+
+    // The WHOLE map changed (loaded, cleared, hot-reloaded from disk):
+    // every layer re-stamps.
+    fn touch_all(&mut self) {
+        self.roads_revision = self.roads_revision.wrapping_add(1);
+        self.terrain_revision = self.terrain_revision.wrapping_add(1);
+        self.props_revision = self.props_revision.wrapping_add(1);
+        self.locations_revision = self.locations_revision.wrapping_add(1);
+        self.dirty_road = None;
+        self.touch();
     }
 
     // Pop one undo snapshot. Returns false when the stack is empty.
@@ -442,7 +505,7 @@ fn editor_camera_system(
         // reads identical and the anchor a no-op.
         if let Ok(window) = windows.single() {
             if let Some(cursor) = window.cursor_position() {
-                let size = Vec2::new(window.width() as f32, window.height() as f32);
+                let size = Vec2::new(window.width(), window.height());
                 let center = size * 0.5;
                 // Screen Y runs down, world Y runs up.
                 let offset = Vec2::new(cursor.x - center.x, center.y - cursor.y);
@@ -538,6 +601,10 @@ fn editor_pointer_system(
     mut camera_moves: Query<&mut Transform, With<Camera>>,
     mut contexts: EguiContexts,
     catalog: Option<Res<PropCatalog>>,
+    mut preview_props: Query<
+        (&crate::props::PreviewPropIndex, &mut Transform),
+        With<crate::props::PreviewPropTile>,
+    >,
     mut pan_anchor: Local<Option<Vec2>>,
     mut paint_last: Local<Option<Vec2>>,
 ) {
@@ -612,7 +679,7 @@ fn editor_pointer_system(
                 let kind = state.map.props[pi].kind.clone();
                 state.map.props.remove(pi);
                 state.status = format!("Deleted prop '{kind}' ({})", state.map.props.len());
-                state.touch();
+                state.touch_layer(MapLayer::Props);
             } else {
                 // Nothing removed — drop the spare snapshot again.
                 state.history.pop();
@@ -625,7 +692,7 @@ fn editor_pointer_system(
                 let name = state.map.delivery_locations[li].name.clone();
                 state.map.delivery_locations.remove(li);
                 state.status = format!("Deleted delivery location '{name}'");
-                state.touch();
+                state.touch_layer(MapLayer::Locations);
             } else {
                 state.history.pop();
             }
@@ -644,7 +711,7 @@ fn editor_pointer_system(
             if let Some((name, len)) = removed {
                 state.selected_point = None;
                 state.status = format!("Deleted point {pt} of '{name}' ({len} left)");
-                state.touch();
+                state.touch_road(None);
             } else {
                 // Nothing removed — drop the spare snapshot again.
                 state.history.pop();
@@ -747,6 +814,11 @@ fn editor_pointer_system(
                     state.selected_delivery_location = None;
                     state.selected_point = None;
                     state.dragging = true;
+                    // Grabbing a prop re-stamps the prop layer once (so the
+                    // preview is in sync before the drag starts); during
+                    // the drag the prop's own sprite is moved in place
+                    // instead, which keeps dragging smooth.
+                    state.touch_layer(MapLayer::Props);
                 } else {
                     match point {
                         Some((ri, pi)) => {
@@ -773,14 +845,25 @@ fn editor_pointer_system(
                         // Drag moves refresh the preview + unsaved flag
                         // without pushing an undo snapshot per frame
                         // (the snapshot was taken on grab above).
-                        state.generation = state.generation.wrapping_add(1);
+                        //
+                        // The prop's own preview sprite is moved in place
+                        // (see the preview sprite query below) instead of
+                        // re-stamping the whole prop layer every frame,
+                        // which is what made dragging lag.
                         state.unsaved_changes = true;
+                        state.clear_armed = false;
+                        // Move the preview sprite of this prop in place.
+                        for (index, mut transform) in preview_props.iter_mut() {
+                            if index.0 == i {
+                                transform.translation.x = world.x;
+                                transform.translation.y = world.y;
+                            }
+                        }
                     }
                 } else if let Some(i) = state.selected_delivery_location {
                     if let Some(location) = state.map.delivery_locations.get_mut(i) {
                         location.pos = world;
-                        state.generation = state.generation.wrapping_add(1);
-                        state.unsaved_changes = true;
+                        state.touch_layer(MapLayer::Locations);
                     }
                 } else if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
                     // Edition 2021 has no let-chains: nest instead.
@@ -790,8 +873,8 @@ fn editor_pointer_system(
                             // Drag moves refresh the preview + unsaved flag
                             // without pushing an undo snapshot per frame
                             // (the snapshot was taken on grab above).
-                            state.generation = state.generation.wrapping_add(1);
-                            state.unsaved_changes = true;
+                            // Only THIS road's tiles re-stamp.
+                            state.touch_road(Some(ri));
                         }
                     }
                 }
@@ -824,7 +907,7 @@ fn editor_pointer_system(
                 if let Some((name, len)) = appended {
                     state.selected_point = Some(len - 1);
                     state.status = format!("'{name}': {len} points");
-                    state.touch();
+                    state.touch_road(None);
                 } else {
                     state.history.pop();
                 }
@@ -841,7 +924,7 @@ fn editor_pointer_system(
                     if let Some((name, len)) = undone {
                         state.selected_point = len.checked_sub(1);
                         state.status = format!("'{name}': {len} points");
-                        state.touch();
+                        state.touch_road(None);
                     } else {
                         state.history.pop();
                     }
@@ -907,9 +990,8 @@ fn editor_pointer_system(
             if stamped > 0 {
                 // Dabs refresh the preview + unsaved flag without an undo
                 // snapshot per dab (taken once at stroke start above).
-                state.generation = state.generation.wrapping_add(1);
-                state.unsaved_changes = true;
-                state.clear_armed = false;
+                // Only the paint layer re-stamps.
+                state.touch_layer(MapLayer::Terrain);
             } else if stroke_start {
                 // Press stamped nothing (cap hit mid-check) — drop the spare.
                 state.history.pop();
@@ -939,7 +1021,7 @@ fn editor_pointer_system(
             state.selected_delivery_location = None;
             state.selected_point = None;
             state.status = format!("Placed '{kind}' ({})", state.map.props.len());
-            state.touch();
+            state.touch_layer(MapLayer::Props);
         }
         EditorTool::DeliveryLocations => {
             state.dragging = false;
@@ -978,7 +1060,7 @@ fn editor_pointer_system(
             state.selected_prop = None;
             state.selected_point = None;
             state.status = format!("Placed {label} {index}");
-            state.touch();
+            state.touch_layer(MapLayer::Locations);
         }
     }
 }
@@ -1338,6 +1420,36 @@ fn editor_transition_system(
 // Restamps ONLY when the working map changed (`generation`) or the editor
 // toggled — the old every-frame despawn/respawn churned hundreds of sprite
 // spawns per second and flickered on big maps.
+// The live preview restamps PER LAYER: only the layer whose data changed
+// is re-stamped (a road tile is a sprite, and a full restamp of every
+// layer is thousands of spawns). A road-point drag re-stamps only the
+// road being dragged; a prop drag moves the prop's own sprite in place
+// (see the pointer system). Doing a full restamp on every drag frame is
+// what made the editor lag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PreviewStamps {
+    active: bool,
+    roads: u64,
+    terrain: u64,
+    props: u64,
+}
+
+impl Default for PreviewStamps {
+    fn default() -> Self {
+        PreviewStamps {
+            active: false,
+            roads: u64::MAX,
+            terrain: u64::MAX,
+            props: u64::MAX,
+        }
+    }
+}
+
+// Which road a preview tile belongs to (the index into the map's road
+// list), so a road drag can re-stamp just that road.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewRoadIndex(pub usize);
+
 #[allow(clippy::too_many_arguments)]
 fn live_road_preview_system(
     mode: Res<EditorMode>,
@@ -1345,91 +1457,132 @@ fn live_road_preview_system(
     road_textures: Option<Res<RoadTextures>>,
     prop_stamp: PropStamp,
     mut commands: Commands,
-    preview_tiles: Query<Entity, With<PreviewRoadTile>>,
+    preview_tiles: Query<(Entity, &PreviewRoadIndex), With<PreviewRoadTile>>,
     preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
     preview_props: Query<Entity, With<PreviewPropTile>>,
     mut terrain_cache: ResMut<TerrainRenderCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    mut last_key: Local<(bool, u64)>,
+    mut last: Local<PreviewStamps>,
 ) {
-    let key = (mode.active, state.generation);
-    if *last_key == key {
-        return;
-    }
-    // Clear all three preview layers first (closing restamps nothing —
-    // the close-transition owns the base layers).
-    for entity in preview_tiles.iter() {
-        commands.entity(entity).despawn();
-    }
-    crate::terrain::despawn_preview_terrain(
-        &mut commands,
-        preview_terrain.iter().collect::<Vec<_>>(),
-    );
-    for entity in preview_props.iter() {
-        commands.entity(entity).despawn();
-    }
     if !mode.active {
-        *last_key = key;
+        // Closing the editor: drop the previews (the close-transition
+        // restamps the base layers from disk).
+        if last.active {
+            for (entity, _) in preview_tiles.iter() {
+                commands.entity(entity).despawn();
+            }
+            crate::terrain::despawn_preview_terrain(
+                &mut commands,
+                preview_terrain.iter().collect::<Vec<_>>(),
+            );
+            for entity in preview_props.iter() {
+                commands.entity(entity).despawn();
+            }
+        }
+        *last = PreviewStamps::default();
         return;
     }
-    // Painted dabs from the working map (palette edits, layer changes and
-    // fresh strokes all flow through `generation`). Terrain needs no
-    // texture: it restamps even while the image packs load.
-    stamp_dabs(
-        &mut commands,
-        &mut terrain_cache,
-        &mut meshes,
-        &mut materials,
-        &state.map,
-        TerrainLayer::Preview,
-    );
-    // Textures load async — don't record the key until both packs resolved,
-    // or the preview would never appear once they arrive.
-    let (Some(rt), Some(pt), Some(catalog)) = (
-        road_textures.as_ref(),
-        prop_stamp.textures.as_ref(),
-        prop_stamp.catalog.as_ref(),
-    ) else {
+    let just_opened = !last.active;
+
+    // --- terrain paint ---
+    if just_opened || state.terrain_revision != last.terrain {
+        for entity in preview_terrain.iter() {
+            commands.entity(entity).despawn();
+        }
+        stamp_dabs(
+            &mut commands,
+            &mut terrain_cache,
+            &mut meshes,
+            &mut materials,
+            &state.map,
+            TerrainLayer::Preview,
+        );
+        last.terrain = state.terrain_revision;
+    }
+
+    // --- roads ---
+    // Textures load async, so do not record the revision until the pack
+    // resolved, or the preview would never appear once it arrives.
+    if just_opened || state.roads_revision != last.roads {
+        let Some(rt) = road_textures.as_ref() else {
+            return;
+        };
+        let splines = splines_from_map(&state.map);
+        match state.dirty_road {
+            // Only this road changed: re-stamp just its tiles.
+            Some(index) => {
+                for (entity, road) in preview_tiles.iter() {
+                    if road.0 == index {
+                        commands.entity(entity).despawn();
+                    }
+                }
+                if let Some(road) = splines.get(index) {
+                    stamp_road_preview(&mut commands, rt, road, index);
+                }
+            }
+            // Every road changed (added, deleted, reloaded).
+            None => {
+                for (entity, _) in preview_tiles.iter() {
+                    commands.entity(entity).despawn();
+                }
+                for (index, road) in splines.iter().enumerate() {
+                    stamp_road_preview(&mut commands, rt, road, index);
+                }
+            }
+        }
+        last.roads = state.roads_revision;
+    }
+
+    // --- props ---
+    // Missing art means a skipped prop. Preview only: collisions rebuild
+    // from the base layer on close, never here.
+    if just_opened || state.props_revision != last.props {
+        let (Some(pt), Some(catalog)) =
+            (prop_stamp.textures.as_ref(), prop_stamp.catalog.as_ref())
+        else {
+            return;
+        };
+        for entity in preview_props.iter() {
+            commands.entity(entity).despawn();
+        }
+        stamp_props(
+            &mut commands,
+            catalog,
+            pt,
+            &state.map.props,
+            PropLayer::Preview,
+        );
+        last.props = state.props_revision;
+    }
+}
+
+// Stamp one road's preview tiles.
+fn stamp_road_preview(
+    commands: &mut Commands,
+    textures: &RoadTextures,
+    road: &RoadSpline,
+    index: usize,
+) {
+    let Some(handle) = textures.handle_for(road.kind) else {
         return;
     };
-    *last_key = key;
-
-    // Roads from the working map (only roads with 2+ points; empty roads
-    // still fall through to the terrain stamp below — paint without roads
-    // is a perfectly good map).
-    let splines = splines_from_map(&state.map);
-    for road in &splines {
-        let Some(handle) = rt.handle_for(road.kind) else {
-            continue;
-        };
-        let line = sample_spline(road);
-        for frame in crate::roads::tile_frames(&line, road.closed) {
-            let (center, rotation) = crate::roads::sprite_placement(&frame, road.kind);
-            commands.spawn((
-                PreviewRoadTile,
-                Sprite {
-                    image: handle.clone(),
-                    custom_size: Some(
-                        crate::roads::texture_size_for(road.kind) * crate::roads::ROAD_SCALE,
-                    ),
-                    ..default()
-                },
-                Transform::from_xyz(center.x, center.y, crate::roads::ROAD_Z)
-                    .with_rotation(rotation),
-            ));
-        }
+    let line = sample_spline(road);
+    for frame in crate::roads::tile_frames(&line, road.closed) {
+        let (center, rotation) = crate::roads::sprite_placement(&frame, road.kind);
+        commands.spawn((
+            PreviewRoadTile,
+            PreviewRoadIndex(index),
+            Sprite {
+                image: handle.clone(),
+                custom_size: Some(
+                    crate::roads::texture_size_for(road.kind) * crate::roads::ROAD_SCALE,
+                ),
+                ..default()
+            },
+            Transform::from_xyz(center.x, center.y, crate::roads::ROAD_Z).with_rotation(rotation),
+        ));
     }
-
-    // Props from the working map (missing art = skipped props). Preview
-    // only — collisions rebuild from the base layer on close, never here.
-    stamp_props(
-        &mut commands,
-        catalog,
-        pt,
-        &state.map.props,
-        PropLayer::Preview,
-    );
 }
 
 // Hot reload: while driving (editor closed), watch `default.xml` and
@@ -1567,7 +1720,7 @@ fn hot_reload_system(
                 state.active_terrain = None;
             }
             state.history.clear();
-            state.generation = state.generation.wrapping_add(1);
+            state.touch_all();
             state.unsaved_changes = false;
         }
         Err(e) => {
@@ -1750,7 +1903,7 @@ fn editor_ui_system(
                             current.name = name;
                             current.kind = kind;
                         }
-                        state.touch();
+                        state.touch_layer(MapLayer::Locations);
                     }
                 }
             }
@@ -1765,7 +1918,7 @@ fn editor_ui_system(
                     state.map.roads.push(MapRoad::new(format!("road_{}", i + 1)));
                     state.selected_road = Some(i);
                     state.selected_point = None;
-                    state.touch();
+                    state.touch_road(None);
                 }
             });
             egui::ScrollArea::vertical()
@@ -1830,9 +1983,9 @@ fn editor_ui_system(
                         state.selected_road = None;
                         state.selected_point = None;
                         state.status = format!("Deleted road {ri}");
-                        state.touch();
+                        state.touch_road(None);
                     } else if touched {
-                        state.touch();
+                        state.touch_road(None);
                     } else if renamed {
                         state.unsaved_changes = true;
                     }
@@ -1900,7 +2053,7 @@ fn editor_ui_system(
                         crate::map_data::DEFAULT_TERRAIN_LAYER,
                     ));
                     state.active_terrain = Some(i);
-                    state.touch();
+                    state.touch_layer(MapLayer::Terrain);
                 }
             });
             ui.horizontal(|ui| {
@@ -1911,9 +2064,7 @@ fn editor_ui_system(
                 // not per frame).
                 if ui.color_edit_button_srgb(&mut g).changed() {
                     state.map.ground_color = g;
-                    state.generation = state.generation.wrapping_add(1);
-                    state.unsaved_changes = true;
-                    state.clear_armed = false;
+                    state.touch();
                 }
                 ui.small("(base color under everything)");
             });
@@ -2014,13 +2165,12 @@ fn editor_ui_system(
                         state.map.terrains.remove(ti);
                         state.active_terrain = None;
                         state.status = format!("Deleted terrain {ti} (its dabs are hidden, not lost)");
-                        state.touch();
+                        state.touch_layer(MapLayer::Terrain);
                     } else if touched {
                         // Palette color/layer/name edits refresh the preview
                         // + unsaved flag without an undo snapshot per tick
                         // (structural ops snapshot; continuous drags don't).
-                        state.generation = state.generation.wrapping_add(1);
-                        state.unsaved_changes = true;
+                        state.touch_layer(MapLayer::Terrain);
                     }
                 });
             ui.separator();
@@ -2080,8 +2230,7 @@ fn editor_ui_system(
                             }
                             *nudge_active = true;
                         }
-                        state.generation = state.generation.wrapping_add(1);
-                        state.unsaved_changes = true;
+                        state.touch_layer(MapLayer::Terrain);
                     } else {
                         *nudge_active = false;
                     }
@@ -2089,7 +2238,7 @@ fn editor_ui_system(
                         state.begin_change();
                         state.map.roads[ri].points.remove(pi);
                         state.selected_point = None;
-                        state.touch();
+                        state.touch_road(None);
                     }
                     ui.separator();
                 }
@@ -2155,8 +2304,7 @@ fn editor_ui_system(
                             }
                             *prop_nudge_active = true;
                         }
-                        state.generation = state.generation.wrapping_add(1);
-                        state.unsaved_changes = true;
+                        state.touch_layer(MapLayer::Props);
                     } else {
                         *prop_nudge_active = false;
                     }
@@ -2164,7 +2312,7 @@ fn editor_ui_system(
                         state.begin_change();
                         state.map.props.remove(pi);
                         state.selected_prop = None;
-                        state.touch();
+                        state.touch_layer(MapLayer::Props);
                     }
                     ui.separator();
                 }
@@ -2209,7 +2357,7 @@ fn editor_ui_system(
                         state.selected_prop = None;
                         state.selected_delivery_location = None;
                         state.status = "Cleared (unsaved — Save to keep it).".to_string();
-                        state.touch();
+                        state.touch_all();
                     }
                 } else if ui.small_button("Clear map").clicked() {
                     state.clear_armed = true;
@@ -2407,7 +2555,7 @@ fn load_map(state: &mut EditorState) {
             }
             state.unsaved_changes = false;
             state.clear_armed = false;
-            state.generation = state.generation.wrapping_add(1);
+            state.touch_all();
         }
         Err(e) => {
             state.status = format!("Load failed: {e}");
@@ -2593,6 +2741,33 @@ mod map_editor_tests {
         s.touch();
         assert_eq!(s.generation, 1);
         assert!(s.unsaved_changes);
+    }
+
+    #[test]
+    fn touching_one_layer_leaves_the_others_alone() {
+        // The editor lag fix: a prop change must NOT re-stamp the road
+        // tiles (thousands of sprites) — each layer has its own revision.
+        let mut s = EditorState::default();
+        s.touch_layer(MapLayer::Props);
+        assert_eq!(s.props_revision, 1);
+        assert_eq!(s.roads_revision, 0);
+        assert_eq!(s.terrain_revision, 0);
+        assert_eq!(s.locations_revision, 0);
+        assert_eq!(s.generation, 1);
+
+        // A road drag marks only that road as stale.
+        s.touch_road(Some(2));
+        assert_eq!(s.roads_revision, 1);
+        assert_eq!(s.dirty_road, Some(2));
+        assert_eq!(s.props_revision, 1, "props must stay untouched");
+
+        // Everything changed (a map load) re-stamps every layer.
+        s.touch_all();
+        assert_eq!(s.roads_revision, 2);
+        assert_eq!(s.terrain_revision, 1);
+        assert_eq!(s.props_revision, 2);
+        assert_eq!(s.locations_revision, 1);
+        assert_eq!(s.dirty_road, None);
     }
 
     #[test]

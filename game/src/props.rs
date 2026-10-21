@@ -407,6 +407,12 @@ pub struct PropKind(pub String);
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewPropTile;
 
+// Which prop of the map a preview sprite belongs to (the index into the
+// map's prop list). The editor uses it to move ONE prop's sprite while it
+// is dragged, instead of re-stamping the whole preview layer every frame.
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewPropIndex(pub usize);
+
 // Which layer a stamp call targets (base world vs. editor preview).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropLayer {
@@ -522,7 +528,7 @@ pub fn stamp_props(
     layer: PropLayer,
 ) -> usize {
     let mut count = 0;
-    for prop in props {
+    for (index, prop) in props.iter().enumerate() {
         let (Some(def), Some(handle)) = (catalog.get(&prop.kind), textures.handle_for(&prop.kind))
         else {
             continue;
@@ -545,7 +551,16 @@ pub fn stamp_props(
                 commands.spawn((PropTile, kind, sprite, transform));
             }
             PropLayer::Preview => {
-                commands.spawn((PreviewPropTile, kind, sprite, transform));
+                // The preview carries the prop's index in the map, so the
+                // editor can move ONE prop's sprite while it is dragged
+                // (instead of re-stamping the whole layer every frame).
+                commands.spawn((
+                    PreviewPropTile,
+                    PreviewPropIndex(index),
+                    kind,
+                    sprite,
+                    transform,
+                ));
             }
         }
         count += 1;
