@@ -10,6 +10,7 @@ saved automatically and reloaded the next time you launch the game.
 | **HUD** | Speedometer / hotbar / health / control-hint toggles, speed unit (km/h or mph), HUD size (75%–150%). |
 | **Vehicle Handling** | Driving model (Arcade / Advanced), the shared handling sliders (top speed, acceleration, steering, tyre grip, braking) and the Advanced-only driver assists (traction control, stability assist, ABS). |
 | **Time** | When the world starts, how long a real day takes, and whether the day/night cycle runs. |
+| **View** | "Hide very distant objects" and the view-distance slider (how far from the camera the world keeps drawing). |
 
 ### Time tab
 
@@ -26,6 +27,18 @@ saved automatically and reloaded the next time you launch the game.
 The `L` lighting window can also move the clock by hand. Its own
 day/night toggle is not overwritten by the Time tab unless you actually
 change a Time setting, so the two never fight.
+
+### View tab
+
+- **Hide very distant objects** — turn the culler on or off. With it off,
+  every road tile, prop and patch of terrain in the map keeps drawing.
+- **View distance** — how far from the camera (in map units) the world
+  keeps drawing, 800–30000. The distance follows the camera zoom, so a
+  zoomed-out couch view still shows the world it is looking at. Lower is
+  faster on big maps; higher shows more scenery.
+
+Culling only skips the drawing: a hidden tree still blocks the truck, and
+nothing is lost from the map file.
 
 ## The settings file
 
@@ -46,6 +59,7 @@ The file is plain XML and safe to edit by hand:
        steering="1.0" grip="1.0" braking="1.0" traction_control="true"
        stability_assist="true" abs="true" />
   <time start_hour="10" day_minutes="6" auto_cycle="true" />
+  <view cull_distant="true" view_distance="4000" />
 </settings>
 ```
 

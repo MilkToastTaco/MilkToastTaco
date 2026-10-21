@@ -26,8 +26,11 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
   - `src/overlay.rs` — compact floating HUD (`OverlayPlugin`): per-player
     digital speedometer cards, a single action tray, and player nametags.
   - `src/config.rs` — the `C` configuration menu (HUD / Vehicle Handling /
-    Time tabs) and the persisted user settings (`settings.xml` in the
-    user's config folder — see `docs/config.md`).
+    Time / View tabs) and the persisted user settings (`settings.xml` in
+    the user's config folder — see `docs/config.md`).
+  - `src/culling.rs` — view-distance culling: world objects past the LOD
+    radius around the camera stop drawing (nothing else changes — the
+    world still collides and still exists).
   - `src/delivery.rs` — on-foot delivery interactions, offer UI, and map
     marker presentation; reusable job rules live under
     `game/systems/gameplay/delivery_system/`.

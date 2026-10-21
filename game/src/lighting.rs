@@ -69,6 +69,21 @@ pub const MUZZLE_FLASH_LIFETIME: f32 = 0.09;
 // Flash rides above the other small lights so the pop never z-fights the
 // lantern cone on the same frame.
 pub const MUZZLE_FLASH_Z: f32 = 6.0;
+// Bullet-impact flash: a small warm pop where a round hits a tree, a prop
+// or a player. Same standing-light trick as the muzzle pop (a fresh light
+// entity per impact races Firefly's visibility pipeline and never shows
+// up in time), so a small pool of them waits in the world and each impact
+// snaps one to the spot and kicks it. Without it, night firefights were
+// invisible unless you happened to be inside your own light.
+pub const IMPACT_FLASH_COLOR: (u8, u8, u8) = (255, 165, 80);
+pub const IMPACT_FLASH_RADIUS: f32 = 190.0;
+pub const IMPACT_FLASH_INTENSITY: f32 = 3.0;
+pub const IMPACT_FLASH_LIFETIME: f32 = 0.28;
+// How many standing impact lights the world keeps. A ring of eight covers
+// a burst of machine-gun fire without the pops fighting each other.
+pub const IMPACT_FLASH_POOL: usize = 8;
+// The impact pop sits above the muzzle pop so the two never z-fight.
+pub const IMPACT_FLASH_Z: f32 = 6.5;
 // On-foot line of sight: a shadow-casting omni "vision" light per walker.
 // Trees already occlude Firefly point lights, so a lit omni hides whatever
 // sits behind a trunk — the same way the flashlight cone does at night.
@@ -324,6 +339,79 @@ pub struct VisionLight {
     pub owner: crate::players::PlayerId,
 }
 
+// A request for an impact pop: "put a small light here". Sent by whatever
+// caused the impact (the bullet bridge today) so the lighting module stays
+// the only place that owns light entities.
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub struct ImpactFlash {
+    pub pos: Vec2,
+}
+
+// One standing impact pop (see [`IMPACT_FLASH_POOL`]). The trigger snaps it
+// to the impact spot and kicks it; the tick fades it back to dark.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct ImpactPop {
+    // Which pool light this is (stable id — query order is not guaranteed).
+    pub slot: usize,
+    pub age: f32,
+    pub lifetime: f32,
+    pub peak: f32,
+}
+
+impl ImpactPop {
+    // Dark standing pop. Pure constructor (spawned once in `spawn_lights`).
+    pub fn fresh(slot: usize) -> Self {
+        ImpactPop {
+            slot,
+            age: f32::INFINITY,
+            lifetime: IMPACT_FLASH_LIFETIME,
+            peak: IMPACT_FLASH_INTENSITY,
+        }
+    }
+
+    // Re-arm to full brightness at the impact spot. Pure.
+    pub fn kick(&mut self) {
+        self.age = 0.0;
+    }
+
+    // Point light for the pop: warm omni, no shadow casting (the muzzle
+    // pop's rules — a shadow-casting light that lives for a fraction of a
+    // second only flickers). Pure.
+    pub fn light() -> PointLight2d {
+        PointLight2d {
+            color: Color::srgb_u8(
+                IMPACT_FLASH_COLOR.0,
+                IMPACT_FLASH_COLOR.1,
+                IMPACT_FLASH_COLOR.2,
+            ),
+            intensity: 0.0,
+            radius: IMPACT_FLASH_RADIUS,
+            angle: LightAngle::FULL,
+            cast_shadows: false,
+            ..default()
+        }
+    }
+}
+
+// Which pool light the next impact uses (round robin). A resource so the
+// trigger and the tick agree on the ring order.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ImpactFlashPool {
+    next: usize,
+}
+
+impl ImpactFlashPool {
+    // The pool index the next impact should use.
+    pub fn next_slot(&mut self) -> usize {
+        if IMPACT_FLASH_POOL == 0 {
+            return 0;
+        }
+        let slot = self.next % IMPACT_FLASH_POOL;
+        self.next = (self.next + 1) % IMPACT_FLASH_POOL;
+        slot
+    }
+}
+
 // Standing muzzle pop for one couch slot (see the constant docs for why
 // it persists instead of spawning per shot). The gun bridge snaps the
 // transform to the muzzle tip + calls [`MuzzleFlash::kick`] on every shot;
@@ -384,6 +472,8 @@ impl Plugin for LightingPlugin {
         // Firefly owns the actual 2D lightmap render pass.
         app.add_plugins(FireflyPlugin)
             .init_resource::<DayNightCycle>()
+            .init_resource::<ImpactFlashPool>()
+            .add_message::<ImpactFlash>()
             .add_systems(Startup, spawn_lights)
             .add_systems(
                 Update,
@@ -397,6 +487,8 @@ impl Plugin for LightingPlugin {
                     follow_walker_flashlight,
                     follow_vision_light,
                     tick_muzzle_flash,
+                    kick_impact_flashes,
+                    tick_impact_flashes,
                     follow_moon_fill,
                     tag_occluders,
                 ),
@@ -526,6 +618,15 @@ fn spawn_lights(mut commands: Commands) {
         },
         Transform::from_xyz(0.0, 0.0, 4.0),
     ));
+    // Impact pops: a small ring of standing lights, all dark until an
+    // impact kicks one (see `ImpactPop`).
+    for slot in 0..IMPACT_FLASH_POOL {
+        commands.spawn((
+            ImpactPop::fresh(slot),
+            ImpactPop::light(),
+            Transform::from_xyz(0.0, 0.0, IMPACT_FLASH_Z),
+        ));
+    }
 }
 
 // `L` toggles the lighting window (keyboard-only, like `V`/`Tab`).
@@ -772,6 +873,51 @@ fn tick_muzzle_flash(
     }
 }
 
+// Kick the standing impact pops: every impact request snaps the next
+// pool light to the hit spot and re-arms it to full brightness. A
+// standing light is already extracted + visible, so the pop shows up on
+// the very frame it is kicked (a freshly spawned light would not).
+fn kick_impact_flashes(
+    mut requests: MessageReader<ImpactFlash>,
+    mut pool: ResMut<ImpactFlashPool>,
+    mut pops: Query<(&mut ImpactPop, &mut Transform)>,
+) {
+    for request in requests.read() {
+        // Round-robin over the pool: a burst of rounds re-uses the same few
+        // lights instead of stacking dozens of them on one spot.
+        let slot = pool.next_slot();
+        for (mut pop, mut transform) in &mut pops {
+            if pop.slot != slot {
+                continue;
+            }
+            transform.translation.x = request.pos.x;
+            transform.translation.y = request.pos.y;
+            pop.kick();
+            break;
+        }
+    }
+}
+
+// Age every standing impact pop, fading its light out linearly. Never
+// despawns — the kick re-arms it, so rapid fire re-pops instead of
+// churning entities through the render pipeline. Garbage `dt` is ignored
+// (the pop freezes a frame rather than jumping).
+fn tick_impact_flashes(
+    time: Res<Time>,
+    mut pops: Query<(&mut ImpactPop, &mut PointLight2d)>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 || !dt.is_finite() {
+        return;
+    }
+    for (mut pop, mut light) in &mut pops {
+        // Bounded age: past `lifetime` the pop is fully dark, so freeze
+        // there instead of accumulating float error over a long session.
+        pop.age = (pop.age + dt).min(pop.lifetime);
+        light.intensity = muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak);
+    }
+}
+
 // Moon fill trails the follow camera so the lit region never ends at the
 // viewport edge on dark nights.
 fn follow_moon_fill(
@@ -795,12 +941,22 @@ fn follow_moon_fill(
 #[allow(clippy::type_complexity)]
 fn tag_occluders(
     mut commands: Commands,
-    props: Query<(Entity, &crate::props::PropKind), (With<crate::props::PropTile>, Without<Occluder2d>)>,
+    props: Query<
+        (Entity, &crate::props::PropKind, &Visibility),
+        (With<crate::props::PropTile>, Without<Occluder2d>),
+    >,
     catalog: Option<Res<crate::props::PropCatalog>>,
     trucks: Query<Entity, (With<crate::drive::PlayerTruck>, Without<Occluder2d>)>,
     walkers: Query<(Entity, &Visibility), (With<crate::walk::PlayerWalker>, Without<Occluder2d>)>,
 ) {
-    for (entity, kind) in &props {
+    for (entity, kind, vis) in &props {
+        // Culled props (hidden by the view-distance culler) stay
+        // shadowless — a hidden sprite with a live occluder leaves a ghost
+        // blob in the dark. The culler strips the occluder when the prop
+        // goes out of view; this re-arms it when the prop comes back.
+        if *vis == Visibility::Hidden {
+            continue;
+        }
         // Catalog rows state their own shadow (`occluder_radius`, 0 = none);
         // shadowless props are simply left alone (rechecked cheaply each
         // frame until their kind resolves — never an error).
@@ -1032,6 +1188,35 @@ fn lighting_ui_system(
 #[cfg(test)]
 mod lighting_tests {
     use super::*;
+
+    #[test]
+    fn impact_pool_hands_out_slots_in_a_ring() {
+        let mut pool = ImpactFlashPool::default();
+        let mut seen = Vec::new();
+        for _ in 0..IMPACT_FLASH_POOL {
+            seen.push(pool.next_slot());
+        }
+        // Every slot used exactly once, then it starts over.
+        let mut sorted = seen.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, (0..IMPACT_FLASH_POOL).collect::<Vec<_>>());
+        assert_eq!(pool.next_slot(), seen[0]);
+    }
+
+    #[test]
+    fn impact_pops_start_dark_and_kick_to_bright() {
+        let mut pop = ImpactPop::fresh(3);
+        assert_eq!(pop.slot, 3);
+        assert!(pop.age.is_infinite(), "a fresh pop must be dark");
+        let light = ImpactPop::light();
+        assert_eq!(light.intensity, 0.0);
+        assert!((light.radius - IMPACT_FLASH_RADIUS).abs() < 1e-6);
+        assert!(!light.cast_shadows, "a pop must not cast shadows");
+        // Kicking re-arms the fade from zero.
+        pop.kick();
+        assert_eq!(pop.age, 0.0);
+        assert!(muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak) > 0.0);
+    }
 
     #[test]
     fn noon_is_bright_midnight_is_dark() {

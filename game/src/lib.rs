@@ -22,6 +22,7 @@ use bevy::prelude::*;
 
 pub mod avatar;
 pub mod bus;
+pub mod culling;
 pub mod collision;
 pub mod config;
 pub mod day_cycle;
@@ -77,6 +78,7 @@ pub mod item_system;
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
 pub use bus::{bus_sink_for, BusResource, EventBusPlugin};
+pub use culling::{CullingSettings, CullingPlugin};
 pub use day_cycle::{DayCyclePlugin, TimeOfDay};
 pub use drive::{DriveInput, DriveParams, DriveState, HeadlightMount, PlayerTruck};
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
@@ -202,5 +204,9 @@ pub fn run() {
             OverlayPlugin,
         ))
         .add_plugins(delivery::DeliveryPlugin)
+        // View-distance culling: world objects past the LOD radius stop
+        // drawing (the camera still follows the players normally). Separate
+        // call: the plugin tuple above is already at the 15-plugin cap.
+        .add_plugins(culling::CullingPlugin)
         .run();
 }

@@ -25,6 +25,10 @@ use std::path::PathBuf;
 // The time preferences live with the clock (see `crate::day_cycle`) so the
 // two never disagree about what "start time" means.
 use crate::day_cycle::TimeSettings;
+// The view-distance preferences live with the culler (see `crate::culling`).
+use crate::culling::{
+    CullingSettings, MAX_LOD_DISTANCE, MIN_LOD_DISTANCE,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -153,6 +157,7 @@ struct UserSettings {
     hud: HudSettings,
     vehicle_handling: VehicleHandlingSettings,
     time: TimeSettings,
+    view: CullingSettings,
 }
 
 // The pre-XML on-disk format. Read once (and migrated into the XML file)
@@ -178,6 +183,7 @@ enum ConfigCategory {
     Hud,
     VehicleHandling,
     Time,
+    View,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -191,6 +197,7 @@ impl Plugin for ConfigPlugin {
         app.init_resource::<HudSettings>()
             .init_resource::<VehicleHandlingSettings>()
             .init_resource::<TimeSettings>()
+            .init_resource::<CullingSettings>()
             .init_resource::<ConfigMenuOpen>()
             .init_resource::<ConfigSaveStatus>()
             .init_resource::<ConfigCategory>()
@@ -234,6 +241,7 @@ fn load_user_settings(
     mut hud: ResMut<HudSettings>,
     mut handling: ResMut<VehicleHandlingSettings>,
     mut time: ResMut<TimeSettings>,
+    mut view: ResMut<CullingSettings>,
 ) {
     let path = match settings_path() {
         Ok(path) => path,
@@ -250,6 +258,7 @@ fn load_user_settings(
                 *hud = loaded.hud;
                 *handling = loaded.vehicle_handling;
                 *time = loaded.time;
+                *view = loaded.view;
                 return;
             }
             None => warn!("Could not parse settings file: {}", path.display()),
@@ -276,11 +285,13 @@ fn load_user_settings(
                 },
                 vehicle_handling: parsed.vehicle_handling.unwrap_or_default(),
                 time: TimeSettings::default(),
+                view: CullingSettings::default(),
             };
             loaded.normalize();
             *hud = loaded.hud;
             *handling = loaded.vehicle_handling;
             *time = loaded.time;
+            *view = loaded.view;
             bevy::log::info!(
                 "Migrated legacy settings from {} — the new file is settings.xml",
                 legacy.display()
@@ -296,6 +307,7 @@ impl UserSettings {
         self.hud.normalize();
         self.vehicle_handling.normalize();
         self.time.normalize();
+        self.view.normalize();
     }
 }
 
@@ -327,6 +339,7 @@ fn settings_to_xml(settings: &UserSettings) -> String {
     let hud = &settings.hud;
     let handling = &settings.vehicle_handling;
     let time = &settings.time;
+    let view = &settings.view;
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!-- Milk Toast Taco settings. Safe to edit by hand: any value you\n\
@@ -335,6 +348,7 @@ fn settings_to_xml(settings: &UserSettings) -> String {
          \x20   <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
          \x20   <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
          \x20   <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
+         \x20   <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
          </settings>\n",
         hud.show_speedometer,
         hud.show_hotbar,
@@ -360,6 +374,8 @@ fn settings_to_xml(settings: &UserSettings) -> String {
         time.start_hour,
         time.day_minutes,
         time.auto_cycle,
+        view.enabled,
+        view.lod_distance,
     )
 }
 
@@ -418,6 +434,12 @@ fn settings_from_xml(xml: &str) -> Option<UserSettings> {
         time.auto_cycle = attr_bool(node, "auto_cycle", time.auto_cycle);
         settings.time = time;
     }
+    if let Some(node) = root.children().find(|n| n.has_tag_name("view")) {
+        let mut view = CullingSettings::default();
+        view.enabled = attr_bool(node, "cull_distant", view.enabled);
+        view.lod_distance = attr_f32(node, "view_distance", view.lod_distance);
+        settings.view = view;
+    }
     Some(settings)
 }
 
@@ -462,6 +484,7 @@ fn config_menu_system(
     mut settings: ResMut<HudSettings>,
     mut handling: ResMut<VehicleHandlingSettings>,
     mut time: ResMut<TimeSettings>,
+    mut view: ResMut<CullingSettings>,
     mut open: ResMut<ConfigMenuOpen>,
     mut category: ResMut<ConfigCategory>,
     mut save_status: ResMut<ConfigSaveStatus>,
@@ -505,6 +528,12 @@ fn config_menu_system(
                             .clicked()
                         {
                             *category = ConfigCategory::Time;
+                        }
+                        if ui
+                            .selectable_label(*category == ConfigCategory::View, "View")
+                            .clicked()
+                        {
+                            *category = ConfigCategory::View;
                         }
                     });
                     ui.separator();
@@ -699,6 +728,39 @@ fn config_menu_system(
                                     changed = true;
                                 }
                             }
+                            ConfigCategory::View => {
+                                ui.heading("View");
+                                ui.label("How much of the world the game draws around you.");
+                                ui.separator();
+                                changed |= ui
+                                    .checkbox(&mut view.enabled, "Hide very distant objects")
+                                    .changed();
+                                let mut distance = view.lod_distance;
+                                if ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut distance,
+                                            MIN_LOD_DISTANCE..=MAX_LOD_DISTANCE,
+                                        )
+                                        .text("View distance"),
+                                    )
+                                    .changed()
+                                {
+                                    view.lod_distance = distance;
+                                    changed = true;
+                                }
+                                ui.small(format!(
+                                    "Objects further than {:.0} map units from the camera stop drawing.",
+                                    view.lod_distance
+                                ));
+                                ui.small(
+                                    "Lower is faster on big maps; higher shows more of the world.",
+                                );
+                                if ui.button("Reset view to defaults").clicked() {
+                                    view.clone_from(&CullingSettings::default());
+                                    changed = true;
+                                }
+                            }
                         }
                         if let Some(message) = &save_status.0 {
                             ui.separator();
@@ -715,6 +777,7 @@ fn config_menu_system(
         settings.normalize();
         handling.normalize();
         time.normalize();
+        view.normalize();
         *pending_save = true;
     }
     if *pending_save && !ctx.input(|input| input.pointer.any_down()) {
@@ -722,6 +785,7 @@ fn config_menu_system(
             hud: settings.clone(),
             vehicle_handling: handling.clone(),
             time: *time,
+            view: view.clone(),
         };
         match save_user_settings(&user_settings) {
             Ok(()) => save_status.0 = Some("Settings saved.".to_string()),
@@ -799,6 +863,10 @@ mod tests {
                 start_hour: 6.5,
                 day_minutes: 12.0,
                 auto_cycle: false,
+            },
+            view: CullingSettings {
+                enabled: false,
+                lod_distance: 8000.0,
             },
         };
         let xml = settings_to_xml(&original);

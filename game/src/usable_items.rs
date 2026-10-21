@@ -488,6 +488,7 @@ fn bullet_system(
     asset_server: Res<AssetServer>,
     time: Res<Time>,
     collision_world: Option<Res<crate::collision::CollisionWorld>>,
+    mut impacts: MessageWriter<crate::lighting::ImpactFlash>,
     mut bullets: Query<(Entity, &mut Transform, &mut Bullet)>,
     mut players: Query<(&Player, &WalkState, &mut PlayerStatus)>,
 ) {
@@ -557,6 +558,11 @@ fn bullet_system(
                     Transform::from_xyz(bullet_pos.x, bullet_pos.y, BULLET_Z + 1.0),
                     ImpactExplosion::new(HIT_EXPLOSION_LIFETIME),
                 ));
+                // Light the impact: without it the little explosion is
+                // invisible at night unless you are standing in your own
+                // light. The lighting module owns the pop (it keeps a
+                // small pool of standing lights around for this).
+                impacts.write(crate::lighting::ImpactFlash { pos: bullet_pos });
             }
             commands.entity(entity).despawn();
         }
