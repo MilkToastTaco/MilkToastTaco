@@ -15,10 +15,14 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
   - `src/lib.rs` — [`run()`](..//game/src/lib.rs): `DefaultPlugins` +
     frame-time diagnostics + driving world + `EguiPlugin` + overlay.
     Parses `--vehicle <stem>` into the `RendererArgs` resource.
-  - `src/drive.rs` — arcade driving model (`DrivePlugin`):
-    `DriveState` / `DriveParams` resources, `DriveInput::from_keys`
-    (WASD + arrows), pure `DriveState::step` physics (unit-tested,
-    window-free), R-reset, sprite-transform sync.
+  - `src/drive.rs` — arcade driving model (`DrivePlugin`): `DriveState` /
+    `DriveParams` resources, `DriveInput::from_keys` (WASD + arrows), pure
+    `DriveState::step` physics (unit-tested, window-free), R-reset,
+    sprite-transform sync. The **Advanced** model adds tyre-force limits,
+    load transfer, yaw inertia and surface grip.
+  - `src/surfaces.rs` — what the tyres stand on: the `data/surfaces.xml`
+    catalog (grip + rolling resistance per surface) baked into a coarse
+    grid over the map's roads. See `docs/surfaces.md`.
   - `src/scene.rs` — driving world (`ScenePlugin`): `Camera2d` follow
     cam, Ram 2500 sprite from the root `assets/` dir, shadow plate
     (missing-art fallback), faint motion-reference dots on the flat

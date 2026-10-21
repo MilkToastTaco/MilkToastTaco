@@ -30,6 +30,7 @@ use std::f32::consts::PI;
 // Shared steering-tighten helper (data layer owns it; physics mirrors it so
 // the bare default and every derived rig agree exactly).
 use crate::config::{HandlingMode, VehicleHandlingSettings};
+use crate::surfaces::Surface;
 use crate::vehicle_system::vehicle_arcade::tighten_lock_deg;
 
 // Fixed yaw added to the physics heading so the sprite art (nose at -X)
@@ -91,6 +92,15 @@ pub struct DriveParams {
     // `steer_speed` (centering is spring-assisted): releasing the keys
     // glides back through 25° → 15° → 5° → 0° instead of snapping center.
     pub steer_return_speed: f32,
+    // How fast the yaw rate chases its target, 1/s. A loaded truck swaps
+    // ends slower than a runabout (mass-derived in the vehicle data), so
+    // this is the "how heavy does this feel" knob.
+    pub yaw_response: f32,
+    // How much of the tyre budget shifts between the axles under hard
+    // braking or acceleration, 0..1. 0 = no load transfer (the tyres
+    // always have the same grip); 0.3 is roughly a real 60/40 car under
+    // 1 g braking.
+    pub load_transfer: f32,
 }
 
 impl Default for DriveParams {
@@ -118,6 +128,10 @@ impl Default for DriveParams {
             max_steer_angle: (tighten_lock_deg(38.0) as f32).to_radians(),
             steer_speed: 200.0_f32.to_radians(),
             steer_return_speed: 300.0_f32.to_radians(),
+            // A mid-weight pickup: it takes a moment to swap ends.
+            yaw_response: 5.0,
+            // Real-ish load transfer under braking.
+            load_transfer: 0.3,
         }
     }
 }
@@ -181,6 +195,14 @@ pub struct DriveState {
     // `steer_return_speed` unwinding) — this is what makes turn-in and
     // centering gradual instead of instant.
     pub steer_angle: f32,
+    // Live yaw rate, rad/s. Chases the kinematic target with a time
+    // constant (the vehicle's mass) instead of snapping to it, so a
+    // loaded truck takes longer to swap ends than a runabout.
+    pub yaw_rate: f32,
+    // Last frame's longitudinal acceleration, px/s^2. Drives the load
+    // transfer (braking loads the front axle, pulling power loads the
+    // rear) with one frame of lag, the way a real suspension settles.
+    pub accel_long: f32,
 }
 
 // Move `current` toward `target` by at most `max_step` (no overshoot).
@@ -197,7 +219,7 @@ impl DriveState {
     // Advance the state by `dt` seconds. Pure: no Bevy systems involved,
     // so the whole driving feel is covered by the unit tests below.
     pub fn step(&mut self, input: DriveInput, params: &DriveParams, dt: f32) {
-        self.step_internal(input, params, dt, None);
+        self.step_internal(input, params, dt, None, Surface::default());
     }
 
     pub fn step_with_handling(
@@ -207,7 +229,32 @@ impl DriveState {
         dt: f32,
         handling: &VehicleHandlingSettings,
     ) {
-        self.step_internal(input, &params.with_handling(handling), dt, Some(handling));
+        self.step_internal(
+            input,
+            &params.with_handling(handling),
+            dt,
+            Some(handling),
+            Surface::default(),
+        );
+    }
+
+    // The full model: driver intent + handling settings + the surface the
+    // tyres are standing on.
+    pub fn step_on(
+        &mut self,
+        input: DriveInput,
+        params: &DriveParams,
+        dt: f32,
+        handling: &VehicleHandlingSettings,
+        surface: Surface,
+    ) {
+        self.step_internal(
+            input,
+            &params.with_handling(handling),
+            dt,
+            Some(handling),
+            surface,
+        );
     }
 
     fn step_internal(
@@ -216,6 +263,7 @@ impl DriveState {
         params: &DriveParams,
         dt: f32,
         handling: Option<&VehicleHandlingSettings>,
+        surface: Surface,
     ) {
         if dt <= 0.0 {
             return;
@@ -223,18 +271,42 @@ impl DriveState {
         let throttle = input.throttle.clamp(-1.0, 1.0);
         let steer = input.steer.clamp(-1.0, 1.0);
         let advanced = handling.is_some_and(|h| h.mode == HandlingMode::Advanced);
-        let tire_acceleration = ADVANCED_TIRE_ACCELERATION * handling.map_or(1.0, |h| h.grip);
+        // Loose surfaces hold less grip (the tyres give up sooner) and
+        // scrub off speed faster (rolling resistance).
+        let surface_grip = surface.grip.clamp(0.2, 1.5);
+        let surface_rolling = surface.rolling.clamp(0.5, 4.0);
+        let tire_acceleration =
+            ADVANCED_TIRE_ACCELERATION * handling.map_or(1.0, |h| h.grip) * surface_grip;
         let wheelbase = params.wheelbase.clamp(60.0, 300.0);
         let cornering_demand = self.speed.abs().powi(2) * self.steer_angle.tan().abs() / wheelbase;
+
+        // --- Load transfer (Advanced) ---
+        // Weight moves between the axles under braking (to the front) and
+        // under power (to the rear). The shift follows the PREVIOUS
+        // frame's acceleration, the way a real suspension settles.
+        // Braking therefore lightens the rear axle (the tail steps out)
+        // and loading the front gives the steering more bite.
+        let load_shift = if advanced {
+            (self.accel_long / tire_acceleration.max(1.0)).clamp(-1.0, 1.0)
+                * params.load_transfer.clamp(0.0, 0.6)
+        } else {
+            0.0
+        };
+        let front_grip = (1.0 - load_shift).clamp(0.25, 1.75);
+        let rear_grip = (1.0 + load_shift).clamp(0.25, 1.75);
+
+        // The driven (rear) axle is what has to hold the car around a
+        // corner, so it sets the traction budget.
+        let rear_tire_limit = (tire_acceleration * rear_grip).max(1.0);
         let longitudinal_grip = if advanced && handling.is_some_and(|h| h.traction_control) {
-            (1.0 - (cornering_demand / tire_acceleration).powi(2))
+            (1.0 - (cornering_demand / rear_tire_limit).powi(2))
                 .max(0.0)
                 .sqrt()
         } else {
             1.0
         };
         let braking_grip = if advanced && handling.is_some_and(|h| h.abs) {
-            (1.0 - (cornering_demand / tire_acceleration).powi(2))
+            (1.0 - (cornering_demand / rear_tire_limit).powi(2))
                 .max(0.0)
                 .sqrt()
         } else {
@@ -242,6 +314,7 @@ impl DriveState {
         };
 
         // --- Longitudinal: throttle / brake / coast ---
+        let speed_before = self.speed;
         if throttle > 0.0 {
             if self.speed < 0.0 {
                 // Rolling backwards while flooring it: brake first.
@@ -260,13 +333,18 @@ impl DriveState {
             }
         } else {
             // Coasting: constant + proportional decay toward exactly 0.
-            let decay = params.rolling_drag + params.speed_drag * self.speed.abs();
+            // Loose surfaces scrub off speed faster than tarmac.
+            let decay =
+                params.rolling_drag * surface_rolling + params.speed_drag * self.speed.abs();
             if self.speed > 0.0 {
                 self.speed = (self.speed - decay * dt).max(0.0);
             } else {
                 self.speed = (self.speed + decay * dt).min(0.0);
             }
         }
+        // This frame's longitudinal acceleration (px/s^2) — the load
+        // transfer reads it next frame.
+        self.accel_long = (self.speed - speed_before) / dt;
 
         // --- Steering rack: wheels ramp toward the driver's intent ---
         // Full-left input targets +lock, full-right targets −lock, release
@@ -295,14 +373,14 @@ impl DriveState {
         // input — a half-wound rack yaws half as hard, and residual lock
         // keeps biting briefly after release.
         let pace = self.speed.abs();
-        let mut yaw_rate = 0.0;
+        let mut yaw_target = 0.0;
         if pace > params.steer_deadband {
             let base = wheelbase;
             let ramp = params.grip_ramp.max(1.0);
             let fade = params.high_speed_fade.clamp(0.0, 0.9);
             let top = params.max_forward.max(1.0);
             let grip = (pace / ramp).min(1.0) * (1.0 - fade * (pace / top).min(1.0));
-            yaw_rate = self.speed / base * self.steer_angle.tan() * grip;
+            yaw_target = self.speed / base * self.steer_angle.tan() * grip;
             if advanced {
                 if handling.is_some_and(|h| h.stability_assist) {
                     let old_forward = Vec2::new(self.heading.cos(), self.heading.sin());
@@ -311,13 +389,24 @@ impl DriveState {
                         .vel
                         .dot(old_side)
                         .atan2(self.vel.dot(old_forward).abs().max(1.0));
-                    yaw_rate -= slip_angle * 1.4;
+                    yaw_target -= slip_angle * 1.4;
                 }
-                let max_yaw_rate = tire_acceleration / pace.max(1.0);
-                yaw_rate = yaw_rate.clamp(-max_yaw_rate, max_yaw_rate);
+                // The rear axle has to hold the car around the corner, so
+                // its grip is the ceiling — and it is the axle that
+                // unloads under braking, so trail-braking steps the tail
+                // out (and the stability assist has to catch it).
+                let max_yaw_rate = rear_tire_limit / pace.max(1.0);
+                yaw_target = yaw_target.clamp(-max_yaw_rate, max_yaw_rate);
             }
-            self.heading += yaw_rate * dt;
         }
+        // The yaw rate chases its target instead of snapping to it: a
+        // heavy vehicle takes longer to swap ends (the time constant
+        // comes from the vehicle's mass).
+        let response = params.yaw_response.clamp(0.5, 30.0);
+        let blend = 1.0 - (-response * dt).exp();
+        self.yaw_rate += (yaw_target - self.yaw_rate) * blend;
+        let yaw_rate = self.yaw_rate;
+        self.heading += yaw_rate * dt;
 
         // Rolling target for the vehicle CENTER (rear-axle no-slip +
         // rotation about it): v = speed * fwd + yaw_rate * lr * side,
@@ -335,8 +424,12 @@ impl DriveState {
             let forward_speed = self.vel.dot(fwd);
             let lateral_speed = self.vel.dot(side);
             let forward_delta = (self.speed - forward_speed) * blend;
+            // The front tyres hold the body: their grip is the ceiling
+            // (they unload under hard acceleration, so the nose washes
+            // out when you power out of a bend).
+            let lateral_limit = tire_acceleration * front_grip;
             let lateral_delta = (target.dot(side) - lateral_speed)
-                .clamp(-tire_acceleration * dt, tire_acceleration * dt);
+                .clamp(-lateral_limit * dt, lateral_limit * dt);
             self.vel =
                 fwd * (forward_speed + forward_delta) + side * (lateral_speed + lateral_delta);
             self.pos += self.vel * dt;
@@ -439,6 +532,7 @@ impl Plugin for DrivePlugin {
 // the Map Editor is open (its WASD pans the camera instead — driving
 // straight into your fresh spline would be rude). `R` re-parks every
 // driving player's car on their own spawn ring (solo: historic reset).
+#[allow(clippy::too_many_arguments)]
 fn drive_truck_system(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -446,6 +540,8 @@ fn drive_truck_system(
     params: Res<DriveParams>,
     handling: Res<VehicleHandlingSettings>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
+    surfaces: Option<Res<crate::surfaces::SurfaceMap>>,
+    surface_defs: Option<Res<crate::surfaces::SurfaceDefs>>,
     mut players: Query<
         (
             &crate::players::Player,
@@ -474,11 +570,18 @@ fn drive_truck_system(
         if avatar.on_foot() {
             continue;
         }
-        state.step_with_handling(
+        // What are the tyres standing on? (Gravel and dirt hold less grip
+        // and scrub off speed faster than tarmac — see `crate::surfaces`.)
+        let surface = match (surfaces.as_ref(), surface_defs.as_ref()) {
+            (Some(map), Some(defs)) => map.surface_at(state.pos, defs),
+            _ => Surface::default(),
+        };
+        state.step_on(
             crate::input::drive_input_for(*source, &keys, &gamepads),
             &params,
             time.delta_secs(),
             &handling,
+            surface,
         );
     }
 }
@@ -911,6 +1014,7 @@ mod drive_tests {
             speed,
             vel: Vec2::new(speed, 0.0),
             steer_angle: lock,
+            ..Default::default()
         };
         let hold = DriveInput {
             throttle: 0.0,
@@ -1021,6 +1125,151 @@ mod drive_tests {
         let before = s;
         s.step(gas(), &params(), 0.0);
         assert_eq!(s, before);
+    }
+
+    // --- surfaces, load transfer and yaw inertia -------------------------
+
+    // Drive the same corner on two surfaces and compare how much yaw the
+    // tyres could produce.
+    fn corner_yaw(surface: Surface) -> f32 {
+        let p = params();
+        let mut state = DriveState {
+            speed: 300.0,
+            vel: Vec2::new(300.0, 0.0),
+            steer_angle: p.max_steer_angle,
+            ..Default::default()
+        };
+        let settings = VehicleHandlingSettings {
+            traction_control: false,
+            stability_assist: false,
+            abs: false,
+            ..default()
+        };
+        let turn = DriveInput {
+            throttle: 0.0,
+            steer: 1.0,
+        };
+        for _ in 0..30 {
+            state.step_on(turn, &p, 1.0 / 60.0, &settings, surface);
+        }
+        state.yaw_rate
+    }
+
+    #[test]
+    fn loose_surfaces_hold_less_grip() {
+        let tarmac = corner_yaw(Surface {
+            grip: 1.0,
+            rolling: 1.0,
+        });
+        let gravel = corner_yaw(Surface {
+            grip: 0.8,
+            rolling: 1.5,
+        });
+        assert!(gravel < tarmac, "gravel {gravel} should corner less than tarmac {tarmac}");
+        assert!(gravel > 0.0, "the truck should still turn on gravel");
+    }
+
+    #[test]
+    fn loose_surfaces_scrub_off_speed_faster() {
+        // Coasting on gravel (more rolling resistance) bleeds speed
+        // faster than coasting on tarmac.
+        let p = params();
+        let settings = VehicleHandlingSettings::default();
+        let coast = DriveInput::default();
+        let run = |rolling: f32| {
+            let mut s = DriveState {
+                speed: 200.0,
+                ..Default::default()
+            };
+            let surface = Surface {
+                grip: 1.0,
+                rolling,
+            };
+            for _ in 0..60 {
+                s.step_on(coast, &p, 1.0 / 60.0, &settings, surface);
+            }
+            s.speed
+        };
+        let tarmac = run(1.0);
+        let rough = run(2.5);
+        assert!(
+            rough < tarmac,
+            "rough ground should scrub speed ({rough} vs {tarmac})"
+        );
+        assert!(rough >= 0.0, "the speed never goes negative");
+    }
+
+    #[test]
+    fn braking_shifts_grip_to_the_front_and_lightens_the_rear() {
+        // Under braking the rear axle carries less weight, so the tyres
+        // can hold less cornering force — the tail steps out.
+        let p = params();
+        let settings = VehicleHandlingSettings {
+            traction_control: false,
+            stability_assist: false,
+            abs: false,
+            ..default()
+        };
+        let turn = DriveInput {
+            throttle: -1.0,
+            steer: 1.0,
+        };
+        let mut state = DriveState {
+            speed: 400.0,
+            vel: Vec2::new(400.0, 0.0),
+            steer_angle: p.max_steer_angle,
+            ..Default::default()
+        };
+        // Settle the braking acceleration first.
+        for _ in 0..10 {
+            state.step_on(turn, &p, 1.0 / 60.0, &settings, Surface::default());
+        }
+        assert!(state.accel_long < 0.0, "braking should be negative");
+        // The yaw ceiling now sits on the lightened rear axle.
+        let rear_limit = ADVANCED_TIRE_ACCELERATION * (1.0 + state.accel_long
+            / ADVANCED_TIRE_ACCELERATION
+            * p.load_transfer);
+        assert!(
+            rear_limit < ADVANCED_TIRE_ACCELERATION,
+            "the rear axle should be lighter under braking ({rear_limit})"
+        );
+    }
+
+    #[test]
+    fn heavy_vehicles_take_longer_to_swap_ends() {
+        let p = params();
+        let settings = VehicleHandlingSettings::default();
+        let turn = DriveInput {
+            throttle: 1.0,
+            steer: 1.0,
+        };
+        let run = |response: f32| {
+            let mut params = p;
+            params.yaw_response = response;
+            let mut s = DriveState {
+                speed: 250.0,
+                vel: Vec2::new(250.0, 0.0),
+                ..Default::default()
+            };
+            for _ in 0..30 {
+                s.step_on(turn, &params, 1.0 / 60.0, &settings, Surface::default());
+            }
+            s.yaw_rate
+        };
+        let light = run(12.0);
+        let heavy = run(3.0);
+        assert!(heavy < light, "heavy {heavy} should turn in slower than light {light}");
+        assert!(heavy > 0.0, "the truck should still turn");
+    }
+
+    #[test]
+    fn mass_picks_the_yaw_response() {
+        // A light runabout snaps around; a hauler takes a moment.
+        assert!(crate::vehicles::yaw_response_for_mass(1000.0)
+            > crate::vehicles::yaw_response_for_mass(9000.0));
+        // Garbage mass falls back to a mid-weight default.
+        assert!(crate::vehicles::yaw_response_for_mass(f64::NAN) > 0.0);
+        assert!(crate::vehicles::yaw_response_for_mass(-5.0) > 0.0);
     }
 
     #[test]

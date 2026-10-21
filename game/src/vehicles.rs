@@ -293,6 +293,21 @@ fn pick_initial(catalog: &VehicleCatalog, args: &RendererArgs) -> (usize, Vehicl
     (0, catalog.entries[0].clone())
 }
 
+// How heavy a vehicle feels in the corners: the yaw response (1/s) from
+// its mass. A 1000 kg runabout snaps around (10/s), a 9000 kg hauler
+// takes a moment (3/s). Pure — unit-tested below.
+pub fn yaw_response_for_mass(mass_kg: f64) -> f32 {
+    let mass = if mass_kg.is_finite() && mass_kg > 0.0 {
+        mass_kg
+    } else {
+        1500.0
+    };
+    (10_000.0 / mass).clamp(3.0, 12.0) as f32
+}
+
+// Load transfer under braking (0..1). Roughly a real 60/40 car at 1 g.
+pub const DEFAULT_LOAD_TRANSFER: f32 = 0.3;
+
 // Convert one sim def into a menu entry (arcade tuning + art fallback).
 fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntry {
     let spec: ArcadeSpec = vehicle_arcade::arcade_spec(def);
@@ -341,6 +356,10 @@ fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntr
             max_steer_angle: spec.max_steer_angle,
             steer_speed: spec.steer_speed,
             steer_return_speed: spec.steer_return_speed,
+            // How heavy the vehicle feels: a loaded truck takes longer to
+            // swap ends than a runabout (mass → yaw time constant).
+            yaw_response: yaw_response_for_mass(mass_kg),
+            load_transfer: DEFAULT_LOAD_TRANSFER,
         },
         sprite_scale: spec.sprite_scale,
         sprite_rotation_deg: spec.sprite_rotation_deg,

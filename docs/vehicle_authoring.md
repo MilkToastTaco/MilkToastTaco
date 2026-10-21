@@ -194,8 +194,22 @@ When arcade speed is omitted, the cap is derived directly from
 `physics.top_speed_kmh`. Configuration applies shared multipliers to vehicle
 speed, acceleration, steering, grip, and braking. Arcade acceleration is
 scaled for a more progressive launch before those settings are applied.
-The Advanced driving model limits tire forces while cornering and uses the
-traction-control, stability-assist, and ABS options from Configuration.
+
+The **Advanced** driving model (Configuration → Vehicle Handling) is the
+realistic one. It adds:
+
+- **Tyre-force limits** — the cornering force is capped by what the tyres
+  can hold, so the car cannot turn harder than physics allows.
+- **Load transfer** — braking loads the front axle (more steering bite, a
+  lighter rear that steps the tail out) and pulling away loads the rear.
+- **Yaw inertia** — the yaw rate chases its target with a time constant
+  taken from the vehicle's mass, so a loaded truck takes longer to swap
+  ends than a runabout.
+- **Surfaces** — the grip and rolling resistance under the tyres come from
+  `data/surfaces.xml` (sealed / gravel / dirt / off-road). See
+  `docs/surfaces.md`.
+- **Driver assists** — traction control, stability assist and ABS from
+  Configuration.
 
 Omit the whole block (or any attribute) and the game derives sensible
 values from `<physics>` (`mass_kg`, `top_speed_kmh`, `accel_ms2`,

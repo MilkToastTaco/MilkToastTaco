@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    surfaces.xml — what the tyres find under the wheels.
+
+    Every surface states two multipliers:
+
+      grip    — tyre grip (1.0 = a sealed road). Scales the lateral force
+                the tyres can hold, so cornering, traction and braking all
+                weaken on loose surfaces. A dirt road at 0.68 means the
+                truck slides further, brakes later and spins up its tail
+                sooner than it does on tarmac.
+      rolling — rolling resistance (1.0 = a sealed road). Loose surfaces
+                scrub off speed faster when you coast.
+
+    The map's road kinds (sealed / gravel / dirt) map onto the surface ids
+    below by name. Anything that is NOT a road (driving off into the
+    grass) uses the `default` surface named on <surfaces>.
+
+    Add a row to change how the whole game feels on that surface — no
+    code needed.
+-->
+<surfaces version="1" default="grass">
+  <surface id="sealed" name="Sealed road" grip="1.0" rolling="1.0" />
+  <surface id="gravel" name="Gravel road" grip="0.82" rolling="1.45" />
+  <surface id="dirt" name="Dirt road" grip="0.68" rolling="1.9" />
+  <surface id="grass" name="Off-road" grip="0.55" rolling="2.6" />
+</surfaces>

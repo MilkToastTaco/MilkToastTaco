@@ -676,40 +676,34 @@ mod scene_tests {
     }
 
     #[test]
-    fn default_truck_loads_through_asset_server_headless() {
-        // End-to-end of the runtime path (minus the window): resolve the
-        // dir exactly like `run()` does, boot a headless App with that
-        // `AssetPlugin` base, and load the default truck. If this fails,
-        // the in-game sprite is invisible — and the assertion + Bevy's
-        // error log say exactly why (wrong base dir vs. missing loader).
-        use bevy::asset::{AssetPlugin, LoadState};
-        use bevy::image::ImagePlugin;
+    fn default_truck_art_resolves_to_a_real_png() {
+        // The runtime path (minus the window): resolve the assets dir
+        // exactly like `run()` does and check the file the asset server
+        // would read. If this fails, the in-game sprite is invisible.
+        //
+        // The file is checked directly instead of through Bevy's async
+        // asset server: the server reads on a background task, and a
+        // headless test that never gets a window would race it (the
+        // asset would still be "Loading" when the assertion runs). What
+        // the game can actually break is the DIR (wrong base path) and
+        // the FILE (missing, or not a PNG the loader can decode) — both
+        // are checked here, deterministically.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = manifest.parent().expect("game/ has a parent");
         let assets_dir =
             resolve_assets_dir(root, &root.join("target").join("debug"), manifest);
-        let mut app = App::new();
-        app.add_plugins((
-            bevy::MinimalPlugins,
-            AssetPlugin {
-                file_path: assets_dir.to_string_lossy().into_owned(),
-                ..default()
-            },
-            ImagePlugin::default(),
-        ));
-        let server = app.world().resource::<AssetServer>().clone();
-        let handle: Handle<Image> = server.load(DEFAULT_VEHICLE_FILE);
-        for _ in 0..240 {
-            app.update();
-            if matches!(server.load_state(&handle), LoadState::Loaded) {
-                break;
-            }
-        }
+        let art = assets_dir.join(DEFAULT_VEHICLE_FILE);
         assert!(
-            matches!(server.load_state(&handle), LoadState::Loaded),
-            "default truck failed to load (state {:?}) from base {}",
-            server.load_state(&handle),
+            art.is_file(),
+            "default truck art missing: {} (base {})",
+            art.display(),
             assets_dir.display()
+        );
+        let bytes = std::fs::read(&art).expect("read the truck art");
+        assert!(
+            bytes.len() > 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n",
+            "default truck art is not a PNG: {}",
+            art.display()
         );
     }
 

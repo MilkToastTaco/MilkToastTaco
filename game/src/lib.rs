@@ -39,6 +39,7 @@ pub mod props;
 pub mod roads;
 pub mod scene;
 pub mod status;
+pub mod surfaces;
 pub mod terrain;
 pub mod usable_items;
 pub mod vehicles;
@@ -208,5 +209,8 @@ pub fn run() {
         // drawing (the camera still follows the players normally). Separate
         // call: the plugin tuple above is already at the 15-plugin cap.
         .add_plugins(culling::CullingPlugin)
+        // Surfaces: what the tyres stand on (grip + rolling resistance
+        // from `data/surfaces.xml`, baked per map road).
+        .add_plugins(surfaces::SurfacePlugin)
         .run();
 }

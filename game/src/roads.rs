@@ -473,11 +473,15 @@ mod roads_tests {
 
     #[test]
     fn short_stub_gets_covering_tiles() {
-        // 100 px stub at ~49 px steps: two tiles, both centered on the stub
-        // (never stamped past the ends).
+        // 100 px stub: the tiles cover it at the dense step (~24 px), and
+        // every one of them sits inside the stub (never stamped past the
+        // ends). The count follows the step, so a density change does not
+        // make this stale.
         let line = vec![Vec2::new(0.0, 5.0), Vec2::new(100.0, 5.0)];
         let frames = tile_frames(&line, false);
-        assert_eq!(frames.len(), 2);
+        let step = scaled_tile_len() / TILE_DENSITY as f32;
+        assert_eq!(frames.len(), (100.0 / step).floor() as usize);
+        assert!(frames.len() >= 2, "a stub still needs covering tiles");
         for f in &frames {
             assert!((0.0..=100.0).contains(&f.pos.x), "x: {}", f.pos.x);
             assert!((f.pos.y - 5.0).abs() < 1e-3);
@@ -544,9 +548,17 @@ mod roads_tests {
         assert_eq!(roads.len(), 1);
         let line = sample_spline(&roads[0]);
         let frames = tile_frames(&line, roads[0].closed);
-        // ~8.2 km oval stamped every ~36.5 px (TILE_DENSITY 8 deep) → ~225
-        // overlapping tiles.
-        assert!((200..=250).contains(&frames.len()), "tiles: {}", frames.len());
+        // The demo oval is a long loop: it must be covered by a lot of
+        // overlapping tiles. The count follows the sampled length (not a
+        // hard-coded number), so a density change does not make it stale.
+        let total: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let step = scaled_tile_len() / TILE_DENSITY as f32;
+        assert_eq!(frames.len(), (total / step).round() as usize);
+        assert!(
+            frames.len() > 100,
+            "the demo oval should be covered by hundreds of tiles, got {}",
+            frames.len()
+        );
     }
 
     #[test]

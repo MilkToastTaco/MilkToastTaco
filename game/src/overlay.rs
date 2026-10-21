@@ -60,6 +60,8 @@ fn overlay_ui_system(
     catalog: Option<Res<VehicleCatalog>>,
     current: Option<Res<CurrentVehicle>>,
     settings: Res<HudSettings>,
+    surfaces: Option<Res<crate::surfaces::SurfaceMap>>,
+    surface_defs: Option<Res<crate::surfaces::SurfaceDefs>>,
     mut config_open: ResMut<ConfigMenuOpen>,
     editor: Option<ResMut<EditorMode>>,
     inventory_open: Option<ResMut<InventoryUiOpen>>,
@@ -157,6 +159,19 @@ fn overlay_ui_system(
                     car.heading,
                     status.health,
                     color.0.to_srgba(),
+                    // What the tyres are standing on (only while driving —
+                    // on foot the surface does not matter).
+                    surfaces
+                        .as_ref()
+                        .zip(surface_defs.as_ref())
+                        .map(|(map, defs)| {
+                            if avatar.on_foot() {
+                                String::new()
+                            } else {
+                                defs.name_of(map.index_at(car.pos)).to_string()
+                            }
+                        })
+                        .unwrap_or_default(),
                 )
             })
             .collect();
@@ -169,7 +184,7 @@ fn overlay_ui_system(
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(egui::Margin::same((10.0 * scale) as i8))
                     .show(ui, |ui| {
-                        for (id, source, on_foot, kmh, heading, health, tint) in rows {
+                        for (id, source, on_foot, kmh, heading, health, tint, surface) in rows {
                             ui.horizontal(|ui| {
                                 let player_color = egui::Color32::from_rgb(
                                     (tint.red * 255.0) as u8,
@@ -214,9 +229,16 @@ fn overlay_ui_system(
                             });
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "HDG {:03.0}° · {}",
+                                    "HDG {:03.0}° · {}{}",
                                     heading.to_degrees().rem_euclid(360.0),
-                                    if on_foot { "walking" } else { "driving" }
+                                    if on_foot { "walking" } else { "driving" },
+                                    // The surface the tyres are on (why the
+                                    // truck handles differently on gravel).
+                                    if surface.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" · on {surface}")
+                                    }
                                 ))
                                 .small()
                                 .weak()

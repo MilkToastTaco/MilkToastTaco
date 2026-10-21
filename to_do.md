@@ -2,7 +2,7 @@
 
 ## 2D related:
 - [x] make the configration (settings.json) in `APPDATA` use `.xml` instead of json. — done: `settings.xml` (hand-editable, lenient), legacy `settings.json` still read + migrated once.
-- [ ] Replace old Arcade vehicle handeling system with a new, much more realistic vehicle handeling/physics system(s)
+- [x] Replace old Arcade vehicle handeling system with a new, much more realistic vehicle handeling/physics system(s) — done: the Advanced model now has tyre-force limits, load transfer (braking loads the front, the tail steps out), mass-based yaw inertia, and surface grip (sealed/gravel/dirt/off-road from `data/surfaces.xml`). Arcade stays as the simple model.
 - [ ] Add distant object culling. Objects (Road sections, Trees, Props, etc) dont render when off screen. Adjustable LOD distance in config menu? — done: new `View` config tab (hide distant objects + view distance slider), distance-based culling of roads/props/terrain with zoom-scaled radius + hysteresis.
 - [ ] Ensure new player systems support multible player IDs (Make it easier to add mulitplayer later, when none of the systems are hardcoded to think theres only one player!)
 - [x] The top menu bar is very jittery, with the FPS reader sitting at 90-100, when the extra digit appears, the bar extends to fit it, and this happens about 15 times per second, making it constantly resize and jitter. — done: the FPS readout is a fixed-width field, so the bar never resizes.
