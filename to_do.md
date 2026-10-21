@@ -18,8 +18,7 @@
 - [ ] Add a wallet system (modular! so future systems can use it) so you actually earn money from deliveries.
 
 ## Misc (Rust):
-- [ ] Create a new TEST_ALL system for the new Rust based game versions. (Like the old Python versions had)
-- [ ] Cleanup `docs/` (Archive old Python related docs, )
+- [ ] Cleanup `docs/` (Archive old Python related docs)
 
 
 ## Launcher Related:
