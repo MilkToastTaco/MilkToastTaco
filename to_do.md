@@ -1,6 +1,6 @@
 # Current To-Do:
 
-# 2D related:
+## 2D related:
 - [ ] make the configration (settings.json) in `APPDATA` use `.xml` instead of json.
 - [ ] Replace old Arcade vehicle handeling system with a new, much more realistic vehicle handeling/physics system(s)
 - [ ] Add distant object culling. Objects (Road sections, Trees, Props, etc) dont render when off screen. Adjustable LOD distance in config menu?
@@ -12,16 +12,30 @@
 - [ ] Add a new category to the `C` Configuration menu called `Time`, so you can configure default time speed, default time (the time the game starts at when you first load), etc.
 
 
-# Misc (Rust):
+## Misc (Rust):
 - [ ] Create a new TEST_ALL system for the new Rust based game versions. (Like the old Python versions had)
 - [ ] Cleanup `docs/` (Archive old Python related docs, )
 
 
-# Launcher Related:
+## Launcher Related:
 - [ ] Improve the Launchers Mod Repository section (Currently just placeholders)
 
 
-## 3D related: (Not under development anymore!)
+
+
+
+
+
+
+
+
+
+
+# Abandoned:
+
+
+
+## 3D related: (Not under development anymore! DO NOT USE!!)
 - [x] Should improve the player controller. (Smoother movement, better physics, etc) — done: accel/decel velocity smoothing, jump + gravity, camera-relative steering, click-capture mouse look, V-toggle first/third person.
 - [ ] Should make the sky more realistic, instead of just a blue color.
 - [ ] Ability to place static objects in the Map Editor.
@@ -34,9 +48,9 @@
 
 
 
-# Old To-Do (Python Era ~):
+## Old To-Do (Python Era ~) (DO NOT USE! Python is dead.):
 
-## Fixes Needed:
+### Fixes Needed:
 - [x] Fix broken main:run → main:main entry point in pyproject.toml
 - [x] Fix missing Callable import in dashboardv5.py
 - [x] Fix incorrect orchestrator imports so package imports work reliably
@@ -69,7 +83,7 @@ bus.py:288-297,331-341: payload=payload, no copy. (Central Command Bus System)
 - [ ] history(limit=N) returns oldest N, not newest N (Central Command Bus System)
 
 
-## Command Bus System Problems:
+### Command Bus System Problems:
 - [ ] inventory.changed and game.tick are in bus_events.xml but have zero emitters. Next wiring: inventory_manager -> inventory.changed, gametime_manager -> game.tick.
 - [ ] list_subscriptions(include_internal=...) checks _mtt_diag_tap but nothing ever sets it — dead filter.
 - [ ] load_event_defs: empty registry isn't cached (if ... and _EVENT_DEFS), so missing file re-warns every emit. attach_world double-attach silently ignores new flags
@@ -77,5 +91,5 @@ bus.py:288-297,331-341: payload=payload, no copy. (Central Command Bus System)
 - [ ] No per-topic rate limit / spam guard — ecs.tick + ** bridge to output will flood dashboards. Keep bridge default-narrow, e.g. enable_output_bridge("player.**")
 
 
-## Rust <-> Python Bridge (`launcher/`)
+### Rust <-> Python Bridge (`launcher/`)
 - [ ] Confirm what happens if the python bridge dies. Should handle it gracefully and possibly auto restart it? :D
