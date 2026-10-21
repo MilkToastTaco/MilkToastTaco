@@ -9,6 +9,8 @@
 - [ ] Make the World Editor open where the player is, instead of on the other side of the map.
 - [ ] Make the Speedometer HUD hide when the world editor is opened (Right now it overlaps with the editor UI)
 - [ ] Add a small light to where the small explosion is (when a machine gun bullet impacts somthing). Right now if its dark, you cant see the explosions unless there within the light area of the player because its dark.
+- [ ] Add a new category to the `C` Configuration menu called `Time`, so you can configure default time speed, default time (the time the game starts at when you first load), etc.
+
 
 # Misc (Rust):
 - [ ] Create a new TEST_ALL system for the new Rust based game versions. (Like the old Python versions had)
