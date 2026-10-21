@@ -353,7 +353,7 @@ fn editor_camera_system(
     mut contexts: EguiContexts,
     mut was_active: Local<bool>,
 ) {
-    let Ok((camera, cam_xform, mut transform, mut projection)) = cameras.single_mut() else {
+    let Ok((_camera, _cam_xform, mut transform, mut projection)) = cameras.single_mut() else {
         return;
     };
     let Projection::Orthographic(proj) = projection.as_mut() else {
@@ -430,27 +430,31 @@ fn editor_camera_system(
     }
     if zoom != 0.0 && !over_ui && !brush_mode {
         let old_scale = proj.scale;
-        let new_scale = (old_scale * (1.0 - 0.12 * zoom).exp()).clamp(0.1, 8.0);
-        // Zoom about the cursor: keep the world point under the mouse fixed
-        // so drawing stays where you point while zooming in on detail.
+        let new_scale = wheel_zoom_step(old_scale, zoom);
+        // Zoom about the cursor: keep the world point under the mouse
+        // fixed, so drawing stays where you point while zooming in.
+        //
+        // The ortho camera maps one world unit to one pixel at scale 1
+        // (Bevy's WindowSize scaling mode), so the world point under the
+        // cursor is `camera + offset / scale`. It is computed by hand
+        // because `Camera::viewport_to_world_2d` uses the camera's
+        // CACHED matrix (rebuilt once a frame), which would make both
+        // reads identical and the anchor a no-op.
         if let Ok(window) = windows.single() {
             if let Some(cursor) = window.cursor_position() {
-                if let Ok(before) = camera.viewport_to_world_2d(cam_xform, cursor) {
-                    proj.scale = new_scale;
-                    if let Ok(after) = camera.viewport_to_world_2d(cam_xform, cursor) {
-                        let delta = before - after;
-                        transform.translation.x += delta.x;
-                        transform.translation.y += delta.y;
-                    }
-                } else {
-                    proj.scale = new_scale;
-                }
-            } else {
-                proj.scale = new_scale;
+                let size = Vec2::new(window.width() as f32, window.height() as f32);
+                let center = size * 0.5;
+                // Screen Y runs down, world Y runs up.
+                let offset = Vec2::new(cursor.x - center.x, center.y - cursor.y);
+                let cam = transform.translation.truncate();
+                let before = cam + offset / old_scale;
+                let after = cam + offset / new_scale;
+                let delta = before - after;
+                transform.translation.x += delta.x;
+                transform.translation.y += delta.y;
             }
-        } else {
-            proj.scale = new_scale;
         }
+        proj.scale = new_scale;
     }
 }
 
@@ -470,6 +474,21 @@ fn keyboard_zoom_step(scale: f32, zoom_in: bool, dt: f32) -> f32 {
         scale * rate.exp()
     };
     next.clamp(0.1, 8.0)
+}
+
+// Wheel zoom step: `exp(-STEP * wheel)` per notch, clamped to 0.1..8.0.
+//
+// The exponent is the WHOLE factor. Writing it as
+// `(1.0 - 0.12 * wheel).exp()` gives exp(1.12) = 3.06x for a SINGLE
+// notch, which slammed the zoom to the 8.0 maximum on the first scroll
+// and made zooming back in impossible (every zoom-in clamped at the top
+// too). Pure — unit-tested below.
+pub fn wheel_zoom_step(scale: f32, wheel: f32) -> f32 {
+    const ZOOM_STEP: f32 = 0.12;
+    if !wheel.is_finite() || !scale.is_finite() {
+        return scale;
+    }
+    (scale * (-ZOOM_STEP * wheel).exp()).clamp(0.1, 8.0)
 }
 
 // Average of every control point (origin when the map is empty).
@@ -2513,6 +2532,40 @@ mod map_editor_tests {
             editor_focus(&players, &two_road_map()),
             Vec2::new(200.0, 200.0)
         );
+    }
+
+    #[test]
+    fn wheel_zoom_steps_gently_in_both_directions() {
+        // One notch out is a gentle ~13% wider view (the old formula
+        // jumped 3x and slammed the zoom to its maximum).
+        let out = wheel_zoom_step(1.0, -1.0);
+        assert!((out - 1.1275).abs() < 0.001, "one notch out: {out}");
+        let inward = wheel_zoom_step(1.0, 1.0);
+        assert!((inward - 0.8869).abs() < 0.001, "one notch in: {inward}");
+    }
+
+    #[test]
+    fn zooming_out_and_back_returns_to_the_start() {
+        // The regression: zoom out, then zoom back in, and the scale must
+        // come back (it used to clamp at the maximum and stay there).
+        let mut scale = 1.0;
+        for _ in 0..5 {
+            scale = wheel_zoom_step(scale, -1.0);
+        }
+        assert!(scale > 1.5, "should have zoomed out: {scale}");
+        for _ in 0..5 {
+            scale = wheel_zoom_step(scale, 1.0);
+        }
+        assert!((scale - 1.0).abs() < 0.001, "did not come back: {scale}");
+    }
+
+    #[test]
+    fn wheel_zoom_stays_inside_its_limits() {
+        assert!(wheel_zoom_step(8.0, -1.0) <= 8.0);
+        assert!(wheel_zoom_step(0.1, 1.0) >= 0.1);
+        // A garbage wheel delta must not produce a broken scale.
+        assert!(wheel_zoom_step(1.0, 0.0).is_finite());
+        assert!(wheel_zoom_step(1.0, f32::NAN).is_finite());
     }
 
     #[test]
