@@ -490,8 +490,7 @@ fn config_menu_system(
     mut save_status: ResMut<ConfigSaveStatus>,
     mut pending_save: Local<bool>,
     mut contexts: EguiContexts,
-    clock: Option<Res<crate::day_cycle::TimeOfDay>>,
-    mut clock_mut: Option<ResMut<crate::day_cycle::TimeOfDay>>,
+    mut clock: Option<ResMut<crate::day_cycle::TimeOfDay>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if keys.just_pressed(KeyCode::KeyC) && !ctx.text_edit_focused() {
@@ -718,7 +717,7 @@ fn config_menu_system(
                                     ));
                                 }
                                 if ui.button("Jump to start time").clicked() {
-                                    if let Some(clock) = clock_mut.as_mut() {
+                                    if let Some(clock) = clock.as_mut() {
                                         clock.time_hours = crate::day_cycle::wrap_time(time.start_hour);
                                         changed = true;
                                     }
