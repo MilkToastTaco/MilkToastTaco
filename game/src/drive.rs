@@ -528,6 +528,21 @@ impl Plugin for DrivePlugin {
     }
 }
 
+// The player's body + their own rig: the driving params, the art offset
+// and the headlight mount all come from THEIR vehicle.
+type PlayerBodies<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static crate::players::Player,
+        &'static crate::players::PlayerInputSource,
+        &'static crate::avatar::AvatarMode,
+        &'static mut DriveState,
+        Option<&'static crate::vehicles::PlayerVehicle>,
+    ),
+    With<crate::players::Player>,
+>;
+
 // Step every driving player's car from their own controller. Paused while
 // the Map Editor is open (its WASD pans the camera instead — driving
 // straight into your fresh spline would be rude). `R` re-parks every
@@ -542,22 +557,14 @@ fn drive_truck_system(
     mode: Option<Res<crate::map_editor::EditorMode>>,
     surfaces: Option<Res<crate::surfaces::SurfaceMap>>,
     surface_defs: Option<Res<crate::surfaces::SurfaceDefs>>,
-    mut players: Query<
-        (
-            &crate::players::Player,
-            &crate::players::PlayerInputSource,
-            &crate::avatar::AvatarMode,
-            &mut DriveState,
-        ),
-        With<crate::players::Player>,
-    >,
+    mut players: PlayerBodies,
 ) {
     if mode.as_ref().is_some_and(|m| m.active) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyR) {
         let n = players.iter().count();
-        for (player, _, _, mut state) in &mut players {
+        for (player, _, _, mut state, _) in &mut players {
             let home = crate::players::spawn_pos(player.id.index(), n);
             *state = DriveState {
                 pos: home,
@@ -566,10 +573,18 @@ fn drive_truck_system(
         }
         return;
     }
-    for (_, source, avatar, mut state) in &mut players {
+    for (_, source, avatar, mut state, vehicle) in &mut players {
         if avatar.on_foot() {
             continue;
         }
+        // Each player drives THEIR rig: the handling params come from the
+        // player's own vehicle (a per-player component), falling back to
+        // the game-wide default for a player whose vehicle has not been
+        // seeded yet.
+        let params = vehicle
+            .as_ref()
+            .map(|vehicle| vehicle.params)
+            .unwrap_or(*params);
         // What are the tyres standing on? (Gravel and dirt hold less grip
         // and scrub off speed faster than tarmac — see `crate::surfaces`.)
         let surface = match (surfaces.as_ref(), surface_defs.as_ref()) {
@@ -590,19 +605,31 @@ fn drive_truck_system(
 // (position + yaw with the per-vehicle art-facing offset). Runs after
 // [`drive_truck_system`] (chained).
 fn sync_truck_transform_system(
-    players: Query<(&crate::players::Player, &DriveState)>,
+    players: Query<(
+        &crate::players::Player,
+        &DriveState,
+        Option<&crate::vehicles::PlayerVehicle>,
+    )>,
     visual: Res<DriveVisual>,
     mut query: Query<(&PlayerTruck, &mut Transform)>,
 ) {
-    let poses: Vec<(crate::players::PlayerId, Vec2, f32)> = players
+    let poses: Vec<(crate::players::PlayerId, Vec2, f32, f32)> = players
         .iter()
-        .map(|(p, s)| (p.id, s.pos, s.heading))
+        .map(|(p, s, vehicle)| {
+            // Each rig faces its own way (the art offset is per vehicle).
+            let base_rotation = vehicle
+                .map(|vehicle| vehicle.visual.base_rotation)
+                .unwrap_or(visual.base_rotation);
+            (p.id, s.pos, s.heading, base_rotation)
+        })
         .collect();
     for (truck, mut transform) in &mut query {
-        if let Some((_, pos, heading)) = poses.iter().find(|(id, _, _)| *id == truck.owner) {
+        if let Some((_, pos, heading, base_rotation)) =
+            poses.iter().find(|(id, _, _, _)| *id == truck.owner)
+        {
             transform.translation.x = pos.x;
             transform.translation.y = pos.y;
-            transform.rotation = Quat::from_rotation_z(*heading + visual.base_rotation);
+            transform.rotation = Quat::from_rotation_z(*heading + base_rotation);
         }
     }
 }

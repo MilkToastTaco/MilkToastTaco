@@ -15,9 +15,11 @@ use crate::config::{ConfigMenuOpen, HudSettings};
 use crate::drive::DriveState;
 use crate::inventory::InventoryUiOpen;
 use crate::map_editor::EditorMode;
-use crate::players::{MultiplayerMenuOpen, Player, PlayerColor, PlayerInputSource, PlayersRoster};
+use crate::players::{
+    MultiplayerMenuOpen, Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster,
+};
 use crate::status::PlayerStatus;
-use crate::vehicles::{CurrentVehicle, SwitchVehicle, VehicleCatalog};
+use crate::vehicles::{CurrentVehicle, PlayerVehicle, SwitchVehicle, VehicleCatalog};
 use crate::walk::WalkState;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -44,18 +46,26 @@ impl Plugin for OverlayPlugin {
     }
 }
 
+// The player bodies the HUD reads (one row per couch player).
+type OverlayPlayers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Player,
+        &'static PlayerInputSource,
+        &'static AvatarMode,
+        &'static DriveState,
+        &'static PlayerStatus,
+        &'static PlayerColor,
+        Option<&'static PlayerVehicle>,
+    ),
+>;
+
 // Compact floating HUD and navigation controls; one surface for the whole
 // session regardless of the number of couch players.
 #[allow(clippy::too_many_arguments)]
 fn overlay_ui_system(
-    players: Query<(
-        &Player,
-        &PlayerInputSource,
-        &AvatarMode,
-        &DriveState,
-        &PlayerStatus,
-        &PlayerColor,
-    )>,
+    players: OverlayPlayers,
     roster: Option<Res<PlayersRoster>>,
     catalog: Option<Res<VehicleCatalog>>,
     current: Option<Res<CurrentVehicle>>,
@@ -74,10 +84,23 @@ fn overlay_ui_system(
     let ctx = contexts.ctx_mut()?;
     let viewport = ctx.viewport_rect();
 
-    let current_name = current
-        .as_ref()
-        .and_then(|c| catalog.as_ref()?.get(&c.id))
+    // The rig name in the tray: the keyboard player's own vehicle (each
+    // player owns theirs — the label must not claim someone else's truck).
+    let keyboard_player = roster.as_ref().and_then(|roster| roster.keyboard_holder());
+    let current_name = players
+        .iter()
+        .find(|(player, .., vehicle)| {
+            Some(player.id) == keyboard_player && vehicle.is_some()
+        })
+        .and_then(|(_, _, _, _, _, _, vehicle)| vehicle.map(|vehicle| vehicle.id.clone()))
+        .and_then(|id| catalog.as_ref()?.get(&id))
         .map(|e| e.name.clone())
+        .or_else(|| {
+            current
+                .as_ref()
+                .and_then(|c| catalog.as_ref()?.get(&c.id))
+                .map(|e| e.name.clone())
+        })
         .unwrap_or_else(|| "Ram 2500".to_string());
     let scale = settings.scale;
     // The World Editor's panel owns the left edge of the screen — the same
@@ -150,7 +173,7 @@ fn overlay_ui_system(
     if (settings.show_speedometer || settings.show_health) && !editor_open {
         let mut rows: Vec<_> = players
             .iter()
-            .map(|(player, source, avatar, car, status, color)| {
+            .map(|(player, source, avatar, car, status, color, _vehicle)| {
                 (
                     player.id,
                     *source,
@@ -276,10 +299,15 @@ fn overlay_ui_system(
 // Vehicle switcher window (`V` or the top-bar button): scrollable roster
 // with per-vehicle feel + art state. Own system so the overlay stays under
 // Bevy's 16-param system cap.
+//
+// The menu acts for ONE player — the keyboard holder (the only one who
+// can open it with a key), else the first live player. Their own truck
+// changes; nobody else's does.
 fn vehicle_menu_system(
     keys: Res<ButtonInput<KeyCode>>,
     catalog: Option<Res<VehicleCatalog>>,
-    current: Option<Res<CurrentVehicle>>,
+    roster: Option<Res<PlayersRoster>>,
+    players: Query<(&Player, Option<&PlayerVehicle>)>,
     mut menu_open: ResMut<VehicleMenuOpen>,
     mut switch: MessageWriter<SwitchVehicle>,
     mut contexts: EguiContexts,
@@ -292,6 +320,21 @@ fn vehicle_menu_system(
     }
     let ctx = contexts.ctx_mut()?;
     let catalog_len = catalog.as_ref().map(|c| c.len()).unwrap_or(0);
+    // Who does the menu drive for?
+    let ids: Vec<PlayerId> = players.iter().map(|(player, _)| player.id).collect();
+    let target = roster
+        .as_ref()
+        .and_then(|roster| roster.keyboard_holder())
+        .filter(|id| ids.contains(id))
+        .or_else(|| ids.first().copied());
+    // The rig that player currently drives (their own, not the world's).
+    let current_id: Option<String> = target
+        .and_then(|id| {
+            players
+                .iter()
+                .find(|(player, _)| player.id == id)
+                .and_then(|(_, vehicle)| vehicle.map(|vehicle| vehicle.id.clone()))
+        });
     let mut close = false;
     let mut want: Option<String> = None;
     egui::Window::new(format!("Vehicles ({catalog_len}) — V to close"))
@@ -301,15 +344,18 @@ fn vehicle_menu_system(
         .resizable(true)
         .show(ctx, |ui| {
             ui.small("WASD/arrows drive · switching keeps position, zeroes speed.");
+            if let Some(target) = target {
+                ui.small(format!("Driving rig for P{}.", target.index() + 1));
+            }
             ui.separator();
-            match (catalog.as_ref(), current.as_ref()) {
+            match (catalog.as_ref(), current_id.as_ref()) {
                 (Some(catalog), Some(current)) => {
                     egui::ScrollArea::vertical()
                         .id_salt("mtt_vehicle_roster")
                         .max_height(150.0)
                         .show(ui, |ui| {
                             for entry in &catalog.entries {
-                                let is_current = entry.id == current.id;
+                                let is_current = entry.id == *current;
                                 ui.horizontal(|ui| {
                                     ui.vertical(|ui| {
                                         ui.horizontal(|ui| {
@@ -386,7 +432,10 @@ fn vehicle_menu_system(
             });
         });
     if let Some(id) = want {
-        switch.write(SwitchVehicle(id));
+        // Only the target player's rig changes.
+        if let Some(owner) = target {
+            switch.write(SwitchVehicle::new(owner, id));
+        }
     }
     if close {
         menu_open.0 = false;

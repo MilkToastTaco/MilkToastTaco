@@ -4,9 +4,14 @@
 //! `game/systems/gameplay/vehicle_system/`) and the Bevy freeroam world:
 //! - [`VehicleCatalog`] lists every `data/vehicles/*/*.xml` def with its
 //!   resolved arcade tuning ([`DriveParams`]) + top-down art path.
-//! - [`CurrentVehicle`] names the actively-driven entry.
-//! - [`SwitchVehicle`] messages request a switch (sent by the overlay
-//!   vehicle menu, or any future shop/garage UI).
+//! - [`PlayerVehicle`] is the per-player vehicle state (one per player
+//!   entity): which rig they drive, how it drives, how it looks and
+//!   where its headlight hangs. Every couch player owns their own —
+//!   switching rigs never touches anyone else's truck.
+//! - [`CurrentVehicle`] is the game-wide default (the rig a player starts
+//!   with, and the fallback for a player with no [`PlayerVehicle`] yet).
+//! - [`SwitchVehicle`] messages request a switch for ONE player (sent by
+//!   the overlay vehicle menu, or any future shop/garage UI).
 //! - [`VehiclesPlugin`] builds the catalog at startup, honours the
 //!   `--vehicle <stem>` CLI override, and keeps params + sprite in sync.
 //!
@@ -21,6 +26,7 @@ use crate::vehicle_system::vehicle_arcade::{self, ArcadeSpec};
 use crate::vehicle_system::vehicle_defs::VehicleDef;
 use crate::vehicle_system::vehicle_system::{VehicleSystem, discover_data_dir};
 use bevy::prelude::*;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -77,8 +83,9 @@ impl VehicleCatalog {
     }
 }
 
-// Actively-driven vehicle. `generation` bumps on every switch so the
-// visual-sync system can re-texture the sprite exactly once per change.
+// Actively-driven vehicle (the game-wide default). `generation` bumps on
+// every switch so the visual-sync system can re-texture the sprite exactly
+// once per change.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct CurrentVehicle {
     pub id: String,
@@ -86,10 +93,61 @@ pub struct CurrentVehicle {
     pub generation: u64,
 }
 
-// Request a switch to another catalog entry by id (case-insensitive).
-// Unknown ids are ignored (with a warning) — never a crash.
+// One player's own vehicle — the per-player state of the garage. A
+// component on the player entity (see `crate::players`), so every couch
+// player owns their rig: switching trucks never re-tunes anyone else's
+// car, and the driving model, the sprite and the headlight all read
+// THEIR vehicle.
+//
+// The game-wide [`CurrentVehicle`] is the default a player starts with
+// (and the fallback for a player whose component has not been seeded
+// yet).
+#[derive(Component, Debug, Clone)]
+pub struct PlayerVehicle {
+    pub id: String,
+    pub index: usize,
+    /// Bumped on every switch (the sprite sync watches it).
+    pub generation: u64,
+    /// How this rig drives (per vehicle, not per world).
+    pub params: DriveParams,
+    /// How this rig looks (sprite scale + art rotation).
+    pub visual: DriveVisual,
+    /// Where this rig's headlight hangs.
+    pub mount: HeadlightMount,
+}
+
+impl PlayerVehicle {
+    // Seed a player's vehicle from the game-wide default.
+    pub fn from_default(default: &CurrentVehicle, params: &DriveParams, visual: &DriveVisual, mount: &HeadlightMount) -> Self {
+        PlayerVehicle {
+            id: default.id.clone(),
+            index: default.index,
+            generation: default.generation,
+            params: *params,
+            visual: *visual,
+            mount: *mount,
+        }
+    }
+}
+
+// Request a switch to another catalog entry by id (case-insensitive) for
+// ONE player. Unknown ids are ignored (with a warning) — never a crash.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
-pub struct SwitchVehicle(pub String);
+pub struct SwitchVehicle {
+    /// Who is switching (their own truck changes, nobody else's).
+    pub owner: crate::players::PlayerId,
+    /// The catalog id to switch to.
+    pub id: String,
+}
+
+impl SwitchVehicle {
+    pub fn new(owner: crate::players::PlayerId, id: impl Into<String>) -> Self {
+        SwitchVehicle {
+            owner,
+            id: id.into(),
+        }
+    }
+}
 
 // Bevy plugin: builds the catalog, honours `--vehicle`, owns switching +
 // sprite re-texturing.
@@ -100,7 +158,14 @@ impl Plugin for VehiclesPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SwitchVehicle>()
             .add_systems(Startup, setup_catalog)
-            .add_systems(Update, (switch_vehicle_system, sync_vehicle_visual_system));
+            .add_systems(
+                Update,
+                (
+                    ensure_player_vehicles,
+                    switch_vehicle_system,
+                    sync_vehicle_visual_system,
+                ),
+            );
     }
 }
 
@@ -129,85 +194,115 @@ fn setup_catalog(
     });
 }
 
-// Switch requests from the overlay menu: params + visual + current follow
-// the new entry; speed is zeroed (pos/heading kept) so a hauler never
-// inherits a hatchback's velocity.
+// Every player owns a vehicle: seed the ones that do not have one yet
+// (covers startup + lobby joins — no ordering dance with the scene's
+// spawner). The seed comes from the game-wide default, so a fresh player
+// drives the same rig the single-player game starts with.
+fn ensure_player_vehicles(
+    mut commands: Commands,
+    default: Option<Res<CurrentVehicle>>,
+    params: Res<DriveParams>,
+    visual: Res<DriveVisual>,
+    mount: Res<HeadlightMount>,
+    missing: Query<Entity, (With<crate::players::Player>, Without<PlayerVehicle>)>,
+) {
+    if missing.is_empty() {
+        return;
+    }
+    let Some(default) = default.as_ref() else {
+        return;
+    };
+    for entity in &missing {
+        commands
+            .entity(entity)
+            .insert(PlayerVehicle::from_default(default, &params, &visual, &mount));
+    }
+}
+
+// Switch requests from the overlay menu: the requesting player's rig
+// changes (params + visual + headlight mount follow the new entry) and
+// their speed is zeroed (pos/heading kept) so a hauler never inherits a
+// hatchback's velocity. Nobody else's truck is touched.
 fn switch_vehicle_system(
     mut messages: MessageReader<SwitchVehicle>,
     catalog: Option<Res<VehicleCatalog>>,
-    mut current: Option<ResMut<CurrentVehicle>>,
-    mut params: Option<ResMut<DriveParams>>,
-    mut visual: Option<ResMut<DriveVisual>>,
-    mut mount: Option<ResMut<HeadlightMount>>,
-    mut players: Query<&mut DriveState, With<crate::players::Player>>,
+    mut players: Query<(
+        &crate::players::Player,
+        &mut PlayerVehicle,
+        &mut DriveState,
+    )>,
 ) {
-    let (Some(catalog), Some(current), Some(params), Some(visual), Some(mount)) = (
-        catalog.as_ref(),
-        current.as_mut(),
-        params.as_mut(),
-        visual.as_mut(),
-        mount.as_mut(),
-    ) else {
+    let Some(catalog) = catalog.as_ref() else {
         for _ in messages.read() {}
         return;
     };
     for msg in messages.read() {
-        let want = msg.0.trim();
+        let want = msg.id.trim();
         if want.is_empty() {
             continue;
         }
-        match catalog.index_of(want) {
-            None => {
-                bevy::log::warn!("SwitchVehicle: unknown vehicle '{want}' ignored");
+        let Some(index) = catalog.index_of(want) else {
+            bevy::log::warn!("SwitchVehicle: unknown vehicle '{want}' ignored");
+            continue;
+        };
+        let entry = &catalog.entries[index];
+        let mut switched = false;
+        for (player, mut vehicle, mut state) in &mut players {
+            if player.id != msg.owner || vehicle.id == entry.id {
+                continue;
             }
-            Some(i) => {
-                if catalog.entries[i].id == current.id {
-                    continue;
-                }
-                let entry = &catalog.entries[i];
-                current.id = entry.id.clone();
-                current.index = i;
-                current.generation = current.generation.wrapping_add(1);
-                params.set_if_neq(entry.params);
-                visual.scale = entry.sprite_scale;
-                visual.base_rotation = entry.sprite_rotation_deg.to_radians();
-                mount.set_if_neq(entry.headlight);
-                // Shared garage for now: every player's car re-tunes + stops
-                // (pos/heading kept). Per-player garages come later.
-                for mut state in &mut players {
-                    state.speed = 0.0;
-                    state.vel = bevy::prelude::Vec2::ZERO;
-                }
-                bevy::log::info!("Switched to vehicle '{}' ({})", entry.name, entry.id);
-            }
+            vehicle.id = entry.id.clone();
+            vehicle.index = index;
+            vehicle.generation = vehicle.generation.wrapping_add(1);
+            vehicle.params = entry.params;
+            vehicle.visual.scale = entry.sprite_scale;
+            vehicle.visual.base_rotation = entry.sprite_rotation_deg.to_radians();
+            vehicle.mount = entry.headlight;
+            // A different rig under you = no inherited velocity.
+            state.speed = 0.0;
+            state.vel = bevy::prelude::Vec2::ZERO;
+            switched = true;
+            bevy::log::info!(
+                "Player {} switched to vehicle '{}' ({})",
+                player.id.index() + 1,
+                entry.name,
+                entry.id
+            );
         }
+        let _ = switched;
     }
 }
 
-// Re-texture + resize the player sprite when the generation bumps (i.e.
-// exactly once per switch). Runs every frame but early-outs cheaply.
+// Re-texture + resize a player's truck sprite when THEIR vehicle
+// generation bumps (i.e. exactly once per switch). Runs every frame but
+// early-outs cheaply.
 fn sync_vehicle_visual_system(
-    current: Option<Res<CurrentVehicle>>,
     catalog: Option<Res<VehicleCatalog>>,
     asset_server: Res<AssetServer>,
-    mut query: Query<(&mut Sprite, &mut Transform), With<PlayerTruck>>,
-    mut last_seen: Local<u64>,
+    vehicles: Query<(&crate::players::Player, &PlayerVehicle)>,
+    mut sprites: Query<(&PlayerTruck, &mut Sprite, &mut Transform)>,
+    mut last_seen: Local<HashMap<crate::players::PlayerId, u64>>,
 ) {
-    let (Some(current), Some(catalog)) = (current.as_ref(), catalog.as_ref()) else {
+    let Some(catalog) = catalog.as_ref() else {
         return;
     };
-    if !current.is_changed() && *last_seen == current.generation {
-        return;
-    }
-    *last_seen = current.generation;
-    let Some(entry) = catalog.get(&current.id) else {
-        return;
-    };
-    let handle: Handle<Image> = asset_server.load(entry.asset_file.clone());
-    for (mut sprite, mut transform) in &mut query {
-        sprite.image = handle.clone();
-        sprite.custom_size = Some(TRUCK_SIZE * entry.sprite_scale);
-        let _ = &mut transform;
+    for (player, vehicle) in &vehicles {
+        let seen = last_seen.entry(player.id).or_insert(vehicle.generation);
+        if *seen == vehicle.generation {
+            continue;
+        }
+        *seen = vehicle.generation;
+        let Some(entry) = catalog.get(&vehicle.id) else {
+            continue;
+        };
+        let handle: Handle<Image> = asset_server.load(entry.asset_file.clone());
+        for (truck, mut sprite, _transform) in &mut sprites {
+            if truck.owner != player.id {
+                continue;
+            }
+            sprite.image = handle.clone();
+            sprite.custom_size = Some(TRUCK_SIZE * entry.sprite_scale);
+        }
     }
 }
 
@@ -469,6 +564,132 @@ mod vehicles_tests {
         let entry = entry_from_def(&def, &test_assets_dir());
         assert_eq!(entry.asset_file, DEFAULT_VEHICLE_FILE);
         assert!(entry.uses_fallback_art);
+    }
+
+    // --- per-player garage -------------------------------------------------
+
+    // A hand-made catalog with two rigs, so the switch test does not need
+    // the real data files.
+    fn two_rig_catalog() -> VehicleCatalog {
+        let mut params = DriveParams::default();
+        params.max_forward = 400.0;
+        let mut other = params;
+        other.max_forward = 300.0;
+        VehicleCatalog {
+            entries: vec![
+                VehicleEntry {
+                    id: "rig_a".to_string(),
+                    name: "Rig A".to_string(),
+                    category: "test".to_string(),
+                    family: "rig".to_string(),
+                    year: None,
+                    description: String::new(),
+                    asset_file: DEFAULT_VEHICLE_FILE.to_string(),
+                    uses_fallback_art: false,
+                    params,
+                    sprite_scale: 1.0,
+                    sprite_rotation_deg: -180.0,
+                    headlight: HeadlightMount::default(),
+                    top_speed_kmh: 120.0,
+                    mass_kg: 1500.0,
+                },
+                VehicleEntry {
+                    id: "rig_b".to_string(),
+                    name: "Rig B".to_string(),
+                    category: "test".to_string(),
+                    family: "rig".to_string(),
+                    year: None,
+                    description: String::new(),
+                    asset_file: DEFAULT_VEHICLE_FILE.to_string(),
+                    uses_fallback_art: false,
+                    params: other,
+                    sprite_scale: 1.2,
+                    sprite_rotation_deg: -180.0,
+                    headlight: HeadlightMount::default(),
+                    top_speed_kmh: 90.0,
+                    mass_kg: 2500.0,
+                },
+            ],
+        }
+    }
+
+    fn rig_a_vehicle() -> PlayerVehicle {
+        PlayerVehicle {
+            id: "rig_a".to_string(),
+            index: 0,
+            generation: 0,
+            params: DriveParams::default(),
+            visual: DriveVisual::default(),
+            mount: HeadlightMount::default(),
+        }
+    }
+
+    #[test]
+    fn switching_one_player_leaves_the_others_rig_alone() {
+        // The couch garage: two players, two rigs. Switching one player's
+        // truck must not re-tune or re-skin anybody else's.
+        use crate::players::{Player, PlayerId};
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins);
+        app.add_message::<SwitchVehicle>();
+        app.add_systems(Update, switch_vehicle_system);
+        app.insert_resource(two_rig_catalog());
+        let p1 = app
+            .world_mut()
+            .spawn((
+                Player { id: PlayerId(0) },
+                rig_a_vehicle(),
+                DriveState {
+                    speed: 120.0,
+                    ..Default::default()
+                },
+            ))
+            .id();
+        let p2 = app
+            .world_mut()
+            .spawn((
+                Player { id: PlayerId(1) },
+                rig_a_vehicle(),
+                DriveState::default(),
+            ))
+            .id();
+
+        app.world_mut()
+            .write_message(SwitchVehicle::new(PlayerId(0), "rig_b"));
+        app.update();
+
+        let first = app.world().get::<PlayerVehicle>(p1).expect("p1 vehicle");
+        let second = app.world().get::<PlayerVehicle>(p2).expect("p2 vehicle");
+        assert_eq!(first.id, "rig_b", "the switching player changed rig");
+        assert_eq!(second.id, "rig_a", "the other player kept their rig");
+        // The new rig's tuning came with the switch.
+        assert!((first.params.max_forward - 300.0).abs() < 1e-4);
+        // And the switch stopped the switching player's car (no inherited
+        // velocity into a different rig).
+        assert_eq!(app.world().get::<DriveState>(p1).expect("p1 state").speed, 0.0);
+        // The other player never even moved.
+        assert_eq!(app.world().get::<DriveState>(p2).expect("p2 state").speed, 0.0);
+    }
+
+    #[test]
+    fn an_unknown_rig_is_ignored() {
+        use crate::players::{Player, PlayerId};
+        let mut app = App::new();
+        app.add_plugins(bevy::MinimalPlugins);
+        app.add_message::<SwitchVehicle>();
+        app.add_systems(Update, switch_vehicle_system);
+        app.insert_resource(two_rig_catalog());
+        let p1 = app
+            .world_mut()
+            .spawn((Player { id: PlayerId(0) }, rig_a_vehicle(), DriveState::default()))
+            .id();
+        app.world_mut()
+            .write_message(SwitchVehicle::new(PlayerId(0), "no_such_rig"));
+        app.update();
+        assert_eq!(
+            app.world().get::<PlayerVehicle>(p1).expect("p1 vehicle").id,
+            "rig_a"
+        );
     }
 
     #[test]

@@ -27,6 +27,10 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
     cam, Ram 2500 sprite from the root `assets/` dir, shadow plate
     (missing-art fallback), faint motion-reference dots on the flat
     ground, spawn marker, Esc-to-quit.
+  - `src/vehicles.rs` — the drivable roster (real `data/vehicles/` defs +
+    per-vehicle arcade tuning + art fallback) and the **per-player garage**
+    (`PlayerVehicle`: each couch player owns their rig — handling, art and
+    headlight — and the `V` menu only switches the keyboard player's).
   - `src/overlay.rs` — compact floating HUD (`OverlayPlugin`): per-player
     digital speedometer cards, a single action tray, and player nametags.
   - `src/config.rs` — the `C` configuration menu (HUD / Vehicle Handling /

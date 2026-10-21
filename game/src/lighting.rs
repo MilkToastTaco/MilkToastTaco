@@ -697,24 +697,35 @@ fn sync_ambient(
 // comment). Slots with no live player stay dark.
 fn follow_truck_headlight(
     players: Query<
-        (&crate::players::Player, &crate::drive::DriveState, &PlayerLights),
+        (
+            &crate::players::Player,
+            &crate::drive::DriveState,
+            &PlayerLights,
+            Option<&crate::vehicles::PlayerVehicle>,
+        ),
         With<crate::players::Player>,
     >,
     clock: Res<TimeOfDay>,
     mount: Res<HeadlightMount>,
     mut query: Query<(&HeadlightCone, &mut Transform, &mut PointLight2d)>,
 ) {
-    let cars: Vec<(crate::players::PlayerId, Vec2, f32, HeadlightMode)> = players
+    let cars: Vec<(crate::players::PlayerId, Vec2, f32, HeadlightMode, HeadlightMount)> = players
         .iter()
-        .map(|(p, c, l)| (p.id, c.pos, c.heading, l.headlight))
+        .map(|(p, c, l, vehicle)| {
+            // Each rig hangs its own headlight (the mount is per vehicle).
+            let mount = vehicle
+                .map(|vehicle| vehicle.mount)
+                .unwrap_or(*mount);
+            (p.id, c.pos, c.heading, l.headlight, mount)
+        })
         .collect();
     for (cone, mut transform, mut light) in &mut query {
-        match cars.iter().find(|(id, _, _, _)| *id == cone.owner) {
+        match cars.iter().find(|(id, _, _, _, _)| *id == cone.owner) {
             None => {
                 light.intensity = 0.0;
             }
-            Some((_, pos, heading, mode)) => {
-                let origin = headlight_origin(*pos, *heading, &mount);
+            Some((_, pos, heading, mode, mount)) => {
+                let origin = headlight_origin(*pos, *heading, mount);
                 transform.translation.x = origin.x;
                 transform.translation.y = origin.y;
                 transform.rotation = Quat::from_rotation_z(*heading - PI / 2.0);

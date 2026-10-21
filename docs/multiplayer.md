@@ -99,16 +99,17 @@ Single-player is just a 1-roster. These rules keep it that way:
    on the player entity — see [`player_status.md`](player_status.md). Future
    arms (stamina, buffs, …) follow the same shape: one component per
    concern, pure garbage-clamped helpers, HUD only reads.
-7. **Overlay stays under the 16-param system cap by splitting.** Session
+7. **The garage is per-player too.** `PlayerVehicle` (which rig, how it
+   drives, how it looks, where its headlight hangs) rides on the player
+   entity; the `V` menu switches the rig for the keyboard player only. The
+   game-wide `CurrentVehicle` is just the default a player starts with.
+8. **Overlay stays under the 16-param system cap by splitting.** Session
    bar + readout (`overlay_ui_system`), vehicle window (`vehicle_menu_system`
    sharing `VehicleMenuOpen`), nametags (`nametag_system`) — split again
    rather than stuffing one system.
 
 ## Still shared (next steps, in order)
 
-- **Garage:** `CurrentVehicle` + `DriveParams` + art are still global — the
-  `V` menu re-tunes everyone's car at once. Next: `CurrentVehicle` becomes
-  per-player (each couch player owns + tunes their own rig).
 - **Lighting prefs:** `DayNightCycle` switches stay global (one world, one
   sky) — correct as-is; only bodies/lights are per-player.
 - **Netplay:** roster + `PlayerId` + owner strings are the seam: a net
