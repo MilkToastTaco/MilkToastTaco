@@ -139,6 +139,20 @@ impl Plugin for WalkPlugin {
     }
 }
 
+// The walking player bodies (one row per couch player).
+type WalkPlayers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static crate::players::Player,
+        &'static crate::players::PlayerInputSource,
+        &'static crate::avatar::AvatarMode,
+        &'static mut WalkState,
+        Option<&'static crate::downed::Downed>,
+    ),
+    With<crate::players::Player>,
+>;
+
 // Step every on-foot player's walker from their own controller. Yields while
 // driving (the car owns that player's input) or while the Map Editor owns
 // the world. `R` re-parks every walking player's feet on their spawn ring.
@@ -148,22 +162,14 @@ fn walk_system(
     gamepads: Query<(Entity, &Gamepad)>,
     params: Res<WalkParams>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
-    mut players: Query<
-        (
-            &crate::players::Player,
-            &crate::players::PlayerInputSource,
-            &crate::avatar::AvatarMode,
-            &mut WalkState,
-        ),
-        With<crate::players::Player>,
-    >,
+    mut players: WalkPlayers,
 ) {
     if editor.as_ref().is_some_and(|m| m.active) {
         return;
     }
     if keys.just_pressed(KeyCode::KeyR) {
         let n = players.iter().count();
-        for (player, _, avatar, mut state) in &mut players {
+        for (player, _, avatar, mut state, _) in &mut players {
             if !avatar.on_foot() {
                 continue;
             }
@@ -175,8 +181,13 @@ fn walk_system(
         }
         return;
     }
-    for (_, source, avatar, mut state) in &mut players {
+    for (_, source, avatar, mut state, downed) in &mut players {
         if !avatar.on_foot() {
+            continue;
+        }
+        // A player who is down cannot walk (see `crate::downed`).
+        if downed.is_some() {
+            state.vel = Vec2::ZERO;
             continue;
         }
         state.step(

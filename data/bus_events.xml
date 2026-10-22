@@ -44,7 +44,20 @@
 
   <event topic="player.remove">
     <description>A player left / was removed.</description>
+    <field name="player_id" type="int" required="true" />  </event>
+
+  <!-- Knockdowns (see game/src/downed.rs). -->
+  <event topic="player.downed">
+    <description>A player ran out of health and went down.</description>
     <field name="player_id" type="int" required="true" />
+    <field name="respawn_seconds" type="float" required="false" />
+    <field name="fee" type="float" required="false" />
+  </event>
+
+  <event topic="player.respawned">
+    <description>A player came back after a knockdown.</description>
+    <field name="player_id" type="int" required="true" />
+    <field name="respawn_seconds" type="float" required="false" />
   </event>
 
   <!-- Economy (matches wallet/state shapes). -->

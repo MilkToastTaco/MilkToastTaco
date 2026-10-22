@@ -601,10 +601,6 @@ fn editor_pointer_system(
     mut camera_moves: Query<&mut Transform, With<Camera>>,
     mut contexts: EguiContexts,
     catalog: Option<Res<PropCatalog>>,
-    mut preview_props: Query<
-        (&crate::props::PreviewPropIndex, &mut Transform),
-        With<crate::props::PreviewPropTile>,
-    >,
     mut pan_anchor: Local<Option<Vec2>>,
     mut paint_last: Local<Option<Vec2>>,
 ) {
@@ -847,18 +843,11 @@ fn editor_pointer_system(
                         // (the snapshot was taken on grab above).
                         //
                         // The prop's own preview sprite is moved in place
-                        // (see the preview sprite query below) instead of
+                        // by the preview system (see there) instead of
                         // re-stamping the whole prop layer every frame,
                         // which is what made dragging lag.
                         state.unsaved_changes = true;
                         state.clear_armed = false;
-                        // Move the preview sprite of this prop in place.
-                        for (index, mut transform) in preview_props.iter_mut() {
-                            if index.0 == i {
-                                transform.translation.x = world.x;
-                                transform.translation.y = world.y;
-                            }
-                        }
                     }
                 } else if let Some(i) = state.selected_delivery_location {
                     if let Some(location) = state.map.delivery_locations.get_mut(i) {
@@ -1459,7 +1448,10 @@ fn live_road_preview_system(
     mut commands: Commands,
     preview_tiles: Query<(Entity, &PreviewRoadIndex), With<PreviewRoadTile>>,
     preview_terrain: Query<Entity, With<PreviewTerrainTile>>,
-    preview_props: Query<Entity, With<PreviewPropTile>>,
+    mut preview_props: Query<
+        (Entity, &crate::props::PreviewPropIndex, &mut Transform),
+        With<crate::props::PreviewPropTile>,
+    >,
     mut terrain_cache: ResMut<TerrainRenderCache>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -1476,7 +1468,7 @@ fn live_road_preview_system(
                 &mut commands,
                 preview_terrain.iter().collect::<Vec<_>>(),
             );
-            for entity in preview_props.iter() {
+            for (entity, _, _) in preview_props.iter() {
                 commands.entity(entity).despawn();
             }
         }
@@ -1543,10 +1535,9 @@ fn live_road_preview_system(
         else {
             return;
         };
-        for entity in preview_props.iter() {
+        for (entity, _, _) in preview_props.iter() {
             commands.entity(entity).despawn();
-        }
-        stamp_props(
+        }        stamp_props(
             &mut commands,
             catalog,
             pt,
@@ -1554,6 +1545,21 @@ fn live_road_preview_system(
             PropLayer::Preview,
         );
         last.props = state.props_revision;
+    }
+    // The prop being dragged: move its preview sprite in place. A drag
+    // does NOT re-stamp the prop layer (that is the editor lag), so the
+    // sprite follows the cursor here instead.
+    if state.dragging {
+        if let Some(index) = state.selected_prop {
+            if let Some(pos) = state.map.props.get(index).map(|prop| prop.pos) {
+                for (_, prop_index, mut transform) in preview_props.iter_mut() {
+                    if prop_index.0 == index {
+                        transform.translation.x = pos.x;
+                        transform.translation.y = pos.y;
+                    }
+                }
+            }
+        }
     }
 }
 

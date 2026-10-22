@@ -539,6 +539,7 @@ type PlayerBodies<'w, 's> = Query<
         &'static crate::avatar::AvatarMode,
         &'static mut DriveState,
         Option<&'static crate::vehicles::PlayerVehicle>,
+        Option<&'static crate::downed::Downed>,
     ),
     With<crate::players::Player>,
 >;
@@ -564,7 +565,7 @@ fn drive_truck_system(
     }
     if keys.just_pressed(KeyCode::KeyR) {
         let n = players.iter().count();
-        for (player, _, _, mut state, _) in &mut players {
+        for (player, _, _, mut state, _, _) in &mut players {
             let home = crate::players::spawn_pos(player.id.index(), n);
             *state = DriveState {
                 pos: home,
@@ -573,8 +574,14 @@ fn drive_truck_system(
         }
         return;
     }
-    for (_, source, avatar, mut state, vehicle) in &mut players {
+    for (_, source, avatar, mut state, vehicle, downed) in &mut players {
         if avatar.on_foot() {
+            continue;
+        }
+        // A player who is down cannot drive (see `crate::downed`).
+        if downed.is_some() {
+            state.speed = 0.0;
+            state.vel = Vec2::ZERO;
             continue;
         }
         // Each player drives THEIR rig: the handling params come from the

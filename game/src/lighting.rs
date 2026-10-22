@@ -63,9 +63,9 @@ pub const MOON_INTENSITY: f32 = 0.55;
 // is always extracted + visible; only its intensity pulses. Bright + tiny
 // so it kicks the night without white-ing out the aim.
 pub const MUZZLE_FLASH_COLOR: (u8, u8, u8) = (255, 200, 110);
-pub const MUZZLE_FLASH_RADIUS: f32 = 240.0;
-pub const MUZZLE_FLASH_INTENSITY: f32 = 4.0;
-pub const MUZZLE_FLASH_LIFETIME: f32 = 0.09;
+pub const MUZZLE_FLASH_RADIUS: f32 = 210.0;
+pub const MUZZLE_FLASH_INTENSITY: f32 = 2.4;
+pub const MUZZLE_FLASH_LIFETIME: f32 = 0.2;
 // Flash rides above the other small lights so the pop never z-fights the
 // lantern cone on the same frame.
 pub const MUZZLE_FLASH_Z: f32 = 6.0;
@@ -254,16 +254,21 @@ pub fn mode_wanted(mode: HeadlightMode, time_hours: f32) -> bool {
     }
 }
 
-// Muzzle-flash brightness mid-pop: linear fade from `peak` to 0 over
-// `lifetime`. Garbage/expired reads as dark (never NaN out). Pure.
-pub fn muzzle_flash_brightness(age: f32, lifetime: f32, peak: f32) -> f32 {
+// Pop-light brightness mid-pop: an eased fade from `peak` to 0 over
+// `lifetime`. The curve is quadratic (fast initial drop, long soft
+// tail) rather than linear: a linear pop reads as a harsh strobe (it
+// holds half its brightness for half its life), while the eased one
+// reads as a flash that settles. Garbage/expired reads as dark (never
+// NaN out). Pure.
+pub fn pop_brightness(age: f32, lifetime: f32, peak: f32) -> f32 {
     if !age.is_finite() || !lifetime.is_finite() || !peak.is_finite() {
         return 0.0;
     }
     if lifetime <= 0.0 || peak <= 0.0 || age < 0.0 || age >= lifetime {
         return 0.0;
     }
-    peak * (1.0 - age / lifetime)
+    let remaining = 1.0 - age / lifetime;
+    peak * remaining * remaining
 }
 
 // Whether this walker's vision omni should be lit: always on-foot only,
@@ -416,7 +421,7 @@ impl ImpactFlashPool {
 // it persists instead of spawning per shot). The gun bridge snaps the
 // transform to the muzzle tip + calls [`MuzzleFlash::kick`] on every shot;
 // the tick system fades `PointLight2d.intensity` via
-// `muzzle_flash_brightness` the rest of the time.
+// `pop_brightness` the rest of the time.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct MuzzleFlash {
     pub owner: crate::players::PlayerId,
@@ -857,7 +862,7 @@ fn follow_vision_light(
 }
 
 // Age every standing muzzle pop, fading its light linearly
-// (`muzzle_flash_brightness`). Never despawns — the bridge re-kicks to
+// (`pop_brightness`). Never despawns — the bridge re-kicks to
 // full bright on every shot, so rapid fire re-pops instead of churning
 // entities through the render pipeline. A disabled toggle pins the pop
 // dark (the leftover fade never leaks a frame). Garbage `dt` is ignored
@@ -880,7 +885,7 @@ fn tick_muzzle_flash(
         // Bounded age: past `lifetime` the pop is fully dark, so freeze
         // there instead of accumulating float error over a long session.
         pop.age = (pop.age + dt).min(pop.lifetime);
-        light.intensity = muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak);
+        light.intensity = pop_brightness(pop.age, pop.lifetime, pop.peak);
     }
 }
 
@@ -925,7 +930,7 @@ fn tick_impact_flashes(
         // Bounded age: past `lifetime` the pop is fully dark, so freeze
         // there instead of accumulating float error over a long session.
         pop.age = (pop.age + dt).min(pop.lifetime);
-        light.intensity = muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak);
+        light.intensity = pop_brightness(pop.age, pop.lifetime, pop.peak);
     }
 }
 
@@ -946,9 +951,16 @@ fn follow_moon_fill(
 
 // Tag shadow casters with Firefly occluders once: props get their catalog
 // `occluder_radius` circle (0 = no shadow — bushes, decals, cones stay
-// light), the truck + walker get body-sized shapes. Runs every frame but
+// light), the truck gets a body-sized rectangle. Runs every frame but
 // only touches entities missing the component (editor stamps new props).
 // Missing catalog/kind = no shadow (decor must never break lighting).
+//
+// WALKERS DELIBERATELY GET NO OCCLUDER. A walker's body sat exactly
+// inside their own lantern (and the line-of-sight omni), so their own
+// shadow was cast by a light that was inside it: the shadow edge
+// quantised against the low-resolution lightmap and the light flickered
+// while walking. The truck keeps its shadow (its headlights sit well
+// clear of the body).
 #[allow(clippy::type_complexity)]
 fn tag_occluders(
     mut commands: Commands,
@@ -958,7 +970,6 @@ fn tag_occluders(
     >,
     catalog: Option<Res<crate::props::PropCatalog>>,
     trucks: Query<Entity, (With<crate::drive::PlayerTruck>, Without<Occluder2d>)>,
-    walkers: Query<(Entity, &Visibility), (With<crate::walk::PlayerWalker>, Without<Occluder2d>)>,
 ) {
     for (entity, kind, vis) in &props {
         // Culled props (hidden by the view-distance culler) stay
@@ -986,17 +997,6 @@ fn tag_occluders(
         commands.entity(entity).insert(
             Occluder2d::rectangle(150.0, 66.0).with_z_sorting(true),
         );
-    }
-    for (entity, vis) in &walkers {
-        // Hidden walkers (owner back behind the wheel) stay shadowless —
-        // the scene strips their occluder on hide, and re-tagging one here
-        // would resurrect the ghost blob. Visible ones re-arm next frame.
-        if *vis == Visibility::Hidden {
-            continue;
-        }
-        commands
-            .entity(entity)
-            .insert(Occluder2d::circle(22.0).with_z_sorting(true));
     }
 }
 
@@ -1226,7 +1226,7 @@ mod lighting_tests {
         // Kicking re-arms the fade from zero.
         pop.kick();
         assert_eq!(pop.age, 0.0);
-        assert!(muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak) > 0.0);
+        assert!(pop_brightness(pop.age, pop.lifetime, pop.peak) > 0.0);
     }
 
     #[test]
@@ -1362,18 +1362,24 @@ mod lighting_tests {
     }
 
     #[test]
-    fn muzzle_flash_fades_linearly_then_dies() {
+    fn muzzle_flash_fades_softly_then_dies() {
+        // The fade is eased, not linear: at half the lifetime the pop is
+        // already down to a quarter (a linear fade held half its
+        // brightness for half its life, which read as a harsh strobe).
         let peak = MUZZLE_FLASH_INTENSITY;
         let life = MUZZLE_FLASH_LIFETIME;
-        assert!((muzzle_flash_brightness(0.0, life, peak) - peak).abs() < 1e-6);
-        let half = muzzle_flash_brightness(life * 0.5, life, peak);
-        assert!((half - peak * 0.5).abs() < 1e-5, "half: {half}");
-        assert_eq!(muzzle_flash_brightness(life, life, peak), 0.0);
-        assert_eq!(muzzle_flash_brightness(life + 1.0, life, peak), 0.0);
+        assert!((pop_brightness(0.0, life, peak) - peak).abs() < 1e-6);
+        let half = pop_brightness(life * 0.5, life, peak);
+        assert!((half - peak * 0.25).abs() < 1e-5, "half: {half}");
+        // The tail is soft: the last quarter of the life is faint.
+        let tail = pop_brightness(life * 0.75, life, peak);
+        assert!(tail < peak * 0.1, "tail: {tail}");
+        assert_eq!(pop_brightness(life, life, peak), 0.0);
+        assert_eq!(pop_brightness(life + 1.0, life, peak), 0.0);
         // Garbage never lights (or NaNs out).
-        assert_eq!(muzzle_flash_brightness(f32::NAN, life, peak), 0.0);
-        assert_eq!(muzzle_flash_brightness(0.0, 0.0, peak), 0.0);
-        assert_eq!(muzzle_flash_brightness(-1.0, life, peak), 0.0);
+        assert_eq!(pop_brightness(f32::NAN, life, peak), 0.0);
+        assert_eq!(pop_brightness(0.0, 0.0, peak), 0.0);
+        assert_eq!(pop_brightness(-1.0, life, peak), 0.0);
     }
 
     #[test]
@@ -1383,7 +1389,7 @@ mod lighting_tests {
         assert!((pop.lifetime - MUZZLE_FLASH_LIFETIME).abs() < 1e-9);
         assert!((pop.peak - MUZZLE_FLASH_INTENSITY).abs() < 1e-6);
         // Fresh pops spawn dark (kicks light them).
-        assert_eq!(muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak), 0.0);
+        assert_eq!(pop_brightness(pop.age, pop.lifetime, pop.peak), 0.0);
         let light = MuzzleFlash::light();
         assert_eq!(light.intensity, 0.0);
         assert!((light.radius - MUZZLE_FLASH_RADIUS).abs() < 1e-6);
@@ -1397,11 +1403,11 @@ mod lighting_tests {
         let mut pop = MuzzleFlash::fresh(crate::players::PlayerId(1));
         pop.kick();
         assert_eq!(pop.age, 0.0);
-        assert!((muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak) - pop.peak).abs() < 1e-6);
+        assert!((pop_brightness(pop.age, pop.lifetime, pop.peak) - pop.peak).abs() < 1e-6);
         // Half-faded, then another bullet lands: back to full peak.
         pop.age = pop.lifetime * 0.5;
         pop.kick();
-        assert!((muzzle_flash_brightness(pop.age, pop.lifetime, pop.peak) - pop.peak).abs() < 1e-6);
+        assert!((pop_brightness(pop.age, pop.lifetime, pop.peak) - pop.peak).abs() < 1e-6);
     }
 
     #[test]

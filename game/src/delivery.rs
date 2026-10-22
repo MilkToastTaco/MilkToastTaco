@@ -93,6 +93,7 @@ fn delivery_interaction_system(
     mut contexts: EguiContexts,
     mut runtime: ResMut<DeliveryRuntime>,
     bus: Option<Res<BusResource>>,
+    mut wallet: Option<ResMut<crate::wallet::Wallet>>,
     players: Query<(&Player, &PlayerInputSource, &AvatarMode, &WalkState)>,
 ) {
     if editor.as_ref().is_some_and(|mode| mode.active) || runtime.menu.is_some() {
@@ -114,9 +115,20 @@ fn delivery_interaction_system(
                             player.id.0,
                             &completed,
                         );
+                        // The payout lands in the player's wallet (the one
+                        // place in the game that moves money).
+                        let mut paid = 0u32;
+                        if let Some(wallet) = wallet.as_mut() {
+                            match wallet.credit(player.id, f64::from(completed.payment)) {
+                                Ok(_) => paid = completed.payment,
+                                Err(error) => {
+                                    bevy::log::warn!("delivery: payout refused: {error}");
+                                }
+                            }
+                        }
                         runtime.notice = Some(format!(
                             "Delivery complete: +${} · {} → {}",
-                            completed.payment, completed.pickup.name, completed.dropoff.name
+                            paid, completed.pickup.name, completed.dropoff.name
                         ));
                     }
                     Err(error) => {

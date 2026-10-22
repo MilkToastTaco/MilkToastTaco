@@ -58,6 +58,7 @@ type OverlayPlayers<'w, 's> = Query<
         &'static PlayerStatus,
         &'static PlayerColor,
         Option<&'static PlayerVehicle>,
+        Option<&'static crate::downed::Downed>,
     ),
 >;
 
@@ -72,6 +73,7 @@ fn overlay_ui_system(
     settings: Res<HudSettings>,
     surfaces: Option<Res<crate::surfaces::SurfaceMap>>,
     surface_defs: Option<Res<crate::surfaces::SurfaceDefs>>,
+    wallet: Option<Res<crate::wallet::Wallet>>,
     mut config_open: ResMut<ConfigMenuOpen>,
     editor: Option<ResMut<EditorMode>>,
     inventory_open: Option<ResMut<InventoryUiOpen>>,
@@ -92,7 +94,7 @@ fn overlay_ui_system(
         .find(|(player, .., vehicle)| {
             Some(player.id) == keyboard_player && vehicle.is_some()
         })
-        .and_then(|(_, _, _, _, _, _, vehicle)| vehicle.map(|vehicle| vehicle.id.clone()))
+        .and_then(|(_, _, _, _, _, _, vehicle, _)| vehicle.map(|vehicle| vehicle.id.clone()))
         .and_then(|id| catalog.as_ref()?.get(&id))
         .map(|e| e.name.clone())
         .or_else(|| {
@@ -173,7 +175,7 @@ fn overlay_ui_system(
     if (settings.show_speedometer || settings.show_health) && !editor_open {
         let mut rows: Vec<_> = players
             .iter()
-            .map(|(player, source, avatar, car, status, color, _vehicle)| {
+            .map(|(player, source, avatar, car, status, color, _vehicle, downed)| {
                 (
                     player.id,
                     *source,
@@ -195,6 +197,13 @@ fn overlay_ui_system(
                             }
                         })
                         .unwrap_or_default(),
+                    // The player's wallet balance.
+                    wallet
+                        .as_ref()
+                        .map(|wallet| crate::wallet::format_money(wallet.balance(player.id)))
+                        .unwrap_or_default(),
+                    // The down state (with the respawn countdown).
+                    downed.copied(),
                 )
             })
             .collect();
@@ -207,7 +216,19 @@ fn overlay_ui_system(
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(egui::Margin::same((10.0 * scale) as i8))
                     .show(ui, |ui| {
-                        for (id, source, on_foot, kmh, heading, health, tint, surface) in rows {
+                        for (
+                            id,
+                            source,
+                            on_foot,
+                            kmh,
+                            heading,
+                            health,
+                            tint,
+                            surface,
+                            money,
+                            downed,
+                        ) in rows
+                        {
                             ui.horizontal(|ui| {
                                 let player_color = egui::Color32::from_rgb(
                                     (tint.red * 255.0) as u8,
@@ -249,6 +270,27 @@ fn overlay_ui_system(
                                             .color(egui::Color32::from_rgb(255, 105, 120)),
                                     );
                                 }
+                                // A player who is down says so (with the
+                                // respawn countdown + the hospital fee).
+                                if let Some(downed) = downed {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "DOWN {:.0}s{}",
+                                            downed.seconds_left(),
+                                            if downed.fee > 0.0 {
+                                                format!(
+                                                    " · fee {}",
+                                                    crate::wallet::format_money(downed.fee)
+                                                )
+                                            } else {
+                                                String::new()
+                                            }
+                                        ))
+                                        .small()
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(255, 90, 90)),
+                                    );
+                                }
                             });
                             ui.label(
                                 egui::RichText::new(format!(
@@ -267,6 +309,15 @@ fn overlay_ui_system(
                                 .weak()
                                 .monospace(),
                             );
+                            // The wallet balance (delivery earnings).
+                            if !money.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(money)
+                                        .small()
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(120, 230, 140)),
+                                );
+                            }
                         }
                     });
             });

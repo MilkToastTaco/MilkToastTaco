@@ -13,8 +13,11 @@
 //!   with garbage-in clamping (NaN / infinities / negatives never corrupt).
 //! - HUD (status bar hearts, nametags) only READS — it never heals.
 //!
-//! Nothing damages players yet (no hazards exist), so health only ticks
-//! down if a future system calls [`PlayerStatus::damage`]. The status bar
+//! [`PlayerStatus`] holds the health; the KNOCKDOWN that follows it lives
+//! in [`crate::downed`]: a player at zero health goes down, cannot move,
+//! pays the hospital fee and comes back at their spawn point after a
+//! while. Nothing damages players but bullets today, so health only ticks
+//! down if something calls [`PlayerStatus::damage`]. The status bar
 //! already shows `♥100` per player so regressions show up instantly.
 
 use bevy::prelude::*;

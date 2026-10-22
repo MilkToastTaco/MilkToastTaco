@@ -10,12 +10,12 @@
 - [x] Make the Speedometer HUD hide when the world editor is opened (Right now it overlaps with the editor UI) — done: the player cards hide while the editor is open.
 - [x] Add a small light to where the small explosion is (when a machine gun bullet impacts somthing). Right now if its dark, you cant see the explosions unless there within the light area of the player because its dark. — done: every impact pops a small warm light (a pool of standing lights, so it shows on the frame it happens).
 - [x] Add a new category to the `C` Configuration menu called `Time`, so you can configure default time speed, default time (the time the game starts at when you first load), etc. — done: start time, minutes per in-game day, auto day/night cycle, live clock + "jump to start time".
-- [ ] Fix zoom in world editor. Right now you can zoom out but cant zoom back in.
-- [ ] fix Lag when moving objects in the world editor.
-- [ ] Fix on-foot players flashlight flickering when walking (i think it might be the light colliding with the player itself?)
-- [ ] Make the machine gun flash (the light flash around the player that is, not the bullet) less fast (its quite flickery, hard on the eyes.) Should make it more like the Bullet explosion light that is softer.
-- [ ] Make somthing happen when the player loses all there health.
-- [ ] Add a wallet system (modular! so future systems can use it) so you actually earn money from deliveries.
+- [x] Fix zoom in world editor. Right now you can zoom out but cant zoom back in. — done: one wheel notch was zooming 3x (the `.exp()` was bound to the wrong term), which slammed the zoom to its max so zooming back in was impossible. Now a gentle 13% per notch, and the zoom anchors on the cursor.
+- [x] fix Lag when moving objects in the world editor. — done: the preview re-stamped ALL layers (8000+ road tiles) on every drag frame. Now each layer re-stamps on its own, a prop drag just moves its sprite, and a road drag only re-stamps that road.
+- [x] Fix on-foot players flashlight flickering when walking (i think it might be the light colliding with the player itself?) — done: you were right — the walker's own body was a shadow caster sitting inside their own lantern, so the shadow edge shimmered. Walkers no longer cast shadows.
+- [x] Make the machine gun flash (the light flash around the player that is, not the bullet) less fast (its quite flickery, hard on the eyes.) Should make it more like the Bullet explosion light that is softer. — done: a longer, dimmer pop with an eased fade (the linear one read as a strobe).
+- [x] Make somthing happen when the player loses all there health. — done: you go DOWN — you stop moving, the HUD counts down, you pay the hospital fee (if you can afford it) and respawn at the start with full health.
+- [x] Add a wallet system (modular! so future systems can use it) so you actually earn money from deliveries. — done: the reusable bank/wallet sim is wired in as one wallet per player; deliveries pay into it and the HUD shows the balance.
 
 ## Misc (Rust):
 - [ ] Cleanup `docs/` (Archive old Python related docs)

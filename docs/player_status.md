@@ -12,9 +12,26 @@ the home for individual player state that future systems manage.
 - `is_down()` reports zero health (it does NOT decide what down means —
   respawn, spectate, slow walk is a future system's call).
 - `fraction()` gives a NaN-safe 0..1 bar value.
-- Nothing damages players yet (no hazards exist). The status bar already
-  shows `♥100` per player, so the day something does, regressions read
-  instantly.
+- Bullets damage players (`game/src/usable_items.rs`), and running out of
+  health now has consequences — see below.
+
+## Knockdowns (`game/src/downed.rs`)
+
+Zero health is not a dead end any more: a player at zero health goes
+**down**.
+
+- A `Downed` component rides on the player entity (timer + the spawn
+  point they come back to + the hospital fee that was charged).
+- While down they cannot drive or walk (the driving and walking systems
+  skip them — see `crate::drive` / `crate::walk`).
+- They pay the **hospital fee** (`HOSPITAL_FEE`, $50) — but only what
+  they can afford. The wallet never goes into debt, so a broke player is
+  let off (the fee is 0 in that case).
+- After `RESPAWN_SECONDS` (6) they are back at their own spawn point
+  with full health, and their car is parked rather than rolling.
+- The world is told on the central bus: `player.downed` and
+  `player.respawned` (see `data/bus_events.xml`).
+- The HUD shows `DOWN 4s · fee $50` on their player card.
 
 ## Tomorrow: the pattern for new arms
 

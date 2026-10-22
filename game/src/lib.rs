@@ -27,6 +27,7 @@ pub mod collision;
 pub mod config;
 pub mod day_cycle;
 pub mod delivery;
+pub mod downed;
 pub mod drive;
 pub mod input;
 pub mod inventory;
@@ -44,6 +45,7 @@ pub mod terrain;
 pub mod usable_items;
 pub mod vehicles;
 pub mod walk;
+pub mod wallet;
 
 // The central event bus + save codec/registry/manager live under
 // `game/systems/engine/` (pure logic, no Bevy dependency). Wired here so
@@ -62,6 +64,13 @@ pub mod engine;
 pub mod delivery_system;
 #[path = "../systems/gameplay/vehicle_system/mod.rs"]
 pub mod vehicle_system;
+
+// The bank/wallet sim (balances, cards, loans) lives under
+// `game/systems/gameplay/bank_wallet_system/`. Wired here so the game
+// can pay players for deliveries and show their balance — the sim is
+// the reusable piece, `crate::wallet` is the thin Bevy bridge.
+#[path = "../systems/gameplay/bank_wallet_system/mod.rs"]
+pub mod bank_wallet_system;
 
 // The data-driven inventory sim lives under
 // `game/systems/gameplay/inventory_system/`. Wired here so the Bevy game
@@ -205,6 +214,11 @@ pub fn run() {
             OverlayPlugin,
         ))
         .add_plugins(delivery::DeliveryPlugin)
+        // The wallet: the one place in the game that moves money
+        // (delivery payouts land here, the HUD shows the balance).
+        .add_plugins(wallet::WalletPlugin)
+        // Knockdowns: what happens when a player runs out of health.
+        .add_plugins(downed::DownedPlugin)
         // View-distance culling: world objects past the LOD radius stop
         // drawing (the camera still follows the players normally). Separate
         // call: the plugin tuple above is already at the 15-plugin cap.
