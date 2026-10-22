@@ -16,6 +16,7 @@
 - [x] Make the machine gun flash (the light flash around the player that is, not the bullet) less fast (its quite flickery, hard on the eyes.) Should make it more like the Bullet explosion light that is softer. — done: a longer, dimmer pop with an eased fade (the linear one read as a strobe).
 - [x] Make somthing happen when the player loses all there health. — done: you go DOWN — you stop moving, the HUD counts down, you pay the hospital fee (if you can afford it) and respawn at the start with full health.
 - [x] Add a wallet system (modular! so future systems can use it) so you actually earn money from deliveries. — done: the reusable bank/wallet sim is wired in as one wallet per player; deliveries pay into it and the HUD shows the balance.
+- [ ] Make player wallet balance save to the profile save system (Which gets selected in the launcher) and load when the game profile is loaded again.
 
 ## Misc (Rust):
 - [ ] Cleanup `docs/` (Archive old Python related docs)
