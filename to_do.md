@@ -19,7 +19,7 @@
 
 ## Misc (Rust):
 - [ ] Cleanup `docs/` (Archive old Python related docs)
-
+- [ ] Remove the 10 saves per profile in the launcher. Each profile has one save, no selection needed, profiles are bassically saves.
 
 ## Launcher Related:
 - [ ] Improve the Launchers Mod Repository section (Currently just placeholders)
