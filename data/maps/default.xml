@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <map name="default" version="1">
   <ground color="#4B983B" />
-  <terrain name="dirt_1" color="#6F4C29" layer="0.1" />
+  <terrain name="dirt" color="#588F47" layer="0.1" />
   <road name="road_1" closed="false" type="sealed">
     <point x="-671.5078" y="427.02438" />
     <point x="-2117.9077" y="11.024384" />
@@ -85,7 +85,7 @@
     <point x="7667.554" y="16520.598" />
     <point x="8813.154" y="16776.598" />
     <point x="9293.154" y="17422.998" />
-    <point x="10310.257" y="19474.777" />
+    <point x="10106.866" y="19057.678" />
   </road>
   <road name="road_5" closed="false" type="gravel">
     <point x="-621.1638" y="304.94836" />
@@ -112,939 +112,1113 @@
     <point x="1918.7458" y="8023.7734" />
     <point x="3563.5457" y="7505.373" />
   </road>
-  <dab terrain="dirt_1" x="-6631.877" y="331.82025" radius="80" />
-  <dab terrain="dirt_1" x="-1985.4768" y="453.42047" radius="80" />
-  <dab terrain="dirt_1" x="-1959.8772" y="472.6202" radius="80" />
-  <dab terrain="dirt_1" x="-1933.3141" y="481.4746" radius="80" />
-  <dab terrain="dirt_1" x="-1907.738" y="492.87054" radius="80" />
-  <dab terrain="dirt_1" x="-1882.1621" y="504.26654" radius="80" />
-  <dab terrain="dirt_1" x="-1856.586" y="515.6625" radius="80" />
-  <dab terrain="dirt_1" x="-1831.002" y="527.0402" radius="80" />
-  <dab terrain="dirt_1" x="-1805.4177" y="538.41785" radius="80" />
-  <dab terrain="dirt_1" x="-1778.7509" y="546.95447" radius="80" />
-  <dab terrain="dirt_1" x="-1752.0837" y="555.49097" radius="80" />
-  <dab terrain="dirt_1" x="-1725.4169" y="564.0276" radius="80" />
-  <dab terrain="dirt_1" x="-1698.7499" y="572.56415" radius="80" />
-  <dab terrain="dirt_1" x="-1673.0256" y="583.62115" radius="80" />
-  <dab terrain="dirt_1" x="-1647.3011" y="594.67816" radius="80" />
-  <dab terrain="dirt_1" x="-1622.133" y="606.94855" radius="80" />
-  <dab terrain="dirt_1" x="-1596.9647" y="619.2189" radius="80" />
-  <dab terrain="dirt_1" x="-1571.7965" y="631.48914" radius="80" />
-  <dab terrain="dirt_1" x="-1546.3164" y="643.0979" radius="80" />
-  <dab terrain="dirt_1" x="-1520.8362" y="654.70654" radius="80" />
-  <dab terrain="dirt_1" x="-1496.4412" y="668.4499" radius="80" />
-  <dab terrain="dirt_1" x="-1472.046" y="682.19324" radius="80" />
-  <dab terrain="dirt_1" x="-1447.651" y="695.9366" radius="80" />
-  <dab terrain="dirt_1" x="-1422.7117" y="708.6658" radius="80" />
-  <dab terrain="dirt_1" x="-1397.7725" y="721.395" radius="80" />
-  <dab terrain="dirt_1" x="-1372.8333" y="734.1242" radius="80" />
-  <dab terrain="dirt_1" x="-1348.9636" y="748.76135" radius="80" />
-  <dab terrain="dirt_1" x="-1325.0942" y="763.39844" radius="80" />
-  <dab terrain="dirt_1" x="-1301.2246" y="778.0355" radius="80" />
-  <dab terrain="dirt_1" x="-1278.1901" y="793.9542" radius="80" />
-  <dab terrain="dirt_1" x="-1255.1554" y="809.873" radius="80" />
-  <dab terrain="dirt_1" x="-1231.5464" y="824.9266" radius="80" />
-  <dab terrain="dirt_1" x="-1207.9371" y="839.9801" radius="80" />
-  <dab terrain="dirt_1" x="-1185.5072" y="856.7402" radius="80" />
-  <dab terrain="dirt_1" x="-1163.0774" y="873.50037" radius="80" />
-  <dab terrain="dirt_1" x="-1140.6476" y="890.26044" radius="80" />
-  <dab terrain="dirt_1" x="-1119.6919" y="908.8307" radius="80" />
-  <dab terrain="dirt_1" x="-1098.736" y="927.4009" radius="80" />
-  <dab terrain="dirt_1" x="-1077.7802" y="945.9711" radius="80" />
-  <dab terrain="dirt_1" x="-1057.8367" y="965.6245" radius="80" />
-  <dab terrain="dirt_1" x="-1037.8931" y="985.2779" radius="80" />
-  <dab terrain="dirt_1" x="-1019.6213" y="1006.4944" radius="80" />
-  <dab terrain="dirt_1" x="-1001.3494" y="1027.7109" radius="80" />
-  <dab terrain="dirt_1" x="-988.38043" y="1052.5264" radius="80" />
-  <dab terrain="dirt_1" x="-987.0827" y="1080.4963" radius="80" />
-  <dab terrain="dirt_1" x="-999.55206" y="1105.5665" radius="80" />
-  <dab terrain="dirt_1" x="-1016.9622" y="1127.4956" radius="80" />
-  <dab terrain="dirt_1" x="-1038.309" y="1145.6151" radius="80" />
-  <dab terrain="dirt_1" x="-1061.1179" y="1161.8556" radius="80" />
-  <dab terrain="dirt_1" x="-1089.051" y="1163.7908" radius="80" />
-  <dab terrain="dirt_1" x="-1117.051" y="1163.8163" radius="80" />
-  <dab terrain="dirt_1" x="-1145.051" y="1163.8201" radius="80" />
-  <dab terrain="dirt_1" x="-1172.7932" y="1160.0287" radius="80" />
-  <dab terrain="dirt_1" x="-1200.3678" y="1155.1661" radius="80" />
-  <dab terrain="dirt_1" x="-1226.8363" y="1146.0327" radius="80" />
-  <dab terrain="dirt_1" x="-1252.8245" y="1135.6111" radius="80" />
-  <dab terrain="dirt_1" x="-1272.2979" y="1115.4917" radius="80" />
-  <dab terrain="dirt_1" x="-1289.408" y="1093.3276" radius="80" />
-  <dab terrain="dirt_1" x="-1302.9723" y="1068.8325" radius="80" />
-  <dab terrain="dirt_1" x="-1319.1204" y="1045.958" radius="80" />
-  <dab terrain="dirt_1" x="-1337.2179" y="1024.5927" radius="80" />
-  <dab terrain="dirt_1" x="-1355.3156" y="1003.22736" radius="80" />
-  <dab terrain="dirt_1" x="-1373.0349" y="981.54724" radius="80" />
-  <dab terrain="dirt_1" x="-1390.7542" y="959.86707" radius="80" />
-  <dab terrain="dirt_1" x="-1406.6652" y="936.82715" radius="80" />
-  <dab terrain="dirt_1" x="-1426.3408" y="916.9056" radius="80" />
-  <dab terrain="dirt_1" x="-1446.0166" y="896.9841" radius="80" />
-  <dab terrain="dirt_1" x="-1465.7783" y="877.1479" radius="80" />
-  <dab terrain="dirt_1" x="-1486.4756" y="858.28986" radius="80" />
-  <dab terrain="dirt_1" x="-1507.1726" y="839.43176" radius="80" />
-  <dab terrain="dirt_1" x="-1527.8699" y="820.5737" radius="80" />
-  <dab terrain="dirt_1" x="-1549.7571" y="803.1109" radius="80" />
-  <dab terrain="dirt_1" x="-1571.6443" y="785.648" radius="80" />
-  <dab terrain="dirt_1" x="-1593.5314" y="768.1851" radius="80" />
-  <dab terrain="dirt_1" x="-1615.4186" y="750.7223" radius="80" />
-  <dab terrain="dirt_1" x="-1637.3875" y="733.3623" radius="80" />
-  <dab terrain="dirt_1" x="-1659.3563" y="716.0023" radius="80" />
-  <dab terrain="dirt_1" x="-1681.3252" y="698.64233" radius="80" />
-  <dab terrain="dirt_1" x="-1703.2941" y="681.28235" radius="80" />
-  <dab terrain="dirt_1" x="-1725.263" y="663.9224" radius="80" />
-  <dab terrain="dirt_1" x="-1747.2318" y="646.56244" radius="80" />
-  <dab terrain="dirt_1" x="-1771.6486" y="632.8574" radius="80" />
-  <dab terrain="dirt_1" x="-1796.0652" y="619.1524" radius="80" />
-  <dab terrain="dirt_1" x="-1819.7893" y="604.28076" radius="80" />
-  <dab terrain="dirt_1" x="-1843.5134" y="589.4091" radius="80" />
-  <dab terrain="dirt_1" x="-1867.2377" y="574.5375" radius="80" />
-  <dab terrain="dirt_1" x="-1890.9784" y="559.6925" radius="80" />
-  <dab terrain="dirt_1" x="-1914.7194" y="544.8476" radius="80" />
-  <dab terrain="dirt_1" x="-1938.4625" y="530.0066" radius="80" />
-  <dab terrain="dirt_1" x="-1962.2058" y="515.1655" radius="80" />
-  <dab terrain="dirt_1" x="-1986.52" y="501.27972" radius="80" />
-  <dab terrain="dirt_1" x="-1965.4567" y="519.72784" radius="80" />
-  <dab terrain="dirt_1" x="-1946.495" y="540.3302" radius="80" />
-  <dab terrain="dirt_1" x="-1927.5333" y="560.9325" radius="80" />
-  <dab terrain="dirt_1" x="-1904.7303" y="577.1813" radius="80" />
-  <dab terrain="dirt_1" x="-1881.9274" y="593.4301" radius="80" />
-  <dab terrain="dirt_1" x="-1859.1244" y="609.67896" radius="80" />
-  <dab terrain="dirt_1" x="-1836.3214" y="625.92773" radius="80" />
-  <dab terrain="dirt_1" x="-1813.5184" y="642.1765" radius="80" />
-  <dab terrain="dirt_1" x="-1790.7153" y="658.42535" radius="80" />
-  <dab terrain="dirt_1" x="-1767.9125" y="674.6742" radius="80" />
-  <dab terrain="dirt_1" x="-1744.7845" y="690.4571" radius="80" />
-  <dab terrain="dirt_1" x="-1721.6566" y="706.24" radius="80" />
-  <dab terrain="dirt_1" x="-1698.5287" y="722.0228" radius="80" />
-  <dab terrain="dirt_1" x="-1675.4009" y="737.8057" radius="80" />
-  <dab terrain="dirt_1" x="-1652.273" y="753.5886" radius="80" />
-  <dab terrain="dirt_1" x="-1629.145" y="769.3715" radius="80" />
-  <dab terrain="dirt_1" x="-1606.017" y="785.1544" radius="80" />
-  <dab terrain="dirt_1" x="-1582.3042" y="800.044" radius="80" />
-  <dab terrain="dirt_1" x="-1558.5913" y="814.9336" radius="80" />
-  <dab terrain="dirt_1" x="-1534.8784" y="829.8232" radius="80" />
-  <dab terrain="dirt_1" x="-1511.1655" y="844.71277" radius="80" />
-  <dab terrain="dirt_1" x="-1487.4526" y="859.6024" radius="80" />
-  <dab terrain="dirt_1" x="-1463.7397" y="874.49194" radius="80" />
-  <dab terrain="dirt_1" x="-1440.0269" y="889.3816" radius="80" />
-  <dab terrain="dirt_1" x="-1416.3141" y="904.2712" radius="80" />
-  <dab terrain="dirt_1" x="-1392.6012" y="919.1608" radius="80" />
-  <dab terrain="dirt_1" x="-1368.67" y="933.6969" radius="80" />
-  <dab terrain="dirt_1" x="-1344.7386" y="948.2329" radius="80" />
-  <dab terrain="dirt_1" x="-1320.8076" y="962.76904" radius="80" />
-  <dab terrain="dirt_1" x="-1296.8762" y="977.30505" radius="80" />
-  <dab terrain="dirt_1" x="-1272.9451" y="991.84106" radius="80" />
-  <dab terrain="dirt_1" x="-1249.0139" y="1006.37714" radius="80" />
-  <dab terrain="dirt_1" x="-1225.0826" y="1020.9132" radius="80" />
-  <dab terrain="dirt_1" x="-1201.7041" y="1036.3225" radius="80" />
-  <dab terrain="dirt_1" x="-1178.3257" y="1051.7317" radius="80" />
-  <dab terrain="dirt_1" x="-1154.9471" y="1067.141" radius="80" />
-  <dab terrain="dirt_1" x="-1131.5686" y="1082.5503" radius="80" />
-  <dab terrain="dirt_1" x="-1107.9923" y="1097.6553" radius="80" />
-  <dab terrain="dirt_1" x="-1084.416" y="1112.7601" radius="80" />
-  <dab terrain="dirt_1" x="-1060.8397" y="1127.865" radius="80" />
-  <dab terrain="dirt_1" x="-1036.3518" y="1141.4423" radius="80" />
-  <dab terrain="dirt_1" x="-1010.7047" y="1152.6774" radius="80" />
-  <dab terrain="dirt_1" x="-988.22363" y="1169.3688" radius="80" />
-  <dab terrain="dirt_1" x="-1011.54614" y="1153.8749" radius="80" />
-  <dab terrain="dirt_1" x="-1034.0876" y="1137.2653" radius="80" />
-  <dab terrain="dirt_1" x="-1056.6292" y="1120.6556" radius="80" />
-  <dab terrain="dirt_1" x="-1079.1708" y="1104.046" radius="80" />
-  <dab terrain="dirt_1" x="-1101.7123" y="1087.4365" radius="80" />
-  <dab terrain="dirt_1" x="-1124.7305" y="1071.494" radius="80" />
-  <dab terrain="dirt_1" x="-1147.7485" y="1055.5514" radius="80" />
-  <dab terrain="dirt_1" x="-1170.7667" y="1039.6088" radius="80" />
-  <dab terrain="dirt_1" x="-1192.3855" y="1021.8147" radius="80" />
-  <dab terrain="dirt_1" x="-1214.0044" y="1004.0207" radius="80" />
-  <dab terrain="dirt_1" x="-1235.623" y="986.2267" radius="80" />
-  <dab terrain="dirt_1" x="-1257.242" y="968.4326" radius="80" />
-  <dab terrain="dirt_1" x="-1277.3632" y="948.9612" radius="80" />
-  <dab terrain="dirt_1" x="-1297.4844" y="929.48975" radius="80" />
-  <dab terrain="dirt_1" x="-1317.6056" y="910.0184" radius="80" />
-  <dab terrain="dirt_1" x="-1335.6011" y="888.5671" radius="80" />
-  <dab terrain="dirt_1" x="-1353.5967" y="867.1157" radius="80" />
-  <dab terrain="dirt_1" x="-1371.5924" y="845.6644" radius="80" />
-  <dab terrain="dirt_1" x="-1388.3202" y="823.21045" radius="80" />
-  <dab terrain="dirt_1" x="-1405.048" y="800.7565" radius="80" />
-  <dab terrain="dirt_1" x="-1417.7831" y="775.8202" radius="80" />
-  <dab terrain="dirt_1" x="-1394.675" y="791.6321" radius="80" />
-  <dab terrain="dirt_1" x="-1374.5137" y="811.062" radius="80" />
-  <dab terrain="dirt_1" x="-1354.3524" y="830.49194" radius="80" />
-  <dab terrain="dirt_1" x="-1334.191" y="849.92175" radius="80" />
-  <dab terrain="dirt_1" x="-1314.0298" y="869.3517" radius="80" />
-  <dab terrain="dirt_1" x="-1293.4281" y="888.3141" radius="80" />
-  <dab terrain="dirt_1" x="-1272.8265" y="907.2765" radius="80" />
-  <dab terrain="dirt_1" x="-1252.2249" y="926.23895" radius="80" />
-  <dab terrain="dirt_1" x="-1231.6233" y="945.20135" radius="80" />
-  <dab terrain="dirt_1" x="-1211.0217" y="964.16376" radius="80" />
-  <dab terrain="dirt_1" x="-1190.42" y="983.1262" radius="80" />
-  <dab terrain="dirt_1" x="-1169.8184" y="1002.0886" radius="80" />
-  <dab terrain="dirt_1" x="-1149.2168" y="1021.051" radius="80" />
-  <dab terrain="dirt_1" x="-1124.7458" y="1034.6589" radius="80" />
-  <dab terrain="dirt_1" x="-1100.275" y="1048.267" radius="80" />
-  <dab terrain="dirt_1" x="-1075.8042" y="1061.8749" radius="80" />
-  <dab terrain="dirt_1" x="-1051.3333" y="1075.4829" radius="80" />
-  <dab terrain="dirt_1" x="-1026.8624" y="1089.0908" radius="80" />
-  <dab terrain="dirt_1" x="-1002.7618" y="1103.3441" radius="80" />
-  <dab terrain="dirt_1" x="-975.70215" y="1110.5396" radius="80" />
-  <dab terrain="dirt_1" x="-978.94104" y="1082.7275" radius="80" />
-  <dab terrain="dirt_1" x="-993.7333" y="1058.9539" radius="80" />
-  <dab terrain="dirt_1" x="-1008.5256" y="1035.1802" radius="80" />
-  <dab terrain="dirt_1" x="-1023.31775" y="1011.4064" radius="80" />
-  <dab terrain="dirt_1" x="-1038.11" y="987.6327" radius="80" />
-  <dab terrain="dirt_1" x="-1052.9022" y="963.859" radius="80" />
-  <dab terrain="dirt_1" x="-1069.186" y="941.081" radius="80" />
-  <dab terrain="dirt_1" x="-1085.4698" y="918.30304" radius="80" />
-  <dab terrain="dirt_1" x="-1101.7537" y="895.525" radius="80" />
-  <dab terrain="dirt_1" x="-1118.0375" y="872.74695" radius="80" />
-  <dab terrain="dirt_1" x="-1134.3213" y="849.969" radius="80" />
-  <dab terrain="dirt_1" x="-1150.605" y="827.1909" radius="80" />
-  <dab terrain="dirt_1" x="-1166.8888" y="804.4129" radius="80" />
-  <dab terrain="dirt_1" x="-1183.1726" y="781.6349" radius="80" />
-  <dab terrain="dirt_1" x="-1199.4564" y="758.8569" radius="80" />
-  <dab terrain="dirt_1" x="-1215.7402" y="736.07886" radius="80" />
-  <dab terrain="dirt_1" x="-1232.024" y="713.30084" radius="80" />
-  <dab terrain="dirt_1" x="-1248.3079" y="690.5228" radius="80" />
-  <dab terrain="dirt_1" x="-1264.5917" y="667.7449" radius="80" />
-  <dab terrain="dirt_1" x="-1280.8754" y="644.9668" radius="80" />
-  <dab terrain="dirt_1" x="-1297.285" y="622.2793" radius="80" />
-  <dab terrain="dirt_1" x="-1313.6947" y="599.5918" radius="80" />
-  <dab terrain="dirt_1" x="-1330.1044" y="576.90424" radius="80" />
-  <dab terrain="dirt_1" x="-1346.5139" y="554.21674" radius="80" />
-  <dab terrain="dirt_1" x="-1362.9236" y="531.5292" radius="80" />
-  <dab terrain="dirt_1" x="-1379.3333" y="508.84167" radius="80" />
-  <dab terrain="dirt_1" x="-1395.7429" y="486.1541" radius="80" />
-  <dab terrain="dirt_1" x="-1412.1526" y="463.4666" radius="80" />
-  <dab terrain="dirt_1" x="-1428.5621" y="440.77908" radius="80" />
-  <dab terrain="dirt_1" x="-1448.3442" y="420.9633" radius="80" />
-  <dab terrain="dirt_1" x="-1428.5422" y="440.75928" radius="80" />
-  <dab terrain="dirt_1" x="-1411.6217" y="463.06836" radius="80" />
-  <dab terrain="dirt_1" x="-1394.701" y="485.3774" radius="80" />
-  <dab terrain="dirt_1" x="-1377.7805" y="507.68646" radius="80" />
-  <dab terrain="dirt_1" x="-1360.8599" y="529.99554" radius="80" />
-  <dab terrain="dirt_1" x="-1343.9395" y="552.3046" radius="80" />
-  <dab terrain="dirt_1" x="-1327.0189" y="574.61365" radius="80" />
-  <dab terrain="dirt_1" x="-1310.0984" y="596.9227" radius="80" />
-  <dab terrain="dirt_1" x="-1293.1777" y="619.2318" radius="80" />
-  <dab terrain="dirt_1" x="-1273.9191" y="639.5567" radius="80" />
-  <dab terrain="dirt_1" x="-1254.6602" y="659.8816" radius="80" />
-  <dab terrain="dirt_1" x="-1235.4014" y="680.2064" radius="80" />
-  <dab terrain="dirt_1" x="-1216.1428" y="700.53125" radius="80" />
-  <dab terrain="dirt_1" x="-1196.8839" y="720.85614" radius="80" />
-  <dab terrain="dirt_1" x="-1177.6252" y="741.181" radius="80" />
-  <dab terrain="dirt_1" x="-1158.3665" y="761.5059" radius="80" />
-  <dab terrain="dirt_1" x="-1136.5386" y="779.0429" radius="80" />
-  <dab terrain="dirt_1" x="-1114.7107" y="796.57983" radius="80" />
-  <dab terrain="dirt_1" x="-1092.8829" y="814.11676" radius="80" />
-  <dab terrain="dirt_1" x="-1071.055" y="831.6537" radius="80" />
-  <dab terrain="dirt_1" x="-1047.9894" y="847.52734" radius="80" />
-  <dab terrain="dirt_1" x="-1024.192" y="862.2814" radius="80" />
-  <dab terrain="dirt_1" x="-1033.6824" y="835.9387" radius="80" />
-  <dab terrain="dirt_1" x="-1043.1726" y="809.59607" radius="80" />
-  <dab terrain="dirt_1" x="-1058.1736" y="785.9535" radius="80" />
-  <dab terrain="dirt_1" x="-1073.1746" y="762.311" radius="80" />
-  <dab terrain="dirt_1" x="-1088.1755" y="738.6684" radius="80" />
-  <dab terrain="dirt_1" x="-1103.1765" y="715.0258" radius="80" />
-  <dab terrain="dirt_1" x="-1118.1775" y="691.3833" radius="80" />
-  <dab terrain="dirt_1" x="-1133.1786" y="667.7407" radius="80" />
-  <dab terrain="dirt_1" x="-1148.1794" y="644.09814" radius="80" />
-  <dab terrain="dirt_1" x="-1163.1804" y="620.45557" radius="80" />
-  <dab terrain="dirt_1" x="-1178.1814" y="596.81305" radius="80" />
-  <dab terrain="dirt_1" x="-1193.1824" y="573.17053" radius="80" />
-  <dab terrain="dirt_1" x="-1208.1833" y="549.52795" radius="80" />
-  <dab terrain="dirt_1" x="-1223.1844" y="525.8854" radius="80" />
-  <dab terrain="dirt_1" x="-1237.0208" y="501.54288" radius="80" />
-  <dab terrain="dirt_1" x="-1250.857" y="477.2004" radius="80" />
-  <dab terrain="dirt_1" x="-1264.6934" y="452.85788" radius="80" />
-  <dab terrain="dirt_1" x="-1278.5295" y="428.51538" radius="80" />
-  <dab terrain="dirt_1" x="-1292.3658" y="404.17288" radius="80" />
-  <dab terrain="dirt_1" x="-1306.2021" y="379.8304" radius="80" />
-  <dab terrain="dirt_1" x="-1320.0383" y="355.48785" radius="80" />
-  <dab terrain="dirt_1" x="-1333.8748" y="331.1454" radius="80" />
-  <dab terrain="dirt_1" x="-1347.7109" y="306.8029" radius="80" />
-  <dab terrain="dirt_1" x="-1361.5472" y="282.4604" radius="80" />
-  <dab terrain="dirt_1" x="-1375.3835" y="258.11792" radius="80" />
-  <dab terrain="dirt_1" x="-1389.2198" y="233.77539" radius="80" />
-  <dab terrain="dirt_1" x="-1403.0562" y="209.4329" radius="80" />
-  <dab terrain="dirt_1" x="-1416.8923" y="185.09042" radius="80" />
-  <dab terrain="dirt_1" x="-1430.7286" y="160.74792" radius="80" />
-  <dab terrain="dirt_1" x="-1444.565" y="136.4054" radius="80" />
-  <dab terrain="dirt_1" x="-1458.4012" y="112.0629" radius="80" />
-  <dab terrain="dirt_1" x="-1472.2375" y="87.7204" radius="80" />
-  <dab terrain="dirt_1" x="-1486.0737" y="63.377903" radius="80" />
-  <dab terrain="dirt_1" x="-1502.8617" y="40.968864" radius="80" />
-  <dab terrain="dirt_1" x="-1519.6497" y="18.559834" radius="80" />
-  <dab terrain="dirt_1" x="-1536.4376" y="-3.8491983" radius="80" />
-  <dab terrain="dirt_1" x="-1519.6346" y="18.548565" radius="80" />
-  <dab terrain="dirt_1" x="-1504.4161" y="42.05165" radius="80" />
-  <dab terrain="dirt_1" x="-1489.1975" y="65.55474" radius="80" />
-  <dab terrain="dirt_1" x="-1473.9789" y="89.05782" radius="80" />
-  <dab terrain="dirt_1" x="-1458.7603" y="112.56091" radius="80" />
-  <dab terrain="dirt_1" x="-1443.5419" y="136.064" radius="80" />
-  <dab terrain="dirt_1" x="-1427.2399" y="158.82906" radius="80" />
-  <dab terrain="dirt_1" x="-1410.9381" y="181.59412" radius="80" />
-  <dab terrain="dirt_1" x="-1394.6362" y="204.35918" radius="80" />
-  <dab terrain="dirt_1" x="-1378.3342" y="227.12424" radius="80" />
-  <dab terrain="dirt_1" x="-1362.0323" y="249.8893" radius="80" />
-  <dab terrain="dirt_1" x="-1345.7303" y="272.65436" radius="80" />
-  <dab terrain="dirt_1" x="-1329.4286" y="295.41943" radius="80" />
-  <dab terrain="dirt_1" x="-1311.4241" y="316.86322" radius="80" />
-  <dab terrain="dirt_1" x="-1293.4194" y="338.307" radius="80" />
-  <dab terrain="dirt_1" x="-1275.4148" y="359.75076" radius="80" />
-  <dab terrain="dirt_1" x="-1257.4103" y="381.19455" radius="80" />
-  <dab terrain="dirt_1" x="-1237.7177" y="401.09933" radius="80" />
-  <dab terrain="dirt_1" x="-1237.0508" y="373.10727" radius="80" />
-  <dab terrain="dirt_1" x="-1249.3965" y="347.97598" radius="80" />
-  <dab terrain="dirt_1" x="-1261.7423" y="322.84467" radius="80" />
-  <dab terrain="dirt_1" x="-1274.0881" y="297.71338" radius="80" />
-  <dab terrain="dirt_1" x="-1286.4338" y="272.58203" radius="80" />
-  <dab terrain="dirt_1" x="-1298.7795" y="247.45074" radius="80" />
-  <dab terrain="dirt_1" x="-1311.1252" y="222.31946" radius="80" />
-  <dab terrain="dirt_1" x="-1323.4711" y="197.18814" radius="80" />
-  <dab terrain="dirt_1" x="-1335.8168" y="172.05682" radius="80" />
-  <dab terrain="dirt_1" x="-1348.3281" y="147.00754" radius="80" />
-  <dab terrain="dirt_1" x="-1360.8394" y="121.95825" radius="80" />
-  <dab terrain="dirt_1" x="-1373.3507" y="96.908966" radius="80" />
-  <dab terrain="dirt_1" x="-1385.862" y="71.85969" radius="80" />
-  <dab terrain="dirt_1" x="-1401.6965" y="48.76705" radius="80" />
-  <dab terrain="dirt_1" x="-1388.533" y="73.4798" radius="80" />
-  <dab terrain="dirt_1" x="-1374.6742" y="97.80946" radius="80" />
-  <dab terrain="dirt_1" x="-1360.8153" y="122.13913" radius="80" />
-  <dab terrain="dirt_1" x="-1346.9564" y="146.4688" radius="80" />
-  <dab terrain="dirt_1" x="-1333.0977" y="170.79848" radius="80" />
-  <dab terrain="dirt_1" x="-1319.2388" y="195.12814" radius="80" />
-  <dab terrain="dirt_1" x="-1305.3799" y="219.4578" radius="80" />
-  <dab terrain="dirt_1" x="-1291.5211" y="243.78746" radius="80" />
-  <dab terrain="dirt_1" x="-1273.97" y="265.60385" radius="80" />
-  <dab terrain="dirt_1" x="-1256.4187" y="287.42026" radius="80" />
-  <dab terrain="dirt_1" x="-1238.8676" y="309.23666" radius="80" />
-  <dab terrain="dirt_1" x="-1221.3163" y="331.05307" radius="80" />
-  <dab terrain="dirt_1" x="-1203.7651" y="352.86945" radius="80" />
-  <dab terrain="dirt_1" x="-1186.2139" y="374.68588" radius="80" />
-  <dab terrain="dirt_1" x="-1168.6627" y="396.5023" radius="80" />
-  <dab terrain="dirt_1" x="-1151.1116" y="418.3187" radius="80" />
-  <dab terrain="dirt_1" x="-1133.5603" y="440.13507" radius="80" />
-  <dab terrain="dirt_1" x="-1116.0092" y="461.95148" radius="80" />
-  <dab terrain="dirt_1" x="-1095.9612" y="481.49826" radius="80" />
-  <dab terrain="dirt_1" x="-1075.9131" y="501.0451" radius="80" />
-  <dab terrain="dirt_1" x="-1055.8652" y="520.5919" radius="80" />
-  <dab terrain="dirt_1" x="-1035.8171" y="540.1387" radius="80" />
-  <dab terrain="dirt_1" x="-1015.76917" y="559.6855" radius="80" />
-  <dab terrain="dirt_1" x="-995.7211" y="579.2323" radius="80" />
-  <dab terrain="dirt_1" x="-973.5159" y="596.28894" radius="80" />
-  <dab terrain="dirt_1" x="-967.9246" y="568.8529" radius="80" />
-  <dab terrain="dirt_1" x="-980.6883" y="543.9313" radius="80" />
-  <dab terrain="dirt_1" x="-993.4521" y="519.00964" radius="80" />
-  <dab terrain="dirt_1" x="-1006.2157" y="494.08798" radius="80" />
-  <dab terrain="dirt_1" x="-1018.9795" y="469.1664" radius="80" />
-  <dab terrain="dirt_1" x="-1031.7432" y="444.24475" radius="80" />
-  <dab terrain="dirt_1" x="-1044.507" y="419.32312" radius="80" />
-  <dab terrain="dirt_1" x="-1057.2706" y="394.4015" radius="80" />
-  <dab terrain="dirt_1" x="-1070.0343" y="369.47986" radius="80" />
-  <dab terrain="dirt_1" x="-1082.798" y="344.5582" radius="80" />
-  <dab terrain="dirt_1" x="-1095.5616" y="319.6366" radius="80" />
-  <dab terrain="dirt_1" x="-1107.3434" y="294.23596" radius="80" />
-  <dab terrain="dirt_1" x="-1119.125" y="268.83536" radius="80" />
-  <dab terrain="dirt_1" x="-1130.9067" y="243.43472" radius="80" />
-  <dab terrain="dirt_1" x="-1142.6885" y="218.0341" radius="80" />
-  <dab terrain="dirt_1" x="-1154.4702" y="192.63351" radius="80" />
-  <dab terrain="dirt_1" x="-1166.2518" y="167.23285" radius="80" />
-  <dab terrain="dirt_1" x="-1178.0336" y="141.83224" radius="80" />
-  <dab terrain="dirt_1" x="-1189.8152" y="116.43162" radius="80" />
-  <dab terrain="dirt_1" x="-1201.5969" y="91.03102" radius="80" />
-  <dab terrain="dirt_1" x="-1213.3787" y="65.6304" radius="80" />
-  <dab terrain="dirt_1" x="-1225.1604" y="40.229767" radius="80" />
-  <dab terrain="dirt_1" x="-1236.942" y="14.829147" radius="80" />
-  <dab terrain="dirt_1" x="-1248.7238" y="-10.57148" radius="80" />
-  <dab terrain="dirt_1" x="-1260.5054" y="-35.9721" radius="80" />
-  <dab terrain="dirt_1" x="-1272.2871" y="-61.372723" radius="80" />
-  <dab terrain="dirt_1" x="-1284.0688" y="-86.773346" radius="80" />
-  <dab terrain="dirt_1" x="-1295.8505" y="-112.17397" radius="80" />
-  <dab terrain="dirt_1" x="-1306.9353" y="-137.88638" radius="80" />
-  <dab terrain="dirt_1" x="-1318.02" y="-163.59879" radius="80" />
-  <dab terrain="dirt_1" x="-1329.1047" y="-189.31119" radius="80" />
-  <dab terrain="dirt_1" x="-1340.1896" y="-215.02359" radius="80" />
-  <dab terrain="dirt_1" x="-1351.2743" y="-240.736" radius="80" />
-  <dab terrain="dirt_1" x="-1332.5642" y="-219.905" radius="80" />
-  <dab terrain="dirt_1" x="-1319.231" y="-195.28336" radius="80" />
-  <dab terrain="dirt_1" x="-1305.8977" y="-170.6617" radius="80" />
-  <dab terrain="dirt_1" x="-1292.5646" y="-146.04005" radius="80" />
-  <dab terrain="dirt_1" x="-1279.2313" y="-121.41841" radius="80" />
-  <dab terrain="dirt_1" x="-1265.8982" y="-96.796776" radius="80" />
-  <dab terrain="dirt_1" x="-1252.565" y="-72.175125" radius="80" />
-  <dab terrain="dirt_1" x="-1239.2317" y="-47.553474" radius="80" />
-  <dab terrain="dirt_1" x="-1225.8986" y="-22.931828" radius="80" />
-  <dab terrain="dirt_1" x="-1209.3037" y="-0.37944794" radius="80" />
-  <dab terrain="dirt_1" x="-1192.7087" y="22.17293" radius="80" />
-  <dab terrain="dirt_1" x="-1176.1139" y="44.725307" radius="80" />
-  <dab terrain="dirt_1" x="-1159.519" y="67.27769" radius="80" />
-  <dab terrain="dirt_1" x="-1142.9241" y="89.83006" radius="80" />
-  <dab terrain="dirt_1" x="-1126.3292" y="112.38245" radius="80" />
-  <dab terrain="dirt_1" x="-1109.7344" y="134.93481" radius="80" />
-  <dab terrain="dirt_1" x="-1093.1394" y="157.4872" radius="80" />
-  <dab terrain="dirt_1" x="-1076.5446" y="180.03957" radius="80" />
-  <dab terrain="dirt_1" x="-1059.9497" y="202.59195" radius="80" />
-  <dab terrain="dirt_1" x="-1043.3549" y="225.14432" radius="80" />
-  <dab terrain="dirt_1" x="-1026.76" y="247.69672" radius="80" />
-  <dab terrain="dirt_1" x="-1010.16504" y="270.24908" radius="80" />
-  <dab terrain="dirt_1" x="-993.5701" y="292.80145" radius="80" />
-  <dab terrain="dirt_1" x="-976.9753" y="315.35382" radius="80" />
-  <dab terrain="dirt_1" x="-957.9011" y="335.852" radius="80" />
-  <dab terrain="dirt_1" x="-938.8269" y="356.35022" radius="80" />
-  <dab terrain="dirt_1" x="-919.75275" y="376.8484" radius="80" />
-  <dab terrain="dirt_1" x="-900.6786" y="397.34662" radius="80" />
-  <dab terrain="dirt_1" x="-881.60443" y="417.8448" radius="80" />
-  <dab terrain="dirt_1" x="-864.4922" y="440.00717" radius="80" />
-  <dab terrain="dirt_1" x="-871.85376" y="412.99225" radius="80" />
-  <dab terrain="dirt_1" x="-883.41504" y="387.49054" radius="80" />
-  <dab terrain="dirt_1" x="-894.9763" y="361.98886" radius="80" />
-  <dab terrain="dirt_1" x="-906.5377" y="336.48718" radius="80" />
-  <dab terrain="dirt_1" x="-918.099" y="310.98547" radius="80" />
-  <dab terrain="dirt_1" x="-929.6603" y="285.4838" radius="80" />
-  <dab terrain="dirt_1" x="-941.2216" y="259.98212" radius="80" />
-  <dab terrain="dirt_1" x="-952.7829" y="234.48042" radius="80" />
-  <dab terrain="dirt_1" x="-965.26086" y="209.4145" radius="80" />
-  <dab terrain="dirt_1" x="-977.7389" y="184.3486" radius="80" />
-  <dab terrain="dirt_1" x="-990.2169" y="159.28268" radius="80" />
-  <dab terrain="dirt_1" x="-1002.6949" y="134.21678" radius="80" />
-  <dab terrain="dirt_1" x="-1015.2114" y="109.170105" radius="80" />
-  <dab terrain="dirt_1" x="-1027.728" y="84.12342" radius="80" />
-  <dab terrain="dirt_1" x="-1042.4177" y="60.286163" radius="80" />
-  <dab terrain="dirt_1" x="-1043.7471" y="88.25459" radius="80" />
-  <dab terrain="dirt_1" x="-1039.9746" y="115.99928" radius="80" />
-  <dab terrain="dirt_1" x="-1036.2019" y="143.74396" radius="80" />
-  <dab terrain="dirt_1" x="-1032.4294" y="171.48865" radius="80" />
-  <dab terrain="dirt_1" x="-1028.6567" y="199.23334" radius="80" />
-  <dab terrain="dirt_1" x="-1024.8843" y="226.97803" radius="80" />
-  <dab terrain="dirt_1" x="-1021.1117" y="254.7227" radius="80" />
-  <dab terrain="dirt_1" x="-1017.33905" y="282.46738" radius="80" />
-  <dab terrain="dirt_1" x="-1013.5665" y="310.2121" radius="80" />
-  <dab terrain="dirt_1" x="-1009.7939" y="337.95676" radius="80" />
-  <dab terrain="dirt_1" x="-998.17865" y="363.43396" radius="80" />
-  <dab terrain="dirt_1" x="-986.5635" y="388.91113" radius="80" />
-  <dab terrain="dirt_1" x="-974.9483" y="414.3883" radius="80" />
-  <dab terrain="dirt_1" x="-963.33307" y="439.8655" radius="80" />
-  <dab terrain="dirt_1" x="-951.7179" y="465.3427" radius="80" />
-  <dab terrain="dirt_1" x="-940.10266" y="490.8199" radius="80" />
-  <dab terrain="dirt_1" x="-928.4874" y="516.29706" radius="80" />
-  <dab terrain="dirt_1" x="-916.8722" y="541.77423" radius="80" />
-  <dab terrain="dirt_1" x="-905.257" y="567.2514" radius="80" />
-  <dab terrain="dirt_1" x="-893.64185" y="592.72864" radius="80" />
-  <dab terrain="dirt_1" x="-882.0266" y="618.20575" radius="80" />
-  <dab terrain="dirt_1" x="-870.41144" y="643.683" radius="80" />
-  <dab terrain="dirt_1" x="-858.7962" y="669.16016" radius="80" />
-  <dab terrain="dirt_1" x="-847.18097" y="694.6374" radius="80" />
-  <dab terrain="dirt_1" x="-829.49445" y="716.34424" radius="80" />
-  <dab terrain="dirt_1" x="-814.9683" y="740.2815" radius="80" />
-  <dab terrain="dirt_1" x="-830.5194" y="716.9971" radius="80" />
-  <dab terrain="dirt_1" x="-846.0704" y="693.7126" radius="80" />
-  <dab terrain="dirt_1" x="-858.47864" y="668.6121" radius="80" />
-  <dab terrain="dirt_1" x="-870.887" y="643.5116" radius="80" />
-  <dab terrain="dirt_1" x="-883.29535" y="618.4112" radius="80" />
-  <dab terrain="dirt_1" x="-895.7037" y="593.3107" radius="80" />
-  <dab terrain="dirt_1" x="-908.11206" y="568.21027" radius="80" />
-  <dab terrain="dirt_1" x="-920.52026" y="543.1098" radius="80" />
-  <dab terrain="dirt_1" x="-932.92865" y="518.00934" radius="80" />
-  <dab terrain="dirt_1" x="-945.337" y="492.90887" radius="80" />
-  <dab terrain="dirt_1" x="-957.74536" y="467.8084" radius="80" />
-  <dab terrain="dirt_1" x="-970.1536" y="442.70792" radius="80" />
-  <dab terrain="dirt_1" x="-983.6255" y="418.16183" radius="80" />
-  <dab terrain="dirt_1" x="-997.09735" y="393.61584" radius="80" />
-  <dab terrain="dirt_1" x="-1010.5693" y="369.0698" radius="80" />
-  <dab terrain="dirt_1" x="-1024.0411" y="344.5237" radius="80" />
-  <dab terrain="dirt_1" x="-1037.5131" y="319.97766" radius="80" />
-  <dab terrain="dirt_1" x="-1050.9849" y="295.43164" radius="80" />
-  <dab terrain="dirt_1" x="-1064.4568" y="270.8856" radius="80" />
-  <dab terrain="dirt_1" x="-1074.2438" y="244.65175" radius="80" />
-  <dab terrain="dirt_1" x="-1084.0309" y="218.41792" radius="80" />
-  <dab terrain="dirt_1" x="-1060.6119" y="233.76576" radius="80" />
-  <dab terrain="dirt_1" x="-1047.1088" y="258.2946" radius="80" />
-  <dab terrain="dirt_1" x="-1033.6055" y="282.82343" radius="80" />
-  <dab terrain="dirt_1" x="-1020.1024" y="307.35226" radius="80" />
-  <dab terrain="dirt_1" x="-1006.5991" y="331.8811" radius="80" />
-  <dab terrain="dirt_1" x="-993.09595" y="356.4099" radius="80" />
-  <dab terrain="dirt_1" x="-979.5927" y="380.93875" radius="80" />
-  <dab terrain="dirt_1" x="-960.26776" y="401.20065" radius="80" />
-  <dab terrain="dirt_1" x="-940.94275" y="421.46252" radius="80" />
-  <dab terrain="dirt_1" x="-921.6177" y="441.7244" radius="80" />
-  <dab terrain="dirt_1" x="-902.2927" y="461.98633" radius="80" />
-  <dab terrain="dirt_1" x="-882.96765" y="482.24817" radius="80" />
-  <dab terrain="dirt_1" x="-863.6427" y="502.51007" radius="80" />
-  <dab terrain="dirt_1" x="-844.3176" y="522.772" radius="80" />
-  <dab terrain="dirt_1" x="-824.9927" y="543.0339" radius="80" />
-  <dab terrain="dirt_1" x="-805.66766" y="563.2957" radius="80" />
-  <dab terrain="dirt_1" x="-786.34265" y="583.5576" radius="80" />
-  <dab terrain="dirt_1" x="-765.25024" y="601.97253" radius="80" />
-  <dab terrain="dirt_1" x="-744.1578" y="620.38745" radius="80" />
-  <dab terrain="dirt_1" x="-738.5309" y="592.9587" radius="80" />
-  <dab terrain="dirt_1" x="-752.7735" y="568.8517" radius="80" />
-  <dab terrain="dirt_1" x="-767.0162" y="544.7447" radius="80" />
-  <dab terrain="dirt_1" x="-781.2588" y="520.6377" radius="80" />
-  <dab terrain="dirt_1" x="-795.50146" y="496.5307" radius="80" />
-  <dab terrain="dirt_1" x="-809.7441" y="472.4237" radius="80" />
-  <dab terrain="dirt_1" x="-823.9867" y="448.3167" radius="80" />
-  <dab terrain="dirt_1" x="-838.2293" y="424.20972" radius="80" />
-  <dab terrain="dirt_1" x="-854.0074" y="401.07852" radius="80" />
-  <dab terrain="dirt_1" x="-869.7855" y="377.94736" radius="80" />
-  <dab terrain="dirt_1" x="-885.56354" y="354.81613" radius="80" />
-  <dab terrain="dirt_1" x="-901.3416" y="331.68494" radius="80" />
-  <dab terrain="dirt_1" x="-917.11975" y="308.55374" radius="80" />
-  <dab terrain="dirt_1" x="-932.7291" y="285.30838" radius="80" />
-  <dab terrain="dirt_1" x="-910.59485" y="302.45697" radius="80" />
-  <dab terrain="dirt_1" x="-895.0707" y="325.75934" radius="80" />
-  <dab terrain="dirt_1" x="-879.5465" y="349.06168" radius="80" />
-  <dab terrain="dirt_1" x="-864.0223" y="372.364" radius="80" />
-  <dab terrain="dirt_1" x="-848.4981" y="395.66638" radius="80" />
-  <dab terrain="dirt_1" x="-832.97394" y="418.96872" radius="80" />
-  <dab terrain="dirt_1" x="-816.0699" y="441.29028" radius="80" />
-  <dab terrain="dirt_1" x="-799.1659" y="463.6119" radius="80" />
-  <dab terrain="dirt_1" x="-782.26184" y="485.93353" radius="80" />
-  <dab terrain="dirt_1" x="-765.3578" y="508.25513" radius="80" />
-  <dab terrain="dirt_1" x="-748.4538" y="530.5767" radius="80" />
-  <dab terrain="dirt_1" x="-727.8545" y="549.5417" radius="80" />
-  <dab terrain="dirt_1" x="-707.25525" y="568.5066" radius="80" />
-  <dab terrain="dirt_1" x="-686.65594" y="587.47156" radius="80" />
-  <dab terrain="dirt_1" x="-689.5845" y="559.6251" radius="80" />
-  <dab terrain="dirt_1" x="-692.51306" y="531.77875" radius="80" />
-  <dab terrain="dirt_1" x="-707.75214" y="508.28897" radius="80" />
-  <dab terrain="dirt_1" x="-722.9913" y="484.7992" radius="80" />
-  <dab terrain="dirt_1" x="-738.23035" y="461.3094" radius="80" />
-  <dab terrain="dirt_1" x="-753.4695" y="437.81964" radius="80" />
-  <dab terrain="dirt_1" x="-768.7086" y="414.32986" radius="80" />
-  <dab terrain="dirt_1" x="-783.9477" y="390.8401" radius="80" />
-  <dab terrain="dirt_1" x="-799.1868" y="367.3503" radius="80" />
-  <dab terrain="dirt_1" x="-814.7081" y="344.04605" radius="80" />
-  <dab terrain="dirt_1" x="-830.2295" y="320.74182" radius="80" />
-  <dab terrain="dirt_1" x="-845.75085" y="297.43756" radius="80" />
-  <dab terrain="dirt_1" x="-861.2722" y="274.13333" radius="80" />
-  <dab terrain="dirt_1" x="-835.8697" y="285.91095" radius="80" />
-  <dab terrain="dirt_1" x="-821.4185" y="309.8935" radius="80" />
-  <dab terrain="dirt_1" x="-806.9673" y="333.87604" radius="80" />
-  <dab terrain="dirt_1" x="-792.5161" y="357.8586" radius="80" />
-  <dab terrain="dirt_1" x="-778.06494" y="381.84116" radius="80" />
-  <dab terrain="dirt_1" x="-763.6137" y="405.8237" radius="80" />
-  <dab terrain="dirt_1" x="-749.16254" y="429.80627" radius="80" />
-  <dab terrain="dirt_1" x="-734.7113" y="453.78882" radius="80" />
-  <dab terrain="dirt_1" x="-718.54346" y="476.6493" radius="80" />
-  <dab terrain="dirt_1" x="-702.37573" y="499.50977" radius="80" />
-  <dab terrain="dirt_1" x="-686.2079" y="522.3703" radius="80" />
-  <dab terrain="dirt_1" x="-670.0401" y="545.2308" radius="80" />
-  <dab terrain="dirt_1" x="-654.46423" y="568.4986" radius="80" />
-  <dab terrain="dirt_1" x="-638.88837" y="591.7665" radius="80" />
-  <dab terrain="dirt_1" x="-621.13086" y="613.4153" radius="80" />
-  <dab terrain="dirt_1" x="-636.3484" y="589.9115" radius="80" />
-  <dab terrain="dirt_1" x="-651.5659" y="566.4077" radius="80" />
-  <dab terrain="dirt_1" x="-664.1553" y="541.3975" radius="80" />
-  <dab terrain="dirt_1" x="-676.74457" y="516.3873" radius="80" />
-  <dab terrain="dirt_1" x="-689.3339" y="491.3772" radius="80" />
-  <dab terrain="dirt_1" x="-701.9232" y="466.367" radius="80" />
-  <dab terrain="dirt_1" x="-714.5126" y="441.35684" radius="80" />
-  <dab terrain="dirt_1" x="-727.1019" y="416.34665" radius="80" />
-  <dab terrain="dirt_1" x="-739.69116" y="391.3365" radius="80" />
-  <dab terrain="dirt_1" x="-752.2189" y="366.29538" radius="80" />
-  <dab terrain="dirt_1" x="-764.7465" y="341.25427" radius="80" />
-  <dab terrain="dirt_1" x="-777.2742" y="316.21317" radius="80" />
-  <dab terrain="dirt_1" x="-786.9414" y="289.93494" radius="80" />
-  <dab terrain="dirt_1" x="-761.3521" y="301.30096" radius="80" />
-  <dab terrain="dirt_1" x="-742.7206" y="322.20233" radius="80" />
-  <dab terrain="dirt_1" x="-724.08905" y="343.10364" radius="80" />
-  <dab terrain="dirt_1" x="-705.4575" y="364.005" radius="80" />
-  <dab terrain="dirt_1" x="-686.826" y="384.90634" radius="80" />
-  <dab terrain="dirt_1" x="-668.19446" y="405.80768" radius="80" />
-  <dab terrain="dirt_1" x="-646.36127" y="423.338" radius="80" />
-  <dab terrain="dirt_1" x="-624.5281" y="440.86832" radius="80" />
-  <dab terrain="dirt_1" x="-602.6949" y="458.39862" radius="80" />
-  <dab terrain="dirt_1" x="-580.8617" y="475.92892" radius="80" />
-  <dab terrain="dirt_1" x="-559.02856" y="493.45923" radius="80" />
-  <dab terrain="dirt_1" x="-537.1953" y="510.98956" radius="80" />
-  <dab terrain="dirt_1" x="-515.3621" y="528.5199" radius="80" />
-  <dab terrain="dirt_1" x="-493.52896" y="546.0502" radius="80" />
-  <dab terrain="dirt_1" x="-471.69574" y="563.58044" radius="80" />
-  <dab terrain="dirt_1" x="-449.86258" y="581.1108" radius="80" />
-  <dab terrain="dirt_1" x="-424.83167" y="593.65875" radius="80" />
-  <dab terrain="dirt_1" x="-399.80072" y="606.2068" radius="80" />
-  <dab terrain="dirt_1" x="-374.76974" y="618.75476" radius="80" />
-  <dab terrain="dirt_1" x="-362.6241" y="593.5261" radius="80" />
-  <dab terrain="dirt_1" x="-378.7714" y="570.6511" radius="80" />
-  <dab terrain="dirt_1" x="-394.91867" y="547.7761" radius="80" />
-  <dab terrain="dirt_1" x="-411.06595" y="524.9011" radius="80" />
-  <dab terrain="dirt_1" x="-427.2132" y="502.02612" radius="80" />
-  <dab terrain="dirt_1" x="-443.3605" y="479.15115" radius="80" />
-  <dab terrain="dirt_1" x="-459.50775" y="456.27612" radius="80" />
-  <dab terrain="dirt_1" x="-477.31042" y="434.66443" radius="80" />
-  <dab terrain="dirt_1" x="-495.11313" y="413.0528" radius="80" />
-  <dab terrain="dirt_1" x="-512.9158" y="391.4411" radius="80" />
-  <dab terrain="dirt_1" x="-530.7185" y="369.8294" radius="80" />
-  <dab terrain="dirt_1" x="-548.5211" y="348.2177" radius="80" />
-  <dab terrain="dirt_1" x="-566.32385" y="326.60605" radius="80" />
-  <dab terrain="dirt_1" x="-584.1265" y="304.99435" radius="80" />
-  <dab terrain="dirt_1" x="-601.9292" y="283.3827" radius="80" />
-  <dab terrain="dirt_1" x="-623.2043" y="265.17908" radius="80" />
-  <dab terrain="dirt_1" x="-608.59595" y="289.06622" radius="80" />
-  <dab terrain="dirt_1" x="-593.9876" y="312.95337" radius="80" />
-  <dab terrain="dirt_1" x="-579.3866" y="336.845" radius="80" />
-  <dab terrain="dirt_1" x="-564.7856" y="360.73663" radius="80" />
-  <dab terrain="dirt_1" x="-550.1846" y="384.62827" radius="80" />
-  <dab terrain="dirt_1" x="-535.5835" y="408.5199" radius="80" />
-  <dab terrain="dirt_1" x="-520.9825" y="432.41156" radius="80" />
-  <dab terrain="dirt_1" x="-507.06244" y="456.70627" radius="80" />
-  <dab terrain="dirt_1" x="-491.507" y="479.98776" radius="80" />
-  <dab terrain="dirt_1" x="-507.03455" y="456.68768" radius="80" />
-  <dab terrain="dirt_1" x="-524.40015" y="434.72324" radius="80" />
-  <dab terrain="dirt_1" x="-541.7657" y="412.7588" radius="80" />
-  <dab terrain="dirt_1" x="-559.1312" y="390.79434" radius="80" />
-  <dab terrain="dirt_1" x="-576.4968" y="368.8299" radius="80" />
-  <dab terrain="dirt_1" x="-593.8624" y="346.86548" radius="80" />
-  <dab terrain="dirt_1" x="-611.228" y="324.90103" radius="80" />
-  <dab terrain="dirt_1" x="-629.56165" y="303.73788" radius="80" />
-  <dab terrain="dirt_1" x="-647.89526" y="282.57477" radius="80" />
-  <dab terrain="dirt_1" x="-669.47327" y="264.73126" radius="80" />
-  <dab terrain="dirt_1" x="-653.85254" y="287.969" radius="80" />
-  <dab terrain="dirt_1" x="-638.2317" y="311.2067" radius="80" />
-  <dab terrain="dirt_1" x="-624.7757" y="335.76147" radius="80" />
-  <dab terrain="dirt_1" x="-611.3198" y="360.31625" radius="80" />
-  <dab terrain="dirt_1" x="-597.86383" y="384.87103" radius="80" />
-  <dab terrain="dirt_1" x="-584.4079" y="409.42584" radius="80" />
-  <dab terrain="dirt_1" x="-570.95197" y="433.9806" radius="80" />
-  <dab terrain="dirt_1" x="-557.496" y="458.5354" radius="80" />
-  <dab terrain="dirt_1" x="-544.04004" y="483.09015" radius="80" />
-  <dab terrain="dirt_1" x="-530.5841" y="507.64496" radius="80" />
-  <dab terrain="dirt_1" x="-517.1281" y="532.1997" radius="80" />
-  <dab terrain="dirt_1" x="-503.67218" y="556.7545" radius="80" />
-  <dab terrain="dirt_1" x="-486.1978" y="578.6325" radius="80" />
-  <dab terrain="dirt_1" x="-468.72345" y="600.5105" radius="80" />
-  <dab terrain="dirt_1" x="-451.24908" y="622.3885" radius="80" />
-  <dab terrain="dirt_1" x="-432.04434" y="642.7644" radius="80" />
-  <dab terrain="dirt_1" x="-444.44717" y="617.66125" radius="80" />
-  <dab terrain="dirt_1" x="-456.84998" y="592.55804" radius="80" />
-  <dab terrain="dirt_1" x="-472.54977" y="569.37366" radius="80" />
-  <dab terrain="dirt_1" x="-488.24957" y="546.1893" radius="80" />
-  <dab terrain="dirt_1" x="-503.94937" y="523.0048" radius="80" />
-  <dab terrain="dirt_1" x="-519.6492" y="499.82043" radius="80" />
-  <dab terrain="dirt_1" x="-535.349" y="476.63608" radius="80" />
-  <dab terrain="dirt_1" x="-551.0488" y="453.45166" radius="80" />
-  <dab terrain="dirt_1" x="-566.7486" y="430.26727" radius="80" />
-  <dab terrain="dirt_1" x="-582.4484" y="407.0829" radius="80" />
-  <dab terrain="dirt_1" x="-598.14825" y="383.89847" radius="80" />
-  <dab terrain="dirt_1" x="-616.4554" y="362.71243" radius="80" />
-  <dab terrain="dirt_1" x="-634.7625" y="341.52637" radius="80" />
-  <dab terrain="dirt_1" x="-653.06964" y="320.3403" radius="80" />
-  <dab terrain="dirt_1" x="-671.3768" y="299.15424" radius="80" />
-  <dab terrain="dirt_1" x="-689.6839" y="277.9682" radius="80" />
-  <dab terrain="dirt_1" x="-707.991" y="256.78214" radius="80" />
-  <dab terrain="dirt_1" x="-726.29816" y="235.59608" radius="80" />
-  <dab terrain="dirt_1" x="-744.60535" y="214.41" radius="80" />
-  <dab terrain="dirt_1" x="-762.9125" y="193.22397" radius="80" />
-  <dab terrain="dirt_1" x="-778.725" y="170.11626" radius="80" />
-  <dab terrain="dirt_1" x="-794.5374" y="147.00854" radius="80" />
-  <dab terrain="dirt_1" x="-779.87415" y="170.86205" radius="80" />
-  <dab terrain="dirt_1" x="-765.21094" y="194.71555" radius="80" />
-  <dab terrain="dirt_1" x="-750.54767" y="218.56905" radius="80" />
-  <dab terrain="dirt_1" x="-734.47205" y="241.49448" radius="80" />
-  <dab terrain="dirt_1" x="-718.3964" y="264.4199" radius="80" />
-  <dab terrain="dirt_1" x="-702.3208" y="287.3453" radius="80" />
-  <dab terrain="dirt_1" x="-686.24524" y="310.2707" radius="80" />
-  <dab terrain="dirt_1" x="-670.1696" y="333.19617" radius="80" />
-  <dab terrain="dirt_1" x="-654.09406" y="356.12158" radius="80" />
-  <dab terrain="dirt_1" x="-638.01843" y="379.04697" radius="80" />
-  <dab terrain="dirt_1" x="-621.9428" y="401.97238" radius="80" />
-  <dab terrain="dirt_1" x="-605.8672" y="424.89783" radius="80" />
-  <dab terrain="dirt_1" x="-589.7916" y="447.82324" radius="80" />
-  <dab terrain="dirt_1" x="-573.716" y="470.74866" radius="80" />
-  <dab terrain="dirt_1" x="-557.6404" y="493.6741" radius="80" />
-  <dab terrain="dirt_1" x="-541.46686" y="516.5306" radius="80" />
-  <dab terrain="dirt_1" x="-525.2934" y="539.387" radius="80" />
-  <dab terrain="dirt_1" x="-509.11993" y="562.2435" radius="80" />
-  <dab terrain="dirt_1" x="-492.9464" y="585.1" radius="80" />
-  <dab terrain="dirt_1" x="-476.7729" y="607.9564" radius="80" />
-  <dab terrain="dirt_1" x="-460.5994" y="630.81287" radius="80" />
-  <dab terrain="dirt_1" x="-444.42587" y="653.6693" radius="80" />
-  <dab terrain="dirt_1" x="-430.05228" y="677.6985" radius="80" />
-  <dab terrain="dirt_1" x="-415.67865" y="701.72754" radius="80" />
-  <dab terrain="dirt_1" x="-429.46848" y="677.3587" radius="80" />
-  <dab terrain="dirt_1" x="-442.42096" y="652.53467" radius="80" />
-  <dab terrain="dirt_1" x="-455.3734" y="627.71063" radius="80" />
-  <dab terrain="dirt_1" x="-468.32587" y="602.88654" radius="80" />
-  <dab terrain="dirt_1" x="-481.27838" y="578.0625" radius="80" />
-  <dab terrain="dirt_1" x="-494.23083" y="553.23846" radius="80" />
-  <dab terrain="dirt_1" x="-507.1833" y="528.4144" radius="80" />
-  <dab terrain="dirt_1" x="-520.1358" y="503.59033" radius="80" />
-  <dab terrain="dirt_1" x="-529.8387" y="477.32526" radius="80" />
-  <dab terrain="dirt_1" x="-539.5416" y="451.06018" radius="80" />
-  <dab terrain="dirt_1" x="-549.2445" y="424.79514" radius="80" />
-  <dab terrain="dirt_1" x="-558.94745" y="398.53006" radius="80" />
-  <dab terrain="dirt_1" x="-563.50775" y="370.90393" radius="80" />
-  <dab terrain="dirt_1" x="-549.7772" y="395.30624" radius="80" />
-  <dab terrain="dirt_1" x="-536.0467" y="419.70853" radius="80" />
-  <dab terrain="dirt_1" x="-522.3161" y="444.1108" radius="80" />
-  <dab terrain="dirt_1" x="-509.67807" y="469.0964" radius="80" />
-  <dab terrain="dirt_1" x="-497.04" y="494.08197" radius="80" />
-  <dab terrain="dirt_1" x="-484.40198" y="519.06757" radius="80" />
-  <dab terrain="dirt_1" x="-471.76392" y="544.05316" radius="80" />
-  <dab terrain="dirt_1" x="-459.12585" y="569.03876" radius="80" />
-  <dab terrain="dirt_1" x="-446.4878" y="594.02435" radius="80" />
-  <dab terrain="dirt_1" x="-433.24304" y="618.6937" radius="80" />
-  <dab terrain="dirt_1" x="-419.9983" y="643.36304" radius="80" />
-  <dab terrain="dirt_1" x="-406.75354" y="668.0324" radius="80" />
-  <dab terrain="dirt_1" x="-392.20514" y="691.9561" radius="80" />
-  <dab terrain="dirt_1" x="-413.3248" y="673.57245" radius="80" />
-  <dab terrain="dirt_1" x="-434.44452" y="655.18884" radius="80" />
-  <dab terrain="dirt_1" x="-455.56418" y="636.8052" radius="80" />
-  <dab terrain="dirt_1" x="-475.53354" y="617.17804" radius="80" />
-  <dab terrain="dirt_1" x="-495.50287" y="597.5509" radius="80" />
-  <dab terrain="dirt_1" x="-515.4722" y="577.9237" radius="80" />
-  <dab terrain="dirt_1" x="-535.4416" y="558.2966" radius="80" />
-  <dab terrain="dirt_1" x="-555.4109" y="538.66943" radius="80" />
-  <dab terrain="dirt_1" x="-575.38025" y="519.04224" radius="80" />
-  <dab terrain="dirt_1" x="-595.3496" y="499.4151" radius="80" />
-  <dab terrain="dirt_1" x="-616.8362" y="481.46167" radius="80" />
-  <dab terrain="dirt_1" x="-597.48895" y="501.70233" radius="80" />
-  <dab terrain="dirt_1" x="-578.1418" y="521.94305" radius="80" />
-  <dab terrain="dirt_1" x="-558.79456" y="542.1837" radius="80" />
-  <dab terrain="dirt_1" x="-540.1462" y="563.07" radius="80" />
-  <dab terrain="dirt_1" x="-521.4978" y="583.9563" radius="80" />
-  <dab terrain="dirt_1" x="-502.84937" y="604.8426" radius="80" />
-  <dab terrain="dirt_1" x="-484.201" y="625.7289" radius="80" />
-  <dab terrain="dirt_1" x="-465.55255" y="646.6152" radius="80" />
-  <dab terrain="dirt_1" x="-443.52863" y="663.9053" radius="80" />
-  <dab terrain="dirt_1" x="-421.50467" y="681.1953" radius="80" />
-  <dab terrain="dirt_1" x="-399.48077" y="698.48535" radius="80" />
-  <dab terrain="dirt_1" x="-377.45685" y="715.77545" radius="80" />
-  <dab terrain="dirt_1" x="-355.4329" y="733.0655" radius="80" />
-  <dab terrain="dirt_1" x="-333.40897" y="750.3556" radius="80" />
-  <dab terrain="dirt_1" x="-311.38504" y="767.6456" radius="80" />
-  <dab terrain="dirt_1" x="-288.03973" y="783.1052" radius="80" />
-  <dab terrain="dirt_1" x="-264.69443" y="798.5647" radius="80" />
-  <dab terrain="dirt_1" x="-275.41675" y="772.6991" radius="80" />
-  <dab terrain="dirt_1" x="-294.92334" y="752.612" radius="80" />
-  <dab terrain="dirt_1" x="-314.42993" y="732.5248" radius="80" />
-  <dab terrain="dirt_1" x="-333.93652" y="712.4377" radius="80" />
-  <dab terrain="dirt_1" x="-353.4431" y="692.3506" radius="80" />
-  <dab terrain="dirt_1" x="-372.9497" y="672.2634" radius="80" />
-  <dab terrain="dirt_1" x="-392.4563" y="652.1763" radius="80" />
-  <dab terrain="dirt_1" x="-411.9629" y="632.0891" radius="80" />
-  <dab terrain="dirt_1" x="-434.48602" y="615.4545" radius="80" />
-  <dab terrain="dirt_1" x="-457.0092" y="598.82" radius="80" />
-  <dab terrain="dirt_1" x="-479.53235" y="582.18555" radius="80" />
-  <dab terrain="dirt_1" x="-502.05545" y="565.5509" radius="80" />
-  <dab terrain="dirt_1" x="-524.5786" y="548.9164" radius="80" />
-  <dab terrain="dirt_1" x="-547.10175" y="532.28186" radius="80" />
-  <dab terrain="dirt_1" x="-569.62494" y="515.64734" radius="80" />
-  <dab terrain="dirt_1" x="-592.1481" y="499.0128" radius="80" />
-  <dab terrain="dirt_1" x="-614.6712" y="482.37823" radius="80" />
-  <dab terrain="dirt_1" x="-637.19434" y="465.7437" radius="80" />
-  <dab terrain="dirt_1" x="-659.71747" y="449.1092" radius="80" />
-  <dab terrain="dirt_1" x="-682.6471" y="433.0396" radius="80" />
-  <dab terrain="dirt_1" x="-705.5768" y="416.97003" radius="80" />
-  <dab terrain="dirt_1" x="-728.5064" y="400.90045" radius="80" />
-  <dab terrain="dirt_1" x="-751.4361" y="384.8309" radius="80" />
-  <dab terrain="dirt_1" x="-774.3657" y="368.76135" radius="80" />
-  <dab terrain="dirt_1" x="-797.29535" y="352.69177" radius="80" />
-  <dab terrain="dirt_1" x="-820.22504" y="336.62216" radius="80" />
-  <dab terrain="dirt_1" x="-847.92346" y="332.52365" radius="80" />
-  <dab terrain="dirt_1" x="-834.37317" y="357.0265" radius="80" />
-  <dab terrain="dirt_1" x="-816.35504" y="378.4589" radius="80" />
-  <dab terrain="dirt_1" x="-798.3369" y="399.8913" radius="80" />
-  <dab terrain="dirt_1" x="-780.31885" y="421.32367" radius="80" />
-  <dab terrain="dirt_1" x="-760.8148" y="441.41327" radius="80" />
-  <dab terrain="dirt_1" x="-741.3108" y="461.50293" radius="80" />
-  <dab terrain="dirt_1" x="-721.80676" y="481.59253" radius="80" />
-  <dab terrain="dirt_1" x="-702.0476" y="501.43134" radius="80" />
-  <dab terrain="dirt_1" x="-682.2886" y="521.27014" radius="80" />
-  <dab terrain="dirt_1" x="-662.52954" y="541.10895" radius="80" />
-  <dab terrain="dirt_1" x="-641.1421" y="559.18036" radius="80" />
-  <dab terrain="dirt_1" x="-619.7546" y="577.2517" radius="80" />
-  <dab terrain="dirt_1" x="-598.36707" y="595.3231" radius="80" />
-  <dab terrain="dirt_1" x="-576.97955" y="613.39453" radius="80" />
-  <dab terrain="dirt_1" x="-555.59204" y="631.46594" radius="80" />
-  <dab terrain="dirt_1" x="-532.50464" y="647.308" radius="80" />
-  <dab terrain="dirt_1" x="-509.4172" y="663.1501" radius="80" />
-  <dab terrain="dirt_1" x="-486.32983" y="678.9922" radius="80" />
-  <dab terrain="dirt_1" x="-463.2424" y="694.8343" radius="80" />
-  <dab terrain="dirt_1" x="-440.15503" y="710.6764" radius="80" />
-  <dab terrain="dirt_1" x="-417.0676" y="726.5185" radius="80" />
-  <dab terrain="dirt_1" x="-393.78583" y="742.07355" radius="80" />
-  <dab terrain="dirt_1" x="-370.5041" y="757.62854" radius="80" />
-  <dab terrain="dirt_1" x="-347.22232" y="773.1837" radius="80" />
-  <dab terrain="dirt_1" x="-323.94055" y="788.7387" radius="80" />
-  <dab terrain="dirt_1" x="-300.6588" y="804.29376" radius="80" />
-  <dab terrain="dirt_1" x="-277.37704" y="819.8489" radius="80" />
-  <dab terrain="dirt_1" x="-254.09529" y="835.4039" radius="80" />
-  <dab terrain="dirt_1" x="-229.98389" y="849.63904" radius="80" />
-  <dab terrain="dirt_1" x="-205.8725" y="863.87427" radius="80" />
-  <dab terrain="dirt_1" x="-181.76108" y="878.1094" radius="80" />
-  <dab terrain="dirt_1" x="-157.64967" y="892.3446" radius="80" />
-  <dab terrain="dirt_1" x="-134.4825" y="908.0698" radius="80" />
-  <dab terrain="dirt_1" x="-111.31531" y="923.79504" radius="80" />
-  <dab terrain="dirt_1" x="-88.14813" y="939.52014" radius="80" />
-  <dab terrain="dirt_1" x="-64.33562" y="954.2498" radius="80" />
-  <dab terrain="dirt_1" x="-37.515068" y="962.29083" radius="80" />
-  <dab terrain="dirt_1" x="-12.851646" y="975.54663" radius="80" />
-  <dab terrain="dirt_1" x="12.131068" y="988.1903" radius="80" />
-  <dab terrain="dirt_1" x="37.985336" y="998.94006" radius="80" />
-  <dab terrain="dirt_1" x="62.513485" y="1012.44446" radius="80" />
-  <dab terrain="dirt_1" x="87.33855" y="1025.395" radius="80" />
-  <dab terrain="dirt_1" x="110.815994" y="1040.6531" radius="80" />
-  <dab terrain="dirt_1" x="135.14746" y="1054.5088" radius="80" />
-  <dab terrain="dirt_1" x="160.47311" y="1066.4507" radius="80" />
-  <dab terrain="dirt_1" x="185.79878" y="1078.3927" radius="80" />
-  <dab terrain="dirt_1" x="208.66586" y="1094.5511" radius="80" />
-  <dab terrain="dirt_1" x="235.51627" y="1102.492" radius="80" />
-  <dab terrain="dirt_1" x="258.98688" y="1117.7605" radius="80" />
-  <dab terrain="dirt_1" x="283.92426" y="1130.4934" radius="80" />
-  <dab terrain="dirt_1" x="308.9584" y="1143.0349" radius="80" />
-  <dab terrain="dirt_1" x="334.87366" y="1153.6367" radius="80" />
-  <dab terrain="dirt_1" x="359.06393" y="1167.7374" radius="80" />
-  <dab terrain="dirt_1" x="384.8657" y="1178.6125" radius="80" />
-  <dab terrain="dirt_1" x="409.08435" y="1192.6646" radius="80" />
-  <dab terrain="dirt_1" x="433.12457" y="1207.0195" radius="80" />
-  <dab terrain="dirt_1" x="457.3733" y="1221.0195" radius="80" />
-  <dab terrain="dirt_1" x="481.62204" y="1235.0195" radius="80" />
-  <dab terrain="dirt_1" x="505.6876" y="1249.332" radius="80" />
-  <dab terrain="dirt_1" x="530.339" y="1262.6101" radius="80" />
-  <dab terrain="dirt_1" x="555.1517" y="1275.5844" radius="80" />
-  <dab terrain="dirt_1" x="581.9281" y="1283.771" radius="80" />
-  <dab terrain="dirt_1" x="609.30115" y="1289.6631" radius="80" />
-  <dab terrain="dirt_1" x="631.9071" y="1306.1849" radius="80" />
-  <dab terrain="dirt_1" x="655.6786" y="1320.9807" radius="80" />
-  <dab terrain="dirt_1" x="680.3762" y="1334.1726" radius="80" />
-  <dab terrain="dirt_1" x="705.07385" y="1347.3646" radius="80" />
-  <dab terrain="dirt_1" x="731.98645" y="1355.0919" radius="80" />
-  <dab terrain="dirt_1" x="758.57227" y="1363.8779" radius="80" />
-  <dab terrain="dirt_1" x="783.3852" y="1376.8517" radius="80" />
-  <dab terrain="dirt_1" x="809.4484" y="1387.0844" radius="80" />
-  <dab terrain="dirt_1" x="832.88293" y="1402.4084" radius="80" />
-  <dab terrain="dirt_1" x="858.0511" y="1414.679" radius="80" />
-  <dab terrain="dirt_1" x="883.14246" y="1427.1057" radius="80" />
-  <dab terrain="dirt_1" x="908.2338" y="1439.5323" radius="80" />
-  <dab terrain="dirt_1" x="934.8187" y="1448.321" radius="80" />
-  <dab terrain="dirt_1" x="961.4037" y="1457.1097" radius="80" />
-  <dab terrain="dirt_1" x="987.7372" y="1466.6252" radius="80" />
-  <dab terrain="dirt_1" x="1014.07074" y="1476.1407" radius="80" />
-  <dab terrain="dirt_1" x="1040.1538" y="1486.3228" radius="80" />
-  <dab terrain="dirt_1" x="1066.2369" y="1496.5046" radius="80" />
-  <dab terrain="dirt_1" x="1092.3201" y="1506.6865" radius="80" />
-  <dab terrain="dirt_1" x="1119.5441" y="1513.2325" radius="80" />
-  <dab terrain="dirt_1" x="1146.7682" y="1519.7786" radius="80" />
-  <dab terrain="dirt_1" x="1174.7031" y="1521.6862" radius="80" />
-  <dab terrain="dirt_1" x="1170.3263" y="1494.0303" radius="80" />
-  <dab terrain="dirt_1" x="1154.6874" y="1470.8048" radius="80" />
-  <dab terrain="dirt_1" x="1135.7251" y="1450.2031" radius="80" />
-  <dab terrain="dirt_1" x="1119.4058" y="1427.4506" radius="80" />
-  <dab terrain="dirt_1" x="1099.7775" y="1407.4823" radius="80" />
-  <dab terrain="dirt_1" x="1074.8242" y="1394.7805" radius="80" />
-  <dab terrain="dirt_1" x="1057.658" y="1372.6599" radius="80" />
-  <dab terrain="dirt_1" x="1044.3994" y="1347.9979" radius="80" />
-  <dab terrain="dirt_1" x="1025.6133" y="1327.2355" radius="80" />
-  <dab terrain="dirt_1" x="1005.95807" y="1307.2937" radius="80" />
-  <dab terrain="dirt_1" x="986.1763" y="1287.4775" radius="80" />
-  <dab terrain="dirt_1" x="961.51086" y="1274.2253" radius="80" />
-  <dab terrain="dirt_1" x="936.5058" y="1261.6259" radius="80" />
-  <dab terrain="dirt_1" x="913.7805" y="1245.2684" radius="80" />
-  <dab terrain="dirt_1" x="891.77234" y="1227.9583" radius="80" />
-  <dab terrain="dirt_1" x="870.7519" y="1209.4612" radius="80" />
-  <dab terrain="dirt_1" x="848.6909" y="1192.2184" radius="80" />
-  <dab terrain="dirt_1" x="825.86414" y="1176.0029" radius="80" />
-  <dab terrain="dirt_1" x="802.7065" y="1160.2637" radius="80" />
-  <dab terrain="dirt_1" x="781.03613" y="1142.5325" radius="80" />
-  <dab terrain="dirt_1" x="757.9496" y="1126.6891" radius="80" />
-  <dab terrain="dirt_1" x="734.86304" y="1110.8458" radius="80" />
-  <dab terrain="dirt_1" x="714.2413" y="1091.9054" radius="80" />
-  <dab terrain="dirt_1" x="691.5325" y="1075.5253" radius="80" />
-  <dab terrain="dirt_1" x="667.59143" y="1061.0054" radius="80" />
-  <dab terrain="dirt_1" x="646.42944" y="1042.6704" radius="80" />
-  <dab terrain="dirt_1" x="622.2764" y="1028.5059" radius="80" />
-  <dab terrain="dirt_1" x="600.6823" y="1010.6819" radius="80" />
-  <dab terrain="dirt_1" x="578.2996" y="993.8588" radius="80" />
-  <dab terrain="dirt_1" x="555.90186" y="977.0559" radius="80" />
-  <dab terrain="dirt_1" x="532.84406" y="961.1708" radius="80" />
-  <dab terrain="dirt_1" x="508.00742" y="948.24243" radius="80" />
-  <dab terrain="dirt_1" x="487.39438" y="929.2924" radius="80" />
-  <dab terrain="dirt_1" x="465.1546" y="912.2809" radius="80" />
-  <dab terrain="dirt_1" x="442.10333" y="896.3862" radius="80" />
-  <dab terrain="dirt_1" x="419.65686" y="879.6484" radius="80" />
-  <dab terrain="dirt_1" x="397.2491" y="862.85876" radius="80" />
-  <dab terrain="dirt_1" x="372.83112" y="849.1561" radius="80" />
-  <dab terrain="dirt_1" x="350.38055" y="832.42377" radius="80" />
-  <dab terrain="dirt_1" x="327.9589" y="815.6527" radius="80" />
-  <dab terrain="dirt_1" x="305.13153" y="799.4381" radius="80" />
-  <dab terrain="dirt_1" x="283.5687" y="781.5763" radius="80" />
-  <dab terrain="dirt_1" x="261.4024" y="764.4691" radius="80" />
-  <dab terrain="dirt_1" x="237.07484" y="750.60657" radius="80" />
-  <dab terrain="dirt_1" x="212.7473" y="736.744" radius="80" />
-  <dab terrain="dirt_1" x="190.6706" y="719.52136" radius="80" />
-  <dab terrain="dirt_1" x="167.2145" y="704.23047" radius="80" />
-  <dab terrain="dirt_1" x="143.42622" y="689.4617" radius="80" />
-  <dab terrain="dirt_1" x="119.63794" y="674.6928" radius="80" />
-  <dab terrain="dirt_1" x="93.956924" y="663.5355" radius="80" />
-  <dab terrain="dirt_1" x="71.00664" y="647.4955" radius="80" />
-  <dab terrain="dirt_1" x="47.129303" y="632.8711" radius="80" />
-  <dab terrain="dirt_1" x="23.25197" y="618.2467" radius="80" />
-  <dab terrain="dirt_1" x="-2.734169" y="607.8198" radius="80" />
-  <dab terrain="dirt_1" x="-28.340534" y="596.49225" radius="80" />
-  <dab terrain="dirt_1" x="-53.48074" y="584.1647" radius="80" />
-  <dab terrain="dirt_1" x="-79.88139" y="574.837" radius="80" />
-  <dab terrain="dirt_1" x="-104.7558" y="561.98145" radius="80" />
-  <dab terrain="dirt_1" x="-130.7207" y="551.5018" radius="80" />
-  <dab terrain="dirt_1" x="-155.92525" y="539.3062" radius="80" />
-  <dab terrain="dirt_1" x="-182.80522" y="531.4661" radius="80" />
-  <dab terrain="dirt_1" x="-208.9159" y="521.3551" radius="80" />
-  <dab terrain="dirt_1" x="-231.84872" y="505.29007" radius="80" />
-  <dab terrain="dirt_1" x="-257.32648" y="493.67612" radius="80" />
-  <dab terrain="dirt_1" x="-282.8043" y="482.06223" radius="80" />
-  <dab terrain="dirt_1" x="-305.85925" y="466.17297" radius="80" />
-  <dab terrain="dirt_1" x="-331.25186" y="454.37396" radius="80" />
-  <dab terrain="dirt_1" x="-355.52094" y="440.40933" radius="80" />
-  <dab terrain="dirt_1" x="-379.59625" y="426.11325" radius="80" />
-  <dab terrain="dirt_1" x="-404.23795" y="412.81714" radius="80" />
-  <dab terrain="dirt_1" x="-429.03973" y="399.82205" radius="80" />
-  <dab terrain="dirt_1" x="-452.7725" y="384.9642" radius="80" />
-  <dab terrain="dirt_1" x="-478.38834" y="373.65808" radius="80" />
-  <dab terrain="dirt_1" x="-503.64603" y="361.57297" radius="80" />
-  <dab terrain="dirt_1" x="-528.9037" y="349.48782" radius="80" />
-  <dab terrain="dirt_1" x="-553.9928" y="337.0565" radius="80" />
-  <dab terrain="dirt_1" x="-580.65533" y="328.50604" radius="80" />
-  <dab terrain="dirt_1" x="-5447.877" y="3442.2202" radius="80" />
-  <dab terrain="dirt_1" x="-1422.2771" y="447.02066" radius="80" />
-  <dab terrain="dirt_1" x="-1396.2795" y="457.4193" radius="80" />
-  <dab terrain="dirt_1" x="-1369.0015" y="463.7367" radius="80" />
-  <dab terrain="dirt_1" x="-1341.4188" y="468.55328" radius="80" />
-  <dab terrain="dirt_1" x="-1313.8362" y="473.36987" radius="80" />
-  <dab terrain="dirt_1" x="-1286.2537" y="478.18646" radius="80" />
-  <dab terrain="dirt_1" x="-1258.8994" y="484.16534" radius="80" />
-  <dab terrain="dirt_1" x="-1231.5452" y="490.14423" radius="80" />
-  <dab terrain="dirt_1" x="-1204.108" y="495.73022" radius="80" />
-  <dab terrain="dirt_1" x="-1178.1482" y="506.22253" radius="80" />
-  <dab terrain="dirt_1" x="-1150.6793" y="511.65018" radius="80" />
-  <dab terrain="dirt_1" x="-1123.2103" y="517.0778" radius="80" />
-  <dab terrain="dirt_1" x="-1096.6008" y="525.7916" radius="80" />
-  <dab terrain="dirt_1" x="-1070.0256" y="534.6096" radius="80" />
-  <dab terrain="dirt_1" x="-1044.1763" y="545.3711" radius="80" />
-  <dab terrain="dirt_1" x="-1020.006" y="559.506" radius="80" />
-  <dab terrain="dirt_1" x="-995.83563" y="573.6409" radius="80" />
-  <dab terrain="dirt_1" x="-970.8409" y="586.26086" radius="80" />
-  <dab terrain="dirt_1" x="-903.8772" y="703.0204" radius="80" />
-  <dab terrain="dirt_1" x="-931.8151" y="701.1577" radius="80" />
-  <dab terrain="dirt_1" x="-959.7532" y="699.2951" radius="80" />
-  <dab terrain="dirt_1" x="-987.69116" y="697.43243" radius="80" />
-  <dab terrain="dirt_1" x="-1015.4649" y="693.8802" radius="80" />
-  <dab terrain="dirt_1" x="-1043.2386" y="690.32794" radius="80" />
-  <dab terrain="dirt_1" x="-1071.0125" y="686.77576" radius="80" />
-  <dab terrain="dirt_1" x="-1098.7861" y="683.22345" radius="80" />
-  <dab terrain="dirt_1" x="-1126.5599" y="679.67126" radius="80" />
-  <dab terrain="dirt_1" x="-1154.3337" y="676.119" radius="80" />
-  <dab terrain="dirt_1" x="-1182.1074" y="672.5667" radius="80" />
-  <dab terrain="dirt_1" x="-1209.8812" y="669.0145" radius="80" />
-  <dab terrain="dirt_1" x="-1237.6549" y="665.4623" radius="80" />
-  <dab terrain="dirt_1" x="-1265.4287" y="661.91003" radius="80" />
-  <dab terrain="dirt_1" x="-1293.2024" y="658.3578" radius="80" />
-  <dab terrain="dirt_1" x="-1321.1467" y="656.5923" radius="80" />
-  <dab terrain="dirt_1" x="-1349.091" y="654.82684" radius="80" />
-  <dab terrain="dirt_1" x="-1377.0352" y="653.06134" radius="80" />
-  <dab terrain="dirt_1" x="-1404.6442" y="648.39844" radius="80" />
-  <dab terrain="dirt_1" x="-1430.3821" y="637.3729" radius="80" />
-  <dab terrain="dirt_1" x="-1457.1721" y="629.2307" radius="80" />
-  <dab terrain="dirt_1" x="-1483.8141" y="620.6166" radius="80" />
+  <road name="road_7" closed="false" type="dirt">
+    <point x="10094.043" y="19032.033" />
+    <point x="10312.025" y="19367.555" />
+    <point x="10587.71" y="19551.344" />
+    <point x="10852.708" y="19649.65" />
+    <point x="11132.665" y="19844.123" />
+    <point x="11335.6875" y="20055.693" />
+    <point x="11391.252" y="20389.078" />
+    <point x="11269.4375" y="20656.215" />
+    <point x="11057.867" y="20784.44" />
+    <point x="10775.771" y="20872.059" />
+    <point x="10465.895" y="20910.527" />
+    <point x="9991.465" y="20837.867" />
+    <point x="9608.927" y="20570.73" />
+    <point x="9375.984" y="20115.53" />
+    <point x="9380.258" y="19690.252" />
+    <point x="9677.3125" y="19155.98" />
+    <point x="9929.492" y="18980.74" />
+  </road>
+  <road name="road_8" closed="false" type="dirt">
+    <point x="10505.795" y="21051.072" />
+    <point x="10444.531" y="21645.322" />
+    <point x="10478.227" y="22414.172" />
+    <point x="10986.71" y="22453.992" />
+    <point x="9850.283" y="22484.623" />
+    <point x="9899.294" y="22640.844" />
+    <point x="11023.468" y="22689.855" />
+    <point x="11017.341" y="22512.191" />
+    <point x="10726.343" y="22478.498" />
+    <point x="11152.119" y="22659.223" />
+    <point x="10904.005" y="22515.256" />
+    <point x="9654.242" y="22539.76" />
+    <point x="10312.818" y="22527.508" />
+  </road>
+  <dab terrain="dirt" x="-6631.877" y="331.82025" radius="80" />
+  <dab terrain="dirt" x="-1985.4768" y="453.42047" radius="80" />
+  <dab terrain="dirt" x="-1959.8772" y="472.6202" radius="80" />
+  <dab terrain="dirt" x="-1933.3141" y="481.4746" radius="80" />
+  <dab terrain="dirt" x="-1907.738" y="492.87054" radius="80" />
+  <dab terrain="dirt" x="-1882.1621" y="504.26654" radius="80" />
+  <dab terrain="dirt" x="-1856.586" y="515.6625" radius="80" />
+  <dab terrain="dirt" x="-1831.002" y="527.0402" radius="80" />
+  <dab terrain="dirt" x="-1805.4177" y="538.41785" radius="80" />
+  <dab terrain="dirt" x="-1778.7509" y="546.95447" radius="80" />
+  <dab terrain="dirt" x="-1752.0837" y="555.49097" radius="80" />
+  <dab terrain="dirt" x="-1725.4169" y="564.0276" radius="80" />
+  <dab terrain="dirt" x="-1698.7499" y="572.56415" radius="80" />
+  <dab terrain="dirt" x="-1673.0256" y="583.62115" radius="80" />
+  <dab terrain="dirt" x="-1647.3011" y="594.67816" radius="80" />
+  <dab terrain="dirt" x="-1622.133" y="606.94855" radius="80" />
+  <dab terrain="dirt" x="-1596.9647" y="619.2189" radius="80" />
+  <dab terrain="dirt" x="-1571.7965" y="631.48914" radius="80" />
+  <dab terrain="dirt" x="-1546.3164" y="643.0979" radius="80" />
+  <dab terrain="dirt" x="-1520.8362" y="654.70654" radius="80" />
+  <dab terrain="dirt" x="-1496.4412" y="668.4499" radius="80" />
+  <dab terrain="dirt" x="-1472.046" y="682.19324" radius="80" />
+  <dab terrain="dirt" x="-1447.651" y="695.9366" radius="80" />
+  <dab terrain="dirt" x="-1422.7117" y="708.6658" radius="80" />
+  <dab terrain="dirt" x="-1397.7725" y="721.395" radius="80" />
+  <dab terrain="dirt" x="-1372.8333" y="734.1242" radius="80" />
+  <dab terrain="dirt" x="-1348.9636" y="748.76135" radius="80" />
+  <dab terrain="dirt" x="-1325.0942" y="763.39844" radius="80" />
+  <dab terrain="dirt" x="-1301.2246" y="778.0355" radius="80" />
+  <dab terrain="dirt" x="-1278.1901" y="793.9542" radius="80" />
+  <dab terrain="dirt" x="-1255.1554" y="809.873" radius="80" />
+  <dab terrain="dirt" x="-1231.5464" y="824.9266" radius="80" />
+  <dab terrain="dirt" x="-1207.9371" y="839.9801" radius="80" />
+  <dab terrain="dirt" x="-1185.5072" y="856.7402" radius="80" />
+  <dab terrain="dirt" x="-1163.0774" y="873.50037" radius="80" />
+  <dab terrain="dirt" x="-1140.6476" y="890.26044" radius="80" />
+  <dab terrain="dirt" x="-1119.6919" y="908.8307" radius="80" />
+  <dab terrain="dirt" x="-1098.736" y="927.4009" radius="80" />
+  <dab terrain="dirt" x="-1077.7802" y="945.9711" radius="80" />
+  <dab terrain="dirt" x="-1057.8367" y="965.6245" radius="80" />
+  <dab terrain="dirt" x="-1037.8931" y="985.2779" radius="80" />
+  <dab terrain="dirt" x="-1019.6213" y="1006.4944" radius="80" />
+  <dab terrain="dirt" x="-1001.3494" y="1027.7109" radius="80" />
+  <dab terrain="dirt" x="-988.38043" y="1052.5264" radius="80" />
+  <dab terrain="dirt" x="-987.0827" y="1080.4963" radius="80" />
+  <dab terrain="dirt" x="-999.55206" y="1105.5665" radius="80" />
+  <dab terrain="dirt" x="-1016.9622" y="1127.4956" radius="80" />
+  <dab terrain="dirt" x="-1038.309" y="1145.6151" radius="80" />
+  <dab terrain="dirt" x="-1061.1179" y="1161.8556" radius="80" />
+  <dab terrain="dirt" x="-1089.051" y="1163.7908" radius="80" />
+  <dab terrain="dirt" x="-1117.051" y="1163.8163" radius="80" />
+  <dab terrain="dirt" x="-1145.051" y="1163.8201" radius="80" />
+  <dab terrain="dirt" x="-1172.7932" y="1160.0287" radius="80" />
+  <dab terrain="dirt" x="-1200.3678" y="1155.1661" radius="80" />
+  <dab terrain="dirt" x="-1226.8363" y="1146.0327" radius="80" />
+  <dab terrain="dirt" x="-1252.8245" y="1135.6111" radius="80" />
+  <dab terrain="dirt" x="-1272.2979" y="1115.4917" radius="80" />
+  <dab terrain="dirt" x="-1289.408" y="1093.3276" radius="80" />
+  <dab terrain="dirt" x="-1302.9723" y="1068.8325" radius="80" />
+  <dab terrain="dirt" x="-1319.1204" y="1045.958" radius="80" />
+  <dab terrain="dirt" x="-1337.2179" y="1024.5927" radius="80" />
+  <dab terrain="dirt" x="-1355.3156" y="1003.22736" radius="80" />
+  <dab terrain="dirt" x="-1373.0349" y="981.54724" radius="80" />
+  <dab terrain="dirt" x="-1390.7542" y="959.86707" radius="80" />
+  <dab terrain="dirt" x="-1406.6652" y="936.82715" radius="80" />
+  <dab terrain="dirt" x="-1426.3408" y="916.9056" radius="80" />
+  <dab terrain="dirt" x="-1446.0166" y="896.9841" radius="80" />
+  <dab terrain="dirt" x="-1465.7783" y="877.1479" radius="80" />
+  <dab terrain="dirt" x="-1486.4756" y="858.28986" radius="80" />
+  <dab terrain="dirt" x="-1507.1726" y="839.43176" radius="80" />
+  <dab terrain="dirt" x="-1527.8699" y="820.5737" radius="80" />
+  <dab terrain="dirt" x="-1549.7571" y="803.1109" radius="80" />
+  <dab terrain="dirt" x="-1571.6443" y="785.648" radius="80" />
+  <dab terrain="dirt" x="-1593.5314" y="768.1851" radius="80" />
+  <dab terrain="dirt" x="-1615.4186" y="750.7223" radius="80" />
+  <dab terrain="dirt" x="-1637.3875" y="733.3623" radius="80" />
+  <dab terrain="dirt" x="-1659.3563" y="716.0023" radius="80" />
+  <dab terrain="dirt" x="-1681.3252" y="698.64233" radius="80" />
+  <dab terrain="dirt" x="-1703.2941" y="681.28235" radius="80" />
+  <dab terrain="dirt" x="-1725.263" y="663.9224" radius="80" />
+  <dab terrain="dirt" x="-1747.2318" y="646.56244" radius="80" />
+  <dab terrain="dirt" x="-1771.6486" y="632.8574" radius="80" />
+  <dab terrain="dirt" x="-1796.0652" y="619.1524" radius="80" />
+  <dab terrain="dirt" x="-1819.7893" y="604.28076" radius="80" />
+  <dab terrain="dirt" x="-1843.5134" y="589.4091" radius="80" />
+  <dab terrain="dirt" x="-1867.2377" y="574.5375" radius="80" />
+  <dab terrain="dirt" x="-1890.9784" y="559.6925" radius="80" />
+  <dab terrain="dirt" x="-1914.7194" y="544.8476" radius="80" />
+  <dab terrain="dirt" x="-1938.4625" y="530.0066" radius="80" />
+  <dab terrain="dirt" x="-1962.2058" y="515.1655" radius="80" />
+  <dab terrain="dirt" x="-1986.52" y="501.27972" radius="80" />
+  <dab terrain="dirt" x="-1965.4567" y="519.72784" radius="80" />
+  <dab terrain="dirt" x="-1946.495" y="540.3302" radius="80" />
+  <dab terrain="dirt" x="-1927.5333" y="560.9325" radius="80" />
+  <dab terrain="dirt" x="-1904.7303" y="577.1813" radius="80" />
+  <dab terrain="dirt" x="-1881.9274" y="593.4301" radius="80" />
+  <dab terrain="dirt" x="-1859.1244" y="609.67896" radius="80" />
+  <dab terrain="dirt" x="-1836.3214" y="625.92773" radius="80" />
+  <dab terrain="dirt" x="-1813.5184" y="642.1765" radius="80" />
+  <dab terrain="dirt" x="-1790.7153" y="658.42535" radius="80" />
+  <dab terrain="dirt" x="-1767.9125" y="674.6742" radius="80" />
+  <dab terrain="dirt" x="-1744.7845" y="690.4571" radius="80" />
+  <dab terrain="dirt" x="-1721.6566" y="706.24" radius="80" />
+  <dab terrain="dirt" x="-1698.5287" y="722.0228" radius="80" />
+  <dab terrain="dirt" x="-1675.4009" y="737.8057" radius="80" />
+  <dab terrain="dirt" x="-1652.273" y="753.5886" radius="80" />
+  <dab terrain="dirt" x="-1629.145" y="769.3715" radius="80" />
+  <dab terrain="dirt" x="-1606.017" y="785.1544" radius="80" />
+  <dab terrain="dirt" x="-1582.3042" y="800.044" radius="80" />
+  <dab terrain="dirt" x="-1558.5913" y="814.9336" radius="80" />
+  <dab terrain="dirt" x="-1534.8784" y="829.8232" radius="80" />
+  <dab terrain="dirt" x="-1511.1655" y="844.71277" radius="80" />
+  <dab terrain="dirt" x="-1487.4526" y="859.6024" radius="80" />
+  <dab terrain="dirt" x="-1463.7397" y="874.49194" radius="80" />
+  <dab terrain="dirt" x="-1440.0269" y="889.3816" radius="80" />
+  <dab terrain="dirt" x="-1416.3141" y="904.2712" radius="80" />
+  <dab terrain="dirt" x="-1392.6012" y="919.1608" radius="80" />
+  <dab terrain="dirt" x="-1368.67" y="933.6969" radius="80" />
+  <dab terrain="dirt" x="-1344.7386" y="948.2329" radius="80" />
+  <dab terrain="dirt" x="-1320.8076" y="962.76904" radius="80" />
+  <dab terrain="dirt" x="-1296.8762" y="977.30505" radius="80" />
+  <dab terrain="dirt" x="-1272.9451" y="991.84106" radius="80" />
+  <dab terrain="dirt" x="-1249.0139" y="1006.37714" radius="80" />
+  <dab terrain="dirt" x="-1225.0826" y="1020.9132" radius="80" />
+  <dab terrain="dirt" x="-1201.7041" y="1036.3225" radius="80" />
+  <dab terrain="dirt" x="-1178.3257" y="1051.7317" radius="80" />
+  <dab terrain="dirt" x="-1154.9471" y="1067.141" radius="80" />
+  <dab terrain="dirt" x="-1131.5686" y="1082.5503" radius="80" />
+  <dab terrain="dirt" x="-1107.9923" y="1097.6553" radius="80" />
+  <dab terrain="dirt" x="-1084.416" y="1112.7601" radius="80" />
+  <dab terrain="dirt" x="-1060.8397" y="1127.865" radius="80" />
+  <dab terrain="dirt" x="-1036.3518" y="1141.4423" radius="80" />
+  <dab terrain="dirt" x="-1010.7047" y="1152.6774" radius="80" />
+  <dab terrain="dirt" x="-988.22363" y="1169.3688" radius="80" />
+  <dab terrain="dirt" x="-1011.54614" y="1153.8749" radius="80" />
+  <dab terrain="dirt" x="-1034.0876" y="1137.2653" radius="80" />
+  <dab terrain="dirt" x="-1056.6292" y="1120.6556" radius="80" />
+  <dab terrain="dirt" x="-1079.1708" y="1104.046" radius="80" />
+  <dab terrain="dirt" x="-1101.7123" y="1087.4365" radius="80" />
+  <dab terrain="dirt" x="-1124.7305" y="1071.494" radius="80" />
+  <dab terrain="dirt" x="-1147.7485" y="1055.5514" radius="80" />
+  <dab terrain="dirt" x="-1170.7667" y="1039.6088" radius="80" />
+  <dab terrain="dirt" x="-1192.3855" y="1021.8147" radius="80" />
+  <dab terrain="dirt" x="-1214.0044" y="1004.0207" radius="80" />
+  <dab terrain="dirt" x="-1235.623" y="986.2267" radius="80" />
+  <dab terrain="dirt" x="-1257.242" y="968.4326" radius="80" />
+  <dab terrain="dirt" x="-1277.3632" y="948.9612" radius="80" />
+  <dab terrain="dirt" x="-1297.4844" y="929.48975" radius="80" />
+  <dab terrain="dirt" x="-1317.6056" y="910.0184" radius="80" />
+  <dab terrain="dirt" x="-1335.6011" y="888.5671" radius="80" />
+  <dab terrain="dirt" x="-1353.5967" y="867.1157" radius="80" />
+  <dab terrain="dirt" x="-1371.5924" y="845.6644" radius="80" />
+  <dab terrain="dirt" x="-1388.3202" y="823.21045" radius="80" />
+  <dab terrain="dirt" x="-1405.048" y="800.7565" radius="80" />
+  <dab terrain="dirt" x="-1417.7831" y="775.8202" radius="80" />
+  <dab terrain="dirt" x="-1394.675" y="791.6321" radius="80" />
+  <dab terrain="dirt" x="-1374.5137" y="811.062" radius="80" />
+  <dab terrain="dirt" x="-1354.3524" y="830.49194" radius="80" />
+  <dab terrain="dirt" x="-1334.191" y="849.92175" radius="80" />
+  <dab terrain="dirt" x="-1314.0298" y="869.3517" radius="80" />
+  <dab terrain="dirt" x="-1293.4281" y="888.3141" radius="80" />
+  <dab terrain="dirt" x="-1272.8265" y="907.2765" radius="80" />
+  <dab terrain="dirt" x="-1252.2249" y="926.23895" radius="80" />
+  <dab terrain="dirt" x="-1231.6233" y="945.20135" radius="80" />
+  <dab terrain="dirt" x="-1211.0217" y="964.16376" radius="80" />
+  <dab terrain="dirt" x="-1190.42" y="983.1262" radius="80" />
+  <dab terrain="dirt" x="-1169.8184" y="1002.0886" radius="80" />
+  <dab terrain="dirt" x="-1149.2168" y="1021.051" radius="80" />
+  <dab terrain="dirt" x="-1124.7458" y="1034.6589" radius="80" />
+  <dab terrain="dirt" x="-1100.275" y="1048.267" radius="80" />
+  <dab terrain="dirt" x="-1075.8042" y="1061.8749" radius="80" />
+  <dab terrain="dirt" x="-1051.3333" y="1075.4829" radius="80" />
+  <dab terrain="dirt" x="-1026.8624" y="1089.0908" radius="80" />
+  <dab terrain="dirt" x="-1002.7618" y="1103.3441" radius="80" />
+  <dab terrain="dirt" x="-975.70215" y="1110.5396" radius="80" />
+  <dab terrain="dirt" x="-978.94104" y="1082.7275" radius="80" />
+  <dab terrain="dirt" x="-993.7333" y="1058.9539" radius="80" />
+  <dab terrain="dirt" x="-1008.5256" y="1035.1802" radius="80" />
+  <dab terrain="dirt" x="-1023.31775" y="1011.4064" radius="80" />
+  <dab terrain="dirt" x="-1038.11" y="987.6327" radius="80" />
+  <dab terrain="dirt" x="-1052.9022" y="963.859" radius="80" />
+  <dab terrain="dirt" x="-1069.186" y="941.081" radius="80" />
+  <dab terrain="dirt" x="-1085.4698" y="918.30304" radius="80" />
+  <dab terrain="dirt" x="-1101.7537" y="895.525" radius="80" />
+  <dab terrain="dirt" x="-1118.0375" y="872.74695" radius="80" />
+  <dab terrain="dirt" x="-1134.3213" y="849.969" radius="80" />
+  <dab terrain="dirt" x="-1150.605" y="827.1909" radius="80" />
+  <dab terrain="dirt" x="-1166.8888" y="804.4129" radius="80" />
+  <dab terrain="dirt" x="-1183.1726" y="781.6349" radius="80" />
+  <dab terrain="dirt" x="-1199.4564" y="758.8569" radius="80" />
+  <dab terrain="dirt" x="-1215.7402" y="736.07886" radius="80" />
+  <dab terrain="dirt" x="-1232.024" y="713.30084" radius="80" />
+  <dab terrain="dirt" x="-1248.3079" y="690.5228" radius="80" />
+  <dab terrain="dirt" x="-1264.5917" y="667.7449" radius="80" />
+  <dab terrain="dirt" x="-1280.8754" y="644.9668" radius="80" />
+  <dab terrain="dirt" x="-1297.285" y="622.2793" radius="80" />
+  <dab terrain="dirt" x="-1313.6947" y="599.5918" radius="80" />
+  <dab terrain="dirt" x="-1330.1044" y="576.90424" radius="80" />
+  <dab terrain="dirt" x="-1346.5139" y="554.21674" radius="80" />
+  <dab terrain="dirt" x="-1362.9236" y="531.5292" radius="80" />
+  <dab terrain="dirt" x="-1379.3333" y="508.84167" radius="80" />
+  <dab terrain="dirt" x="-1395.7429" y="486.1541" radius="80" />
+  <dab terrain="dirt" x="-1412.1526" y="463.4666" radius="80" />
+  <dab terrain="dirt" x="-1428.5621" y="440.77908" radius="80" />
+  <dab terrain="dirt" x="-1448.3442" y="420.9633" radius="80" />
+  <dab terrain="dirt" x="-1428.5422" y="440.75928" radius="80" />
+  <dab terrain="dirt" x="-1411.6217" y="463.06836" radius="80" />
+  <dab terrain="dirt" x="-1394.701" y="485.3774" radius="80" />
+  <dab terrain="dirt" x="-1377.7805" y="507.68646" radius="80" />
+  <dab terrain="dirt" x="-1360.8599" y="529.99554" radius="80" />
+  <dab terrain="dirt" x="-1343.9395" y="552.3046" radius="80" />
+  <dab terrain="dirt" x="-1327.0189" y="574.61365" radius="80" />
+  <dab terrain="dirt" x="-1310.0984" y="596.9227" radius="80" />
+  <dab terrain="dirt" x="-1293.1777" y="619.2318" radius="80" />
+  <dab terrain="dirt" x="-1273.9191" y="639.5567" radius="80" />
+  <dab terrain="dirt" x="-1254.6602" y="659.8816" radius="80" />
+  <dab terrain="dirt" x="-1235.4014" y="680.2064" radius="80" />
+  <dab terrain="dirt" x="-1216.1428" y="700.53125" radius="80" />
+  <dab terrain="dirt" x="-1196.8839" y="720.85614" radius="80" />
+  <dab terrain="dirt" x="-1177.6252" y="741.181" radius="80" />
+  <dab terrain="dirt" x="-1158.3665" y="761.5059" radius="80" />
+  <dab terrain="dirt" x="-1136.5386" y="779.0429" radius="80" />
+  <dab terrain="dirt" x="-1114.7107" y="796.57983" radius="80" />
+  <dab terrain="dirt" x="-1092.8829" y="814.11676" radius="80" />
+  <dab terrain="dirt" x="-1071.055" y="831.6537" radius="80" />
+  <dab terrain="dirt" x="-1047.9894" y="847.52734" radius="80" />
+  <dab terrain="dirt" x="-1024.192" y="862.2814" radius="80" />
+  <dab terrain="dirt" x="-1033.6824" y="835.9387" radius="80" />
+  <dab terrain="dirt" x="-1043.1726" y="809.59607" radius="80" />
+  <dab terrain="dirt" x="-1058.1736" y="785.9535" radius="80" />
+  <dab terrain="dirt" x="-1073.1746" y="762.311" radius="80" />
+  <dab terrain="dirt" x="-1088.1755" y="738.6684" radius="80" />
+  <dab terrain="dirt" x="-1103.1765" y="715.0258" radius="80" />
+  <dab terrain="dirt" x="-1118.1775" y="691.3833" radius="80" />
+  <dab terrain="dirt" x="-1133.1786" y="667.7407" radius="80" />
+  <dab terrain="dirt" x="-1148.1794" y="644.09814" radius="80" />
+  <dab terrain="dirt" x="-1163.1804" y="620.45557" radius="80" />
+  <dab terrain="dirt" x="-1178.1814" y="596.81305" radius="80" />
+  <dab terrain="dirt" x="-1193.1824" y="573.17053" radius="80" />
+  <dab terrain="dirt" x="-1208.1833" y="549.52795" radius="80" />
+  <dab terrain="dirt" x="-1223.1844" y="525.8854" radius="80" />
+  <dab terrain="dirt" x="-1237.0208" y="501.54288" radius="80" />
+  <dab terrain="dirt" x="-1250.857" y="477.2004" radius="80" />
+  <dab terrain="dirt" x="-1264.6934" y="452.85788" radius="80" />
+  <dab terrain="dirt" x="-1278.5295" y="428.51538" radius="80" />
+  <dab terrain="dirt" x="-1292.3658" y="404.17288" radius="80" />
+  <dab terrain="dirt" x="-1306.2021" y="379.8304" radius="80" />
+  <dab terrain="dirt" x="-1320.0383" y="355.48785" radius="80" />
+  <dab terrain="dirt" x="-1333.8748" y="331.1454" radius="80" />
+  <dab terrain="dirt" x="-1347.7109" y="306.8029" radius="80" />
+  <dab terrain="dirt" x="-1361.5472" y="282.4604" radius="80" />
+  <dab terrain="dirt" x="-1375.3835" y="258.11792" radius="80" />
+  <dab terrain="dirt" x="-1389.2198" y="233.77539" radius="80" />
+  <dab terrain="dirt" x="-1403.0562" y="209.4329" radius="80" />
+  <dab terrain="dirt" x="-1416.8923" y="185.09042" radius="80" />
+  <dab terrain="dirt" x="-1430.7286" y="160.74792" radius="80" />
+  <dab terrain="dirt" x="-1444.565" y="136.4054" radius="80" />
+  <dab terrain="dirt" x="-1458.4012" y="112.0629" radius="80" />
+  <dab terrain="dirt" x="-1472.2375" y="87.7204" radius="80" />
+  <dab terrain="dirt" x="-1486.0737" y="63.377903" radius="80" />
+  <dab terrain="dirt" x="-1502.8617" y="40.968864" radius="80" />
+  <dab terrain="dirt" x="-1519.6497" y="18.559834" radius="80" />
+  <dab terrain="dirt" x="-1536.4376" y="-3.8491983" radius="80" />
+  <dab terrain="dirt" x="-1519.6346" y="18.548565" radius="80" />
+  <dab terrain="dirt" x="-1504.4161" y="42.05165" radius="80" />
+  <dab terrain="dirt" x="-1489.1975" y="65.55474" radius="80" />
+  <dab terrain="dirt" x="-1473.9789" y="89.05782" radius="80" />
+  <dab terrain="dirt" x="-1458.7603" y="112.56091" radius="80" />
+  <dab terrain="dirt" x="-1443.5419" y="136.064" radius="80" />
+  <dab terrain="dirt" x="-1427.2399" y="158.82906" radius="80" />
+  <dab terrain="dirt" x="-1410.9381" y="181.59412" radius="80" />
+  <dab terrain="dirt" x="-1394.6362" y="204.35918" radius="80" />
+  <dab terrain="dirt" x="-1378.3342" y="227.12424" radius="80" />
+  <dab terrain="dirt" x="-1362.0323" y="249.8893" radius="80" />
+  <dab terrain="dirt" x="-1345.7303" y="272.65436" radius="80" />
+  <dab terrain="dirt" x="-1329.4286" y="295.41943" radius="80" />
+  <dab terrain="dirt" x="-1311.4241" y="316.86322" radius="80" />
+  <dab terrain="dirt" x="-1293.4194" y="338.307" radius="80" />
+  <dab terrain="dirt" x="-1275.4148" y="359.75076" radius="80" />
+  <dab terrain="dirt" x="-1257.4103" y="381.19455" radius="80" />
+  <dab terrain="dirt" x="-1237.7177" y="401.09933" radius="80" />
+  <dab terrain="dirt" x="-1237.0508" y="373.10727" radius="80" />
+  <dab terrain="dirt" x="-1249.3965" y="347.97598" radius="80" />
+  <dab terrain="dirt" x="-1261.7423" y="322.84467" radius="80" />
+  <dab terrain="dirt" x="-1274.0881" y="297.71338" radius="80" />
+  <dab terrain="dirt" x="-1286.4338" y="272.58203" radius="80" />
+  <dab terrain="dirt" x="-1298.7795" y="247.45074" radius="80" />
+  <dab terrain="dirt" x="-1311.1252" y="222.31946" radius="80" />
+  <dab terrain="dirt" x="-1323.4711" y="197.18814" radius="80" />
+  <dab terrain="dirt" x="-1335.8168" y="172.05682" radius="80" />
+  <dab terrain="dirt" x="-1348.3281" y="147.00754" radius="80" />
+  <dab terrain="dirt" x="-1360.8394" y="121.95825" radius="80" />
+  <dab terrain="dirt" x="-1373.3507" y="96.908966" radius="80" />
+  <dab terrain="dirt" x="-1385.862" y="71.85969" radius="80" />
+  <dab terrain="dirt" x="-1401.6965" y="48.76705" radius="80" />
+  <dab terrain="dirt" x="-1388.533" y="73.4798" radius="80" />
+  <dab terrain="dirt" x="-1374.6742" y="97.80946" radius="80" />
+  <dab terrain="dirt" x="-1360.8153" y="122.13913" radius="80" />
+  <dab terrain="dirt" x="-1346.9564" y="146.4688" radius="80" />
+  <dab terrain="dirt" x="-1333.0977" y="170.79848" radius="80" />
+  <dab terrain="dirt" x="-1319.2388" y="195.12814" radius="80" />
+  <dab terrain="dirt" x="-1305.3799" y="219.4578" radius="80" />
+  <dab terrain="dirt" x="-1291.5211" y="243.78746" radius="80" />
+  <dab terrain="dirt" x="-1273.97" y="265.60385" radius="80" />
+  <dab terrain="dirt" x="-1256.4187" y="287.42026" radius="80" />
+  <dab terrain="dirt" x="-1238.8676" y="309.23666" radius="80" />
+  <dab terrain="dirt" x="-1221.3163" y="331.05307" radius="80" />
+  <dab terrain="dirt" x="-1203.7651" y="352.86945" radius="80" />
+  <dab terrain="dirt" x="-1186.2139" y="374.68588" radius="80" />
+  <dab terrain="dirt" x="-1168.6627" y="396.5023" radius="80" />
+  <dab terrain="dirt" x="-1151.1116" y="418.3187" radius="80" />
+  <dab terrain="dirt" x="-1133.5603" y="440.13507" radius="80" />
+  <dab terrain="dirt" x="-1116.0092" y="461.95148" radius="80" />
+  <dab terrain="dirt" x="-1095.9612" y="481.49826" radius="80" />
+  <dab terrain="dirt" x="-1075.9131" y="501.0451" radius="80" />
+  <dab terrain="dirt" x="-1055.8652" y="520.5919" radius="80" />
+  <dab terrain="dirt" x="-1035.8171" y="540.1387" radius="80" />
+  <dab terrain="dirt" x="-1015.76917" y="559.6855" radius="80" />
+  <dab terrain="dirt" x="-995.7211" y="579.2323" radius="80" />
+  <dab terrain="dirt" x="-973.5159" y="596.28894" radius="80" />
+  <dab terrain="dirt" x="-967.9246" y="568.8529" radius="80" />
+  <dab terrain="dirt" x="-980.6883" y="543.9313" radius="80" />
+  <dab terrain="dirt" x="-993.4521" y="519.00964" radius="80" />
+  <dab terrain="dirt" x="-1006.2157" y="494.08798" radius="80" />
+  <dab terrain="dirt" x="-1018.9795" y="469.1664" radius="80" />
+  <dab terrain="dirt" x="-1031.7432" y="444.24475" radius="80" />
+  <dab terrain="dirt" x="-1044.507" y="419.32312" radius="80" />
+  <dab terrain="dirt" x="-1057.2706" y="394.4015" radius="80" />
+  <dab terrain="dirt" x="-1070.0343" y="369.47986" radius="80" />
+  <dab terrain="dirt" x="-1082.798" y="344.5582" radius="80" />
+  <dab terrain="dirt" x="-1095.5616" y="319.6366" radius="80" />
+  <dab terrain="dirt" x="-1107.3434" y="294.23596" radius="80" />
+  <dab terrain="dirt" x="-1119.125" y="268.83536" radius="80" />
+  <dab terrain="dirt" x="-1130.9067" y="243.43472" radius="80" />
+  <dab terrain="dirt" x="-1142.6885" y="218.0341" radius="80" />
+  <dab terrain="dirt" x="-1154.4702" y="192.63351" radius="80" />
+  <dab terrain="dirt" x="-1166.2518" y="167.23285" radius="80" />
+  <dab terrain="dirt" x="-1178.0336" y="141.83224" radius="80" />
+  <dab terrain="dirt" x="-1189.8152" y="116.43162" radius="80" />
+  <dab terrain="dirt" x="-1201.5969" y="91.03102" radius="80" />
+  <dab terrain="dirt" x="-1213.3787" y="65.6304" radius="80" />
+  <dab terrain="dirt" x="-1225.1604" y="40.229767" radius="80" />
+  <dab terrain="dirt" x="-1236.942" y="14.829147" radius="80" />
+  <dab terrain="dirt" x="-1248.7238" y="-10.57148" radius="80" />
+  <dab terrain="dirt" x="-1260.5054" y="-35.9721" radius="80" />
+  <dab terrain="dirt" x="-1272.2871" y="-61.372723" radius="80" />
+  <dab terrain="dirt" x="-1284.0688" y="-86.773346" radius="80" />
+  <dab terrain="dirt" x="-1295.8505" y="-112.17397" radius="80" />
+  <dab terrain="dirt" x="-1306.9353" y="-137.88638" radius="80" />
+  <dab terrain="dirt" x="-1318.02" y="-163.59879" radius="80" />
+  <dab terrain="dirt" x="-1329.1047" y="-189.31119" radius="80" />
+  <dab terrain="dirt" x="-1340.1896" y="-215.02359" radius="80" />
+  <dab terrain="dirt" x="-1351.2743" y="-240.736" radius="80" />
+  <dab terrain="dirt" x="-1332.5642" y="-219.905" radius="80" />
+  <dab terrain="dirt" x="-1319.231" y="-195.28336" radius="80" />
+  <dab terrain="dirt" x="-1305.8977" y="-170.6617" radius="80" />
+  <dab terrain="dirt" x="-1292.5646" y="-146.04005" radius="80" />
+  <dab terrain="dirt" x="-1279.2313" y="-121.41841" radius="80" />
+  <dab terrain="dirt" x="-1265.8982" y="-96.796776" radius="80" />
+  <dab terrain="dirt" x="-1252.565" y="-72.175125" radius="80" />
+  <dab terrain="dirt" x="-1239.2317" y="-47.553474" radius="80" />
+  <dab terrain="dirt" x="-1225.8986" y="-22.931828" radius="80" />
+  <dab terrain="dirt" x="-1209.3037" y="-0.37944794" radius="80" />
+  <dab terrain="dirt" x="-1192.7087" y="22.17293" radius="80" />
+  <dab terrain="dirt" x="-1176.1139" y="44.725307" radius="80" />
+  <dab terrain="dirt" x="-1159.519" y="67.27769" radius="80" />
+  <dab terrain="dirt" x="-1142.9241" y="89.83006" radius="80" />
+  <dab terrain="dirt" x="-1126.3292" y="112.38245" radius="80" />
+  <dab terrain="dirt" x="-1109.7344" y="134.93481" radius="80" />
+  <dab terrain="dirt" x="-1093.1394" y="157.4872" radius="80" />
+  <dab terrain="dirt" x="-1076.5446" y="180.03957" radius="80" />
+  <dab terrain="dirt" x="-1059.9497" y="202.59195" radius="80" />
+  <dab terrain="dirt" x="-1043.3549" y="225.14432" radius="80" />
+  <dab terrain="dirt" x="-1026.76" y="247.69672" radius="80" />
+  <dab terrain="dirt" x="-1010.16504" y="270.24908" radius="80" />
+  <dab terrain="dirt" x="-993.5701" y="292.80145" radius="80" />
+  <dab terrain="dirt" x="-976.9753" y="315.35382" radius="80" />
+  <dab terrain="dirt" x="-957.9011" y="335.852" radius="80" />
+  <dab terrain="dirt" x="-938.8269" y="356.35022" radius="80" />
+  <dab terrain="dirt" x="-919.75275" y="376.8484" radius="80" />
+  <dab terrain="dirt" x="-900.6786" y="397.34662" radius="80" />
+  <dab terrain="dirt" x="-881.60443" y="417.8448" radius="80" />
+  <dab terrain="dirt" x="-864.4922" y="440.00717" radius="80" />
+  <dab terrain="dirt" x="-871.85376" y="412.99225" radius="80" />
+  <dab terrain="dirt" x="-883.41504" y="387.49054" radius="80" />
+  <dab terrain="dirt" x="-894.9763" y="361.98886" radius="80" />
+  <dab terrain="dirt" x="-906.5377" y="336.48718" radius="80" />
+  <dab terrain="dirt" x="-918.099" y="310.98547" radius="80" />
+  <dab terrain="dirt" x="-929.6603" y="285.4838" radius="80" />
+  <dab terrain="dirt" x="-941.2216" y="259.98212" radius="80" />
+  <dab terrain="dirt" x="-952.7829" y="234.48042" radius="80" />
+  <dab terrain="dirt" x="-965.26086" y="209.4145" radius="80" />
+  <dab terrain="dirt" x="-977.7389" y="184.3486" radius="80" />
+  <dab terrain="dirt" x="-990.2169" y="159.28268" radius="80" />
+  <dab terrain="dirt" x="-1002.6949" y="134.21678" radius="80" />
+  <dab terrain="dirt" x="-1015.2114" y="109.170105" radius="80" />
+  <dab terrain="dirt" x="-1027.728" y="84.12342" radius="80" />
+  <dab terrain="dirt" x="-1042.4177" y="60.286163" radius="80" />
+  <dab terrain="dirt" x="-1043.7471" y="88.25459" radius="80" />
+  <dab terrain="dirt" x="-1039.9746" y="115.99928" radius="80" />
+  <dab terrain="dirt" x="-1036.2019" y="143.74396" radius="80" />
+  <dab terrain="dirt" x="-1032.4294" y="171.48865" radius="80" />
+  <dab terrain="dirt" x="-1028.6567" y="199.23334" radius="80" />
+  <dab terrain="dirt" x="-1024.8843" y="226.97803" radius="80" />
+  <dab terrain="dirt" x="-1021.1117" y="254.7227" radius="80" />
+  <dab terrain="dirt" x="-1017.33905" y="282.46738" radius="80" />
+  <dab terrain="dirt" x="-1013.5665" y="310.2121" radius="80" />
+  <dab terrain="dirt" x="-1009.7939" y="337.95676" radius="80" />
+  <dab terrain="dirt" x="-998.17865" y="363.43396" radius="80" />
+  <dab terrain="dirt" x="-986.5635" y="388.91113" radius="80" />
+  <dab terrain="dirt" x="-974.9483" y="414.3883" radius="80" />
+  <dab terrain="dirt" x="-963.33307" y="439.8655" radius="80" />
+  <dab terrain="dirt" x="-951.7179" y="465.3427" radius="80" />
+  <dab terrain="dirt" x="-940.10266" y="490.8199" radius="80" />
+  <dab terrain="dirt" x="-928.4874" y="516.29706" radius="80" />
+  <dab terrain="dirt" x="-916.8722" y="541.77423" radius="80" />
+  <dab terrain="dirt" x="-905.257" y="567.2514" radius="80" />
+  <dab terrain="dirt" x="-893.64185" y="592.72864" radius="80" />
+  <dab terrain="dirt" x="-882.0266" y="618.20575" radius="80" />
+  <dab terrain="dirt" x="-870.41144" y="643.683" radius="80" />
+  <dab terrain="dirt" x="-858.7962" y="669.16016" radius="80" />
+  <dab terrain="dirt" x="-847.18097" y="694.6374" radius="80" />
+  <dab terrain="dirt" x="-829.49445" y="716.34424" radius="80" />
+  <dab terrain="dirt" x="-814.9683" y="740.2815" radius="80" />
+  <dab terrain="dirt" x="-830.5194" y="716.9971" radius="80" />
+  <dab terrain="dirt" x="-846.0704" y="693.7126" radius="80" />
+  <dab terrain="dirt" x="-858.47864" y="668.6121" radius="80" />
+  <dab terrain="dirt" x="-870.887" y="643.5116" radius="80" />
+  <dab terrain="dirt" x="-883.29535" y="618.4112" radius="80" />
+  <dab terrain="dirt" x="-895.7037" y="593.3107" radius="80" />
+  <dab terrain="dirt" x="-908.11206" y="568.21027" radius="80" />
+  <dab terrain="dirt" x="-920.52026" y="543.1098" radius="80" />
+  <dab terrain="dirt" x="-932.92865" y="518.00934" radius="80" />
+  <dab terrain="dirt" x="-945.337" y="492.90887" radius="80" />
+  <dab terrain="dirt" x="-957.74536" y="467.8084" radius="80" />
+  <dab terrain="dirt" x="-970.1536" y="442.70792" radius="80" />
+  <dab terrain="dirt" x="-983.6255" y="418.16183" radius="80" />
+  <dab terrain="dirt" x="-997.09735" y="393.61584" radius="80" />
+  <dab terrain="dirt" x="-1010.5693" y="369.0698" radius="80" />
+  <dab terrain="dirt" x="-1024.0411" y="344.5237" radius="80" />
+  <dab terrain="dirt" x="-1037.5131" y="319.97766" radius="80" />
+  <dab terrain="dirt" x="-1050.9849" y="295.43164" radius="80" />
+  <dab terrain="dirt" x="-1064.4568" y="270.8856" radius="80" />
+  <dab terrain="dirt" x="-1074.2438" y="244.65175" radius="80" />
+  <dab terrain="dirt" x="-1084.0309" y="218.41792" radius="80" />
+  <dab terrain="dirt" x="-1060.6119" y="233.76576" radius="80" />
+  <dab terrain="dirt" x="-1047.1088" y="258.2946" radius="80" />
+  <dab terrain="dirt" x="-1033.6055" y="282.82343" radius="80" />
+  <dab terrain="dirt" x="-1020.1024" y="307.35226" radius="80" />
+  <dab terrain="dirt" x="-1006.5991" y="331.8811" radius="80" />
+  <dab terrain="dirt" x="-993.09595" y="356.4099" radius="80" />
+  <dab terrain="dirt" x="-979.5927" y="380.93875" radius="80" />
+  <dab terrain="dirt" x="-960.26776" y="401.20065" radius="80" />
+  <dab terrain="dirt" x="-940.94275" y="421.46252" radius="80" />
+  <dab terrain="dirt" x="-921.6177" y="441.7244" radius="80" />
+  <dab terrain="dirt" x="-902.2927" y="461.98633" radius="80" />
+  <dab terrain="dirt" x="-882.96765" y="482.24817" radius="80" />
+  <dab terrain="dirt" x="-863.6427" y="502.51007" radius="80" />
+  <dab terrain="dirt" x="-844.3176" y="522.772" radius="80" />
+  <dab terrain="dirt" x="-824.9927" y="543.0339" radius="80" />
+  <dab terrain="dirt" x="-805.66766" y="563.2957" radius="80" />
+  <dab terrain="dirt" x="-786.34265" y="583.5576" radius="80" />
+  <dab terrain="dirt" x="-765.25024" y="601.97253" radius="80" />
+  <dab terrain="dirt" x="-744.1578" y="620.38745" radius="80" />
+  <dab terrain="dirt" x="-738.5309" y="592.9587" radius="80" />
+  <dab terrain="dirt" x="-752.7735" y="568.8517" radius="80" />
+  <dab terrain="dirt" x="-767.0162" y="544.7447" radius="80" />
+  <dab terrain="dirt" x="-781.2588" y="520.6377" radius="80" />
+  <dab terrain="dirt" x="-795.50146" y="496.5307" radius="80" />
+  <dab terrain="dirt" x="-809.7441" y="472.4237" radius="80" />
+  <dab terrain="dirt" x="-823.9867" y="448.3167" radius="80" />
+  <dab terrain="dirt" x="-838.2293" y="424.20972" radius="80" />
+  <dab terrain="dirt" x="-854.0074" y="401.07852" radius="80" />
+  <dab terrain="dirt" x="-869.7855" y="377.94736" radius="80" />
+  <dab terrain="dirt" x="-885.56354" y="354.81613" radius="80" />
+  <dab terrain="dirt" x="-901.3416" y="331.68494" radius="80" />
+  <dab terrain="dirt" x="-917.11975" y="308.55374" radius="80" />
+  <dab terrain="dirt" x="-932.7291" y="285.30838" radius="80" />
+  <dab terrain="dirt" x="-910.59485" y="302.45697" radius="80" />
+  <dab terrain="dirt" x="-895.0707" y="325.75934" radius="80" />
+  <dab terrain="dirt" x="-879.5465" y="349.06168" radius="80" />
+  <dab terrain="dirt" x="-864.0223" y="372.364" radius="80" />
+  <dab terrain="dirt" x="-848.4981" y="395.66638" radius="80" />
+  <dab terrain="dirt" x="-832.97394" y="418.96872" radius="80" />
+  <dab terrain="dirt" x="-816.0699" y="441.29028" radius="80" />
+  <dab terrain="dirt" x="-799.1659" y="463.6119" radius="80" />
+  <dab terrain="dirt" x="-782.26184" y="485.93353" radius="80" />
+  <dab terrain="dirt" x="-765.3578" y="508.25513" radius="80" />
+  <dab terrain="dirt" x="-748.4538" y="530.5767" radius="80" />
+  <dab terrain="dirt" x="-727.8545" y="549.5417" radius="80" />
+  <dab terrain="dirt" x="-707.25525" y="568.5066" radius="80" />
+  <dab terrain="dirt" x="-686.65594" y="587.47156" radius="80" />
+  <dab terrain="dirt" x="-689.5845" y="559.6251" radius="80" />
+  <dab terrain="dirt" x="-692.51306" y="531.77875" radius="80" />
+  <dab terrain="dirt" x="-707.75214" y="508.28897" radius="80" />
+  <dab terrain="dirt" x="-722.9913" y="484.7992" radius="80" />
+  <dab terrain="dirt" x="-738.23035" y="461.3094" radius="80" />
+  <dab terrain="dirt" x="-753.4695" y="437.81964" radius="80" />
+  <dab terrain="dirt" x="-768.7086" y="414.32986" radius="80" />
+  <dab terrain="dirt" x="-783.9477" y="390.8401" radius="80" />
+  <dab terrain="dirt" x="-799.1868" y="367.3503" radius="80" />
+  <dab terrain="dirt" x="-814.7081" y="344.04605" radius="80" />
+  <dab terrain="dirt" x="-830.2295" y="320.74182" radius="80" />
+  <dab terrain="dirt" x="-845.75085" y="297.43756" radius="80" />
+  <dab terrain="dirt" x="-861.2722" y="274.13333" radius="80" />
+  <dab terrain="dirt" x="-835.8697" y="285.91095" radius="80" />
+  <dab terrain="dirt" x="-821.4185" y="309.8935" radius="80" />
+  <dab terrain="dirt" x="-806.9673" y="333.87604" radius="80" />
+  <dab terrain="dirt" x="-792.5161" y="357.8586" radius="80" />
+  <dab terrain="dirt" x="-778.06494" y="381.84116" radius="80" />
+  <dab terrain="dirt" x="-763.6137" y="405.8237" radius="80" />
+  <dab terrain="dirt" x="-749.16254" y="429.80627" radius="80" />
+  <dab terrain="dirt" x="-734.7113" y="453.78882" radius="80" />
+  <dab terrain="dirt" x="-718.54346" y="476.6493" radius="80" />
+  <dab terrain="dirt" x="-702.37573" y="499.50977" radius="80" />
+  <dab terrain="dirt" x="-686.2079" y="522.3703" radius="80" />
+  <dab terrain="dirt" x="-670.0401" y="545.2308" radius="80" />
+  <dab terrain="dirt" x="-654.46423" y="568.4986" radius="80" />
+  <dab terrain="dirt" x="-638.88837" y="591.7665" radius="80" />
+  <dab terrain="dirt" x="-621.13086" y="613.4153" radius="80" />
+  <dab terrain="dirt" x="-636.3484" y="589.9115" radius="80" />
+  <dab terrain="dirt" x="-651.5659" y="566.4077" radius="80" />
+  <dab terrain="dirt" x="-664.1553" y="541.3975" radius="80" />
+  <dab terrain="dirt" x="-676.74457" y="516.3873" radius="80" />
+  <dab terrain="dirt" x="-689.3339" y="491.3772" radius="80" />
+  <dab terrain="dirt" x="-701.9232" y="466.367" radius="80" />
+  <dab terrain="dirt" x="-714.5126" y="441.35684" radius="80" />
+  <dab terrain="dirt" x="-727.1019" y="416.34665" radius="80" />
+  <dab terrain="dirt" x="-739.69116" y="391.3365" radius="80" />
+  <dab terrain="dirt" x="-752.2189" y="366.29538" radius="80" />
+  <dab terrain="dirt" x="-764.7465" y="341.25427" radius="80" />
+  <dab terrain="dirt" x="-777.2742" y="316.21317" radius="80" />
+  <dab terrain="dirt" x="-786.9414" y="289.93494" radius="80" />
+  <dab terrain="dirt" x="-761.3521" y="301.30096" radius="80" />
+  <dab terrain="dirt" x="-742.7206" y="322.20233" radius="80" />
+  <dab terrain="dirt" x="-724.08905" y="343.10364" radius="80" />
+  <dab terrain="dirt" x="-705.4575" y="364.005" radius="80" />
+  <dab terrain="dirt" x="-686.826" y="384.90634" radius="80" />
+  <dab terrain="dirt" x="-668.19446" y="405.80768" radius="80" />
+  <dab terrain="dirt" x="-646.36127" y="423.338" radius="80" />
+  <dab terrain="dirt" x="-624.5281" y="440.86832" radius="80" />
+  <dab terrain="dirt" x="-602.6949" y="458.39862" radius="80" />
+  <dab terrain="dirt" x="-580.8617" y="475.92892" radius="80" />
+  <dab terrain="dirt" x="-559.02856" y="493.45923" radius="80" />
+  <dab terrain="dirt" x="-537.1953" y="510.98956" radius="80" />
+  <dab terrain="dirt" x="-515.3621" y="528.5199" radius="80" />
+  <dab terrain="dirt" x="-493.52896" y="546.0502" radius="80" />
+  <dab terrain="dirt" x="-471.69574" y="563.58044" radius="80" />
+  <dab terrain="dirt" x="-449.86258" y="581.1108" radius="80" />
+  <dab terrain="dirt" x="-424.83167" y="593.65875" radius="80" />
+  <dab terrain="dirt" x="-399.80072" y="606.2068" radius="80" />
+  <dab terrain="dirt" x="-374.76974" y="618.75476" radius="80" />
+  <dab terrain="dirt" x="-362.6241" y="593.5261" radius="80" />
+  <dab terrain="dirt" x="-378.7714" y="570.6511" radius="80" />
+  <dab terrain="dirt" x="-394.91867" y="547.7761" radius="80" />
+  <dab terrain="dirt" x="-411.06595" y="524.9011" radius="80" />
+  <dab terrain="dirt" x="-427.2132" y="502.02612" radius="80" />
+  <dab terrain="dirt" x="-443.3605" y="479.15115" radius="80" />
+  <dab terrain="dirt" x="-459.50775" y="456.27612" radius="80" />
+  <dab terrain="dirt" x="-477.31042" y="434.66443" radius="80" />
+  <dab terrain="dirt" x="-495.11313" y="413.0528" radius="80" />
+  <dab terrain="dirt" x="-512.9158" y="391.4411" radius="80" />
+  <dab terrain="dirt" x="-530.7185" y="369.8294" radius="80" />
+  <dab terrain="dirt" x="-548.5211" y="348.2177" radius="80" />
+  <dab terrain="dirt" x="-566.32385" y="326.60605" radius="80" />
+  <dab terrain="dirt" x="-584.1265" y="304.99435" radius="80" />
+  <dab terrain="dirt" x="-601.9292" y="283.3827" radius="80" />
+  <dab terrain="dirt" x="-623.2043" y="265.17908" radius="80" />
+  <dab terrain="dirt" x="-608.59595" y="289.06622" radius="80" />
+  <dab terrain="dirt" x="-593.9876" y="312.95337" radius="80" />
+  <dab terrain="dirt" x="-579.3866" y="336.845" radius="80" />
+  <dab terrain="dirt" x="-564.7856" y="360.73663" radius="80" />
+  <dab terrain="dirt" x="-550.1846" y="384.62827" radius="80" />
+  <dab terrain="dirt" x="-535.5835" y="408.5199" radius="80" />
+  <dab terrain="dirt" x="-520.9825" y="432.41156" radius="80" />
+  <dab terrain="dirt" x="-507.06244" y="456.70627" radius="80" />
+  <dab terrain="dirt" x="-491.507" y="479.98776" radius="80" />
+  <dab terrain="dirt" x="-507.03455" y="456.68768" radius="80" />
+  <dab terrain="dirt" x="-524.40015" y="434.72324" radius="80" />
+  <dab terrain="dirt" x="-541.7657" y="412.7588" radius="80" />
+  <dab terrain="dirt" x="-559.1312" y="390.79434" radius="80" />
+  <dab terrain="dirt" x="-576.4968" y="368.8299" radius="80" />
+  <dab terrain="dirt" x="-593.8624" y="346.86548" radius="80" />
+  <dab terrain="dirt" x="-611.228" y="324.90103" radius="80" />
+  <dab terrain="dirt" x="-629.56165" y="303.73788" radius="80" />
+  <dab terrain="dirt" x="-647.89526" y="282.57477" radius="80" />
+  <dab terrain="dirt" x="-669.47327" y="264.73126" radius="80" />
+  <dab terrain="dirt" x="-653.85254" y="287.969" radius="80" />
+  <dab terrain="dirt" x="-638.2317" y="311.2067" radius="80" />
+  <dab terrain="dirt" x="-624.7757" y="335.76147" radius="80" />
+  <dab terrain="dirt" x="-611.3198" y="360.31625" radius="80" />
+  <dab terrain="dirt" x="-597.86383" y="384.87103" radius="80" />
+  <dab terrain="dirt" x="-584.4079" y="409.42584" radius="80" />
+  <dab terrain="dirt" x="-570.95197" y="433.9806" radius="80" />
+  <dab terrain="dirt" x="-557.496" y="458.5354" radius="80" />
+  <dab terrain="dirt" x="-544.04004" y="483.09015" radius="80" />
+  <dab terrain="dirt" x="-530.5841" y="507.64496" radius="80" />
+  <dab terrain="dirt" x="-517.1281" y="532.1997" radius="80" />
+  <dab terrain="dirt" x="-503.67218" y="556.7545" radius="80" />
+  <dab terrain="dirt" x="-486.1978" y="578.6325" radius="80" />
+  <dab terrain="dirt" x="-468.72345" y="600.5105" radius="80" />
+  <dab terrain="dirt" x="-451.24908" y="622.3885" radius="80" />
+  <dab terrain="dirt" x="-432.04434" y="642.7644" radius="80" />
+  <dab terrain="dirt" x="-444.44717" y="617.66125" radius="80" />
+  <dab terrain="dirt" x="-456.84998" y="592.55804" radius="80" />
+  <dab terrain="dirt" x="-472.54977" y="569.37366" radius="80" />
+  <dab terrain="dirt" x="-488.24957" y="546.1893" radius="80" />
+  <dab terrain="dirt" x="-503.94937" y="523.0048" radius="80" />
+  <dab terrain="dirt" x="-519.6492" y="499.82043" radius="80" />
+  <dab terrain="dirt" x="-535.349" y="476.63608" radius="80" />
+  <dab terrain="dirt" x="-551.0488" y="453.45166" radius="80" />
+  <dab terrain="dirt" x="-566.7486" y="430.26727" radius="80" />
+  <dab terrain="dirt" x="-582.4484" y="407.0829" radius="80" />
+  <dab terrain="dirt" x="-598.14825" y="383.89847" radius="80" />
+  <dab terrain="dirt" x="-616.4554" y="362.71243" radius="80" />
+  <dab terrain="dirt" x="-634.7625" y="341.52637" radius="80" />
+  <dab terrain="dirt" x="-653.06964" y="320.3403" radius="80" />
+  <dab terrain="dirt" x="-671.3768" y="299.15424" radius="80" />
+  <dab terrain="dirt" x="-689.6839" y="277.9682" radius="80" />
+  <dab terrain="dirt" x="-707.991" y="256.78214" radius="80" />
+  <dab terrain="dirt" x="-726.29816" y="235.59608" radius="80" />
+  <dab terrain="dirt" x="-744.60535" y="214.41" radius="80" />
+  <dab terrain="dirt" x="-762.9125" y="193.22397" radius="80" />
+  <dab terrain="dirt" x="-778.725" y="170.11626" radius="80" />
+  <dab terrain="dirt" x="-794.5374" y="147.00854" radius="80" />
+  <dab terrain="dirt" x="-779.87415" y="170.86205" radius="80" />
+  <dab terrain="dirt" x="-765.21094" y="194.71555" radius="80" />
+  <dab terrain="dirt" x="-750.54767" y="218.56905" radius="80" />
+  <dab terrain="dirt" x="-734.47205" y="241.49448" radius="80" />
+  <dab terrain="dirt" x="-718.3964" y="264.4199" radius="80" />
+  <dab terrain="dirt" x="-702.3208" y="287.3453" radius="80" />
+  <dab terrain="dirt" x="-686.24524" y="310.2707" radius="80" />
+  <dab terrain="dirt" x="-670.1696" y="333.19617" radius="80" />
+  <dab terrain="dirt" x="-654.09406" y="356.12158" radius="80" />
+  <dab terrain="dirt" x="-638.01843" y="379.04697" radius="80" />
+  <dab terrain="dirt" x="-621.9428" y="401.97238" radius="80" />
+  <dab terrain="dirt" x="-605.8672" y="424.89783" radius="80" />
+  <dab terrain="dirt" x="-589.7916" y="447.82324" radius="80" />
+  <dab terrain="dirt" x="-573.716" y="470.74866" radius="80" />
+  <dab terrain="dirt" x="-557.6404" y="493.6741" radius="80" />
+  <dab terrain="dirt" x="-541.46686" y="516.5306" radius="80" />
+  <dab terrain="dirt" x="-525.2934" y="539.387" radius="80" />
+  <dab terrain="dirt" x="-509.11993" y="562.2435" radius="80" />
+  <dab terrain="dirt" x="-492.9464" y="585.1" radius="80" />
+  <dab terrain="dirt" x="-476.7729" y="607.9564" radius="80" />
+  <dab terrain="dirt" x="-460.5994" y="630.81287" radius="80" />
+  <dab terrain="dirt" x="-444.42587" y="653.6693" radius="80" />
+  <dab terrain="dirt" x="-430.05228" y="677.6985" radius="80" />
+  <dab terrain="dirt" x="-415.67865" y="701.72754" radius="80" />
+  <dab terrain="dirt" x="-429.46848" y="677.3587" radius="80" />
+  <dab terrain="dirt" x="-442.42096" y="652.53467" radius="80" />
+  <dab terrain="dirt" x="-455.3734" y="627.71063" radius="80" />
+  <dab terrain="dirt" x="-468.32587" y="602.88654" radius="80" />
+  <dab terrain="dirt" x="-481.27838" y="578.0625" radius="80" />
+  <dab terrain="dirt" x="-494.23083" y="553.23846" radius="80" />
+  <dab terrain="dirt" x="-507.1833" y="528.4144" radius="80" />
+  <dab terrain="dirt" x="-520.1358" y="503.59033" radius="80" />
+  <dab terrain="dirt" x="-529.8387" y="477.32526" radius="80" />
+  <dab terrain="dirt" x="-539.5416" y="451.06018" radius="80" />
+  <dab terrain="dirt" x="-549.2445" y="424.79514" radius="80" />
+  <dab terrain="dirt" x="-558.94745" y="398.53006" radius="80" />
+  <dab terrain="dirt" x="-563.50775" y="370.90393" radius="80" />
+  <dab terrain="dirt" x="-549.7772" y="395.30624" radius="80" />
+  <dab terrain="dirt" x="-536.0467" y="419.70853" radius="80" />
+  <dab terrain="dirt" x="-522.3161" y="444.1108" radius="80" />
+  <dab terrain="dirt" x="-509.67807" y="469.0964" radius="80" />
+  <dab terrain="dirt" x="-497.04" y="494.08197" radius="80" />
+  <dab terrain="dirt" x="-484.40198" y="519.06757" radius="80" />
+  <dab terrain="dirt" x="-471.76392" y="544.05316" radius="80" />
+  <dab terrain="dirt" x="-459.12585" y="569.03876" radius="80" />
+  <dab terrain="dirt" x="-446.4878" y="594.02435" radius="80" />
+  <dab terrain="dirt" x="-433.24304" y="618.6937" radius="80" />
+  <dab terrain="dirt" x="-419.9983" y="643.36304" radius="80" />
+  <dab terrain="dirt" x="-406.75354" y="668.0324" radius="80" />
+  <dab terrain="dirt" x="-392.20514" y="691.9561" radius="80" />
+  <dab terrain="dirt" x="-413.3248" y="673.57245" radius="80" />
+  <dab terrain="dirt" x="-434.44452" y="655.18884" radius="80" />
+  <dab terrain="dirt" x="-455.56418" y="636.8052" radius="80" />
+  <dab terrain="dirt" x="-475.53354" y="617.17804" radius="80" />
+  <dab terrain="dirt" x="-495.50287" y="597.5509" radius="80" />
+  <dab terrain="dirt" x="-515.4722" y="577.9237" radius="80" />
+  <dab terrain="dirt" x="-535.4416" y="558.2966" radius="80" />
+  <dab terrain="dirt" x="-555.4109" y="538.66943" radius="80" />
+  <dab terrain="dirt" x="-575.38025" y="519.04224" radius="80" />
+  <dab terrain="dirt" x="-595.3496" y="499.4151" radius="80" />
+  <dab terrain="dirt" x="-616.8362" y="481.46167" radius="80" />
+  <dab terrain="dirt" x="-597.48895" y="501.70233" radius="80" />
+  <dab terrain="dirt" x="-578.1418" y="521.94305" radius="80" />
+  <dab terrain="dirt" x="-558.79456" y="542.1837" radius="80" />
+  <dab terrain="dirt" x="-540.1462" y="563.07" radius="80" />
+  <dab terrain="dirt" x="-521.4978" y="583.9563" radius="80" />
+  <dab terrain="dirt" x="-502.84937" y="604.8426" radius="80" />
+  <dab terrain="dirt" x="-484.201" y="625.7289" radius="80" />
+  <dab terrain="dirt" x="-465.55255" y="646.6152" radius="80" />
+  <dab terrain="dirt" x="-443.52863" y="663.9053" radius="80" />
+  <dab terrain="dirt" x="-421.50467" y="681.1953" radius="80" />
+  <dab terrain="dirt" x="-399.48077" y="698.48535" radius="80" />
+  <dab terrain="dirt" x="-377.45685" y="715.77545" radius="80" />
+  <dab terrain="dirt" x="-355.4329" y="733.0655" radius="80" />
+  <dab terrain="dirt" x="-333.40897" y="750.3556" radius="80" />
+  <dab terrain="dirt" x="-311.38504" y="767.6456" radius="80" />
+  <dab terrain="dirt" x="-288.03973" y="783.1052" radius="80" />
+  <dab terrain="dirt" x="-264.69443" y="798.5647" radius="80" />
+  <dab terrain="dirt" x="-275.41675" y="772.6991" radius="80" />
+  <dab terrain="dirt" x="-294.92334" y="752.612" radius="80" />
+  <dab terrain="dirt" x="-314.42993" y="732.5248" radius="80" />
+  <dab terrain="dirt" x="-333.93652" y="712.4377" radius="80" />
+  <dab terrain="dirt" x="-353.4431" y="692.3506" radius="80" />
+  <dab terrain="dirt" x="-372.9497" y="672.2634" radius="80" />
+  <dab terrain="dirt" x="-392.4563" y="652.1763" radius="80" />
+  <dab terrain="dirt" x="-411.9629" y="632.0891" radius="80" />
+  <dab terrain="dirt" x="-434.48602" y="615.4545" radius="80" />
+  <dab terrain="dirt" x="-457.0092" y="598.82" radius="80" />
+  <dab terrain="dirt" x="-479.53235" y="582.18555" radius="80" />
+  <dab terrain="dirt" x="-502.05545" y="565.5509" radius="80" />
+  <dab terrain="dirt" x="-524.5786" y="548.9164" radius="80" />
+  <dab terrain="dirt" x="-547.10175" y="532.28186" radius="80" />
+  <dab terrain="dirt" x="-569.62494" y="515.64734" radius="80" />
+  <dab terrain="dirt" x="-592.1481" y="499.0128" radius="80" />
+  <dab terrain="dirt" x="-614.6712" y="482.37823" radius="80" />
+  <dab terrain="dirt" x="-637.19434" y="465.7437" radius="80" />
+  <dab terrain="dirt" x="-659.71747" y="449.1092" radius="80" />
+  <dab terrain="dirt" x="-682.6471" y="433.0396" radius="80" />
+  <dab terrain="dirt" x="-705.5768" y="416.97003" radius="80" />
+  <dab terrain="dirt" x="-728.5064" y="400.90045" radius="80" />
+  <dab terrain="dirt" x="-751.4361" y="384.8309" radius="80" />
+  <dab terrain="dirt" x="-774.3657" y="368.76135" radius="80" />
+  <dab terrain="dirt" x="-797.29535" y="352.69177" radius="80" />
+  <dab terrain="dirt" x="-820.22504" y="336.62216" radius="80" />
+  <dab terrain="dirt" x="-847.92346" y="332.52365" radius="80" />
+  <dab terrain="dirt" x="-834.37317" y="357.0265" radius="80" />
+  <dab terrain="dirt" x="-816.35504" y="378.4589" radius="80" />
+  <dab terrain="dirt" x="-798.3369" y="399.8913" radius="80" />
+  <dab terrain="dirt" x="-780.31885" y="421.32367" radius="80" />
+  <dab terrain="dirt" x="-760.8148" y="441.41327" radius="80" />
+  <dab terrain="dirt" x="-741.3108" y="461.50293" radius="80" />
+  <dab terrain="dirt" x="-721.80676" y="481.59253" radius="80" />
+  <dab terrain="dirt" x="-702.0476" y="501.43134" radius="80" />
+  <dab terrain="dirt" x="-682.2886" y="521.27014" radius="80" />
+  <dab terrain="dirt" x="-662.52954" y="541.10895" radius="80" />
+  <dab terrain="dirt" x="-641.1421" y="559.18036" radius="80" />
+  <dab terrain="dirt" x="-619.7546" y="577.2517" radius="80" />
+  <dab terrain="dirt" x="-598.36707" y="595.3231" radius="80" />
+  <dab terrain="dirt" x="-576.97955" y="613.39453" radius="80" />
+  <dab terrain="dirt" x="-555.59204" y="631.46594" radius="80" />
+  <dab terrain="dirt" x="-532.50464" y="647.308" radius="80" />
+  <dab terrain="dirt" x="-509.4172" y="663.1501" radius="80" />
+  <dab terrain="dirt" x="-486.32983" y="678.9922" radius="80" />
+  <dab terrain="dirt" x="-463.2424" y="694.8343" radius="80" />
+  <dab terrain="dirt" x="-440.15503" y="710.6764" radius="80" />
+  <dab terrain="dirt" x="-417.0676" y="726.5185" radius="80" />
+  <dab terrain="dirt" x="-393.78583" y="742.07355" radius="80" />
+  <dab terrain="dirt" x="-370.5041" y="757.62854" radius="80" />
+  <dab terrain="dirt" x="-347.22232" y="773.1837" radius="80" />
+  <dab terrain="dirt" x="-323.94055" y="788.7387" radius="80" />
+  <dab terrain="dirt" x="-300.6588" y="804.29376" radius="80" />
+  <dab terrain="dirt" x="-277.37704" y="819.8489" radius="80" />
+  <dab terrain="dirt" x="-254.09529" y="835.4039" radius="80" />
+  <dab terrain="dirt" x="-229.98389" y="849.63904" radius="80" />
+  <dab terrain="dirt" x="-205.8725" y="863.87427" radius="80" />
+  <dab terrain="dirt" x="-181.76108" y="878.1094" radius="80" />
+  <dab terrain="dirt" x="-157.64967" y="892.3446" radius="80" />
+  <dab terrain="dirt" x="-134.4825" y="908.0698" radius="80" />
+  <dab terrain="dirt" x="-111.31531" y="923.79504" radius="80" />
+  <dab terrain="dirt" x="-88.14813" y="939.52014" radius="80" />
+  <dab terrain="dirt" x="-64.33562" y="954.2498" radius="80" />
+  <dab terrain="dirt" x="-37.515068" y="962.29083" radius="80" />
+  <dab terrain="dirt" x="-12.851646" y="975.54663" radius="80" />
+  <dab terrain="dirt" x="12.131068" y="988.1903" radius="80" />
+  <dab terrain="dirt" x="37.985336" y="998.94006" radius="80" />
+  <dab terrain="dirt" x="62.513485" y="1012.44446" radius="80" />
+  <dab terrain="dirt" x="87.33855" y="1025.395" radius="80" />
+  <dab terrain="dirt" x="110.815994" y="1040.6531" radius="80" />
+  <dab terrain="dirt" x="135.14746" y="1054.5088" radius="80" />
+  <dab terrain="dirt" x="160.47311" y="1066.4507" radius="80" />
+  <dab terrain="dirt" x="185.79878" y="1078.3927" radius="80" />
+  <dab terrain="dirt" x="208.66586" y="1094.5511" radius="80" />
+  <dab terrain="dirt" x="235.51627" y="1102.492" radius="80" />
+  <dab terrain="dirt" x="258.98688" y="1117.7605" radius="80" />
+  <dab terrain="dirt" x="283.92426" y="1130.4934" radius="80" />
+  <dab terrain="dirt" x="308.9584" y="1143.0349" radius="80" />
+  <dab terrain="dirt" x="334.87366" y="1153.6367" radius="80" />
+  <dab terrain="dirt" x="359.06393" y="1167.7374" radius="80" />
+  <dab terrain="dirt" x="384.8657" y="1178.6125" radius="80" />
+  <dab terrain="dirt" x="409.08435" y="1192.6646" radius="80" />
+  <dab terrain="dirt" x="433.12457" y="1207.0195" radius="80" />
+  <dab terrain="dirt" x="457.3733" y="1221.0195" radius="80" />
+  <dab terrain="dirt" x="481.62204" y="1235.0195" radius="80" />
+  <dab terrain="dirt" x="505.6876" y="1249.332" radius="80" />
+  <dab terrain="dirt" x="530.339" y="1262.6101" radius="80" />
+  <dab terrain="dirt" x="555.1517" y="1275.5844" radius="80" />
+  <dab terrain="dirt" x="581.9281" y="1283.771" radius="80" />
+  <dab terrain="dirt" x="609.30115" y="1289.6631" radius="80" />
+  <dab terrain="dirt" x="631.9071" y="1306.1849" radius="80" />
+  <dab terrain="dirt" x="655.6786" y="1320.9807" radius="80" />
+  <dab terrain="dirt" x="680.3762" y="1334.1726" radius="80" />
+  <dab terrain="dirt" x="705.07385" y="1347.3646" radius="80" />
+  <dab terrain="dirt" x="731.98645" y="1355.0919" radius="80" />
+  <dab terrain="dirt" x="758.57227" y="1363.8779" radius="80" />
+  <dab terrain="dirt" x="783.3852" y="1376.8517" radius="80" />
+  <dab terrain="dirt" x="809.4484" y="1387.0844" radius="80" />
+  <dab terrain="dirt" x="832.88293" y="1402.4084" radius="80" />
+  <dab terrain="dirt" x="858.0511" y="1414.679" radius="80" />
+  <dab terrain="dirt" x="883.14246" y="1427.1057" radius="80" />
+  <dab terrain="dirt" x="908.2338" y="1439.5323" radius="80" />
+  <dab terrain="dirt" x="934.8187" y="1448.321" radius="80" />
+  <dab terrain="dirt" x="961.4037" y="1457.1097" radius="80" />
+  <dab terrain="dirt" x="987.7372" y="1466.6252" radius="80" />
+  <dab terrain="dirt" x="1014.07074" y="1476.1407" radius="80" />
+  <dab terrain="dirt" x="1040.1538" y="1486.3228" radius="80" />
+  <dab terrain="dirt" x="1066.2369" y="1496.5046" radius="80" />
+  <dab terrain="dirt" x="1092.3201" y="1506.6865" radius="80" />
+  <dab terrain="dirt" x="1119.5441" y="1513.2325" radius="80" />
+  <dab terrain="dirt" x="1146.7682" y="1519.7786" radius="80" />
+  <dab terrain="dirt" x="1174.7031" y="1521.6862" radius="80" />
+  <dab terrain="dirt" x="1170.3263" y="1494.0303" radius="80" />
+  <dab terrain="dirt" x="1154.6874" y="1470.8048" radius="80" />
+  <dab terrain="dirt" x="1135.7251" y="1450.2031" radius="80" />
+  <dab terrain="dirt" x="1119.4058" y="1427.4506" radius="80" />
+  <dab terrain="dirt" x="1099.7775" y="1407.4823" radius="80" />
+  <dab terrain="dirt" x="1074.8242" y="1394.7805" radius="80" />
+  <dab terrain="dirt" x="1057.658" y="1372.6599" radius="80" />
+  <dab terrain="dirt" x="1044.3994" y="1347.9979" radius="80" />
+  <dab terrain="dirt" x="1025.6133" y="1327.2355" radius="80" />
+  <dab terrain="dirt" x="1005.95807" y="1307.2937" radius="80" />
+  <dab terrain="dirt" x="986.1763" y="1287.4775" radius="80" />
+  <dab terrain="dirt" x="961.51086" y="1274.2253" radius="80" />
+  <dab terrain="dirt" x="936.5058" y="1261.6259" radius="80" />
+  <dab terrain="dirt" x="913.7805" y="1245.2684" radius="80" />
+  <dab terrain="dirt" x="891.77234" y="1227.9583" radius="80" />
+  <dab terrain="dirt" x="870.7519" y="1209.4612" radius="80" />
+  <dab terrain="dirt" x="848.6909" y="1192.2184" radius="80" />
+  <dab terrain="dirt" x="825.86414" y="1176.0029" radius="80" />
+  <dab terrain="dirt" x="802.7065" y="1160.2637" radius="80" />
+  <dab terrain="dirt" x="781.03613" y="1142.5325" radius="80" />
+  <dab terrain="dirt" x="757.9496" y="1126.6891" radius="80" />
+  <dab terrain="dirt" x="734.86304" y="1110.8458" radius="80" />
+  <dab terrain="dirt" x="714.2413" y="1091.9054" radius="80" />
+  <dab terrain="dirt" x="691.5325" y="1075.5253" radius="80" />
+  <dab terrain="dirt" x="667.59143" y="1061.0054" radius="80" />
+  <dab terrain="dirt" x="646.42944" y="1042.6704" radius="80" />
+  <dab terrain="dirt" x="622.2764" y="1028.5059" radius="80" />
+  <dab terrain="dirt" x="600.6823" y="1010.6819" radius="80" />
+  <dab terrain="dirt" x="578.2996" y="993.8588" radius="80" />
+  <dab terrain="dirt" x="555.90186" y="977.0559" radius="80" />
+  <dab terrain="dirt" x="532.84406" y="961.1708" radius="80" />
+  <dab terrain="dirt" x="508.00742" y="948.24243" radius="80" />
+  <dab terrain="dirt" x="487.39438" y="929.2924" radius="80" />
+  <dab terrain="dirt" x="465.1546" y="912.2809" radius="80" />
+  <dab terrain="dirt" x="442.10333" y="896.3862" radius="80" />
+  <dab terrain="dirt" x="419.65686" y="879.6484" radius="80" />
+  <dab terrain="dirt" x="397.2491" y="862.85876" radius="80" />
+  <dab terrain="dirt" x="372.83112" y="849.1561" radius="80" />
+  <dab terrain="dirt" x="350.38055" y="832.42377" radius="80" />
+  <dab terrain="dirt" x="327.9589" y="815.6527" radius="80" />
+  <dab terrain="dirt" x="305.13153" y="799.4381" radius="80" />
+  <dab terrain="dirt" x="283.5687" y="781.5763" radius="80" />
+  <dab terrain="dirt" x="261.4024" y="764.4691" radius="80" />
+  <dab terrain="dirt" x="237.07484" y="750.60657" radius="80" />
+  <dab terrain="dirt" x="212.7473" y="736.744" radius="80" />
+  <dab terrain="dirt" x="190.6706" y="719.52136" radius="80" />
+  <dab terrain="dirt" x="167.2145" y="704.23047" radius="80" />
+  <dab terrain="dirt" x="143.42622" y="689.4617" radius="80" />
+  <dab terrain="dirt" x="119.63794" y="674.6928" radius="80" />
+  <dab terrain="dirt" x="93.956924" y="663.5355" radius="80" />
+  <dab terrain="dirt" x="71.00664" y="647.4955" radius="80" />
+  <dab terrain="dirt" x="47.129303" y="632.8711" radius="80" />
+  <dab terrain="dirt" x="23.25197" y="618.2467" radius="80" />
+  <dab terrain="dirt" x="-2.734169" y="607.8198" radius="80" />
+  <dab terrain="dirt" x="-28.340534" y="596.49225" radius="80" />
+  <dab terrain="dirt" x="-53.48074" y="584.1647" radius="80" />
+  <dab terrain="dirt" x="-79.88139" y="574.837" radius="80" />
+  <dab terrain="dirt" x="-104.7558" y="561.98145" radius="80" />
+  <dab terrain="dirt" x="-130.7207" y="551.5018" radius="80" />
+  <dab terrain="dirt" x="-155.92525" y="539.3062" radius="80" />
+  <dab terrain="dirt" x="-182.80522" y="531.4661" radius="80" />
+  <dab terrain="dirt" x="-208.9159" y="521.3551" radius="80" />
+  <dab terrain="dirt" x="-231.84872" y="505.29007" radius="80" />
+  <dab terrain="dirt" x="-257.32648" y="493.67612" radius="80" />
+  <dab terrain="dirt" x="-282.8043" y="482.06223" radius="80" />
+  <dab terrain="dirt" x="-305.85925" y="466.17297" radius="80" />
+  <dab terrain="dirt" x="-331.25186" y="454.37396" radius="80" />
+  <dab terrain="dirt" x="-355.52094" y="440.40933" radius="80" />
+  <dab terrain="dirt" x="-379.59625" y="426.11325" radius="80" />
+  <dab terrain="dirt" x="-404.23795" y="412.81714" radius="80" />
+  <dab terrain="dirt" x="-429.03973" y="399.82205" radius="80" />
+  <dab terrain="dirt" x="-452.7725" y="384.9642" radius="80" />
+  <dab terrain="dirt" x="-478.38834" y="373.65808" radius="80" />
+  <dab terrain="dirt" x="-503.64603" y="361.57297" radius="80" />
+  <dab terrain="dirt" x="-528.9037" y="349.48782" radius="80" />
+  <dab terrain="dirt" x="-553.9928" y="337.0565" radius="80" />
+  <dab terrain="dirt" x="-580.65533" y="328.50604" radius="80" />
+  <dab terrain="dirt" x="-5447.877" y="3442.2202" radius="80" />
+  <dab terrain="dirt" x="-1422.2771" y="447.02066" radius="80" />
+  <dab terrain="dirt" x="-1396.2795" y="457.4193" radius="80" />
+  <dab terrain="dirt" x="-1369.0015" y="463.7367" radius="80" />
+  <dab terrain="dirt" x="-1341.4188" y="468.55328" radius="80" />
+  <dab terrain="dirt" x="-1313.8362" y="473.36987" radius="80" />
+  <dab terrain="dirt" x="-1286.2537" y="478.18646" radius="80" />
+  <dab terrain="dirt" x="-1258.8994" y="484.16534" radius="80" />
+  <dab terrain="dirt" x="-1231.5452" y="490.14423" radius="80" />
+  <dab terrain="dirt" x="-1204.108" y="495.73022" radius="80" />
+  <dab terrain="dirt" x="-1178.1482" y="506.22253" radius="80" />
+  <dab terrain="dirt" x="-1150.6793" y="511.65018" radius="80" />
+  <dab terrain="dirt" x="-1123.2103" y="517.0778" radius="80" />
+  <dab terrain="dirt" x="-1096.6008" y="525.7916" radius="80" />
+  <dab terrain="dirt" x="-1070.0256" y="534.6096" radius="80" />
+  <dab terrain="dirt" x="-1044.1763" y="545.3711" radius="80" />
+  <dab terrain="dirt" x="-1020.006" y="559.506" radius="80" />
+  <dab terrain="dirt" x="-995.83563" y="573.6409" radius="80" />
+  <dab terrain="dirt" x="-970.8409" y="586.26086" radius="80" />
+  <dab terrain="dirt" x="-903.8772" y="703.0204" radius="80" />
+  <dab terrain="dirt" x="-931.8151" y="701.1577" radius="80" />
+  <dab terrain="dirt" x="-959.7532" y="699.2951" radius="80" />
+  <dab terrain="dirt" x="-987.69116" y="697.43243" radius="80" />
+  <dab terrain="dirt" x="-1015.4649" y="693.8802" radius="80" />
+  <dab terrain="dirt" x="-1043.2386" y="690.32794" radius="80" />
+  <dab terrain="dirt" x="-1071.0125" y="686.77576" radius="80" />
+  <dab terrain="dirt" x="-1098.7861" y="683.22345" radius="80" />
+  <dab terrain="dirt" x="-1126.5599" y="679.67126" radius="80" />
+  <dab terrain="dirt" x="-1154.3337" y="676.119" radius="80" />
+  <dab terrain="dirt" x="-1182.1074" y="672.5667" radius="80" />
+  <dab terrain="dirt" x="-1209.8812" y="669.0145" radius="80" />
+  <dab terrain="dirt" x="-1237.6549" y="665.4623" radius="80" />
+  <dab terrain="dirt" x="-1265.4287" y="661.91003" radius="80" />
+  <dab terrain="dirt" x="-1293.2024" y="658.3578" radius="80" />
+  <dab terrain="dirt" x="-1321.1467" y="656.5923" radius="80" />
+  <dab terrain="dirt" x="-1349.091" y="654.82684" radius="80" />
+  <dab terrain="dirt" x="-1377.0352" y="653.06134" radius="80" />
+  <dab terrain="dirt" x="-1404.6442" y="648.39844" radius="80" />
+  <dab terrain="dirt" x="-1430.3821" y="637.3729" radius="80" />
+  <dab terrain="dirt" x="-1457.1721" y="629.2307" radius="80" />
+  <dab terrain="dirt" x="-1483.8141" y="620.6166" radius="80" />
+  <dab terrain="dirt" x="71.04817" y="159.48282" radius="80" />
+  <dab terrain="dirt" x="98.44756" y="165.25113" radius="80" />
+  <dab terrain="dirt" x="123.38385" y="177.98618" radius="80" />
+  <dab terrain="dirt" x="148.32014" y="190.72122" radius="80" />
+  <dab terrain="dirt" x="174.20682" y="201.39267" radius="80" />
+  <dab terrain="dirt" x="200.0935" y="212.06412" radius="80" />
+  <dab terrain="dirt" x="225.9802" y="222.73557" radius="80" />
+  <dab terrain="dirt" x="251.49524" y="234.26736" radius="80" />
+  <dab terrain="dirt" x="277.75073" y="243.99617" radius="80" />
+  <dab terrain="dirt" x="304.0062" y="253.72498" radius="80" />
+  <dab terrain="dirt" x="331.72726" y="257.66733" radius="80" />
+  <dab terrain="dirt" x="359.44833" y="261.60968" radius="80" />
+  <dab terrain="dirt" x="387.25958" y="264.85535" radius="80" />
+  <dab terrain="dirt" x="415.18158" y="262.76666" radius="80" />
+  <dab terrain="dirt" x="443.14838" y="261.4042" radius="80" />
+  <dab terrain="dirt" x="471.11523" y="260.04178" radius="80" />
+  <dab terrain="dirt" x="499.0821" y="258.67932" radius="80" />
+  <dab terrain="dirt" x="527.0489" y="257.3169" radius="80" />
+  <dab terrain="dirt" x="555.01575" y="255.95444" radius="80" />
+  <dab terrain="dirt" x="582.9826" y="254.59201" radius="80" />
+  <dab terrain="dirt" x="604.0011" y="273.09125" radius="80" />
+  <dab terrain="dirt" x="625.01965" y="291.59048" radius="80" />
+  <dab terrain="dirt" x="633.76587" y="318.18942" radius="80" />
+  <dab terrain="dirt" x="642.5121" y="344.78836" radius="80" />
+  <dab terrain="dirt" x="656.24457" y="369.18958" radius="80" />
+  <dab terrain="dirt" x="669.9771" y="393.59076" radius="80" />
+  <dab terrain="dirt" x="683.7096" y="417.99197" radius="80" />
+  <dab terrain="dirt" x="697.4421" y="442.39316" radius="80" />
+  <dab terrain="dirt" x="691.9337" y="469.846" radius="80" />
+  <dab terrain="dirt" x="686.4253" y="497.29883" radius="80" />
+  <dab terrain="dirt" x="659.2578" y="504.0757" radius="80" />
+  <dab terrain="dirt" x="632.0902" y="510.85254" radius="80" />
+  <dab terrain="dirt" x="604.9227" y="517.62946" radius="80" />
+  <dab terrain="dirt" x="577.75525" y="524.4063" radius="80" />
+  <dab terrain="dirt" x="550.5877" y="531.18317" radius="80" />
+  <dab terrain="dirt" x="523.42017" y="537.9601" radius="80" />
+  <dab terrain="dirt" x="496.2527" y="544.73694" radius="80" />
+  <dab terrain="dirt" x="469.08517" y="551.5138" radius="80" />
+  <dab terrain="dirt" x="441.91763" y="558.29065" radius="80" />
+  <dab terrain="dirt" x="413.91766" y="558.3286" radius="80" />
+  <dab terrain="dirt" x="385.9177" y="558.36664" radius="80" />
+  <dab terrain="dirt" x="357.91772" y="558.4046" radius="80" />
+  <dab terrain="dirt" x="329.91772" y="558.4426" radius="80" />
+  <dab terrain="dirt" x="301.9178" y="558.4806" radius="80" />
+  <dab terrain="dirt" x="273.9178" y="558.51855" radius="80" />
+  <dab terrain="dirt" x="295.2384" y="540.3683" radius="80" />
+  <dab terrain="dirt" x="316.55905" y="522.2181" radius="80" />
+  <dab terrain="dirt" x="342.20978" y="510.99127" radius="80" />
+  <dab terrain="dirt" x="367.8605" y="499.76453" radius="80" />
+  <dab terrain="dirt" x="393.51123" y="488.53772" radius="80" />
+  <dab terrain="dirt" x="419.16193" y="477.31097" radius="80" />
+  <dab terrain="dirt" x="444.81262" y="466.08417" radius="80" />
+  <dab terrain="dirt" x="470.46338" y="454.85736" radius="80" />
+  <dab terrain="dirt" x="496.11407" y="443.6306" radius="80" />
+  <dab terrain="dirt" x="521.76483" y="432.4038" radius="80" />
+  <dab terrain="dirt" x="547.52924" y="421.44046" radius="80" />
+  <dab terrain="dirt" x="573.29364" y="410.47708" radius="80" />
+  <dab terrain="dirt" x="599.0581" y="399.51373" radius="80" />
+  <dab terrain="dirt" x="624.82245" y="388.55038" radius="80" />
+  <dab terrain="dirt" x="650.58685" y="377.587" radius="80" />
+  <dab terrain="dirt" x="676.3513" y="366.62366" radius="80" />
+  <dab terrain="dirt" x="702.1157" y="355.6603" radius="80" />
+  <dab terrain="dirt" x="727.8801" y="344.69696" radius="80" />
+  <dab terrain="dirt" x="753.64453" y="333.73358" radius="80" />
+  <dab terrain="dirt" x="779.40894" y="322.77023" radius="80" />
+  <dab terrain="dirt" x="805.17334" y="311.80685" radius="80" />
+  <dab terrain="dirt" x="796.2834" y="285.2556" radius="80" />
+  <dab terrain="dirt" x="778.5534" y="263.5843" radius="80" />
+  <dab terrain="dirt" x="760.8234" y="241.91292" radius="80" />
+  <dab terrain="dirt" x="743.0934" y="220.24156" radius="80" />
+  <dab terrain="dirt" x="725.3634" y="198.57022" radius="80" />
+  <dab terrain="dirt" x="707.6334" y="176.89886" radius="80" />
+  <dab terrain="dirt" x="691.9188" y="153.72447" radius="80" />
+  <dab terrain="dirt" x="676.2043" y="130.5501" radius="80" />
+  <dab terrain="dirt" x="655.8542" y="111.31799" radius="80" />
+  <dab terrain="dirt" x="635.0441" y="92.58462" radius="80" />
+  <dab terrain="dirt" x="614.23395" y="73.85125" radius="80" />
+  <dab terrain="dirt" x="593.4238" y="55.11788" radius="80" />
+  <dab terrain="dirt" x="572.6137" y="36.384502" radius="80" />
+  <dab terrain="dirt" x="551.8036" y="17.65113" radius="80" />
+  <dab terrain="dirt" x="524.634" y="10.882588" radius="80" />
+  <dab terrain="dirt" x="497.4644" y="4.1140475" radius="80" />
+  <dab terrain="dirt" x="470.2948" y="-2.654493" radius="80" />
+  <dab terrain="dirt" x="442.3097" y="-1.7410395" radius="80" />
+  <dab terrain="dirt" x="458.37567" y="21.191122" radius="80" />
+  <dab terrain="dirt" x="478.39227" y="40.770092" radius="80" />
+  <dab terrain="dirt" x="498.40887" y="60.349064" radius="80" />
+  <dab terrain="dirt" x="486.65375" y="85.762" radius="80" />
+  <dab terrain="dirt" x="474.89862" y="111.17494" radius="80" />
+  <dab terrain="dirt" x="463.14352" y="136.58786" radius="80" />
+  <dab terrain="dirt" x="441.3996" y="154.22876" radius="80" />
+  <dab terrain="dirt" x="419.65564" y="171.86966" radius="80" />
+  <dab terrain="dirt" x="397.9117" y="189.51056" radius="80" />
+  <dab terrain="dirt" x="376.1678" y="207.15146" radius="80" />
+  <dab terrain="dirt" x="354.42383" y="224.79234" radius="80" />
+  <dab terrain="dirt" x="332.6799" y="242.43326" radius="80" />
+  <dab terrain="dirt" x="355.75134" y="258.29858" radius="80" />
+  <dab terrain="dirt" x="378.8228" y="274.16388" radius="80" />
+  <dab terrain="dirt" x="405.25952" y="283.38885" radius="80" />
+  <dab terrain="dirt" x="431.69626" y="292.61383" radius="80" />
+  <dab terrain="dirt" x="458.133" y="301.83878" radius="80" />
+  <dab terrain="dirt" x="484.56967" y="311.06372" radius="80" />
+  <dab terrain="dirt" x="498.33456" y="335.4467" radius="80" />
+  <dab terrain="dirt" x="472.28876" y="345.7237" radius="80" />
+  <dab terrain="dirt" x="446.24298" y="356.0007" radius="80" />
+  <dab terrain="dirt" x="441.08228" y="328.4804" radius="80" />
+  <dab terrain="dirt" x="435.92157" y="300.9601" radius="80" />
+  <dab terrain="dirt" x="430.76083" y="273.4398" radius="80" />
+  <dab terrain="dirt" x="425.6001" y="245.9195" radius="80" />
+  <dab terrain="dirt" x="434.51978" y="219.37822" radius="80" />
+  <dab terrain="dirt" x="443.43945" y="192.83694" radius="80" />
+  <dab terrain="dirt" x="452.3592" y="166.29568" radius="80" />
+  <dab terrain="dirt" x="461.27884" y="139.7544" radius="80" />
+  <dab terrain="dirt" x="470.19855" y="113.213135" radius="80" />
+  <dab terrain="dirt" x="479.11823" y="86.67186" radius="80" />
+  <dab terrain="dirt" x="491.2231" y="61.42366" radius="80" />
+  <dab terrain="dirt" x="463.4251" y="64.78085" radius="80" />
+  <dab terrain="dirt" x="435.62708" y="68.13805" radius="80" />
+  <dab terrain="dirt" x="415.09372" y="87.17436" radius="80" />
+  <dab terrain="dirt" x="439.10904" y="101.57106" radius="80" />
+  <dab terrain="dirt" x="463.12433" y="115.96776" radius="80" />
+  <dab terrain="dirt" x="487.13965" y="130.36446" radius="80" />
+  <dab terrain="dirt" x="508.8668" y="148.02602" radius="80" />
+  <dab terrain="dirt" x="530.594" y="165.68756" radius="80" />
+  <dab terrain="dirt" x="552.32117" y="183.34912" radius="80" />
+  <dab terrain="dirt" x="574.0483" y="201.01068" radius="80" />
+  <dab terrain="dirt" x="559.58386" y="224.98529" radius="80" />
+  <dab terrain="dirt" x="545.1195" y="248.9599" radius="80" />
+  <dab terrain="dirt" x="519.3433" y="259.89554" radius="80" />
+  <dab terrain="dirt" x="493.56714" y="270.83118" radius="80" />
+  <dab terrain="dirt" x="467.79092" y="281.76678" radius="80" />
+  <dab terrain="dirt" x="442.01474" y="292.70242" radius="80" />
+  <dab terrain="dirt" x="416.23856" y="303.63806" radius="80" />
+  <dab terrain="dirt" x="390.46237" y="314.57367" radius="80" />
+  <dab terrain="dirt" x="364.68616" y="325.50934" radius="80" />
+  <dab terrain="dirt" x="337.80795" y="333.35556" radius="80" />
+  <dab terrain="dirt" x="309.7458" y="108.46349" radius="80" />
+  <dab terrain="dirt" x="337.7458" y="108.46349" radius="80" />
+  <dab terrain="dirt" x="363.88663" y="118.49628" radius="80" />
+  <dab terrain="dirt" x="-825.43445" y="130.32892" radius="80" />
   <prop kind="tree_medium_1" x="795.1289" y="882.7699" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1542.4656" y="1027.7894" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1382.4656" y="739.78955" scale="1" rotation="0" />
@@ -1077,12 +1251,10 @@
   <prop kind="tree_medium_1" x="2035.2659" y="1770.1897" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="2003.2659" y="1923.7896" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="503.56915" y="876.35913" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="10.769348" y="569.15936" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="145.16974" y="665.1595" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="266.76935" y="741.9593" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="-196.80342" y="489.28632" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="-311.5968" y="179.5261" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="593.16974" y="940.35925" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="-149.23065" y="498.7591" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="394.76935" y="805.9591" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="-276.97656" y="84.77591" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="2564.8394" y="1527.2327" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="2776.0396" y="1770.4324" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="2628.8394" y="1924.0327" scale="1" rotation="0" />
@@ -1166,12 +1338,12 @@
   <prop kind="traffic_cone_small1" x="2321.6392" y="-546.3671" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="1368.0396" y="-239.16742" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="1022.4389" y="-290.36707" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="734.4389" y="-443.96722" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="1200.7618" y="-259.60446" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="2001.6392" y="-21.567444" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1489.6392" y="-149.56775" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1707.2397" y="-8.767212" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1304.0396" y="-8.767212" scale="1" rotation="0" />
-  <prop kind="tree_medium_1" x="900.8393" y="-111.167725" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="885.53534" y="-181.25342" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1105.6392" y="-91.96771" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1508.8394" y="100.0325" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1848.0396" y="176.83258" scale="1" rotation="0" />
@@ -1383,9 +1555,9 @@
   <prop kind="tree_medium_1" x="818.8367" y="2538.5483" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="818.8367" y="2141.7485" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1030.0359" y="1840.9487" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="-256.36353" y="368.9482" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="-326.76392" y="215.34866" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="-230.76392" y="42.548492" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="-297.0199" y="389.0698" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="-338.9286" y="281.56473" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="865.49207" y="-347.06625" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="-825.9636" y="164.1484" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="-1037.1638" y="151.34879" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="-1241.9636" y="93.74872" scale="1" rotation="0" />
@@ -1609,8 +1781,578 @@
   <prop kind="tree_medium_1" x="-3981.6865" y="7025.8613" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="-4512.886" y="7013.0605" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="-4340.0864" y="7019.461" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1071.3915" y="121.21832" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1266.3582" y="226.90121" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1454.0365" y="281.56482" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1291.8678" y="429.15643" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1353.82" y="607.7241" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1136.9878" y="576.7481" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1027.6606" y="689.7195" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1093.257" y="850.0659" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="832.694" y="800.8687" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="887.35754" y="658.7434" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="989.3961" y="533.0173" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1096.9011" y="438.26703" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1206.2283" y="511.1518" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1146.0984" y="325.29572" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="940.199" y="387.2477" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="974.8192" y="257.87732" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1151.5647" y="212.32437" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1197.1176" y="6.4248962" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="983.9298" y="-6.3299866" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="927.4442" y="174.05978" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="861.8479" y="-30.017517" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1044.0597" y="-192.1861" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1242.6708" y="-124.7677" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1461.3251" y="-24.551086" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1328.3103" y="113.92984" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1393.9066" y="190.45892" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1330.1323" y="332.5841" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1413.9498" y="465.59885" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1266.3582" y="604.07983" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1280.9353" y="831.8447" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1499.5896" y="864.6429" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1523.277" y="700.6522" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1577.9406" y="485.64212" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1559.7194" y="263.34363" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1618.0271" y="119.39627" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1592.5175" y="-97.43591" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1672.6907" y="-177.60913" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1982.451" y="-150.27734" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1873.1239" y="31.9346" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1752.864" y="130.32898" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1998.85" y="139.43954" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1927.7875" y="272.45416" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1749.2198" y="387.2477" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1587.0511" y="372.67075" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1659.9359" y="476.53152" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1689.0897" y="587.6808" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1521.4548" y="562.17114" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1333.7765" y="514.796" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1129.6992" y="658.7434" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1120.5887" y="760.7821" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="894.6459" y="788.1139" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="965.7085" y="764.4264" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="898.2901" y="999.47974" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1164.3195" y="1028.6335" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1335.5986" y="1024.9894" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1435.8152" y="1130.6724" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1433.993" y="1307.4178" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1601.6282" y="1593.4905" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1705.4888" y="1748.3706" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1847.6143" y="1854.0535" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2108.1772" y="1886.8516" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1927.7874" y="1830.366" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1732.8206" y="1542.4712" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2033.4702" y="1460.4758" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2100.8887" y="1331.1053" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2020.7153" y="1196.2686" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1893.1671" y="1340.216" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1769.2631" y="1230.8888" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1647.181" y="1234.5331" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1536.0319" y="1207.2013" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="662.177" y="3087.7688" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="845.0216" y="3303.4844" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="966.2332" y="3510.9822" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1138.8057" y="3736.9697" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1370.9565" y="3930.0864" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1611.3254" y="4168.401" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1790.0609" y="4380.0073" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="1964.6879" y="4571.07" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2135.2058" y="4665.5728" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2305.7236" y="4875.125" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2486.514" y="5115.4937" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2640.5964" y="5364.08" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="2843.9854" y="5661.9727" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="3039.1565" y="5894.124" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="3267.1995" y="6210.505" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="3429.4998" y="6469.3633" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="3587.691" y="6715.8955" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="3690.4128" y="6921.339" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="3768.4812" y="7089.8022" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="3899.965" y="7282.919" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4008.8506" y="7519.178" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4173.2056" y="7839.67" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4261.546" y="8069.766" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4310.8525" y="8289.591" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4395.083" y="8525.849" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4458.7705" y="8762.108" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4487.5327" y="8996.314" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4477.2607" y="9216.139" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4466.9883" y="9419.527" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4440.281" y="9602.373" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4407.41" y="9789.326" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4390.9746" y="9974.226" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4382.757" y="10226.921" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4384.8115" y="10422.092" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4388.92" y="10594.664" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4456.716" y="10789.836" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4491.641" y="10966.517" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4606.6895" y="11147.308" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4764.881" y="11418.492" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="4914.8545" y="11654.752" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="5183.984" y="11932.101" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="5366.8286" y="12225.885" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="5535.292" y="12470.362" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="5685.2656" y="12712.785" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="5948.2324" y="12957.265" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="6139.295" y="13325.008" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="6305.704" y="13616.737" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="6484.4395" y="13885.868" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="6854.2383" y="14327.571" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7084.335" y="14635.736" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7195.2744" y="14939.793" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7345.248" y="15301.373" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7489.0586" y="15652.68" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7663.6846" y="16071.784" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7737.644" y="16172.451" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7945.1416" y="16375.84" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8156.7485" y="16458.018" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8536.818" y="16447.746" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8676.5205" y="16472.398" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9089.461" y="16649.08" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9235.326" y="16885.34" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9338.049" y="17053.805" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9438.716" y="17232.54" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9502.403" y="17343.479" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7643.1406" y="15839.634" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7706.828" y="16010.151" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7823.931" y="16182.724" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7908.1626" y="16266.956" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8072.5176" y="16390.223" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8247.145" y="16429.256" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8775.134" y="16458.018" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8604.616" y="16406.656" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8294.396" y="16400.494" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8444.37" y="16414.875" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8220.437" y="16131.363" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8119.7695" y="16269.01" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7980.068" y="16125.2" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7897.8906" y="16003.988" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7799.278" y="15794.436" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7725.3184" y="15642.408" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7583.5625" y="15704.041" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7540.4185" y="15800.599" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7636.9775" y="15987.553" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7758.189" y="15893.049" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7811.6045" y="16053.295" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7934.87" y="15886.886" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8051.973" y="15967.009" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8105.388" y="16051.24" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8033.4834" y="16248.466" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8280.016" y="16312.153" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8403.281" y="16320.371" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8600.507" y="16273.119" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8820.331" y="16421.04" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8623.105" y="16232.03" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8347.812" y="16234.085" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8524.493" y="16293.663" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8421.771" y="16162.18" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8321.104" y="16036.859" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8175.2393" y="15911.539" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8074.572" y="15786.219" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7967.741" y="15708.15" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7805.441" y="15652.68" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7908.1626" y="15798.545" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7982.122" y="15825.253" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8532.711" y="16162.18" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8405.336" y="16080.002" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8197.838" y="16316.262" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8138.2593" y="16160.125" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8253.308" y="15969.0625" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8294.396" y="15788.272" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8156.749" y="15695.823" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8343.702" y="15817.035" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8584.071" y="15960.845" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8672.412" y="16053.295" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8736.1" y="16141.636" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8871.692" y="16314.208" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8933.325" y="16421.04" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8884.018" y="16540.195" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8612.833" y="16373.786" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8688.848" y="16262.847" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8528.602" y="16061.513" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8425.88" y="15944.41" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8362.192" y="15890.994" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8243.035" y="15843.742" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8173.1846" y="15808.817" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8267.688" y="16227.922" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8286.179" y="16090.274" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8216.328" y="16032.75" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8148.5313" y="15987.553" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="7947.197" y="16006.043" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8004.721" y="16110.818" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8099.225" y="16240.248" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="7704.774" y="16266.953" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="7807.4956" y="16375.838" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="7920.4893" y="16470.342" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="8033.4834" y="16507.322" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="8224.546" y="16542.248" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="8374.52" y="16548.41" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="8491.622" y="16542.248" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="8645.704" y="16550.465" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9980.051" y="19296.762" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9724.638" y="19530.488" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9654.761" y="19737.71" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9637.894" y="19966.617" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9715" y="20178.658" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9833.067" y="20376.242" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9924.631" y="20511.178" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10112.576" y="20597.922" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10274.016" y="20687.074" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10570.392" y="20682.256" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10801.709" y="20629.246" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11006.5205" y="20556.959" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11131.817" y="20407.566" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11107.722" y="20176.248" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10967.968" y="20067.818" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10799.299" y="19978.666" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10474.009" y="19785.9" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10247.511" y="19682.291" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10114.985" y="19573.86" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9996.917" y="19405.191" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9869.211" y="19518.441" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9842.706" y="19684.7" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9953.545" y="19732.89" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9772.829" y="19918.426" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9816.201" y="20118.42" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9912.583" y="20248.535" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10021.013" y="20385.88" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10194.501" y="20503.95" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10454.732" y="20600.33" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10743.879" y="20542.502" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10888.452" y="20438.89" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10953.511" y="20352.146" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10900.5" y="20214.803" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10664.364" y="20070.229" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10594.487" y="20038.904" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10384.855" y="19932.885" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10049.928" y="19843.73" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9912.583" y="19838.912" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9960.774" y="20060.59" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10107.757" y="20313.594" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10322.207" y="20458.166" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10592.077" y="20518.406" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10782.432" y="20395.518" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10613.764" y="20246.127" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10305.341" y="20347.328" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10028.241" y="20094.324" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10052.337" y="19959.389" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10389.675" y="20205.164" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10582.439" y="20515.996" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10151.129" y="20017.219" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10110.166" y="19858.188" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10235.463" y="20508.768" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10235.463" y="20164.201" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10225.825" y="19836.502" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10206.549" y="19737.71" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10437.866" y="19877.465" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10717.374" y="19981.074" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10743.879" y="19807.588" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10539.067" y="19906.379" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10372.808" y="20063" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10261.969" y="20166.611" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10734.241" y="20270.22" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10869.176" y="20099.143" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10914.958" y="19971.438" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10866.767" y="19932.885" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10502.924" y="20272.63" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10486.057" y="20349.736" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10577.62" y="20491.9" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10502.924" y="20344.918" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10343.894" y="20424.434" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10734.241" y="20265.402" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10493.285" y="20200.344" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10276.426" y="20103.963" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9994.508" y="20284.68" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10045.108" y="20005.17" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10114.985" y="19956.979" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10184.862" y="20197.936" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10114.985" y="20125.648" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9968.003" y="20195.525" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9825.839" y="20048.543" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9840.296" y="19822.045" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9825.839" y="19691.928" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9760.781" y="19617.232" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9965.593" y="19537.717" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10074.023" y="19720.844" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10177.634" y="19610.004" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10271.606" y="19566.63" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10363.17" y="19795.54" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10302.931" y="19899.15" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10365.579" y="20202.754" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10787.252" y="19949.75" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10490.876" y="19997.941" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10382.446" y="20132.877" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10158.357" y="20111.191" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10117.3955" y="20219.621" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10102.9375" y="20376.242" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10213.777" y="20337.69" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10278.835" y="20238.896" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10507.743" y="20470.215" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10394.494" y="20542.502" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10266.787" y="20581.055" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10951.102" y="20335.28" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10847.49" y="20270.22" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10707.736" y="20356.965" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10630.63" y="20436.48" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10551.115" y="20376.242" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11201.695" y="20287.088" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11052.303" y="20243.717" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10965.559" y="20123.238" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10777.613" y="19879.873" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10618.582" y="19850.959" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10493.285" y="19785.9" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10382.446" y="19761.805" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10264.378" y="20012.398" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10425.818" y="20094.324" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10780.022" y="20205.164" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10739.061" y="20036.494" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10418.59" y="20224.44" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10375.218" y="20441.3" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10454.732" y="20542.502" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10924.596" y="20530.453" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10818.575" y="20460.576" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10346.303" y="20364.193" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10124.624" y="20409.977" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10061.976" y="20482.262" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9898.126" y="20328.05" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9876.439" y="19865.416" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9881.259" y="19771.443" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9893.307" y="19643.738" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10033.061" y="19475.068" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10182.453" y="19520.85" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9951.136" y="19643.738" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10341.483" y="19687.11" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9606.569" y="18817.26" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9445.129" y="18932.918" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9184.897" y="19219.656" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9122.249" y="19419.648" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9040.324" y="19675.063" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9013.819" y="19940.113" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9035.505" y="20236.488" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9129.478" y="20460.576" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9322.242" y="20737.676" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9211.402" y="20552.139" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9163.211" y="20397.928" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9081.286" y="20113.6" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9042.733" y="19795.54" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9078.877" y="19597.955" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9177.669" y="19383.506" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9254.774" y="19236.523" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9348.747" y="19087.13" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9476.453" y="18904.004" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9534.283" y="18834.127" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10213.777" y="18723.287" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10346.303" y="18817.26" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10471.6" y="19010.023" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10505.333" y="19065.443" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10630.63" y="19183.512" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10748.698" y="19246.16" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10960.739" y="19335.314" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11078.808" y="19402.781" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11201.695" y="19499.164" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11298.077" y="19619.643" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11404.098" y="19735.3" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11522.166" y="19872.645" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11599.271" y="19990.713" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11657.101" y="20147.334" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11654.691" y="20311.184" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11654.691" y="20448.53" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11633.005" y="20605.15" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11519.757" y="20703.943" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11363.136" y="20887.07" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11295.669" y="20952.129" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11129.409" y="21017.186" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10857.13" y="21087.063" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10045.109" y="21142.482" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9910.175" y="21103.93" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9722.2295" y="21029.234" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9570.428" y="20961.766" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9394.53" y="20843.7" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9235.499" y="20619.61" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9160.803" y="20448.531" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9040.325" y="20113.604" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8968.039" y="20091.918" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8968.039" y="20279.863" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9011.41" y="20414.797" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9059.602" y="20556.96" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9086.107" y="20631.658" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9235.499" y="20877.432" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9319.834" y="20973.814" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9498.141" y="21062.969" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9840.298" y="21224.408" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9927.042" y="21243.684" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10221.007" y="21258.143" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10688.461" y="21236.455" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10722.194" y="21221.998" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10866.768" y="21183.445" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11167.962" y="21120.797" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11355.907" y="21031.643" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11488.433" y="20928.033" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11565.539" y="20807.555" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11625.777" y="20682.258" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11693.245" y="20518.408" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11695.654" y="20342.512" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11707.702" y="20140.107" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11671.559" y="19969.03" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11623.368" y="19853.371" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11488.433" y="19677.475" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11394.46" y="19576.273" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11283.621" y="19511.215" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11008.932" y="19316.041" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10873.996" y="19229.297" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10100.529" y="21161.76" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9768.011" y="21029.234" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9394.53" y="20850.928" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9143.937" y="20638.887" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9078.878" y="20535.275" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9184.898" y="20920.805" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9141.526" y="20764.184" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9568.018" y="21026.824" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10074.024" y="21262.96" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9777.649" y="21108.75" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9661.99" y="21079.834" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9715.001" y="21212.36" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10820.986" y="21270.19" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10698.099" y="21161.76" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10924.598" y="21185.855" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11182.42" y="20983.453" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11037.846" y="21026.824" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11018.569" y="21190.674" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9445.131" y="20923.213" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9387.301" y="21024.414" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9069.24" y="20270.225" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8943.943" y="19918.43" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8999.363" y="19624.463" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9013.82" y="19426.88" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9047.554" y="19303.992" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9059.6" y="19161.824" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9168.03" y="18877.496" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9334.289" y="18757.02" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9555.969" y="18583.531" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9739.095" y="18764.248" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9611.388" y="18687.143" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9488.501" y="18752.2" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9276.46" y="18957.012" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9189.716" y="19103.996" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9160.801" y="19258.207" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9245.136" y="18930.508" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9399.347" y="18884.727" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9421.033" y="19116.043" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9331.88" y="19176.281" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9221.04" y="19267.846" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8992.133" y="19610.002" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8987.313" y="19740.117" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9078.876" y="20103.96" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8948.761" y="19841.318" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8951.17" y="19653.373" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9028.275" y="19410.008" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8980.085" y="19735.299" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="8968.037" y="20036.492" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9001.7705" y="19511.209" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9033.095" y="20340.098" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9235.498" y="20701.531" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9505.368" y="20954.535" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9647.532" y="20981.04" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9982.46" y="21137.66" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9813.791" y="21079.832" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10230.645" y="21183.441" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10184.862" y="21205.129" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10746.289" y="21152.117" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10825.804" y="21111.156" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10977.606" y="21075.012" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11008.931" y="21058.145" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11134.228" y="21022.002" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11298.077" y="20966.582" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11486.022" y="20879.838" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11517.347" y="20805.143" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11548.671" y="20708.76" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11584.814" y="20525.635" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11647.463" y="20383.47" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11673.968" y="20229.258" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11661.92" y="20159.38" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11647.463" y="20009.988" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11592.043" y="19867.826" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11524.575" y="19735.3" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11447.47" y="19602.773" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11401.6875" y="19535.307" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11307.715" y="19448.563" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11213.742" y="19364.229" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="11071.579" y="19270.256" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10996.883" y="19217.246" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10917.367" y="19176.283" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10825.803" y="19193.145" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10700.506" y="19101.582" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10652.314" y="19053.39" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10493.284" y="18906.408" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10457.141" y="18870.266" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10401.721" y="18795.568" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10327.024" y="18704.006" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10276.424" y="18634.129" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10259.557" y="18600.395" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10213.775" y="18525.7" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10141.489" y="18397.992" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10037.879" y="18318.48" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10001.735" y="18214.87" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9936.678" y="18043.791" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9869.21" y="17944.998" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9835.477" y="17863.074" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9505.367" y="18501.605" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9380.07" y="18371.49" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9329.47" y="18253.422" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9247.545" y="18120.896" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9148.753" y="17947.408" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9134.296" y="17930.541" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9293.326" y="18007.646" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9368.022" y="18154.629" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9466.814" y="18419.682" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9611.388" y="18605.217" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9469.224" y="18723.285" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9259.593" y="18535.34" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9139.115" y="18301.613" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9112.609" y="18099.21" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9262.002" y="18323.299" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9283.688" y="18677.504" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9216.221" y="19005.203" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9160.801" y="19099.176" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9093.333" y="18672.684" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9141.524" y="18472.691" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9437.899" y="18590.76" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9331.879" y="18467.871" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10322.206" y="18894.363" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10481.237" y="19019.66" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10683.64" y="19173.871" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10189.681" y="18619.674" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10100.527" y="18417.271" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="10148.718" y="18426.91" scale="1" rotation="0" />
+  <prop kind="tree_medium_1" x="9842.704" y="19407.598" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9972.82" y="19166.643" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9895.715" y="19210.014" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9806.562" y="19284.71" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10001.735" y="19217.242" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10083.66" y="19364.227" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10160.766" y="19450.969" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9782.466" y="18841.352" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9690.902" y="18908.82" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9553.558" y="19034.117" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9714.998" y="18641.36" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9606.568" y="18467.871" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="9531.872" y="18340.164" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10037.879" y="18516.063" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10114.984" y="18663.045" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10182.452" y="18807.62" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10261.967" y="18928.096" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10324.615" y="19029.297" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10394.492" y="19157.004" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10517.38" y="19265.434" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10618.581" y="19340.13" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10808.936" y="19400.37" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="10931.823" y="19460.607" scale="1" rotation="0" />
   <delivery_location id="location_1" name="Pickup 1" type="pickup" x="381.18237" y="-209.77124" />
   <delivery_location id="location_2" name="Pickup 2" type="pickup" x="-13.974243" y="2317.8672" />
   <delivery_location id="location_3" name="Pickup 3" type="pickup" x="3275.6255" y="-2622.9329" />
   <delivery_location id="location_4" name="Pickup 4" type="dropoff" x="-2057.2175" y="-1521.7709" />
+  <delivery_location id="location_5" name="Pickup 5" type="pickup" x="9785.541" y="22545.838" />
+  <delivery_location id="location_6" name="Dropoff 6" type="dropoff" x="10977.1045" y="22570.342" />
 </map>
