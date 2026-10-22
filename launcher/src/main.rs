@@ -2311,7 +2311,7 @@ impl eframe::App for LauncherApp {
                                             None => {
                                                 ui.label(
                                                     egui::RichText::new(
-                                                        "no save yet — one is created with the profile",
+                                                        "no save yet — one is created the first time you play",
                                                     )
                                                     .small()
                                                     .weak()
