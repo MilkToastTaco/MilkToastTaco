@@ -98,9 +98,23 @@ button.
   (restamps only when the working map's `generation` changes) shows the
   working map, and the base layers stay hidden so deleted things can't
   ghost underneath.
+- **The preview restamps per layer, and only when that layer changed.**
+  `EditorState` keeps a revision counter per layer (roads / terrain /
+  props / locations); the preview system re-stamps a layer only when its
+  revision moved. The `PreviewStamps::active` flag marks "the editor owns
+  the preview now" — it MUST be set on the first stamp, otherwise the
+  preview re-stamps *every frame* (thousands of entity spawns per frame;
+  that bug dropped the game to ~4 FPS in the editor). `EditorState::undo()`
+  swaps the whole map, so it bumps every layer (`touch_all`).
 - `src/terrain.rs` owns the paint rendering (one shared unit-circle mesh,
   one material per palette color, one entity per dab) plus the ground-color
   sync (startup + while-editing + close + hot reload).
+- The editor draws the whole map at once, so the view-distance culler
+  (`src/culling.rs`) culls the preview layers against the **visible
+  screen** (plus a margin) instead of the view distance — off-screen tiles
+  are off screen either way, so it looks the same and costs far less. In
+  the game the culler never hides what is on screen (a short view
+  distance can't punch holes in the view).
 - `EditorMode` / `EditorState` are public resources: driving (`drive.rs`),
   camera follow and Esc-quit (`scene.rs`) all yield while `active`.
   `EditorState::generation` + `begin_change`/`touch`/`undo` are the mutation

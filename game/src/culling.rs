@@ -15,6 +15,17 @@
 //! map data are untouched, so a hidden tree still blocks the truck. Only
 //! the rendering is skipped (plus the shadow occluder, which would
 //! otherwise leave a ghost blob floating in the dark).
+//!
+//! ## The Map Editor
+//!
+//! The editor draws the **whole map** (thousands of road tiles, terrain
+//! dabs and props) at once, so it used to render every single one of them
+//! every frame — the game dropped to a few FPS the moment the editor
+//! opened. The editor's preview layers are culled too now, against the
+//! **visible screen** instead of the view distance: what is on screen is
+//! always drawn, what is off screen is not. Zoom out to see the whole map
+//! and it slows down again — that is the honest cost of showing 10k
+//! sprites at once.
 
 use crate::props::PropTile;
 use crate::roads::RoadTile;
@@ -31,6 +42,9 @@ pub const MAX_LOD_DISTANCE: f32 = 30000.0;
 // Objects are shown again once they are this far inside the radius
 // (hysteresis — without it, objects on the boundary flicker on and off).
 pub const CULL_HYSTERESIS: f32 = 0.9;
+// How much bigger than the visible screen the editor's cull radius is.
+// The margin keeps tiles from popping in at the very edge of the view.
+pub const EDITOR_CULL_MARGIN: f32 = 1.25;
 
 // The view-distance settings (edited in the `C` menu, saved with the rest
 // of the user's setup).
@@ -65,7 +79,18 @@ impl CullingSettings {
 // What counts as a "distant object": the world layers that are stamped
 // from the map file. Players, their vehicles, weapons and UI are not in
 // here, so they are never culled.
-type Cullable = Or<(With<RoadTile>, With<PropTile>, With<TerrainTile>)>;
+//
+// The editor's PREVIEW layers count too — they are the same road tiles /
+// dabs / props, just stamped from the working map instead of the file.
+// Leaving them out is what made the editor render the whole map at once.
+type Cullable = Or<(
+    With<RoadTile>,
+    With<PropTile>,
+    With<TerrainTile>,
+    With<crate::map_editor::PreviewRoadTile>,
+    With<crate::props::PreviewPropTile>,
+    With<crate::terrain::PreviewTerrainTile>,
+)>;
 
 // Bevy plugin: owns the view-distance settings + the per-frame cull.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -81,8 +106,10 @@ impl Plugin for CullingPlugin {
 // Hide the world objects that are past the view distance, and show the
 // ones that came back. The camera position + zoom decide the radius.
 //
-// While the Map Editor is open nothing is culled: the editor pans
-// The world objects the culler looks at (position + how they are drawn).
+// The Map Editor is the odd one out: it draws the whole map at once, so
+// it culls against the visible SCREEN instead of the view distance (see
+// the module docs). Everything on screen stays drawn; everything off
+// screen is skipped.
 type CullableObjects<'w, 's> = Query<
     'w,
     's,
@@ -90,7 +117,6 @@ type CullableObjects<'w, 's> = Query<
     Cullable,
 >;
 
-// anywhere in the world and needs to see all of it.
 fn cull_distant_objects_system(
     mut commands: Commands,
     settings: Res<CullingSettings>,
@@ -98,24 +124,33 @@ fn cull_distant_objects_system(
     editor: Option<Res<crate::map_editor::EditorMode>>,
     mut objects: CullableObjects,
 ) {
-    if editor.as_ref().is_some_and(|mode| mode.active) {
-        return;
-    }
     let Ok((camera, projection)) = camera.single() else {
         return;
     };
-    if !settings.enabled {
+    let editor_active = editor.as_ref().is_some_and(|mode| mode.active);
+    // The editor always culls (it is a "look at this part of the map"
+    // mode); the game follows the view-distance setting.
+    if !settings.enabled && !editor_active {
         return;
     }
     // The zoom stretches the visible area, so the radius has to stretch
     // with it (a zoomed-out couch view would otherwise cull the world it
     // is looking at).
-    let zoom = match projection {
-        Projection::Orthographic(ortho) => ortho.scale.max(0.05),
-        _ => 1.0,
+    let (zoom, viewport_radius) = match projection {
+        Projection::Orthographic(ortho) => (
+            ortho.scale.max(0.05),
+            // Half the diagonal of the visible world area: the closest a
+            // screen corner can be to the camera.
+            0.5 * ortho.area.size().length() * ortho.scale,
+        ),
+        _ => (1.0, 0.0),
     };
-    let radius = settings.lod_distance * zoom;
-    let show_radius = radius * CULL_HYSTERESIS;
+    let show_radius = cull_radius(
+        settings.lod_distance,
+        zoom,
+        viewport_radius,
+        editor_active,
+    );
     let camera_pos = camera.translation.truncate();
     for (entity, transform, visibility, occluder) in &mut objects {
         let distance = transform.translation.truncate().distance(camera_pos);
@@ -145,6 +180,28 @@ fn cull_distant_objects_system(
                 }
             }
         }
+    }
+}
+
+/// The radius the culler draws up to.
+///
+/// - **Driving**: the view distance (scaled by the zoom), but never less
+///   than what is on screen — a short view distance must not punch holes
+///   in the view.
+/// - **Map Editor**: the visible screen plus a margin. The editor draws
+///   the whole map at once, so culling it to the screen keeps the frame
+///   cheap without changing what the player sees (everything off screen
+///   is off screen either way).
+pub fn cull_radius(
+    lod_distance: f32,
+    zoom: f32,
+    viewport_radius: f32,
+    editor_active: bool,
+) -> f32 {
+    if editor_active {
+        viewport_radius * EDITOR_CULL_MARGIN
+    } else {
+        (lod_distance * zoom * CULL_HYSTERESIS).max(viewport_radius)
     }
 }
 
@@ -182,6 +239,33 @@ mod culling_tests {
         // never flickers objects in and out at the edge.
         assert!(CULL_HYSTERESIS < 1.0);
         assert!(CULL_HYSTERESIS > 0.5);
+    }
+
+    #[test]
+    fn driving_culls_to_the_view_distance() {
+        let radius = cull_radius(DEFAULT_LOD_DISTANCE, 1.0, 700.0, false);
+        assert!((radius - DEFAULT_LOD_DISTANCE * CULL_HYSTERESIS).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_view_never_punches_holes_in_the_screen() {
+        // A tiny view distance must still leave what is on screen drawn.
+        let viewport = 900.0;
+        let radius = cull_radius(MIN_LOD_DISTANCE, 1.0, viewport, false);
+        assert!(
+            radius >= viewport,
+            "the visible screen must never be culled: {radius} < {viewport}"
+        );
+    }
+
+    #[test]
+    fn the_editor_culls_to_the_screen() {
+        // The editor draws the whole map at once, so it culls against the
+        // visible screen (plus a margin) instead of the view distance.
+        let viewport = 700.0;
+        let radius = cull_radius(DEFAULT_LOD_DISTANCE, 1.0, viewport, true);
+        assert!((radius - viewport * EDITOR_CULL_MARGIN).abs() < 1e-3);
+        assert!(radius > viewport, "the margin keeps the edge covered");
     }
 
     #[test]

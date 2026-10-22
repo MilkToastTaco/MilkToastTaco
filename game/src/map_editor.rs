@@ -269,9 +269,10 @@ impl EditorState {
         {
             self.selected_delivery_location = None;
         }
-        self.generation = self.generation.wrapping_add(1);
-        self.unsaved_changes = true;
-        self.clear_armed = false;
+        // An undo swaps the WHOLE map, so every layer's preview is stale —
+        // bump them all (the preview only re-stamps a layer whose
+        // revision moved).
+        self.touch_all();
         true
     }
 }
@@ -1434,6 +1435,35 @@ impl Default for PreviewStamps {
     }
 }
 
+impl PreviewStamps {
+    /// Does this preview layer need re-stamping?
+    ///
+    /// `active` flips on the first stamp: before that every layer is
+    /// stamped (the editor just opened), after that only a layer whose
+    /// revision changed is re-stamped. The flag is the whole point — when
+    /// it stayed `false`, the preview re-stamped EVERY frame (thousands of
+    /// entity spawns per frame, which is what dropped the game to 4 FPS
+    /// in the editor).
+    fn needs_restamp(active: bool, last: u64, revision: u64) -> bool {
+        !active || last != revision
+    }
+
+    /// Road layer: re-stamp when the road revision moved.
+    fn roads_need_restamp(&self, revision: u64) -> bool {
+        Self::needs_restamp(self.active, self.roads, revision)
+    }
+
+    /// Terrain layer: re-stamp when the terrain revision moved.
+    fn terrain_need_restamp(&self, revision: u64) -> bool {
+        Self::needs_restamp(self.active, self.terrain, revision)
+    }
+
+    /// Prop layer: re-stamp when the prop revision moved.
+    fn props_need_restamp(&self, revision: u64) -> bool {
+        Self::needs_restamp(self.active, self.props, revision)
+    }
+}
+
 // Which road a preview tile belongs to (the index into the map's road
 // list), so a road drag can re-stamp just that road.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -1475,10 +1505,14 @@ fn live_road_preview_system(
         *last = PreviewStamps::default();
         return;
     }
-    let just_opened = !last.active;
+    // The editor owns the preview from here on: the layers below are
+    // stamped once and then only when their own revision changes.
+    // (Without this flag the preview re-stamped EVERY frame — ~10k entity
+    // spawns per frame, which dropped the game to 4 FPS in the editor.)
+    last.active = true;
 
     // --- terrain paint ---
-    if just_opened || state.terrain_revision != last.terrain {
+    if last.terrain_need_restamp(state.terrain_revision) {
         for entity in preview_terrain.iter() {
             commands.entity(entity).despawn();
         }
@@ -1496,7 +1530,7 @@ fn live_road_preview_system(
     // --- roads ---
     // Textures load async, so do not record the revision until the pack
     // resolved, or the preview would never appear once it arrives.
-    if just_opened || state.roads_revision != last.roads {
+    if last.roads_need_restamp(state.roads_revision) {
         let Some(rt) = road_textures.as_ref() else {
             return;
         };
@@ -1529,7 +1563,7 @@ fn live_road_preview_system(
     // --- props ---
     // Missing art means a skipped prop. Preview only: collisions rebuild
     // from the base layer on close, never here.
-    if just_opened || state.props_revision != last.props {
+    if last.props_need_restamp(state.props_revision) {
         let (Some(pt), Some(catalog)) =
             (prop_stamp.textures.as_ref(), prop_stamp.catalog.as_ref())
         else {
@@ -2633,6 +2667,32 @@ mod map_editor_tests {
         );
         // Too far away grabs nothing.
         assert_eq!(nearest_point(&map, Vec2::new(300.0, 300.0), 10.0), None);
+    }
+
+    #[test]
+    fn the_preview_only_restamps_when_its_layer_changed() {
+        // Regression: the preview used to re-stamp EVERY frame (the
+        // `active` flag was never set), which spawned ~10k entities per
+        // frame and dropped the game to 4 FPS in the editor.
+        let mut stamps = PreviewStamps::default();
+        // The editor just opened: every layer is stamped.
+        assert!(stamps.roads_need_restamp(0));
+        assert!(stamps.terrain_need_restamp(0));
+        assert!(stamps.props_need_restamp(0));
+
+        // First stamp done — the preview owns the layers now.
+        stamps.active = true;
+        stamps.roads = 0;
+        stamps.terrain = 0;
+        stamps.props = 0;
+        assert!(!stamps.roads_need_restamp(0));
+        assert!(!stamps.terrain_need_restamp(0));
+        assert!(!stamps.props_need_restamp(0));
+
+        // A changed revision re-stamps that layer only.
+        assert!(stamps.roads_need_restamp(1));
+        assert!(!stamps.terrain_need_restamp(0));
+        assert!(!stamps.props_need_restamp(0));
     }
 
     #[test]
