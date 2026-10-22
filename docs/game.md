@@ -60,7 +60,7 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
 
 | Path | Command |
 |---|---|
-| Launcher (normal) | `cargo run` → save select → spawns `target/{debug,release}/mtt_game(.exe)` with `--mode=`/`--profile=`/`--save=` |
+| Launcher (normal) | `cargo run` → profile pick (one profile = one save) → spawns `target/{debug,release}/mtt_game(.exe)` with `--mode=`/`--profile=` |
 | Direct (default truck) | `cargo run -p mtt_game` |
 | Direct (other art) | `cargo run -p mtt_game -- --vehicle <stem>` |
 | Binary | `target/{debug,release}/mtt_game(.exe)` |

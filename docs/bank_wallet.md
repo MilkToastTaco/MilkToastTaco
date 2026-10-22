@@ -43,12 +43,12 @@ Every money holder is an opaque `owner: String`:
 
 | Holder | Owner id | Notes |
 |---|---|---|
-| Local player | `profile_<p>:player_<n>` | `p` = 1–20 (launcher profile folders), `n` = in-save slot. Build with `local_owner(p, n)`. |
+| Local player | `profile_<p>:player_<n>` | `p` = 1–20 (launcher profile folders), `n` = the couch-player slot inside that profile's save. Build with `local_owner(p, n)`. |
 | Future multiplayer peer | `mp:<peer>:<name>` (any unique string) | No code changes needed — owners are just keys. |
 
-- **Multiple profiles:** each launcher profile (`saves/profile_<id>/`) loads
-  its own save, and each save gets its own `BankWalletSystem` — balances can
-  never leak between profiles or between `game_save_<slot>/` slots.
+- **Multiple profiles:** each launcher profile (`saves/profile_<id>/`) has its
+  own one save, and each save gets its own `BankWalletSystem` — balances can
+  never leak between profiles (or between the couch players inside one).
 - **Multiple players per save:** local co-op / split-screen players are just
   more owners (`player_1`, `player_2`, …) in the same instance.
 - **Multiplayer-ready:** remote holders use `mp:…` ids. Per-owner isolation

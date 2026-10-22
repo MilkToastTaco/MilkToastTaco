@@ -23,7 +23,7 @@ typing stays fluid. The status bar hints `F1 console · F11 fullscreen`.
 |---|---|
 | `help` | lists commands |
 | `echo <text>` | prints `<text>` back |
-| `status` | prints the session summary (`career · profile #1 · save 2`, refreshed every frame) |
+| `status` | prints the session summary (`career · profile #1`, refreshed every frame) |
 | `clear` | wipes the scrollback (terminal-style, echo included) |
 | `close` / `exit` / `quit` | hides the overlay (F1 reopens) |
 

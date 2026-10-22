@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+chrono = { workspace = true } # Save/profile creation dates (DD/MM/YYYY)
 eframe = { workspace = true } # Core GUI framework
 image = { workspace = true } # Decode embedded logo PNG for egui texture
 roxmltree = { workspace = true } # Lenient plugin.xml parsing (src/plugins.rs)

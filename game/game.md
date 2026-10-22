@@ -2,7 +2,8 @@
 
 - Launched from the Launcher (`launcher/`) — the launcher spawns
   `target/{debug,release}/mtt_game(.exe)` with
-  `--mode= --profile= --save=` args (accepted, save wiring comes later;
+  `--mode= --profile=` args (accepted, save wiring comes later; one profile
+  = one save, see `docs/profiles_and_saves.md`;
   see `find_game_binary` in `launcher/src/main.rs`).
 - Or run directly: `cargo run -p mtt_game`
   (`-- --vehicle <stem>` starts in that catalog vehicle).

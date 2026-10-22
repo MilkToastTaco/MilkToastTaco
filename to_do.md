@@ -19,7 +19,7 @@
 
 ## Misc (Rust):
 - [ ] Cleanup `docs/` (Archive old Python related docs)
-- [ ] Remove the 10 saves per profile in the launcher. Each profile has one save, no selection needed, profiles are bassically saves.
+- [x] Remove the 10 saves per profile in the launcher. Each profile has one save, no selection needed, profiles are bassically saves. — done: one profile = one save (`saves/profile_<id>/save.xml`); the launcher's 10-slot Career Saves window is gone (Play (Classic) jumps straight into the active profile's save, and each profile row has its own Play/Select/Rename/Delete), the save system lost its slot API, the game's auto-save moved to its own `autosave.xml`, and old slot saves migrate automatically.
 
 ## Launcher Related:
 - [ ] Improve the Launchers Mod Repository section (Currently just placeholders)

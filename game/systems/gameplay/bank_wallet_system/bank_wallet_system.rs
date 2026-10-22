@@ -16,7 +16,7 @@
 //!   launcher/save-manager profile folders; `<n>` is the in-save player slot.
 //! - One loaded save = one `BankWalletSystem` instance, so different game
 //!   saves never share state (the save manager scopes the whole snapshot by
-//!   `profile_<id>/game_save_<slot>/`).
+//!   `profile_<id>/save.xml` — one profile, one save).
 //! - Future multiplayer: remote holders use any unique string such as
 //!   `"mp:<peer_id>:<name>"`. No code changes needed — owners are just keys,
 //!   and per-owner isolation is total. Balances never mix between owners.

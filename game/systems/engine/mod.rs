@@ -16,10 +16,11 @@
 //!   key with mode filtering (`career`/`multiplayer`/`military`/`all`),
 //!   legacy aliases, and per-provider warn-and-continue grace.
 //! - [`engine_save_manager`] — central save manager (port of
-//!   `save_manager.py`): `saves/profile_<id>/game_saves/game_save_<slot>/`
-//!   paths shared byte-compatibly with the launcher, atomic tmp+rename
-//!   writes, stale-tmp cleanup, version-tolerant loads, and best-effort
-//!   `save.game_saved` / `save.game_loaded` / `save.auto_save` bus hooks.
+//!   `save_manager.py`): one save per profile
+//!   (`saves/profile_<id>/save.xml`, shared with the launcher), atomic
+//!   tmp+rename writes, stale-tmp cleanup, version-tolerant loads,
+//!   legacy-slot migration, and best-effort `save.game_saved` /
+//!   `save.game_loaded` / `save.auto_save` bus hooks.
 
 pub mod engine_event_bus;
 pub mod engine_save_codec;

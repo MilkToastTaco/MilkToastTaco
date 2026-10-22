@@ -4827,6 +4827,7 @@ dependencies = [
 name = "mtt_launcher"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "eframe",
  "image 0.24.9",
  "roxmltree",
