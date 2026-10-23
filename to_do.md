@@ -20,7 +20,7 @@
 - [x] Fix lag in world editor (Just opening the editor makes the FPS drop to 4fps??) — done: the live preview was re-stamping the WHOLE map every frame (the "editor owns the preview" flag was never set → ~10k entity spawns per frame, 240ms/frame). It now re-stamps only the layer you changed, and the preview layers are culled against the screen (not drawn off-screen). Measured in-engine: 4 FPS → 60 FPS with the editor open.
 - [ ] Add new vehicle handling configuration options to the config menu. (EG. Deceleration, etc).
 - [ ] Add Configuration Presets to the config menu, so you can save configs (to a new `\AppData\Roaming\MilkToastTaco\configuration_presets.xml`), and then load any of your saved configs.
-
+- [ ] Revamp Milk Toast Taco installation/save/userdata systems. Milk Toast Taco will now be installed in `C:\Users\[username]\Documents\My Games\MilkToastTaco`. And under that directory we will have a `users\`, and under that we will have all the diffrent MTT Profiles. (Which are created/loaded by the launcher!) For example: `C:\Users\[username]\Documents\My Games\MilkToastTaco\users\profile_1\`, `\profile_2\`, etc. And under each profile we would have a `profile.xml` which defines all sorts of information about the profile. And also under the profile folder we would have directories for `mods/`, `plugins/`, `save/`, `creations/`, etc.
 
 ## Misc (Rust):
 - [ ] Cleanup `docs/` (Archive old Python related docs)
