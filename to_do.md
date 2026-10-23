@@ -18,6 +18,9 @@
 - [x] Add a wallet system (modular! so future systems can use it) so you actually earn money from deliveries. — done: the reusable bank/wallet sim is wired in as one wallet per player; deliveries pay into it and the HUD shows the balance.
 - [ ] Make player wallet balance save to the profile save system (Which gets selected in the launcher) and load when the game profile is loaded again.
 - [x] Fix lag in world editor (Just opening the editor makes the FPS drop to 4fps??) — done: the live preview was re-stamping the WHOLE map every frame (the "editor owns the preview" flag was never set → ~10k entity spawns per frame, 240ms/frame). It now re-stamps only the layer you changed, and the preview layers are culled against the screen (not drawn off-screen). Measured in-engine: 4 FPS → 60 FPS with the editor open.
+- [ ] Add Radio system to the 2D rust game. (There is an implementation in the old Python versions, not in the new Rust version.)
+
+
 
 ## Misc (Rust):
 - [ ] Cleanup `docs/` (Archive old Python related docs)
