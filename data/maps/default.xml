@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <map name="default" version="1">
   <ground color="#4B983B" />
-  <terrain name="dirt" color="#588F47" layer="0.1" />
+  <terrain name="dirt" color="#569640" layer="0.1" />
   <road name="road_1" closed="false" type="sealed">
     <point x="-671.5078" y="427.02438" />
     <point x="-2117.9077" y="11.024384" />
@@ -145,6 +145,27 @@
     <point x="10904.005" y="22515.256" />
     <point x="9654.242" y="22539.76" />
     <point x="10312.818" y="22527.508" />
+  </road>
+  <road name="road_9" closed="false" type="sealed">
+    <point x="-2219.771" y="8665.918" />
+    <point x="-2955.771" y="9817.918" />
+    <point x="-3275.771" y="11097.918" />
+    <point x="-3262.9707" y="12544.318" />
+    <point x="-4075.771" y="15402.147" />
+    <point x="-3704.5708" y="18383.56" />
+    <point x="-3602.171" y="21854.049" />
+    <point x="-3416.5708" y="26471.213" />
+    <point x="-3333.3706" y="29639.78" />
+    <point x="6504.9976" y="37303.16" />
+    <point x="9893.205" y="37051.992" />
+    <point x="14344.342" y="36300.906" />
+    <point x="20236.06" y="34153.664" />
+    <point x="23313.693" y="30536.695" />
+    <point x="24173.914" y="24558.621" />
+    <point x="19731.563" y="20826.201" />
+    <point x="14330.34" y="16934.975" />
+    <point x="11042.6875" y="17131.604" />
+    <point x="9582.59" y="17680.814" />
   </road>
   <dab terrain="dirt" x="-6631.877" y="331.82025" radius="80" />
   <dab terrain="dirt" x="-1985.4768" y="453.42047" radius="80" />
@@ -1556,7 +1577,7 @@
   <prop kind="tree_medium_1" x="818.8367" y="2141.7485" scale="1" rotation="0" />
   <prop kind="tree_medium_1" x="1030.0359" y="1840.9487" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="-297.0199" y="389.0698" scale="1" rotation="0" />
-  <prop kind="traffic_cone_small1" x="-338.9286" y="281.56473" scale="1" rotation="0" />
+  <prop kind="traffic_cone_small1" x="-351.41367" y="297.62802" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="865.49207" y="-347.06625" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="-825.9636" y="164.1484" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="-1037.1638" y="151.34879" scale="1" rotation="0" />
