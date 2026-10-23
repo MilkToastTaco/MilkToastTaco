@@ -19,7 +19,7 @@
 - [ ] Make player wallet balance save to the profile save system (Which gets selected in the launcher) and load when the game profile is loaded again.
 - [x] Fix lag in world editor (Just opening the editor makes the FPS drop to 4fps??) — done: the live preview was re-stamping the WHOLE map every frame (the "editor owns the preview" flag was never set → ~10k entity spawns per frame, 240ms/frame). It now re-stamps only the layer you changed, and the preview layers are culled against the screen (not drawn off-screen). Measured in-engine: 4 FPS → 60 FPS with the editor open.
 - [ ] Add new vehicle handling configuration options to the config menu. (EG. Deceleration, etc).
-- [ ] Add Configuration Presets to the config menu, so you can save configs (to a new `C:\Users\FunnyTom7777\AppData\Roaming\MilkToastTaco\configuration_presets.xml`), and then load any of your saved configs.
+- [ ] Add Configuration Presets to the config menu, so you can save configs (to a new `\AppData\Roaming\MilkToastTaco\configuration_presets.xml`), and then load any of your saved configs.
 
 
 ## Misc (Rust):
