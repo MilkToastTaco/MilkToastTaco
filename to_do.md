@@ -24,8 +24,8 @@
 - [x] Add the Traffic Bollard to the world editor props. (art is made for it! same sized collision as traffic cone.) — done: added to the data-driven prop catalog with the cone's collision radius.
 - [x] Make the World Editor UI much better. Right now all the tools live on the single left panel, no-matter what tool you actually have selected at that moment. Should make the editor UI much cleaner and streamlined, alongwith only showing the reqired information and options for the tool you currently have selected. — done: tool-specific controls now appear only for the active tool; save and controls sections are collapsible.
 - [x] Implement police system. (With the new artwork just added!) A new "p" Police menu that has options for spawning police officers, adjusting player wanted level, etc. Each player has a wanted level from 0 to 10. Police officers will hunt down the player (basic pathfinding), and use there pistols (artwork added!) to fire on the player. They will have simmilar movement/gun aiming as the player, the sprite rotates depending on which way there moving, gun rotates around the center of the policeman, but offset to the left by an ammount (so it looks like hes holding it) — done: Ctrl+P and a HUD button open a per-player wanted-level menu; officers can be spawned/cleared, pursue wanted players around solid props, and fire aimed pistol shots that damage player health. Wanted levels last for the current session.
-- [ ] Make so that Police Officers have a collision, so they cant walk through each other
-- [ ] Make police officers have a bullet collision and a health bar (Though police officers should have 3x the health of the player)
+- [x] Make so that Police Officers have a collision, so they cant walk through each other — done: officers push apart at their shared body radius and still resolve against solid props.
+- [x] Make police officers have a bullet collision and a health bar (Though police officers should have 3x the health of the player) — done: player bullets damage officers with 3x player max health; a health bar tracks remaining health and defeated officers are removed.
 
 
 

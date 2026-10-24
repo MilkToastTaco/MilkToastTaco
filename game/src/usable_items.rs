@@ -31,6 +31,7 @@ use crate::item_system::item_system::{
 };
 use crate::lighting::{DayNightCycle, MuzzleFlash, MUZZLE_FLASH_Z};
 use crate::players::{Player, PlayerId};
+use crate::police::{PoliceOfficer, PoliceOfficerGun, PoliceOfficerHealthBar, POLICE_RADIUS};
 use crate::status::PlayerStatus;
 use crate::walk::WalkState;
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
@@ -491,6 +492,9 @@ fn bullet_system(
     mut impacts: MessageWriter<crate::lighting::ImpactFlash>,
     mut bullets: Query<(Entity, &mut Transform, &mut Bullet)>,
     mut players: Query<(&Player, &WalkState, &mut PlayerStatus)>,
+    mut officers: Query<(Entity, &mut PoliceOfficer, &Transform), Without<Bullet>>,
+    officer_guns: Query<(Entity, &PoliceOfficerGun)>,
+    officer_bars: Query<(Entity, &PoliceOfficerHealthBar)>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
@@ -514,6 +518,29 @@ fn bullet_system(
                 status.damage(b.damage);
                 hit = true;
                 break;
+            }
+        }
+        if !hit {
+            for (officer_entity, mut officer, transform) in &mut officers {
+                let center = transform.translation.truncate();
+                if bullet_pos.distance(center) <= POLICE_RADIUS + BULLET_RADIUS {
+                    officer.take_damage(b.damage);
+                    hit = true;
+                    if officer.health <= 0.0 {
+                        commands.entity(officer_entity).despawn();
+                        for (entity, gun) in &officer_guns {
+                            if gun.owner == officer_entity {
+                                commands.entity(entity).despawn();
+                            }
+                        }
+                        for (entity, bar) in &officer_bars {
+                            if bar.owner == officer_entity {
+                                commands.entity(entity).despawn();
+                            }
+                        }
+                    }
+                    break;
+                }
             }
         }
         // Prop hit — no damage, just stops the bullet with an explosion.

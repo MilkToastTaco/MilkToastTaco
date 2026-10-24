@@ -23,7 +23,8 @@ pub const MAX_POLICE_OFFICERS: usize = 32;
 pub const POLICE_BODY_SIZE: Vec2 = Vec2::splat(64.0);
 pub const POLICE_GUN_SIZE: Vec2 = Vec2::new(18.0, 34.0);
 pub const POLICE_BULLET_SIZE: Vec2 = Vec2::new(8.0, 4.0);
-const POLICE_RADIUS: f32 = 20.0;
+pub const POLICE_RADIUS: f32 = 20.0;
+pub const POLICE_MAX_HEALTH: f32 = crate::status::MAX_HEALTH * 3.0;
 const POLICE_SPEED: f32 = 165.0;
 const POLICE_ACCELERATION: f32 = 520.0;
 const ENGAGE_RANGE: f32 = 300.0;
@@ -34,6 +35,8 @@ const BULLET_LIFETIME: f32 = 1.5;
 const POLICE_BULLET_RADIUS: f32 = 4.0;
 const MUZZLE_FORWARD: f32 = 34.0;
 const MUZZLE_LEFT: f32 = 11.0;
+const HEALTH_BAR_SIZE: Vec2 = Vec2::new(44.0, 5.0);
+const HEALTH_BAR_OFFSET: f32 = 42.0;
 
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WantedLevel(pub u8);
@@ -58,12 +61,27 @@ pub struct PoliceOfficer {
     pub heading: f32,
     pub aim: f32,
     pub target: Option<PlayerId>,
+    pub health: f32,
     fire_cooldown: f32,
 }
 
+impl PoliceOfficer {
+    pub fn take_damage(&mut self, amount: f32) {
+        if amount.is_finite() && amount > 0.0 {
+            self.health = (self.health - amount).max(0.0);
+        }
+    }
+}
+
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-struct PoliceOfficerGun {
-    owner: Entity,
+pub(crate) struct PoliceOfficerGun {
+    pub owner: Entity,
+}
+
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PoliceOfficerHealthBar {
+    pub owner: Entity,
+    pub fill: bool,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
@@ -95,8 +113,11 @@ impl Plugin for PolicePlugin {
                     ensure_wanted_levels,
                     toggle_police_menu,
                     police_officer_system,
+                    police_collision_system,
+                    police_visual_system,
                     police_bullet_system,
-                ),
+                )
+                    .chain(),
             )
             .add_systems(EguiPrimaryContextPass, police_menu_system);
     }
@@ -138,6 +159,7 @@ fn police_menu_system(
     positions: Query<(&Player, &AvatarMode, &DriveState, &WalkState)>,
     officers: Query<(Entity, &PoliceOfficer)>,
     guns: Query<(Entity, &PoliceOfficerGun)>,
+    bars: Query<(Entity, &PoliceOfficerHealthBar)>,
     mut contexts: EguiContexts,
 ) -> Result {
     if !open.0 || editor.as_ref().is_some_and(|mode| mode.active) {
@@ -222,6 +244,9 @@ fn police_menu_system(
         for (entity, _) in &guns {
             commands.entity(entity).despawn();
         }
+        for (entity, _) in &bars {
+            commands.entity(entity).despawn();
+        }
     }
     if close {
         open.0 = false;
@@ -256,6 +281,7 @@ fn spawn_officer(
                 heading: aim,
                 aim,
                 target: None,
+                health: POLICE_MAX_HEALTH,
                 fire_cooldown: 0.25,
             },
         ))
@@ -269,6 +295,30 @@ fn spawn_officer(
         Transform::from_xyz(pos.x, pos.y, 4.0)
             .with_rotation(Quat::from_rotation_z(aim + std::f32::consts::FRAC_PI_2)),
         PoliceOfficerGun { owner: officer },
+    ));
+    commands.spawn((
+        Sprite {
+            color: Color::srgb_u8(55, 20, 20),
+            custom_size: Some(HEALTH_BAR_SIZE),
+            ..default()
+        },
+        Transform::from_xyz(pos.x, pos.y + HEALTH_BAR_OFFSET, 4.5),
+        PoliceOfficerHealthBar {
+            owner: officer,
+            fill: false,
+        },
+    ));
+    commands.spawn((
+        Sprite {
+            color: Color::srgb_u8(80, 210, 90),
+            custom_size: Some(HEALTH_BAR_SIZE),
+            ..default()
+        },
+        Transform::from_xyz(pos.x, pos.y + HEALTH_BAR_OFFSET, 4.6),
+        PoliceOfficerHealthBar {
+            owner: officer,
+            fill: true,
+        },
     ));
 }
 
@@ -337,6 +387,64 @@ fn rotate_vec(vector: Vec2, angle: f32) -> Vec2 {
     )
 }
 
+fn resolve_officer_collisions(
+    positions: &mut [Vec2],
+    radius: f32,
+    statics: &[crate::collision::StaticCollider],
+) {
+    for _ in 0..8 {
+        for pos in positions.iter_mut() {
+            *pos = resolve_circle(*pos, radius, statics);
+        }
+        for first in 0..positions.len() {
+            for second in (first + 1)..positions.len() {
+                if let Some(push) = crate::collision::circle_vs_circle(
+                    positions[first],
+                    radius,
+                    positions[second],
+                    radius,
+                ) {
+                    let original_first = positions[first];
+                    let original_second = positions[second];
+                    let mut best_first =
+                        resolve_circle(original_first + push * 0.5, radius, statics);
+                    let mut best_second =
+                        resolve_circle(original_second - push * 0.5, radius, statics);
+                    let mut best_distance = best_first.distance(best_second);
+                    if best_distance < radius * 2.0 - 0.01 {
+                        let separation = push.length();
+                        for step in 0..16 {
+                            let direction =
+                                Vec2::from_angle(step as f32 * std::f32::consts::TAU / 16.0);
+                            let candidate_first = resolve_circle(
+                                original_first + direction * (separation * 0.5),
+                                radius,
+                                statics,
+                            );
+                            let candidate_second = resolve_circle(
+                                original_second - direction * (separation * 0.5),
+                                radius,
+                                statics,
+                            );
+                            let distance = candidate_first.distance(candidate_second);
+                            if distance > best_distance {
+                                best_first = candidate_first;
+                                best_second = candidate_second;
+                                best_distance = distance;
+                            }
+                        }
+                    }
+                    positions[first] = best_first;
+                    positions[second] = best_second;
+                }
+            }
+        }
+    }
+    for pos in positions {
+        *pos = resolve_circle(*pos, radius, statics);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn police_officer_system(
     mut commands: Commands,
@@ -354,7 +462,6 @@ fn police_officer_system(
         Option<&Downed>,
     )>,
     mut officers: Query<(Entity, &mut PoliceOfficer, &mut Transform), Without<PoliceOfficerGun>>,
-    mut guns: Query<(&PoliceOfficerGun, &mut Transform), Without<PoliceOfficer>>,
 ) {
     if editor.as_ref().is_some_and(|mode| mode.active) {
         return;
@@ -374,8 +481,7 @@ fn police_officer_system(
             pos: if mode.on_foot() { walker.pos } else { car.pos },
         })
         .collect();
-    let mut poses = Vec::new();
-    for (entity, mut officer, mut transform) in &mut officers {
+    for (_, mut officer, mut transform) in &mut officers {
         officer.fire_cooldown = (officer.fire_cooldown - dt).max(0.0);
         let target = choose_target(officer.pos, &candidates);
         officer.target = target.map(|target| target.id);
@@ -424,15 +530,69 @@ fn police_officer_system(
         transform.translation.y = officer.pos.y;
         transform.rotation =
             Quat::from_rotation_z(officer.heading + crate::walk::WALKER_BASE_ROTATION);
-        poses.push((entity, officer.pos, officer.aim));
     }
+}
+
+fn police_collision_system(
+    world: Option<Res<CollisionWorld>>,
+    mut officers: Query<(Entity, &mut PoliceOfficer, &mut Transform), Without<PoliceOfficerGun>>,
+) {
+    let mut snapshots: Vec<(Entity, Vec2)> = officers
+        .iter()
+        .map(|(entity, officer, _)| (entity, officer.pos))
+        .collect();
+    if snapshots.len() < 2 {
+        return;
+    }
+    let statics = world
+        .as_deref()
+        .map(CollisionWorld::walk_statics)
+        .unwrap_or_default();
+    let mut positions: Vec<Vec2> = snapshots.iter().map(|(_, pos)| *pos).collect();
+    resolve_officer_collisions(&mut positions, POLICE_RADIUS, &statics);
+    for ((entity, _), pos) in snapshots.iter_mut().zip(positions) {
+        let (_, mut officer, mut transform) = officers
+            .get_mut(*entity)
+            .expect("officer query entity remains present during collision resolution");
+        officer.pos = pos;
+        transform.translation.x = pos.x;
+        transform.translation.y = pos.y;
+    }
+}
+
+fn police_visual_system(
+    officers: Query<(Entity, &PoliceOfficer), Without<PoliceOfficerGun>>,
+    mut guns: Query<
+        (&PoliceOfficerGun, &mut Transform),
+        (Without<PoliceOfficer>, Without<PoliceOfficerHealthBar>),
+    >,
+    mut bars: Query<
+        (&PoliceOfficerHealthBar, &mut Transform),
+        (Without<PoliceOfficer>, Without<PoliceOfficerGun>),
+    >,
+) {
+    let poses: Vec<_> = officers
+        .iter()
+        .map(|(entity, officer)| (entity, officer.pos, officer.aim, officer.health))
+        .collect();
     for (gun, mut transform) in &mut guns {
-        if let Some((_, pos, aim)) = poses.iter().find(|(entity, _, _)| *entity == gun.owner) {
+        if let Some((_, pos, aim, _)) = poses.iter().find(|(entity, ..)| *entity == gun.owner) {
             let left = Vec2::new(-aim.sin(), aim.cos()) * MUZZLE_LEFT;
             let hold = *pos + Vec2::from_angle(*aim) * (MUZZLE_FORWARD * 0.5) + left;
             transform.translation.x = hold.x;
             transform.translation.y = hold.y;
             transform.rotation = Quat::from_rotation_z(*aim + std::f32::consts::FRAC_PI_2);
+        }
+    }
+    for (bar, mut transform) in &mut bars {
+        if let Some((_, pos, _, health)) = poses.iter().find(|(entity, ..)| *entity == bar.owner) {
+            let fraction = (health / POLICE_MAX_HEALTH).clamp(0.0, 1.0);
+            transform.translation.x = pos.x;
+            transform.translation.y = pos.y + HEALTH_BAR_OFFSET;
+            if bar.fill {
+                transform.scale.x = fraction;
+                transform.translation.x -= HEALTH_BAR_SIZE.x * (1.0 - fraction) * 0.5;
+            }
         }
     }
 }
@@ -562,6 +722,53 @@ mod tests {
         let mut wanted = WantedLevel::default();
         wanted.set(12);
         assert_eq!(wanted.0, MAX_WANTED_LEVEL);
+    }
+
+    #[test]
+    fn police_officers_have_triple_player_health_and_damage_stops_at_zero() {
+        let mut officer = PoliceOfficer {
+            id: 0,
+            pos: Vec2::ZERO,
+            vel: Vec2::ZERO,
+            heading: 0.0,
+            aim: 0.0,
+            target: None,
+            health: POLICE_MAX_HEALTH,
+            fire_cooldown: 0.0,
+        };
+        assert_eq!(POLICE_MAX_HEALTH, crate::status::MAX_HEALTH * 3.0);
+        officer.take_damage(25.0);
+        assert_eq!(officer.health, POLICE_MAX_HEALTH - 25.0);
+        officer.take_damage(f32::NAN);
+        assert_eq!(officer.health, POLICE_MAX_HEALTH - 25.0);
+        officer.take_damage(POLICE_MAX_HEALTH * 2.0);
+        assert_eq!(officer.health, 0.0);
+    }
+
+    #[test]
+    fn officers_are_pushed_apart_to_their_collision_radius() {
+        let mut positions = [Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(12.0, 1.0)];
+        resolve_officer_collisions(&mut positions, POLICE_RADIUS, &[]);
+        for first in 0..positions.len() {
+            for second in first + 1..positions.len() {
+                assert!(positions[first].distance(positions[second]) >= POLICE_RADIUS * 2.0 - 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn officers_separate_along_a_wall_when_direct_pushout_is_blocked() {
+        let wall = StaticCollider {
+            shape: StaticShape::Circle {
+                pos: Vec2::ZERO,
+                radius: 20.0,
+            },
+            blocks_vehicle: true,
+            blocks_walk: true,
+        };
+        let mut positions = [Vec2::new(35.0, 0.0), Vec2::new(35.0, 0.0)];
+        resolve_officer_collisions(&mut positions, POLICE_RADIUS, &[wall]);
+        assert!(positions[0].distance(positions[1]) >= POLICE_RADIUS * 2.0 - 0.01);
     }
 
     #[test]
