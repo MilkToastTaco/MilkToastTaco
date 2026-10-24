@@ -36,6 +36,7 @@ pub mod lighting;
 pub mod map_data;
 pub mod map_editor;
 pub mod overlay;
+pub mod police;
 pub mod players;
 pub mod props;
 pub mod roads;
@@ -220,6 +221,8 @@ pub fn run() {
         .add_plugins(wallet::WalletPlugin)
         // Knockdowns: what happens when a player runs out of health.
         .add_plugins(downed::DownedPlugin)
+        // Wanted levels, officer pursuit, and police gunfire.
+        .add_plugins(police::PolicePlugin)
         // View-distance culling: world objects past the LOD radius stop
         // drawing (the camera still follows the players normally). Separate
         // call: the plugin tuple above is already at the 15-plugin cap.

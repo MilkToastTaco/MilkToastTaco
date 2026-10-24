@@ -47,6 +47,8 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
     wallet per player; delivery payouts land here. See `docs/wallet.md`.
   - `src/downed.rs` — what happens at zero health: you go down, you cannot
     move, you pay the hospital fee and you come back at the start.
+  - `src/police.rs` — per-player wanted levels, the Police menu, pursuing
+    officers, and aimed police gunfire. See `docs/police.md`.
 - `assets/` (repo root) — the single art source for the whole project,
   no per-crate copies:
   - `assets/2D/vehicles_full/` — top-down rig art (e.g.
@@ -80,6 +82,8 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
   ABS assists.
 - R resets to the orange spawn marker, Esc (or ✕ Close) quits.
 - HUD settings are saved to the user's MilkToastTaco config directory.
+- Ctrl+P or the HUD's Police button opens the Police menu to adjust wanted
+  levels and spawn or remove officers.
 
 ## Conventions (Bevy 0.19 + bevy_egui 0.42)
 
