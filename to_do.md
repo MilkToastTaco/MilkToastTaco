@@ -29,6 +29,8 @@
 - [ ] Add another type of police officer (officer with sheild. Artwork added) officers with shield have a lower fire rate (about 50% lower) but take 70% less damage from bullets.
 - [ ] Add 'Automatic Police Spawning' option to configuration menu (under a new 'police' category). When enabled, police officers will automattically be spawned depending on players wanted level. low wanted level, a few normal police officers, higher wanted level, more police officers, higher, more police officers and more specalized police officers, very high, swat is called in and more police officers.
 - [ ] Add SWAT police officers (art added!). 3x times the health of normal police officers, and they carry semi automatic rifles. (Artwork Added)
+- [ ] Fix severe frame drops when police are doing pathfinding (Mainly when going through trees or areas with lots of obstacles it drops to around ~50FPS for a few moments)
+
 
 
 ## Misc (Rust):
