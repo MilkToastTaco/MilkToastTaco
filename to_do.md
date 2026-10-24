@@ -30,6 +30,10 @@
 - [x] Add SWAT police officers (art added!). 3x times the health of normal police officers, and they carry semi automatic rifles. (Artwork Added) — done: SWAT use the new character and rifle art, with three times standard officer health.
 - [x] Fix severe frame drops when police are doing pathfinding (Mainly when going through trees or areas with lots of obstacles it drops to around ~50FPS for a few moments) — done: each frame now builds walkable static colliders once; pathfinding and movement narrow them to nearby obstacles instead of checking every map prop for every direction sample.
 - [ ] Move game systems from `game/systems/` to under `game/src/` like alot of the game systems (no point having 2 seperate locations and stubs in the games `src/`, just have them all under `src/` instead.)
+- [ ] Fix even more severe frame drops when pathfinding (FPS drops to ~20 when there are about 15 police doing lots of pathfinding through trees.)
+- [ ] Change police menu button from `CRTL + P` (Which opens the world editor anyway) to `o` and remove its menu bar option
+- [ ] Add player Customization menu (In the `c` customization menu, under a new `player` category.) So you can choose from diffrent player art. (Right now just the `cute_little_player_guy_small1.png` and `cute_little_player_guy_small2.png` :D)
+- [ ]   Fix the gun art scaling issues (Machine gun, pistol, rifle). They are all squished and stretched and weird. Should be there original sizes and shapes.
 
 
 ## Misc (Rust):
