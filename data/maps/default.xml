@@ -2370,6 +2370,8 @@
   <prop kind="traffic_cone_small1" x="10618.581" y="19340.13" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="10808.936" y="19400.37" scale="1" rotation="0" />
   <prop kind="traffic_cone_small1" x="10931.823" y="19460.607" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="-131.93765" y="516.82526" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="440.67355" y="854.9928" scale="1" rotation="0" />
   <delivery_location id="location_1" name="Pickup 1" type="pickup" x="381.18237" y="-209.77124" />
   <delivery_location id="location_2" name="Pickup 2" type="pickup" x="-13.974243" y="2317.8672" />
   <delivery_location id="location_3" name="Pickup 3" type="pickup" x="3275.6255" y="-2622.9329" />
