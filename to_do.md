@@ -26,7 +26,9 @@
 - [x] Implement police system. (With the new artwork just added!) A new "p" Police menu that has options for spawning police officers, adjusting player wanted level, etc. Each player has a wanted level from 0 to 10. Police officers will hunt down the player (basic pathfinding), and use there pistols (artwork added!) to fire on the player. They will have simmilar movement/gun aiming as the player, the sprite rotates depending on which way there moving, gun rotates around the center of the policeman, but offset to the left by an ammount (so it looks like hes holding it) — done: Ctrl+P and a HUD button open a per-player wanted-level menu; officers can be spawned/cleared, pursue wanted players around solid props, and fire aimed pistol shots that damage player health. Wanted levels last for the current session.
 - [x] Make so that Police Officers have a collision, so they cant walk through each other — done: officers push apart at their shared body radius and still resolve against solid props.
 - [x] Make police officers have a bullet collision and a health bar (Though police officers should have 3x the health of the player) — done: player bullets damage officers with 3x player max health; a health bar tracks remaining health and defeated officers are removed.
-
+- [ ] Add another type of police officer (officer with sheild. Artwork added) officers with shield have a lower fire rate (about 50% lower) but take 70% less damage from bullets.
+- [ ] Add 'Automatic Police Spawning' option to configuration menu (under a new 'police' category). When enabled, police officers will automattically be spawned depending on players wanted level. low wanted level, a few normal police officers, higher wanted level, more police officers, higher, more police officers and more specalized police officers, very high, swat is called in and more police officers.
+- [ ] Add SWAT police officers (art added!). 3x times the health of normal police officers, and they carry semi automatic rifles. (Artwork Added)
 
 
 ## Misc (Rust):
