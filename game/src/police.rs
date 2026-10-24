@@ -16,7 +16,10 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 pub const POLICE_BODY_FILE: &str = "2D/characters/cute_little_police_guy1.png";
+pub const POLICE_SHIELD_BODY_FILE: &str = "2D/characters/cute_little_police_guy_with_shield1.png";
+pub const POLICE_SWAT_BODY_FILE: &str = "2D/characters/cute_little_police_SWAT_guy1.png";
 pub const POLICE_GUN_FILE: &str = "2D/world/objects/misc/semi_automatic_pistol1.png";
+pub const POLICE_RIFLE_FILE: &str = "2D/world/objects/misc/semi_automatic_rifle1.png";
 pub const POLICE_BULLET_FILE: &str = "2D/world/objects/misc/bullet1.png";
 pub const MAX_WANTED_LEVEL: u8 = 10;
 pub const MAX_POLICE_OFFICERS: usize = 32;
@@ -25,6 +28,8 @@ pub const POLICE_GUN_SIZE: Vec2 = Vec2::new(18.0, 34.0);
 pub const POLICE_BULLET_SIZE: Vec2 = Vec2::new(8.0, 4.0);
 pub const POLICE_RADIUS: f32 = 20.0;
 pub const POLICE_MAX_HEALTH: f32 = crate::status::MAX_HEALTH * 3.0;
+pub const SWAT_MAX_HEALTH: f32 = POLICE_MAX_HEALTH * 3.0;
+const AUTO_SPAWN_INTERVAL: f32 = 2.0;
 const POLICE_SPEED: f32 = 165.0;
 const POLICE_ACCELERATION: f32 = 520.0;
 const ENGAGE_RANGE: f32 = 300.0;
@@ -50,8 +55,63 @@ impl WantedLevel {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PoliceMenuOpen(pub bool);
 
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PoliceSettings {
+    pub automatic_spawning: bool,
+}
+
 #[derive(Resource, Debug, Default)]
 struct NextOfficerId(u32);
+
+#[derive(Resource, Debug, Default)]
+struct AutoSpawnCooldown(f32);
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PoliceOfficerType {
+    #[default]
+    Standard,
+    Shield,
+    Swat,
+}
+
+impl PoliceOfficerType {
+    fn max_health(self) -> f32 {
+        match self {
+            Self::Standard | Self::Shield => POLICE_MAX_HEALTH,
+            Self::Swat => SWAT_MAX_HEALTH,
+        }
+    }
+
+    fn fire_interval(self) -> f32 {
+        match self {
+            Self::Standard => FIRE_INTERVAL,
+            Self::Shield => FIRE_INTERVAL * 2.0,
+            Self::Swat => FIRE_INTERVAL * 0.55,
+        }
+    }
+
+    pub(crate) fn incoming_damage_scale(self) -> f32 {
+        match self {
+            Self::Shield => 0.3,
+            Self::Standard | Self::Swat => 1.0,
+        }
+    }
+
+    fn body_file(self) -> &'static str {
+        match self {
+            Self::Standard => POLICE_BODY_FILE,
+            Self::Shield => POLICE_SHIELD_BODY_FILE,
+            Self::Swat => POLICE_SWAT_BODY_FILE,
+        }
+    }
+
+    fn gun_file(self) -> &'static str {
+        match self {
+            Self::Swat => POLICE_RIFLE_FILE,
+            Self::Standard | Self::Shield => POLICE_GUN_FILE,
+        }
+    }
+}
 
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct PoliceOfficer {
@@ -61,6 +121,7 @@ pub struct PoliceOfficer {
     pub heading: f32,
     pub aim: f32,
     pub target: Option<PlayerId>,
+    pub officer_type: PoliceOfficerType,
     pub health: f32,
     fire_cooldown: f32,
 }
@@ -106,7 +167,9 @@ pub struct PolicePlugin;
 impl Plugin for PolicePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PoliceMenuOpen>()
+            .init_resource::<PoliceSettings>()
             .init_resource::<NextOfficerId>()
+            .init_resource::<AutoSpawnCooldown>()
             .add_systems(
                 Update,
                 (
@@ -115,6 +178,7 @@ impl Plugin for PolicePlugin {
                     police_officer_system,
                     police_collision_system,
                     police_visual_system,
+                    automatic_police_spawn_system,
                     police_bullet_system,
                 )
                     .chain(),
@@ -199,15 +263,24 @@ fn police_menu_system(
                             current.set(value);
                         }
                     }
-                    if ui
-                        .add_enabled(
-                            officer_count < MAX_POLICE_OFFICERS,
-                            egui::Button::new("Spawn officer"),
-                        )
-                        .clicked()
-                    {
-                        spawn_for = Some(id);
-                    }
+                    ui.menu_button("Spawn", |ui| {
+                        for (officer_type, label) in [
+                            (PoliceOfficerType::Standard, "Standard officer"),
+                            (PoliceOfficerType::Shield, "Shield officer"),
+                            (PoliceOfficerType::Swat, "SWAT officer"),
+                        ] {
+                            if ui
+                                .add_enabled(
+                                    officer_count < MAX_POLICE_OFFICERS,
+                                    egui::Button::new(label),
+                                )
+                                .clicked()
+                            {
+                                spawn_for = Some((id, officer_type));
+                                ui.close();
+                            }
+                        }
+                    });
                 });
             }
             ui.separator();
@@ -225,7 +298,7 @@ fn police_menu_system(
             });
         });
 
-    if let Some(id) = spawn_for {
+    if let Some((id, officer_type)) = spawn_for {
         if officer_count < MAX_POLICE_OFFICERS {
             if let Some((_, mode, car, walker)) =
                 positions.iter().find(|(player, ..)| player.id == id)
@@ -233,7 +306,14 @@ fn police_menu_system(
                 let target = if mode.on_foot() { walker.pos } else { car.pos };
                 let angle = (next_id.0 as f32 * 2.399_963_1).rem_euclid(std::f32::consts::TAU);
                 let pos = target + Vec2::from_angle(angle) * 600.0;
-                spawn_officer(&mut commands, &asset_server, &mut next_id, pos, target);
+                spawn_officer(
+                    &mut commands,
+                    &asset_server,
+                    &mut next_id,
+                    pos,
+                    target,
+                    officer_type,
+                );
             }
         }
     }
@@ -260,6 +340,7 @@ fn spawn_officer(
     next_id: &mut NextOfficerId,
     pos: Vec2,
     target: Vec2,
+    officer_type: PoliceOfficerType,
 ) {
     let id = next_id.0;
     next_id.0 = next_id.0.wrapping_add(1);
@@ -267,7 +348,7 @@ fn spawn_officer(
     let officer = commands
         .spawn((
             Sprite {
-                image: asset_server.load(POLICE_BODY_FILE),
+                image: asset_server.load(officer_type.body_file()),
                 custom_size: Some(POLICE_BODY_SIZE),
                 ..default()
             },
@@ -281,14 +362,15 @@ fn spawn_officer(
                 heading: aim,
                 aim,
                 target: None,
-                health: POLICE_MAX_HEALTH,
+                officer_type,
+                health: officer_type.max_health(),
                 fire_cooldown: 0.25,
             },
         ))
         .id();
     commands.spawn((
         Sprite {
-            image: asset_server.load(POLICE_GUN_FILE),
+            image: asset_server.load(officer_type.gun_file()),
             custom_size: Some(POLICE_GUN_SIZE),
             ..default()
         },
@@ -347,21 +429,41 @@ fn turn_toward(current: f32, target: f32, max_step: f32) -> f32 {
     }
 }
 
-fn steer_around_obstacles(pos: Vec2, target: Vec2, world: Option<&CollisionWorld>) -> Vec2 {
+fn collider_radius(collider: &crate::collision::StaticCollider) -> f32 {
+    match collider.shape {
+        StaticShape::Circle { radius, .. } => radius,
+        StaticShape::Rect { half, .. } => half.length(),
+    }
+}
+
+fn nearby_walk_statics(
+    pos: Vec2,
+    statics: &[crate::collision::StaticCollider],
+) -> Vec<crate::collision::StaticCollider> {
+    statics
+        .iter()
+        .copied()
+        .filter(|collider| {
+            let center = match collider.shape {
+                StaticShape::Circle { pos, .. } | StaticShape::Rect { pos, .. } => pos,
+            };
+            center.distance_squared(pos)
+                <= (POLICE_RADIUS * 5.0 + collider_radius(collider)).powi(2)
+        })
+        .collect()
+}
+
+fn steer_around_obstacles(
+    pos: Vec2,
+    target: Vec2,
+    statics: &[crate::collision::StaticCollider],
+) -> Vec2 {
     let delta = target - pos;
     let Some(goal) = delta.try_normalize() else {
         return Vec2::ZERO;
     };
-    let Some(world) = world else {
-        return goal;
-    };
-    let statics: Vec<_> = world
-        .statics
-        .iter()
-        .filter(|collider| collider.blocks_walk)
-        .copied()
-        .collect();
-    if statics.is_empty() {
+    let nearby = nearby_walk_statics(pos, statics);
+    if nearby.is_empty() {
         return goal;
     }
     let mut best = goal;
@@ -369,7 +471,7 @@ fn steer_around_obstacles(pos: Vec2, target: Vec2, world: Option<&CollisionWorld
     for step in -6..=6 {
         let direction = rotate_vec(goal, step as f32 * 0.22);
         let predicted = pos + direction * (POLICE_RADIUS * 3.0);
-        let resolved = resolve_circle(predicted, POLICE_RADIUS, &statics);
+        let resolved = resolve_circle(predicted, POLICE_RADIUS, &nearby);
         let score = direction.dot(goal) * 100.0 - resolved.distance(predicted) * 4.0;
         if score > best_score {
             best_score = score;
@@ -470,6 +572,10 @@ fn police_officer_system(
     if dt <= 0.0 {
         return;
     }
+    let statics = world
+        .as_deref()
+        .map(CollisionWorld::walk_statics)
+        .unwrap_or_default();
     let candidates: Vec<TargetInfo> = players
         .iter()
         .filter(|(_, _, _, _, wanted, status, downed)| {
@@ -490,21 +596,15 @@ fn police_officer_system(
             let distance = offset.length();
             officer.aim = offset.to_angle();
             if distance > ENGAGE_RANGE {
-                let direction = steer_around_obstacles(officer.pos, target.pos, world.as_deref());
+                let nearby = nearby_walk_statics(officer.pos, &statics);
+                let direction = steer_around_obstacles(officer.pos, target.pos, &nearby);
                 let desired = direction * POLICE_SPEED;
                 let blend = 1.0 - (-POLICE_ACCELERATION / POLICE_SPEED * dt).exp();
                 officer.vel = officer.vel.lerp(desired, blend);
                 let velocity = officer.vel;
                 officer.pos += velocity * dt;
-                if let Some(world) = world.as_deref() {
-                    let statics: Vec<_> = world
-                        .statics
-                        .iter()
-                        .filter(|collider| collider.blocks_walk)
-                        .copied()
-                        .collect();
-                    officer.pos = resolve_circle(officer.pos, POLICE_RADIUS, &statics);
-                }
+                let nearby = nearby_walk_statics(officer.pos, &statics);
+                officer.pos = resolve_circle(officer.pos, POLICE_RADIUS, &nearby);
                 if officer.vel.length_squared() > 4.0 {
                     let movement = officer.vel.to_angle();
                     officer.heading = turn_toward(officer.heading, movement, 7.0 * dt);
@@ -519,7 +619,7 @@ fn police_officer_system(
                         officer.aim,
                         target.id,
                     );
-                    officer.fire_cooldown = FIRE_INTERVAL;
+                    officer.fire_cooldown = officer.officer_type.fire_interval();
                 }
             }
         } else {
@@ -573,10 +673,18 @@ fn police_visual_system(
 ) {
     let poses: Vec<_> = officers
         .iter()
-        .map(|(entity, officer)| (entity, officer.pos, officer.aim, officer.health))
+        .map(|(entity, officer)| {
+            (
+                entity,
+                officer.pos,
+                officer.aim,
+                officer.health,
+                officer.officer_type.max_health(),
+            )
+        })
         .collect();
     for (gun, mut transform) in &mut guns {
-        if let Some((_, pos, aim, _)) = poses.iter().find(|(entity, ..)| *entity == gun.owner) {
+        if let Some((_, pos, aim, _, _)) = poses.iter().find(|(entity, ..)| *entity == gun.owner) {
             let left = Vec2::new(-aim.sin(), aim.cos()) * MUZZLE_LEFT;
             let hold = *pos + Vec2::from_angle(*aim) * (MUZZLE_FORWARD * 0.5) + left;
             transform.translation.x = hold.x;
@@ -585,8 +693,10 @@ fn police_visual_system(
         }
     }
     for (bar, mut transform) in &mut bars {
-        if let Some((_, pos, _, health)) = poses.iter().find(|(entity, ..)| *entity == bar.owner) {
-            let fraction = (health / POLICE_MAX_HEALTH).clamp(0.0, 1.0);
+        if let Some((_, pos, _, health, max_health)) =
+            poses.iter().find(|(entity, ..)| *entity == bar.owner)
+        {
+            let fraction = (health / max_health).clamp(0.0, 1.0);
             transform.translation.x = pos.x;
             transform.translation.y = pos.y + HEALTH_BAR_OFFSET;
             if bar.fill {
@@ -622,6 +732,87 @@ fn spawn_police_bullet(
             damage: BULLET_DAMAGE,
         },
     ));
+}
+
+fn dispatch_composition(wanted_level: u8) -> [usize; 3] {
+    match wanted_level {
+        0 => [0, 0, 0],
+        1..=2 => [2, 0, 0],
+        3..=4 => [3, 1, 0],
+        5..=6 => [3, 2, 0],
+        7..=8 => [3, 2, 2],
+        _ => [3, 2, 4],
+    }
+}
+
+fn automatic_police_spawn_system(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    time: Res<Time>,
+    settings: Res<PoliceSettings>,
+    mut cooldown: ResMut<AutoSpawnCooldown>,
+    mut next_id: ResMut<NextOfficerId>,
+    editor: Option<Res<crate::map_editor::EditorMode>>,
+    players: Query<(&AvatarMode, &DriveState, &WalkState, &WantedLevel)>,
+    officers: Query<&PoliceOfficer>,
+) {
+    if !settings.automatic_spawning || editor.as_ref().is_some_and(|mode| mode.active) {
+        return;
+    }
+    let Some((mode, car, walker, wanted)) = players.iter().max_by_key(|(_, _, _, level)| level.0)
+    else {
+        return;
+    };
+    let level = wanted.0.min(MAX_WANTED_LEVEL);
+    let desired = dispatch_composition(level);
+    if desired == [0, 0, 0] {
+        cooldown.0 = 0.0;
+        return;
+    }
+    let mut counts = [0usize; 3];
+    for officer in &officers {
+        counts[match officer.officer_type {
+            PoliceOfficerType::Standard => 0,
+            PoliceOfficerType::Shield => 1,
+            PoliceOfficerType::Swat => 2,
+        }] += 1;
+    }
+    if counts
+        .iter()
+        .zip(desired)
+        .all(|(current, target)| current >= &target)
+        || officers.iter().count() >= MAX_POLICE_OFFICERS
+    {
+        cooldown.0 = 0.0;
+        return;
+    }
+    cooldown.0 = (cooldown.0 - time.delta_secs().max(0.0)).max(0.0);
+    if cooldown.0 > 0.0 {
+        return;
+    }
+    let next_type = [
+        PoliceOfficerType::Standard,
+        PoliceOfficerType::Shield,
+        PoliceOfficerType::Swat,
+    ]
+    .into_iter()
+    .enumerate()
+    .find(|(index, _)| counts[*index] < desired[*index])
+    .map(|(_, officer_type)| officer_type);
+    if let Some(officer_type) = next_type {
+        let target = if mode.on_foot() { walker.pos } else { car.pos };
+        let angle = (next_id.0 as f32 * 2.399_963_1).rem_euclid(std::f32::consts::TAU);
+        let pos = target + Vec2::from_angle(angle) * 600.0;
+        spawn_officer(
+            &mut commands,
+            &asset_server,
+            &mut next_id,
+            pos,
+            target,
+            officer_type,
+        );
+        cooldown.0 = AUTO_SPAWN_INTERVAL;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -733,6 +924,7 @@ mod tests {
             heading: 0.0,
             aim: 0.0,
             target: None,
+            officer_type: PoliceOfficerType::Standard,
             health: POLICE_MAX_HEALTH,
             fire_cooldown: 0.0,
         };
@@ -743,6 +935,55 @@ mod tests {
         assert_eq!(officer.health, POLICE_MAX_HEALTH - 25.0);
         officer.take_damage(POLICE_MAX_HEALTH * 2.0);
         assert_eq!(officer.health, 0.0);
+    }
+
+    #[test]
+    fn shield_reduces_bullet_damage_by_seventy_percent_and_fires_half_as_often() {
+        assert!((PoliceOfficerType::Shield.incoming_damage_scale() - 0.3).abs() < f32::EPSILON);
+        assert_eq!(
+            PoliceOfficerType::Shield.fire_interval(),
+            PoliceOfficerType::Standard.fire_interval() * 2.0
+        );
+    }
+
+    #[test]
+    fn swat_has_triple_standard_health_and_uses_rifle_art() {
+        assert_eq!(
+            PoliceOfficerType::Swat.max_health(),
+            POLICE_MAX_HEALTH * 3.0
+        );
+        assert_eq!(PoliceOfficerType::Swat.gun_file(), POLICE_RIFLE_FILE);
+    }
+
+    #[test]
+    fn automatic_dispatch_scales_up_and_calls_special_units_at_high_wanted_levels() {
+        assert_eq!(dispatch_composition(0), [0, 0, 0]);
+        assert_eq!(dispatch_composition(2), [2, 0, 0]);
+        assert_eq!(dispatch_composition(5), [3, 2, 0]);
+        assert_eq!(dispatch_composition(8), [3, 2, 2]);
+        assert_eq!(dispatch_composition(10), [3, 2, 4]);
+    }
+
+    #[test]
+    fn pathfinding_filters_distant_props_before_sampling_directions() {
+        let mut statics = vec![StaticCollider {
+            shape: StaticShape::Circle {
+                pos: Vec2::new(50.0, 0.0),
+                radius: 10.0,
+            },
+            blocks_vehicle: true,
+            blocks_walk: true,
+        }];
+        statics.extend((0..100).map(|index| StaticCollider {
+            shape: StaticShape::Circle {
+                pos: Vec2::new(1000.0 + index as f32 * 50.0, 0.0),
+                radius: 10.0,
+            },
+            blocks_vehicle: true,
+            blocks_walk: true,
+        }));
+        let nearby = nearby_walk_statics(Vec2::ZERO, &statics);
+        assert_eq!(nearby.len(), 1);
     }
 
     #[test]
@@ -818,7 +1059,8 @@ mod tests {
                 blocks_walk: true,
             }],
         };
-        let direction = steer_around_obstacles(Vec2::ZERO, Vec2::new(500.0, 0.0), Some(&world));
+        let direction =
+            steer_around_obstacles(Vec2::ZERO, Vec2::new(500.0, 0.0), &world.walk_statics());
         assert!(direction.x > 0.0);
         assert!(direction.y.abs() > 0.1);
     }
@@ -828,7 +1070,14 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("game crate has a repository root");
-        for asset in [POLICE_BODY_FILE, POLICE_GUN_FILE, POLICE_BULLET_FILE] {
+        for asset in [
+            POLICE_BODY_FILE,
+            POLICE_SHIELD_BODY_FILE,
+            POLICE_SWAT_BODY_FILE,
+            POLICE_GUN_FILE,
+            POLICE_RIFLE_FILE,
+            POLICE_BULLET_FILE,
+        ] {
             assert!(
                 root.join("assets").join(asset).is_file(),
                 "missing police asset: {asset}"

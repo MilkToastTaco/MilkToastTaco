@@ -524,7 +524,8 @@ fn bullet_system(
             for (officer_entity, mut officer, transform) in &mut officers {
                 let center = transform.translation.truncate();
                 if bullet_pos.distance(center) <= POLICE_RADIUS + BULLET_RADIUS {
-                    officer.take_damage(b.damage);
+                    let damage = b.damage * officer.officer_type.incoming_damage_scale();
+                    officer.take_damage(damage);
                     hit = true;
                     if officer.health <= 0.0 {
                         commands.entity(officer_entity).despawn();

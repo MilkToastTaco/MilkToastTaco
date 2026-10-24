@@ -84,6 +84,8 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
 - HUD settings are saved to the user's MilkToastTaco config directory.
 - Ctrl+P or the HUD's Police button opens the Police menu to adjust wanted
   levels and spawn or remove officers.
+- Configuration → Police controls automatic police dispatch. Higher wanted
+  levels bring larger teams, shield officers, and eventually SWAT.
 
 ## Conventions (Bevy 0.19 + bevy_egui 0.42)
 

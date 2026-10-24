@@ -1,6 +1,6 @@
 //! In-game configuration menu and persisted user settings.
 //!
-//! The `C` menu has three tabs:
+//! The `C` menu configures HUD, vehicle handling, time, world view, and police dispatch:
 //!
 //! - **HUD** — what the overlay shows (speedometer, hotbar, health,
 //!   control hints), the speed unit, and the HUD scale.
@@ -26,9 +26,8 @@ use std::path::PathBuf;
 // two never disagree about what "start time" means.
 use crate::day_cycle::TimeSettings;
 // The view-distance preferences live with the culler (see `crate::culling`).
-use crate::culling::{
-    CullingSettings, MAX_LOD_DISTANCE, MIN_LOD_DISTANCE,
-};
+use crate::culling::{CullingSettings, MAX_LOD_DISTANCE, MIN_LOD_DISTANCE};
+use crate::police::PoliceSettings;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -162,6 +161,7 @@ struct UserSettings {
     vehicle_handling: VehicleHandlingSettings,
     time: TimeSettings,
     view: CullingSettings,
+    police: PoliceSettings,
 }
 
 // The pre-XML on-disk format. Read once (and migrated into the XML file)
@@ -188,6 +188,7 @@ enum ConfigCategory {
     VehicleHandling,
     Time,
     View,
+    Police,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -202,6 +203,7 @@ impl Plugin for ConfigPlugin {
             .init_resource::<VehicleHandlingSettings>()
             .init_resource::<TimeSettings>()
             .init_resource::<CullingSettings>()
+            .init_resource::<PoliceSettings>()
             .init_resource::<ConfigMenuOpen>()
             .init_resource::<ConfigSaveStatus>()
             .init_resource::<ConfigCategory>()
@@ -246,6 +248,7 @@ fn load_user_settings(
     mut handling: ResMut<VehicleHandlingSettings>,
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
+    mut police: ResMut<PoliceSettings>,
 ) {
     let path = match settings_path() {
         Ok(path) => path,
@@ -263,6 +266,7 @@ fn load_user_settings(
                 *handling = loaded.vehicle_handling;
                 *time = loaded.time;
                 *view = loaded.view;
+                *police = loaded.police;
                 return;
             }
             None => warn!("Could not parse settings file: {}", path.display()),
@@ -290,12 +294,14 @@ fn load_user_settings(
                 vehicle_handling: parsed.vehicle_handling.unwrap_or_default(),
                 time: TimeSettings::default(),
                 view: CullingSettings::default(),
+                police: PoliceSettings::default(),
             };
             loaded.normalize();
             *hud = loaded.hud;
             *handling = loaded.vehicle_handling;
             *time = loaded.time;
             *view = loaded.view;
+            *police = loaded.police;
             bevy::log::info!(
                 "Migrated legacy settings from {} — the new file is settings.xml",
                 legacy.display()
@@ -345,6 +351,7 @@ fn settings_to_xml(settings: &UserSettings) -> String {
     let handling = &settings.vehicle_handling;
     let time = &settings.time;
     let view = &settings.view;
+    let police = &settings.police;
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!-- Milk Toast Taco settings. Safe to edit by hand: any value you\n\
@@ -354,6 +361,7 @@ fn settings_to_xml(settings: &UserSettings) -> String {
          \x20   <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
          \x20   <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
          \x20   <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
+         \x20   <police automatic_spawning=\"{}\" />\n\
          </settings>\n",
         hud.show_speedometer,
         hud.show_hotbar,
@@ -382,6 +390,7 @@ fn settings_to_xml(settings: &UserSettings) -> String {
         time.auto_cycle,
         view.enabled,
         view.lod_distance,
+        police.automatic_spawning,
     )
 }
 
@@ -410,10 +419,7 @@ fn settings_from_xml(xml: &str) -> Option<UserSettings> {
         hud.scale = attr_f32(node, "scale", hud.scale);
         settings.hud = hud;
     }
-    if let Some(node) = root
-        .children()
-        .find(|n| n.has_tag_name("vehicle_handling"))
-    {
+    if let Some(node) = root.children().find(|n| n.has_tag_name("vehicle_handling")) {
         let mut handling = VehicleHandlingSettings::default();
         handling.mode = attr_string(node, "mode")
             .and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
@@ -433,8 +439,7 @@ fn settings_from_xml(xml: &str) -> Option<UserSettings> {
             handling.coasting_deceleration,
         );
         handling.traction_control = attr_bool(node, "traction_control", handling.traction_control);
-        handling.stability_assist =
-            attr_bool(node, "stability_assist", handling.stability_assist);
+        handling.stability_assist = attr_bool(node, "stability_assist", handling.stability_assist);
         handling.abs = attr_bool(node, "abs", handling.abs);
         settings.vehicle_handling = handling;
     }
@@ -450,6 +455,13 @@ fn settings_from_xml(xml: &str) -> Option<UserSettings> {
         view.enabled = attr_bool(node, "cull_distant", view.enabled);
         view.lod_distance = attr_f32(node, "view_distance", view.lod_distance);
         settings.view = view;
+    }
+    if let Some(node) = root.children().find(|n| n.has_tag_name("police")) {
+        settings.police.automatic_spawning = attr_bool(
+            node,
+            "automatic_spawning",
+            settings.police.automatic_spawning,
+        );
     }
     Some(settings)
 }
@@ -496,6 +508,7 @@ fn config_menu_system(
     mut handling: ResMut<VehicleHandlingSettings>,
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
+    mut police: ResMut<PoliceSettings>,
     mut open: ResMut<ConfigMenuOpen>,
     mut category: ResMut<ConfigCategory>,
     mut save_status: ResMut<ConfigSaveStatus>,
@@ -544,6 +557,12 @@ fn config_menu_system(
                             .clicked()
                         {
                             *category = ConfigCategory::View;
+                        }
+                        if ui
+                            .selectable_label(*category == ConfigCategory::Police, "Police")
+                            .clicked()
+                        {
+                            *category = ConfigCategory::Police;
                         }
                     });
                     ui.separator();
@@ -780,6 +799,18 @@ fn config_menu_system(
                                     changed = true;
                                 }
                             }
+                            ConfigCategory::Police => {
+                                ui.heading("Police");
+                                ui.label("Configure wanted-player police dispatch.");
+                                ui.separator();
+                                changed |= ui.checkbox(
+                                    &mut police.automatic_spawning,
+                                    "Automatically dispatch officers",
+                                ).changed();
+                                ui.small(
+                                    "Higher wanted levels call in larger teams, including shield officers and SWAT.",
+                                );
+                            }
                         }
                         if let Some(message) = &save_status.0 {
                             ui.separator();
@@ -805,6 +836,7 @@ fn config_menu_system(
             vehicle_handling: handling.clone(),
             time: *time,
             view: view.clone(),
+            police: police.clone(),
         };
         match save_user_settings(&user_settings) {
             Ok(()) => save_status.0 = Some("Settings saved.".to_string()),
@@ -891,6 +923,9 @@ mod tests {
                 enabled: false,
                 lod_distance: 8000.0,
             },
+            police: PoliceSettings {
+                automatic_spawning: true,
+            },
         };
         let xml = settings_to_xml(&original);
         assert!(xml.contains("<settings"));
@@ -934,9 +969,35 @@ mod tests {
         let xml = r#"<settings version="1"><hud show_hotbar="false" /></settings>"#;
         let settings = settings_from_xml(xml).expect("settings parse");
         assert!(!settings.hud.show_hotbar);
-        assert!(settings.hud.show_speedometer, "absent value keeps its default");
-        assert_eq!(settings.vehicle_handling, VehicleHandlingSettings::default());
+        assert!(
+            settings.hud.show_speedometer,
+            "absent value keeps its default"
+        );
+        assert_eq!(
+            settings.vehicle_handling,
+            VehicleHandlingSettings::default()
+        );
         assert_eq!(settings.time, TimeSettings::default());
+        assert_eq!(settings.police, PoliceSettings::default());
+    }
+
+    #[test]
+    fn police_settings_round_trip_and_invalid_values_fall_back() {
+        let settings = UserSettings {
+            police: PoliceSettings {
+                automatic_spawning: true,
+            },
+            ..default()
+        };
+        let xml = settings_to_xml(&settings);
+        assert!(xml.contains(r#"<police automatic_spawning="true" />"#));
+        assert_eq!(settings_from_xml(&xml).unwrap().police, settings.police);
+
+        let malformed = r#"<settings><police automatic_spawning="sometimes" /></settings>"#;
+        assert_eq!(
+            settings_from_xml(malformed).unwrap().police,
+            PoliceSettings::default()
+        );
     }
 
     // --- legacy JSON migration ---
