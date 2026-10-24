@@ -97,6 +97,7 @@ impl HudSettings {
 }
 
 #[derive(Resource, Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct VehicleHandlingSettings {
     pub mode: HandlingMode,
     pub top_speed: f32,
@@ -104,6 +105,7 @@ pub struct VehicleHandlingSettings {
     pub steering: f32,
     pub grip: f32,
     pub braking: f32,
+    pub coasting_deceleration: f32,
     pub traction_control: bool,
     pub stability_assist: bool,
     pub abs: bool,
@@ -126,6 +128,7 @@ impl Default for VehicleHandlingSettings {
             steering: 1.0,
             grip: 1.0,
             braking: 1.0,
+            coasting_deceleration: 1.0,
             traction_control: true,
             stability_assist: true,
             abs: true,
@@ -141,6 +144,7 @@ impl VehicleHandlingSettings {
             &mut self.steering,
             &mut self.grip,
             &mut self.braking,
+            &mut self.coasting_deceleration,
         ] {
             *value = if value.is_finite() {
                 value.clamp(0.5, 1.5)
@@ -328,7 +332,8 @@ fn save_user_settings(settings: &UserSettings) -> io::Result<()> {
 //     <hud show_speedometer="true" show_hotbar="true" show_health="true"
 //          show_controls="true" speed_unit="kmh" scale="1.0" />
 //     <vehicle_handling mode="advanced" top_speed="1.0" acceleration="1.0"
-//          steering="1.0" grip="1.0" braking="1.0" traction_control="true"
+//          steering="1.0" grip="1.0" braking="1.0"
+//          coasting_deceleration="1.0" traction_control="true"
 //          stability_assist="true" abs="true" />
 //     <time start_hour="10" day_minutes="6" auto_cycle="true" />
 //   </settings>
@@ -346,7 +351,7 @@ fn settings_to_xml(settings: &UserSettings) -> String {
          \x20    leave out (or get wrong) falls back to its default. -->\n\
          <settings version=\"1\">\n\
          \x20   <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
-         \x20   <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
+         \x20   <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
          \x20   <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
          \x20   <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
          </settings>\n",
@@ -368,6 +373,7 @@ fn settings_to_xml(settings: &UserSettings) -> String {
         handling.steering,
         handling.grip,
         handling.braking,
+        handling.coasting_deceleration,
         handling.traction_control,
         handling.stability_assist,
         handling.abs,
@@ -421,6 +427,11 @@ fn settings_from_xml(xml: &str) -> Option<UserSettings> {
         handling.steering = attr_f32(node, "steering", handling.steering);
         handling.grip = attr_f32(node, "grip", handling.grip);
         handling.braking = attr_f32(node, "braking", handling.braking);
+        handling.coasting_deceleration = attr_f32(
+            node,
+            "coasting_deceleration",
+            handling.coasting_deceleration,
+        );
         handling.traction_control = attr_bool(node, "traction_control", handling.traction_control);
         handling.stability_assist =
             attr_bool(node, "stability_assist", handling.stability_assist);
@@ -664,6 +675,15 @@ fn config_menu_system(
                                             .text("Braking"),
                                     )
                                     .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut handling.coasting_deceleration,
+                                            0.5..=1.5,
+                                        )
+                                        .text("Coasting deceleration"),
+                                    )
+                                    .changed();
                                 if ui.button("Reset handling to defaults").clicked() {
                                     handling.clone_from(&VehicleHandlingSettings::default());
                                     changed = true;
@@ -833,6 +853,9 @@ mod tests {
         assert_eq!(settings.top_speed, 1.0);
         assert_eq!(settings.acceleration, 0.5);
         assert_eq!(settings.steering, 1.5);
+        settings.coasting_deceleration = 2.0;
+        settings.normalize();
+        assert_eq!(settings.coasting_deceleration, 1.5);
     }
 
     // --- XML round trip ---
@@ -854,6 +877,7 @@ mod tests {
                 steering: 1.1,
                 grip: 0.9,
                 braking: 1.3,
+                coasting_deceleration: 1.4,
                 traction_control: false,
                 stability_assist: false,
                 abs: false,
@@ -890,6 +914,7 @@ mod tests {
         assert_eq!(settings.hud.scale, 1.0);
         assert_eq!(settings.vehicle_handling.mode, HandlingMode::Advanced);
         assert_eq!(settings.vehicle_handling.top_speed, 1.4);
+        assert_eq!(settings.vehicle_handling.coasting_deceleration, 1.0);
         assert_eq!(settings.time.auto_cycle, true);
         // Out-of-range values are caught by the normalizer (99h wraps to 03:00).
         let mut normalized = settings;

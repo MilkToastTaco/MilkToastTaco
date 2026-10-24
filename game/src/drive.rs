@@ -147,6 +147,8 @@ impl DriveParams {
         tuned.steer_return_speed *= handling.steering;
         tuned.max_steer_angle *= handling.steering;
         tuned.lateral_grip *= handling.grip;
+        tuned.rolling_drag *= handling.coasting_deceleration;
+        tuned.speed_drag *= handling.coasting_deceleration;
         tuned
     }
 }
@@ -676,6 +678,13 @@ mod drive_tests {
         let tuned = params().with_handling(&handling);
         assert_eq!(tuned.max_forward, params().max_forward);
         assert_eq!(tuned.accel, params().accel * ARCADE_ACCELERATION_SCALE);
+
+        let coast_tuned = params().with_handling(&VehicleHandlingSettings {
+            coasting_deceleration: 1.4,
+            ..handling
+        });
+        assert_eq!(coast_tuned.rolling_drag, params().rolling_drag * 1.4);
+        assert_eq!(coast_tuned.speed_drag, params().speed_drag * 1.4);
 
         let mut state = DriveState::default();
         for _ in 0..60 {

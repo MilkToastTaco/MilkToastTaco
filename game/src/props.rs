@@ -700,6 +700,14 @@ mod props_tests {
         assert!(cat.get("tree_medium_1").is_some());
         assert!(cat.get("bush_medium_1").is_some());
         assert!(cat.get("traffic_cone_small1").is_some());
+        let bollard = cat.get("traffic_bollard_small1").expect("traffic bollard");
+        assert_eq!(
+            bollard.collision,
+            PropCollision::Circle {
+                radius: 12.0,
+                offset: Vec2::new(0.0, -8.0),
+            }
+        );
         assert!(cat.get("road_arrow_white_1").is_some());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()

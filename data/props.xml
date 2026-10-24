@@ -73,6 +73,13 @@
         blocks="vehicle,walk" solid="true"
         occluder_radius="0" z="1.5" />
 
+  <prop id="traffic_bollard_small1" label="Traffic bollard (small)"
+        asset="2D/world/objects/misc/traffic_bollard_small1.png"
+        width="30" height="68"
+        collision="circle" radius="12" offset_x="0" offset_y="-8"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
   <!-- Painted road arrow: pure decal, never blocks, never shadows. -->
   <prop id="road_arrow_white_1" label="Road arrow (white)"
         asset="2D/world/objects/misc/road_arrow_white_1.png"
