@@ -38,25 +38,32 @@ button.
 
 ## Panel (left side, while editing)
 
-- **Roads list**: click to select, rename inline, `Closed loop ⟳` toggle,
-  `+ New road`, per-road delete. Selected road previews orange, the rest
-  pale yellow; control points draw as circles (selected = green).
-- **Terrain**: ground base-color picker (live — the world tints the same
-  frame), `+ New terrain` palette entries with per-entry color picker,
-  rename, and **layer** (sprite Z). Below the road Z (~0.25) paint tints
-  the ground under the roads; above it paint covers them (dirt across the
-  asphalt). Click a swatch/row to paint with it (`●` marks the active one);
-  per-entry dab counts; deleting an entry hides its dabs (they revive if
-  the name returns), renames follow the dabs.
-- **Delivery locations**: place pickup and dropoff markers with the Jobs
-  tool (`5`), select them to move, rename, or change their kind, and delete
-  them with `Del`. Each pickup automatically offers one job for every
-  dropoff in the map.
-- **Map file**: filename box (sanitized to a bare `*.xml` — the editor can
-  never write outside `data/maps/`), Save / Load / **Set active** (copies
-  the working map to `default.xml` so it becomes the driven world) /
-  Clear (two-step confirm), one-click list of saved maps, status line,
-  live cursor coordinates, unsaved indicator.
+- The tool selector stays at the top with Undo and an unsaved-changes
+  indicator. Only options for the active tool are shown; long lists scroll
+  independently.
+- **Select (`1`)**: choose roads or delivery markers from their lists;
+  click the map to select and drag points, props, or locations. Selected
+  points and props expose precise position controls, and props also expose
+  size and rotation.
+- **Draw (`2`)**: select, create, rename, delete, and tune roads. The
+  selected road previews orange, the rest pale yellow; control points draw
+  as circles (selected = green).
+- **Paint (`3`)**: brush size, ground base-color picker, and terrain palette.
+  Create palette entries with per-entry color picker, rename, and **layer**
+  (sprite Z). Below the road Z (~0.25), paint tints the ground under roads;
+  above it, paint covers them. Click a swatch/row to paint with it (`●`
+  marks the active one); per-entry dab counts are shown.
+- **Props (`4`)**: choose a catalog prop and stamp it; a newly placed or
+  selected prop exposes position, size, rotation, and delete controls.
+- **Jobs (`5`)**: choose pickup or dropoff, place a marker, then select a
+  marker to move, rename, or change its kind. Each pickup automatically
+  offers one job for every dropoff in the map.
+- **Map file & save** and **Controls** are collapsed until needed. The map
+  file section includes the filename (sanitized to a bare `*.xml`), Save /
+  Load / **Set active**, Clear (two-step confirm), and saved maps. The
+  editor can never write outside `data/maps/`.
+- Map counts, live cursor coordinates, and status remain visible at the
+  bottom of the panel.
 - Saves are atomic (tmp + rename) so a crash mid-save never corrupts a map.
 
 ## File format (`data/maps/<name>.xml`)

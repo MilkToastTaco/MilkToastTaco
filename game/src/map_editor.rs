@@ -1769,8 +1769,8 @@ fn hot_reload_system(
     }
 }
 
-// Left panel: tools, road list + per-road settings, selected-point nudging,
-// save/load, and the controls cheat-sheet. Hidden unless editing (the
+// Left panel: shared tool/save controls and settings for the active tool.
+// Hidden unless editing (the
 // overlay owns the always-visible `Editor` entry button).
 //
 // NOTE: panels hang off a root `Ui` on the background layer (egui 0.36
@@ -1812,22 +1812,18 @@ fn editor_ui_system(
         .default_size(300.0)
         .show(&mut root_ui, |ui| {
             ui.heading("Map Editor");
-            ui.small("What you draw and paint is previewed live — Save as default.xml to keep it for driving.");
-            ui.separator();
-
-            // --- tools ---
-            ui.horizontal(|ui| {
-                ui.label("Tool:");
-                ui.selectable_value(&mut state.tool, EditorTool::Select, "Select/move (1)");
-                ui.selectable_value(&mut state.tool, EditorTool::Draw, "Draw (2)");
-                ui.selectable_value(&mut state.tool, EditorTool::Paint, "Paint (3)");
-                ui.selectable_value(&mut state.tool, EditorTool::Props, "Props (4)");
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut state.tool, EditorTool::Select, "Select · 1");
+                ui.selectable_value(&mut state.tool, EditorTool::Draw, "Draw · 2");
+                ui.selectable_value(&mut state.tool, EditorTool::Paint, "Paint · 3");
+                ui.selectable_value(&mut state.tool, EditorTool::Props, "Props · 4");
                 ui.selectable_value(
                     &mut state.tool,
                     EditorTool::DeliveryLocations,
-                    "Jobs (5)",
+                    "Jobs · 5",
                 );
-                // Undo lives next to the tools (Ctrl+Z works too).
+            });
+            ui.horizontal(|ui| {
                 let can_undo = !state.history.is_empty();
                 if ui
                     .add_enabled(can_undo, egui::Button::new("↩ Undo"))
@@ -1843,14 +1839,18 @@ fn editor_ui_system(
                         state.map.prop_count(),
                     );
                 }
+                if state.unsaved_changes {
+                    ui.label(egui::RichText::new("⚠ Unsaved").color(egui::Color32::YELLOW));
+                }
             });
             ui.small(match state.tool {
-                EditorTool::Select => "Click a point or prop to grab it, drag to move. Del deletes it. Right/middle-drag pans.",
+                EditorTool::Select => "Click a point, prop, or location to select it; drag to move. Del deletes it. Right/middle-drag pans.",
                 EditorTool::Draw => "Click the map to append points. Right-click undoes one. Middle-drag pans.",
                 EditorTool::Paint => "Drag to paint the active terrain. Wheel sizes the brush (Ctrl+wheel zooms).",
-                EditorTool::Props => "Click the map to stamp the active prop. Select it again to move / delete it.",
+                EditorTool::Props => "Click the map to stamp the active prop. Select the placed prop to edit it.",
                 EditorTool::DeliveryLocations => "Click to place pickup/dropoff locations. Select a marker to move or edit it.",
             });
+            ui.separator();
             // Brush size lives under the tools so it is one glance away
             // while painting (wheel works too, same clamp).
             if state.tool == EditorTool::Paint {
@@ -1872,32 +1872,34 @@ fn editor_ui_system(
                     ui.small(format!("{:.0}px", state.brush_radius));
                 });
             }
-            ui.separator();
 
-            ui.horizontal(|ui| {
+            if matches!(
+                state.tool,
+                EditorTool::Select | EditorTool::DeliveryLocations
+            ) {
                 ui.heading(format!(
-                    "Delivery locations ({})",
+                    "Locations ({})",
                     state.map.delivery_location_count()
                 ));
-                ui.small("Jobs generate between these markers");
-            });
-            ui.horizontal(|ui| {
-                ui.label("Place:");
-                ui.selectable_value(
-                    &mut state.active_delivery_kind,
-                    DeliveryLocationKind::Pickup,
-                    "Pickup",
-                );
-                ui.selectable_value(
-                    &mut state.active_delivery_kind,
-                    DeliveryLocationKind::Dropoff,
-                    "Dropoff",
-                );
-            });
-            egui::ScrollArea::vertical()
-                .id_salt("mtt_editor_delivery_locations")
-                .max_height(110.0)
-                .show(ui, |ui| {
+                if state.tool == EditorTool::DeliveryLocations {
+                    ui.horizontal(|ui| {
+                        ui.label("Place");
+                        ui.selectable_value(
+                            &mut state.active_delivery_kind,
+                            DeliveryLocationKind::Pickup,
+                            "Pickup",
+                        );
+                        ui.selectable_value(
+                            &mut state.active_delivery_kind,
+                            DeliveryLocationKind::Dropoff,
+                            "Dropoff",
+                        );
+                    });
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("mtt_editor_delivery_locations")
+                    .max_height(110.0)
+                    .show(ui, |ui| {
                     let mut selected = None;
                     for (index, location) in state.map.delivery_locations.iter().enumerate() {
                         let label = format!("{} · {}", location.kind.label(), location.name);
@@ -1916,9 +1918,9 @@ fn editor_ui_system(
                         state.selected_prop = None;
                         state.selected_point = None;
                     }
-                });
-            if let Some(index) = state.selected_delivery_location {
-                if let Some(location) = state.map.delivery_locations.get(index).cloned() {
+                    });
+                if let Some(index) = state.selected_delivery_location {
+                    if let Some(location) = state.map.delivery_locations.get(index).cloned() {
                     let mut name = location.name.clone();
                     let mut kind = location.kind;
                     ui.horizontal(|ui| {
@@ -1945,12 +1947,14 @@ fn editor_ui_system(
                         }
                         state.touch_layer(MapLayer::Locations);
                     }
+                    }
                 }
+                ui.separator();
             }
-            ui.separator();
 
             // --- roads ---
-            ui.horizontal(|ui| {
+            if matches!(state.tool, EditorTool::Select | EditorTool::Draw) {
+                ui.horizontal(|ui| {
                 ui.heading(format!("Roads ({})", state.map.roads.len()));
                 if ui.small_button("+ New road").clicked() {
                     state.begin_change();
@@ -1960,7 +1964,7 @@ fn editor_ui_system(
                     state.selected_point = None;
                     state.touch_road(None);
                 }
-            });
+                });
             egui::ScrollArea::vertical()
                 .id_salt("mtt_editor_roads")
                 .max_height(220.0)
@@ -2029,19 +2033,16 @@ fn editor_ui_system(
                     } else if renamed {
                         state.unsaved_changes = true;
                     }
-                });
-            ui.separator();
-
-            // --- unsaved changes indicator ---
-            if state.unsaved_changes {
-                ui.small(egui::RichText::new("⚠ Unsaved changes").color(egui::Color32::YELLOW));
+                    });
+                ui.separator();
             }
 
             // --- props: placed decor sprites ---
-            ui.horizontal(|ui| {
+            if state.tool == EditorTool::Props {
+                ui.horizontal(|ui| {
                 ui.heading(format!("Props ({})", state.map.props.len()));
-                ui.small("Select tool moves them · Del deletes");
-            });
+                ui.small("New props stamp here · edit the selected prop below");
+                });
             // Prop picker straight from the catalog (`data/props.xml` — new
             // rows show up here with zero code changes). Each row names its
             // collision so mappers see what blocks before stamping.
@@ -2075,11 +2076,13 @@ fn editor_ui_system(
                         ui.small("(prop catalog loading…)");
                     }
                 }
-            });
-            ui.separator();
+                });
+                ui.separator();
+            }
 
             // --- terrain: ground base + paint palette ---
-            ui.horizontal(|ui| {
+            if state.tool == EditorTool::Paint {
+                ui.horizontal(|ui| {
                 ui.heading(format!("Terrain ({})", state.map.terrains.len()));
                 if ui.small_button("+ New terrain").clicked() {
                     state.begin_change();
@@ -2095,7 +2098,7 @@ fn editor_ui_system(
                     state.active_terrain = Some(i);
                     state.touch_layer(MapLayer::Terrain);
                 }
-            });
+                });
             ui.horizontal(|ui| {
                 ui.label("Ground");
                 let mut g = state.map.ground_color;
@@ -2107,7 +2110,7 @@ fn editor_ui_system(
                     state.touch();
                 }
                 ui.small("(base color under everything)");
-            });
+                });
             egui::ScrollArea::vertical()
                 .id_salt("mtt_editor_terrains")
                 .max_height(180.0)
@@ -2212,11 +2215,13 @@ fn editor_ui_system(
                         // (structural ops snapshot; continuous drags don't).
                         state.touch_layer(MapLayer::Terrain);
                     }
-                });
-            ui.separator();
+                    });
+                ui.separator();
+            }
 
             // --- selected point: precise numeric nudge ---
-            if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
+            if state.tool == EditorTool::Select {
+                if let (Some(ri), Some(pi)) = (state.selected_road, state.selected_point) {
                 let point_ok = state
                     .map
                     .roads
@@ -2282,10 +2287,12 @@ fn editor_ui_system(
                     }
                     ui.separator();
                 }
+                }
             }
 
             // --- selected prop: precise transform nudge ---
-            if let Some(pi) = state.selected_prop {
+            if matches!(state.tool, EditorTool::Select | EditorTool::Props) {
+                if let Some(pi) = state.selected_prop {
                 if state.map.props.get(pi).is_some() {
                     // Deferred like the point nudge: borrow the prop for the
                     // widgets, apply structural ops afterwards.
@@ -2357,81 +2364,97 @@ fn editor_ui_system(
                     ui.separator();
                 }
             }
+            }
 
             // --- save / load ---
-            ui.heading("Map file");
-            ui.horizontal(|ui| {
-                ui.label("data/maps/");
-                ui.text_edit_singleline(&mut state.file_name);
-            });
-            ui.horizontal(|ui| {
-                if ui.button("💾 Save").on_hover_text("Save (Ctrl+S)").clicked() {
-                    state.status = save_map(&mut state);
-                }
-                if ui.button("📂 Load").clicked() {
-                    load_map(&mut state);
-                }
-                // Driving stamps default.xml: saving under another name
-                // keeps the file but won't change the driven world until it
-                // is copied over. One click does exactly that.
-                if !is_default_file
-                    && ui
-                        .small_button("Set active")
-                        .on_hover_text(
-                            "Copy this map to default.xml so it is what you drive + what loads next launch",
-                        )
-                        .clicked()
-                {
-                    state.status = save_copy_as_default(&mut state);
-                }
-                // Two-step confirm: a misclick must never wipe a session.
-                if state.clear_armed {
-                    if ui
-                        .small_button(egui::RichText::new("Sure? Clear map").color(egui::Color32::RED))
-                        .clicked()
-                    {
-                        state.begin_change();
-                        state.map = MapData::new(sanitized_stem(&state.file_name));
-                        state.selected_road = None;
-                        state.selected_point = None;
-                        state.selected_prop = None;
-                        state.selected_delivery_location = None;
-                        state.status = "Cleared (unsaved — Save to keep it).".to_string();
-                        state.touch_all();
-                    }
-                } else if ui.small_button("Clear map").clicked() {
-                    state.clear_armed = true;
-                    state.status = "Clear the whole map? Click \"Sure?\" to confirm.".to_string();
-                }
-            });
-            if !is_default_file {
-                ui.small(
-                    egui::RichText::new("Heads up: only default.xml is driven + hot-reloaded — use Set active.")
-                        .weak(),
-                );
-            }
-            // Existing maps, one click to load.
-            let files = list_map_files();
-            if !files.is_empty() {
-                ui.small("Saved maps:");
-                egui::ScrollArea::vertical().id_salt("mtt_editor_maps").max_height(90.0).show(ui, |ui| {
-                    for f in files {
-                        let label = f
-                            .file_name()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| f.display().to_string());
-                        if ui.small_button(&label).clicked() {
-                            state.file_name = label;
+            egui::CollapsingHeader::new("Map file & save")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("data/maps/");
+                        ui.text_edit_singleline(&mut state.file_name);
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("💾 Save").on_hover_text("Save (Ctrl+S)").clicked() {
+                            state.status = save_map(&mut state);
+                        }
+                        if ui.button("📂 Load").clicked() {
                             load_map(&mut state);
                         }
+                        // Saving under another name keeps the map but does
+                        // not change the driven world until set active.
+                        if !is_default_file
+                            && ui
+                                .small_button("Set active")
+                                .on_hover_text(
+                                    "Copy this map to default.xml so it is driven next time",
+                                )
+                                .clicked()
+                        {
+                            state.status = save_copy_as_default(&mut state);
+                        }
+                        if state.clear_armed {
+                            if ui
+                                .small_button(
+                                    egui::RichText::new("Sure? Clear map")
+                                        .color(egui::Color32::RED),
+                                )
+                                .clicked()
+                            {
+                                state.begin_change();
+                                state.map = MapData::new(sanitized_stem(&state.file_name));
+                                state.selected_road = None;
+                                state.selected_point = None;
+                                state.selected_prop = None;
+                                state.selected_delivery_location = None;
+                                state.status =
+                                    "Cleared (unsaved — Save to keep it).".to_string();
+                                state.touch_all();
+                            }
+                        } else if ui.small_button("Clear map").clicked() {
+                            state.clear_armed = true;
+                            state.status =
+                                "Clear the whole map? Click \"Sure?\" to confirm.".to_string();
+                        }
+                    });
+                    if !is_default_file {
+                        ui.small(
+                            egui::RichText::new(
+                                "Only default.xml is driven + hot-reloaded; use Set active.",
+                            )
+                            .weak(),
+                        );
+                    }
+                    let files = list_map_files();
+                    if !files.is_empty() {
+                        ui.small("Saved maps:");
+                        egui::ScrollArea::vertical()
+                            .id_salt("mtt_editor_maps")
+                            .max_height(90.0)
+                            .show(ui, |ui| {
+                                for f in files {
+                                    let label = f
+                                        .file_name()
+                                        .map(|s| s.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| f.display().to_string());
+                                    if ui.small_button(&label).clicked() {
+                                        state.file_name = label;
+                                        load_map(&mut state);
+                                    }
+                                }
+                            });
                     }
                 });
-            }
             if !state.status.is_empty() {
                 ui.small(egui::RichText::new(&state.status).weak());
             }
-            ui.separator();
-            // Live cursor readout (world px) + map stats.
+            ui.small(format!(
+                "{} roads · {} terrains · {} props · {} locations",
+                state.map.roads.len(),
+                state.map.terrains.len(),
+                state.map.prop_count(),
+                state.map.delivery_location_count(),
+            ));
             match state.cursor_world {
                 Some(c) => {
                     ui.small(format!("cursor x {:+.0} y {:+.0}", c.x, c.y));
@@ -2440,18 +2463,12 @@ fn editor_ui_system(
                     ui.small("cursor —");
                 }
             }
-            ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint, Ctrl+wheel zooms) · Ctrl + +/- zooms too · middle/right-drag pans · P closes · Esc deselects, then closes");
-            ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes point/prop · 1 Select · 2 Draw · 3 Paint · 4 Props");
-            ui.small(format!(
-                "{} roads · {} points · {} terrains · {} dabs · {} props · {} delivery locations{}",
-                state.map.roads.len(),
-                state.map.point_count(),
-                state.map.terrains.len(),
-                state.map.dab_count(),
-                state.map.prop_count(),
-                state.map.delivery_location_count(),
-                if state.unsaved_changes { " · ⚠ unsaved" } else { "" },
-            ));
+            egui::CollapsingHeader::new("Controls")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.small("WASD/arrows pan · wheel zooms at cursor (sizes brush in Paint; Ctrl+wheel zooms) · middle/right-drag pans");
+                    ui.small("Ctrl+S save · Ctrl+Z undo · Del deletes · 1 Select · 2 Draw · 3 Paint · 4 Props · 5 Jobs · P closes");
+                });
         });
 }
 
