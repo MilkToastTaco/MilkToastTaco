@@ -22,6 +22,7 @@
 - [ ] Add Configuration Presets to the config menu, so you can save configs (to a new `\AppData\Roaming\MilkToastTaco\configuration_presets.xml`), and then load any of your saved configs.
 - [ ] Revamp Milk Toast Taco installation/save/userdata systems. Milk Toast Taco will now be installed in `C:\Users\[username]\Documents\My Games\MilkToastTaco`. And under that directory we will have a `users\`, and under that we will have all the diffrent MTT Profiles. (Which are created/loaded by the launcher!) For example: `C:\Users\[username]\Documents\My Games\MilkToastTaco\users\profile_1\`, `\profile_2\`, etc. And under each profile we would have a `profile.xml` which defines all sorts of information about the profile. And also under the profile folder we would have directories for `mods/`, `plugins/`, `save/`, `creations/`, etc.
 - [x] Add the Traffic Bollard to the world editor props. (art is made for it! same sized collision as traffic cone.) — done: added to the data-driven prop catalog with the cone's collision radius.
+- [ ] Make the World Editor UI much better. Right now all the tools live on the single left panel, no-matter what tool you actually have selected at that moment. Should make the editor UI much cleaner and streamlined, alongwith only showing the reqired information and options for the tool you currently have selected.
 
 
 ## Misc (Rust):
