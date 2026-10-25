@@ -9,9 +9,9 @@
 //! `data/vehicles/` defs + per-vehicle arcade tuning + art fallback) lives
 //! in [`vehicles`]; the overlay lives in [`overlay`].
 //!
-//! Launched from the `mtt_launcher` (which passes `--mode=`/`--profile=`
-//! like before — accepted and ignored for now, save wiring comes
-//! later; one profile = one save, see `docs/profiles_and_saves.md`), or
+//! Launched from the `mtt_launcher` (which passes `--mode=`/`--profile=`;
+//! the selected profile's wallet is loaded and saved, see
+//! `docs/profiles_and_saves.md`), or
 //! directly via `cargo run -p mtt_game`. `--vehicle <stem>`
 //! picks the starting vehicle (catalog id or art stem); `V` in-game opens
 //! the vehicle switcher.

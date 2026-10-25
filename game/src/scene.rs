@@ -97,6 +97,8 @@ pub struct RendererArgs {
     pub vehicle_file: String,
     // Open straight into the Map Editor (`--editor`).
     pub editor: bool,
+    // Launcher-selected profile whose save should be loaded and updated.
+    pub profile_id: u8,
 }
 
 impl Default for RendererArgs {
@@ -104,13 +106,14 @@ impl Default for RendererArgs {
         RendererArgs {
             vehicle_file: DEFAULT_VEHICLE_FILE.to_string(),
             editor: false,
+            profile_id: 1,
         }
     }
 }
 
 impl RendererArgs {
-    // Read `--vehicle <stem>` / `--editor` from the process args. Anything
-    // else is ignored (Bevy takes its own flags too — no strict parsing).
+    // Read game and profile flags from the process args. Unrelated options
+    // are ignored because Bevy and the launcher may add their own flags.
     pub fn from_args(args: &[String]) -> Self {
         let mut out = RendererArgs::default();
         let mut iter = args.iter().skip(1);
@@ -130,6 +133,13 @@ impl RendererArgs {
                 }
             } else if arg == "--editor" {
                 out.editor = true;
+            } else if let Some(raw) = arg.strip_prefix("--profile=") {
+                if let Ok(profile_id) = raw.parse::<u8>() {
+                    if (1..=crate::engine::engine_save_manager::MAX_PROFILES).contains(&profile_id)
+                    {
+                        out.profile_id = profile_id;
+                    }
+                }
             }
         }
         out

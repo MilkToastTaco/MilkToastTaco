@@ -11,17 +11,21 @@ growing its own money handling.
 
 ## Owners
 
-Each player slot maps to an owner id in the shape the bank system and the
-save system already use:
+Each player slot maps to an owner id under the profile selected in the
+Launcher:
 
 ```
-profile_1:player_1   ← P1 on profile 1
-profile_1:player_2   ← P2
+profile_7:player_1   ← P1 on profile 7
+profile_7:player_2   ← P2
 ```
 
 That is the same convention the bank system documents for local play
 (`mp:<peer>:<name>` is the future netplay shape), so a networked session
 just uses a different owner string — no other system has to change.
+
+The game loads the bank section from the selected profile's `save.xml` at
+startup and saves the wallet state back to that profile when the game exits.
+Each couch player's balance is stored separately.
 
 ## What moves money today
 

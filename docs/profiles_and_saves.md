@@ -56,6 +56,10 @@ The launcher only reads the header (`name`, `created`); the game owns the
 `<systems>` rows. The game also keeps an `autosave.xml` next to it — that
 one is the game's own doing and is never shown in the launcher.
 
+The game receives the selected profile id when launched. Wallet balances
+are restored from that profile's bank section and written back when the
+game exits; different profiles keep separate player balances.
+
 ## Old saves (migration)
 
 The previous layout kept up to ten slots per profile:

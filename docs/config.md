@@ -11,6 +11,12 @@ saved automatically and reloaded the next time you launch the game.
 | **Vehicle Handling** | Driving model (Arcade / Advanced), the shared handling sliders (top speed, acceleration, steering, tyre grip, braking) and the Advanced-only driver assists (traction control, stability assist, ABS). |
 | **Time** | When the world starts, how long a real day takes, and whether the day/night cycle runs. |
 | **View** | "Hide very distant objects" and the view-distance slider (how far from the camera the world keeps drawing). |
+| **Police** | Whether officers are automatically dispatched for wanted players. |
+
+At the top of the menu, save the current settings under a name, load a saved
+preset, or delete the selected preset. Saving a name that already exists
+updates that preset. Loading a preset applies it immediately and updates the
+active settings file as well.
 
 ### Time tab
 
@@ -48,6 +54,10 @@ Settings live next to the game's other user data:
 - Linux/macOS: `$XDG_CONFIG_HOME/MilkToastTaco/settings.xml` (or
   `~/.config/MilkToastTaco/settings.xml`)
 
+Named presets are kept separately in
+`configuration_presets.xml` in the same folder, so saving or deleting a
+preset never changes the active settings by itself.
+
 The file is plain XML and safe to edit by hand:
 
 ```xml
@@ -56,10 +66,12 @@ The file is plain XML and safe to edit by hand:
   <hud show_speedometer="true" show_hotbar="true" show_health="true"
        show_controls="true" speed_unit="kmh" scale="1.0" />
   <vehicle_handling mode="advanced" top_speed="1.0" acceleration="1.0"
-       steering="1.0" grip="1.0" braking="1.0" traction_control="true"
+       steering="1.0" grip="1.0" braking="1.0" coasting_deceleration="1.0"
+       traction_control="true"
        stability_assist="true" abs="true" />
   <time start_hour="10" day_minutes="6" auto_cycle="true" />
   <view cull_distant="true" view_distance="4000" />
+  <police automatic_spawning="false" />
 </settings>
 ```
 

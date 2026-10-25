@@ -1,6 +1,7 @@
 //! In-game configuration menu and persisted user settings.
 //!
-//! The `C` menu configures HUD, vehicle handling, time, world view, and police dispatch:
+//! The `C` menu configures HUD, vehicle handling, time, world view, police
+//! dispatch, and named configuration presets:
 //!
 //! - **HUD** — what the overlay shows (speedometer, hotbar, health,
 //!   control hints), the speed unit, and the HUD scale.
@@ -8,6 +9,7 @@
 //!   the shared handling sliders and the driver assists.
 //! - **Time** — when the world starts, how fast a day passes, and whether
 //!   the day/night cycle runs at all.
+//! - **Presets** — save, load, and delete named combinations of all settings.
 //!
 //! Settings live in an XML file in the user's config folder
 //! (`%APPDATA%\MilkToastTaco\settings.xml` on Windows). The file is
@@ -19,9 +21,11 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 
+use crate::engine::engine_save_codec::xml_escape;
 // The time preferences live with the clock (see `crate::day_cycle`) so the
 // two never disagree about what "start time" means.
 use crate::day_cycle::TimeSettings;
@@ -164,6 +168,14 @@ struct UserSettings {
     police: PoliceSettings,
 }
 
+#[derive(Resource, Debug, Default)]
+struct ConfigPresets {
+    entries: BTreeMap<String, UserSettings>,
+    selected: Option<String>,
+    name: String,
+    status: Option<String>,
+}
+
 // The pre-XML on-disk format. Read once (and migrated into the XML file)
 // so an existing setup survives the switch. Flat HUD fields + a nested
 // `vehicle_handling` object — exactly what the old writer produced.
@@ -206,6 +218,7 @@ impl Plugin for ConfigPlugin {
             .init_resource::<PoliceSettings>()
             .init_resource::<ConfigMenuOpen>()
             .init_resource::<ConfigSaveStatus>()
+            .init_resource::<ConfigPresets>()
             .init_resource::<ConfigCategory>()
             .add_systems(Startup, load_user_settings)
             .add_systems(EguiPrimaryContextPass, config_menu_system);
@@ -249,7 +262,12 @@ fn load_user_settings(
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
     mut police: ResMut<PoliceSettings>,
+    mut presets: ResMut<ConfigPresets>,
 ) {
+    match load_configuration_presets() {
+        Ok(loaded) => presets.entries = loaded,
+        Err(error) => warn!("Could not load configuration presets: {error}"),
+    }
     let path = match settings_path() {
         Ok(path) => path,
         Err(error) => {
@@ -330,6 +348,37 @@ fn save_user_settings(settings: &UserSettings) -> io::Result<()> {
     std::fs::write(path, settings_to_xml(settings))
 }
 
+fn presets_path() -> io::Result<PathBuf> {
+    Ok(settings_dir()?.join("configuration_presets.xml"))
+}
+
+fn load_configuration_presets() -> io::Result<BTreeMap<String, UserSettings>> {
+    let path = presets_path()?;
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(error),
+    };
+    configuration_presets_from_xml(&contents).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "configuration presets XML has an invalid root or structure",
+        )
+    })
+}
+
+fn save_configuration_presets(presets: &BTreeMap<String, UserSettings>) -> io::Result<()> {
+    let path = presets_path()?;
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "configuration presets path has no parent",
+        )
+    })?;
+    std::fs::create_dir_all(parent)?;
+    std::fs::write(path, configuration_presets_to_xml(presets))
+}
+
 // --- XML format -------------------------------------------------------------
 
 // The settings file, in full:
@@ -347,22 +396,28 @@ fn save_user_settings(settings: &UserSettings) -> io::Result<()> {
 // Hand-rolled so the file stays readable (and editable) by hand, and so
 // one broken value never costs the player the whole file.
 fn settings_to_xml(settings: &UserSettings) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!-- Milk Toast Taco settings. Safe to edit by hand: any value you\n\
+         \x20    leave out (or get wrong) falls back to its default. -->\n\
+         <settings version=\"1\">\n{}\
+         </settings>\n",
+        settings_sections_to_xml(settings)
+    )
+}
+
+fn settings_sections_to_xml(settings: &UserSettings) -> String {
     let hud = &settings.hud;
     let handling = &settings.vehicle_handling;
     let time = &settings.time;
     let view = &settings.view;
     let police = &settings.police;
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!-- Milk Toast Taco settings. Safe to edit by hand: any value you\n\
-         \x20    leave out (or get wrong) falls back to its default. -->\n\
-         <settings version=\"1\">\n\
-         \x20   <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
-         \x20   <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
-         \x20   <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
-         \x20   <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
-         \x20   <police automatic_spawning=\"{}\" />\n\
-         </settings>\n",
+        "  <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
+         \x20 <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
+         \x20 <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
+         \x20 <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
+         \x20 <police automatic_spawning=\"{}\" />\n",
         hud.show_speedometer,
         hud.show_hotbar,
         hud.show_health,
@@ -394,6 +449,51 @@ fn settings_to_xml(settings: &UserSettings) -> String {
     )
 }
 
+fn configuration_presets_to_xml(presets: &BTreeMap<String, UserSettings>) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!-- Saved configurations for Milk Toast Taco. -->\n\
+         <configuration_presets version=\"1\">\n",
+    );
+    for (name, settings) in presets {
+        xml.push_str(&format!(
+            "  <preset name=\"{}\">\n    <settings version=\"1\">\n{}    </settings>\n  </preset>\n",
+            xml_escape(name),
+            settings_sections_to_xml(settings)
+                .lines()
+                .map(|line| format!("  {line}\n"))
+                .collect::<String>()
+        ));
+    }
+    xml.push_str("</configuration_presets>\n");
+    xml
+}
+
+fn configuration_presets_from_xml(xml: &str) -> Option<BTreeMap<String, UserSettings>> {
+    let document = roxmltree::Document::parse(xml).ok()?;
+    let root = document.root_element();
+    if !root.has_tag_name("configuration_presets") {
+        return None;
+    }
+    let mut presets = BTreeMap::new();
+    for preset in root.children().filter(|node| node.has_tag_name("preset")) {
+        let Some(name) = preset.attribute("name").map(str::trim) else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let Some(settings_node) = preset.children().find(|node| node.has_tag_name("settings"))
+        else {
+            continue;
+        };
+        let mut settings = settings_from_node(settings_node);
+        settings.normalize();
+        presets.insert(name.to_string(), settings);
+    }
+    Some(presets)
+}
+
 // Read the XML settings back. `None` when the file is not a settings
 // document at all (the caller then falls back to defaults / legacy).
 fn settings_from_xml(xml: &str) -> Option<UserSettings> {
@@ -406,6 +506,10 @@ fn settings_from_xml(xml: &str) -> Option<UserSettings> {
         );
         return None;
     }
+    Some(settings_from_node(root))
+}
+
+fn settings_from_node(root: roxmltree::Node) -> UserSettings {
     let mut settings = UserSettings::default();
     if let Some(node) = root.children().find(|n| n.has_tag_name("hud")) {
         let mut hud = HudSettings::default();
@@ -463,7 +567,7 @@ fn settings_from_xml(xml: &str) -> Option<UserSettings> {
             settings.police.automatic_spawning,
         );
     }
-    Some(settings)
+    settings
 }
 
 // Lenient attribute readers: a missing or unusable value keeps the
@@ -512,6 +616,7 @@ fn config_menu_system(
     mut open: ResMut<ConfigMenuOpen>,
     mut category: ResMut<ConfigCategory>,
     mut save_status: ResMut<ConfigSaveStatus>,
+    mut presets: ResMut<ConfigPresets>,
     mut pending_save: Local<bool>,
     mut contexts: EguiContexts,
     mut clock: Option<ResMut<crate::day_cycle::TimeOfDay>>,
@@ -522,14 +627,121 @@ fn config_menu_system(
     }
 
     let mut changed = false;
+    let active_settings = UserSettings {
+        hud: settings.clone(),
+        vehicle_handling: handling.clone(),
+        time: *time,
+        view: view.clone(),
+        police: police.clone(),
+    };
+    let preset_names = presets.entries.keys().cloned().collect::<Vec<_>>();
     if open.0 {
         egui::Window::new("Configuration")
             .id("mtt_config_menu".into())
             .default_size([560.0, 430.0])
             .resizable(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Preset");
+                        egui::ComboBox::from_id_salt("mtt_config_preset")
+                            .selected_text(presets.selected.as_deref().unwrap_or("Select preset"))
+                            .show_ui(ui, |ui| {
+                                for name in &preset_names {
+                                    ui.selectable_value(
+                                        &mut presets.selected,
+                                        Some(name.clone()),
+                                        name,
+                                    );
+                                }
+                            });
+                        let selected_exists = presets
+                            .selected
+                            .as_ref()
+                            .is_some_and(|name| presets.entries.contains_key(name));
+                        if ui
+                            .add_enabled(selected_exists, egui::Button::new("Load"))
+                            .clicked()
+                        {
+                            if let Some(loaded) = presets
+                                .selected
+                                .as_ref()
+                                .and_then(|name| presets.entries.get(name))
+                                .cloned()
+                            {
+                                *settings = loaded.hud;
+                                *handling = loaded.vehicle_handling;
+                                *time = loaded.time;
+                                *view = loaded.view;
+                                *police = loaded.police;
+                                changed = true;
+                                presets.status = Some("Configuration preset loaded.".to_string());
+                            }
+                        }
+                        ui.separator();
+                        ui.add(
+                            egui::TextEdit::singleline(&mut presets.name)
+                                .hint_text("Preset name")
+                                .desired_width(110.0),
+                        );
+                        if ui.button("Save").clicked() {
+                            let name = presets.name.trim().to_string();
+                            if name.is_empty() {
+                                presets.status = Some("Enter a name for the preset.".to_string());
+                            } else if name.chars().any(char::is_control) {
+                                presets.status = Some(
+                                    "Preset names can't contain control characters.".to_string(),
+                                );
+                            } else if name.chars().count() > 32 {
+                                presets.status =
+                                    Some("Preset names must be 32 characters or fewer.".to_string());
+                            } else {
+                                let mut updated = presets.entries.clone();
+                                updated.insert(name.clone(), active_settings.clone());
+                                match save_configuration_presets(&updated) {
+                                    Ok(()) => {
+                                        presets.entries = updated;
+                                        presets.selected = Some(name.clone());
+                                        presets.status =
+                                            Some(format!("Saved preset \"{name}\"."));
+                                    }
+                                    Err(error) => {
+                                        presets.status =
+                                            Some(format!("Could not save preset: {error}"));
+                                        warn!("Could not save configuration preset: {error}");
+                                    }
+                                }
+                            }
+                        }
+                        if ui
+                            .add_enabled(selected_exists, egui::Button::new("Delete"))
+                            .clicked()
+                        {
+                            if let Some(name) = presets.selected.clone() {
+                                let mut updated = presets.entries.clone();
+                                updated.remove(&name);
+                                match save_configuration_presets(&updated) {
+                                    Ok(()) => {
+                                        presets.entries = updated;
+                                        presets.selected = None;
+                                        presets.status =
+                                            Some(format!("Deleted preset \"{name}\"."));
+                                    }
+                                    Err(error) => {
+                                        presets.status =
+                                            Some(format!("Could not delete preset: {error}"));
+                                        warn!("Could not delete configuration preset: {error}");
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    if let Some(message) = &presets.status {
+                        ui.small(message);
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
                         ui.set_min_width(110.0);
                         if ui
                             .selectable_label(*category == ConfigCategory::Hud, "HUD")
@@ -821,6 +1033,7 @@ fn config_menu_system(
                     });
                 });
             });
+        });
     }
 
     if changed {
@@ -931,6 +1144,43 @@ mod tests {
         assert!(xml.contains("<settings"));
         let restored = settings_from_xml(&xml).expect("settings parse");
         assert_eq!(restored, original);
+    }
+
+    #[test]
+    fn configuration_presets_round_trip_and_escape_names() {
+        let settings = UserSettings {
+            hud: HudSettings {
+                show_hotbar: false,
+                speed_unit: SpeedUnit::Mph,
+                ..default()
+            },
+            vehicle_handling: VehicleHandlingSettings {
+                mode: HandlingMode::Arcade,
+                coasting_deceleration: 1.25,
+                ..default()
+            },
+            ..default()
+        };
+        let presets = BTreeMap::from([("Rain & Night".to_string(), settings.clone())]);
+        let xml = configuration_presets_to_xml(&presets);
+        assert!(xml.contains("name=\"Rain &amp; Night\""));
+        assert_eq!(
+            configuration_presets_from_xml(&xml).expect("presets parse"),
+            presets
+        );
+    }
+
+    #[test]
+    fn malformed_preset_entries_are_skipped_without_losing_valid_ones() {
+        let xml = r#"<configuration_presets>
+          <preset name=""><settings /></preset>
+          <preset name="Missing settings" />
+          <preset name="Valid"><settings><hud show_hotbar="false" /></settings></preset>
+        </configuration_presets>"#;
+        let parsed = configuration_presets_from_xml(xml).expect("valid root");
+        assert_eq!(parsed.len(), 1);
+        assert!(!parsed["Valid"].hud.show_hotbar);
+        assert!(configuration_presets_from_xml("<settings />").is_none());
     }
 
     #[test]
