@@ -23,7 +23,9 @@ pub const POLICE_BULLET_FILE: &str = "2D/world/objects/misc/bullet1.png";
 pub const MAX_WANTED_LEVEL: u8 = 10;
 pub const MAX_POLICE_OFFICERS: usize = 32;
 pub const POLICE_BODY_SIZE: Vec2 = Vec2::splat(64.0);
-pub const POLICE_GUN_SIZE: Vec2 = Vec2::new(18.0, 34.0);
+// Preserve each portrait source image's aspect ratio before rotating it.
+const POLICE_PISTOL_SIZE: Vec2 = Vec2::new(34.0 * 31.0 / 90.0, 34.0);
+const POLICE_RIFLE_SIZE: Vec2 = Vec2::new(34.0 * 30.0 / 167.0, 34.0);
 pub const POLICE_BULLET_SIZE: Vec2 = Vec2::new(8.0, 4.0);
 pub const POLICE_RADIUS: f32 = 20.0;
 pub const POLICE_MAX_HEALTH: f32 = crate::status::MAX_HEALTH * 3.0;
@@ -108,6 +110,13 @@ impl PoliceOfficerType {
         match self {
             Self::Swat => POLICE_RIFLE_FILE,
             Self::Standard | Self::Shield => POLICE_GUN_FILE,
+        }
+    }
+
+    fn gun_size(self) -> Vec2 {
+        match self {
+            Self::Swat => POLICE_RIFLE_SIZE,
+            Self::Standard | Self::Shield => POLICE_PISTOL_SIZE,
         }
     }
 }
@@ -369,7 +378,7 @@ fn spawn_officer(
     commands.spawn((
         Sprite {
             image: asset_server.load(officer_type.gun_file()),
-            custom_size: Some(POLICE_GUN_SIZE),
+            custom_size: Some(officer_type.gun_size()),
             ..default()
         },
         Transform::from_xyz(pos.x, pos.y, 4.0)

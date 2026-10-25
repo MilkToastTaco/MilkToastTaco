@@ -18,12 +18,14 @@ use crate::map_editor::EditorMode;
 use crate::players::{
     MultiplayerMenuOpen, Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster,
 };
+use crate::police::{WantedLevel, MAX_WANTED_LEVEL};
 use crate::status::PlayerStatus;
 use crate::vehicles::{CurrentVehicle, PlayerVehicle, SwitchVehicle, VehicleCatalog};
 use crate::walk::WalkState;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass, EguiTextureHandle};
 use egui::CornerRadius;
 
 // Whether the vehicle switcher window is open (`V` or the top-bar button).
@@ -32,6 +34,9 @@ use egui::CornerRadius;
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct VehicleMenuOpen(pub bool);
 
+#[derive(Resource)]
+struct WantedStarImage(Handle<Image>);
+
 // Bevy plugin that owns the overlay (requires `EguiPlugin`, added in
 // [`crate::run`] before this one — it provides the egui context).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -39,15 +44,19 @@ pub struct OverlayPlugin;
 
 impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VehicleMenuOpen>().add_systems(
-            EguiPrimaryContextPass,
-            (
-                overlay_ui_system,
-                vehicle_menu_system,
-                nametag_system,
-            ),
-        );
+        app.init_resource::<VehicleMenuOpen>()
+            .add_systems(Startup, setup_wanted_star_image)
+            .add_systems(
+                EguiPrimaryContextPass,
+                (overlay_ui_system, vehicle_menu_system, nametag_system),
+            );
     }
+}
+
+fn setup_wanted_star_image(mut commands: Commands, asset_server: Res<AssetServer>) {
+    commands.insert_resource(WantedStarImage(
+        asset_server.load("2D/wanted_level_star1.png"),
+    ));
 }
 
 // The player bodies the HUD reads (one row per couch player).
@@ -63,8 +72,15 @@ type OverlayPlayers<'w, 's> = Query<
         &'static PlayerColor,
         Option<&'static PlayerVehicle>,
         Option<&'static crate::downed::Downed>,
+        Option<&'static WantedLevel>,
     ),
 >;
+
+#[derive(SystemParam)]
+struct SurfaceHud<'w> {
+    map: Option<Res<'w, crate::surfaces::SurfaceMap>>,
+    defs: Option<Res<'w, crate::surfaces::SurfaceDefs>>,
+}
 
 // Compact floating HUD and navigation controls; one surface for the whole
 // session regardless of the number of couch players.
@@ -75,9 +91,9 @@ fn overlay_ui_system(
     catalog: Option<Res<VehicleCatalog>>,
     current: Option<Res<CurrentVehicle>>,
     settings: Res<HudSettings>,
-    surfaces: Option<Res<crate::surfaces::SurfaceMap>>,
-    surface_defs: Option<Res<crate::surfaces::SurfaceDefs>>,
+    surfaces: SurfaceHud,
     wallet: Option<Res<crate::wallet::Wallet>>,
+    wanted_star: Option<Res<WantedStarImage>>,
     mut config_open: ResMut<ConfigMenuOpen>,
     editor: Option<ResMut<EditorMode>>,
     inventory_open: Option<ResMut<InventoryUiOpen>>,
@@ -87,6 +103,9 @@ fn overlay_ui_system(
     mut exit: MessageWriter<AppExit>,
     mut contexts: EguiContexts,
 ) -> Result {
+    let wanted_star_texture = wanted_star
+        .as_ref()
+        .map(|star| contexts.add_image(EguiTextureHandle::Strong(star.0.clone())));
     let ctx = contexts.ctx_mut()?;
     let viewport = ctx.viewport_rect();
 
@@ -98,7 +117,9 @@ fn overlay_ui_system(
         .find(|(player, .., vehicle)| {
             Some(player.id) == keyboard_player && vehicle.is_some()
         })
-        .and_then(|(_, _, _, _, _, _, vehicle, _)| vehicle.map(|vehicle| vehicle.id.clone()))
+        .and_then(|(_, _, _, _, _, _, vehicle, _, _)| {
+            vehicle.map(|vehicle| vehicle.id.clone())
+        })
         .and_then(|id| catalog.as_ref()?.get(&id))
         .map(|e| e.name.clone())
         .or_else(|| {
@@ -179,37 +200,41 @@ fn overlay_ui_system(
     if (settings.show_speedometer || settings.show_health) && !editor_open {
         let mut rows: Vec<_> = players
             .iter()
-            .map(|(player, source, avatar, car, status, color, _vehicle, downed)| {
-                (
-                    player.id,
-                    *source,
-                    avatar.on_foot(),
-                    car.speed_kmh().abs(),
-                    car.heading,
-                    status.health,
-                    color.0.to_srgba(),
-                    // What the tyres are standing on (only while driving —
-                    // on foot the surface does not matter).
-                    surfaces
-                        .as_ref()
-                        .zip(surface_defs.as_ref())
-                        .map(|(map, defs)| {
-                            if avatar.on_foot() {
-                                String::new()
-                            } else {
-                                defs.name_of(map.index_at(car.pos)).to_string()
-                            }
-                        })
-                        .unwrap_or_default(),
-                    // The player's wallet balance.
-                    wallet
-                        .as_ref()
-                        .map(|wallet| crate::wallet::format_money(wallet.balance(player.id)))
-                        .unwrap_or_default(),
-                    // The down state (with the respawn countdown).
-                    downed.copied(),
-                )
-            })
+            .map(
+                |(player, source, avatar, car, status, color, _vehicle, downed, wanted)| {
+                    (
+                        player.id,
+                        *source,
+                        avatar.on_foot(),
+                        car.speed_kmh().abs(),
+                        car.heading,
+                        status.health,
+                        color.0.to_srgba(),
+                        // What the tyres are standing on (only while driving —
+                        // on foot the surface does not matter).
+                        surfaces
+                            .map
+                            .as_ref()
+                            .zip(surfaces.defs.as_ref())
+                            .map(|(map, defs)| {
+                                if avatar.on_foot() {
+                                    String::new()
+                                } else {
+                                    defs.name_of(map.index_at(car.pos)).to_string()
+                                }
+                            })
+                            .unwrap_or_default(),
+                        // The player's wallet balance.
+                        wallet
+                            .as_ref()
+                            .map(|wallet| crate::wallet::format_money(wallet.balance(player.id)))
+                            .unwrap_or_default(),
+                        // The down state (with the respawn countdown).
+                        downed.copied(),
+                        wanted.map(|wanted| wanted.0.min(MAX_WANTED_LEVEL)),
+                    )
+                },
+            )
             .collect();
         rows.sort_by_key(|row| row.0 .0);
         egui::Area::new("mtt_hud_players".into())
@@ -231,6 +256,7 @@ fn overlay_ui_system(
                             surface,
                             money,
                             downed,
+                            wanted,
                         ) in rows
                         {
                             ui.horizontal(|ui| {
@@ -248,6 +274,26 @@ fn overlay_ui_system(
                                     .strong()
                                     .color(player_color),
                                 );
+                                if let Some(wanted) = wanted {
+                                    if wanted > 0 {
+                                        if let Some(texture) = wanted_star_texture {
+                                            ui.add(egui::Image::new((
+                                                texture,
+                                                egui::vec2(16.0 * scale, 16.0 * scale),
+                                            )));
+                                        }
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!("{wanted}/{MAX_WANTED_LEVEL}"))
+                                            .small()
+                                            .strong()
+                                            .color(if wanted > 0 {
+                                                egui::Color32::from_rgb(255, 205, 65)
+                                            } else {
+                                                egui::Color32::GRAY
+                                            }),
+                                    );
+                                }
                                 if settings.show_speedometer && !on_foot {
                                     let speed = settings.speed_unit.from_kmh(kmh);
                                     ui.label(

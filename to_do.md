@@ -30,10 +30,10 @@
 - [x] Add SWAT police officers (art added!). 3x times the health of normal police officers, and they carry semi automatic rifles. (Artwork Added) — done: SWAT use the new character and rifle art, with three times standard officer health.
 - [x] Fix severe frame drops when police are doing pathfinding (Mainly when going through trees or areas with lots of obstacles it drops to around ~50FPS for a few moments) — done: each frame now builds walkable static colliders once; pathfinding and movement narrow them to nearby obstacles instead of checking every map prop for every direction sample.
 - [x] Move game systems from `game/systems/` to under `game/src/` like alot of the game systems (no point having 2 seperate locations and stubs in the games `src/`, just have them all under `src/` instead.) — done: moved engine, gameplay, and renderer modules under `game/src/` and kept the existing crate-root module paths.
-- [ ] Fix even more severe frame drops when pathfinding (FPS drops to ~20 when there are about 15 police doing lots of pathfinding through trees.)
+- [ ] Fix even more severe frame drops when pathfinding (FPS drops to ~20 when there are about 15 police doing lots of pathfinding through trees.) (Now i think it might be the police officers *collisions* rather than pathfinding possibly?)
 - [x] Change police menu button from `CRTL + P` (Which opens the world editor anyway) to `o` and remove its menu bar option — done: `O` toggles the police menu, and the separate HUD button was removed.
 - [ ] Add player Customization menu (In the `c` customization menu, under a new `player` category.) So you can choose from diffrent player art. (Right now just the `cute_little_player_guy_small1.png` and `cute_little_player_guy_small2.png` :D)
-- [ ] Fix the gun art scaling issues (Machine gun, pistol, rifle). They are all squished and stretched and weird. Should be there original sizes and shapes.
+- [x] Fix the gun art scaling issues (Machine gun, pistol, rifle). They are all squished and stretched and weird. Should be there original sizes and shapes. — done: player machine guns and police pistols/rifles now preserve their source image proportions.
 - [x] Fix issue where when the player dies and the respawn countdown begins, if the player is on foot, they can still fire/use there machine gun. — done: firing is blocked at zero health and throughout the downed countdown.
 - [ ] Add ability for player to Surrender to police, which will remove player wanted level and police will stop shooting.
 - [ ] Add police capture functionality. Police will attempt to catch the player rather then shooting to kill. If they get close enough, there is a 60% chance they will capture the player. A cooldown after every capture attempt. they also have to be close enough to the player to capture them. Police will also adapt there force depending on player wanted level. low wanted level, they might not use weapons. higher player wanted level, they might ocasionally fire. very high wanted level and they will use lethal force.
@@ -41,7 +41,7 @@
 - [ ] Add diffrent police officer modes. 'patrol calm', 'patrol alert', 'patrol high alert', 'chase'. They will conduct diffrent actions depending on there current mode.
 - [ ] Add a police radar UI element. a black circle with a rotating line that slowly rotates, and any police nearby it detects will show a small green blip, which fades out until the next pass of the line. (Think WW2 radar style ish) Enable/Disable in configuration menu too.
 - [ ] Add new police officer types (new artwork added)
-- [ ] Add Wanted level display to HUD (wanted level star art added)
+- [x] Add Wanted level display to HUD (wanted level star art added) — done: player cards show the current wanted level and star icon when wanted.
 
 
 ## Misc (Rust):

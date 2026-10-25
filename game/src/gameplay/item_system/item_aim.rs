@@ -6,12 +6,10 @@
 //!
 //! Conventions (same world as driving/walking):
 //! - Angles are radians, `0.0` = +X, positive = counter-clockwise.
-//! - The gun art points LEFT (`-X`, i.e. angle PI) as drawn, so the sprite
-//!   rotation is `aim - PI` (see [`gun_rotation_for_aim`]).
+//! - The gun art points UP as drawn, so the sprite rotation is `aim - PI/2`
+//!   (see [`gun_rotation_for_aim`]).
 //! - The gun orbits the walker: its sprite sits at [`muzzle_pos`] half-way
 //!   out, bullets spawn at the full muzzle offset (see `item_projectile`).
-
-use std::f32::consts::PI;
 
 /// Resting-thumb slop for the right stick: shorter vectors keep the old aim.
 pub const AIM_STICK_DEADZONE: f32 = 0.25;
@@ -103,13 +101,13 @@ pub fn muzzle_tip_pos(hold_x: f32, hold_y: f32, aim: f32, forward: f32) -> (f32,
     )
 }
 
-/// Sprite `rotation.z` for the gun art, which points LEFT as drawn:
-/// `aim - PI` (aim right = spin the art half a turn).
+/// Sprite `rotation.z` for the gun art, whose barrel points UP as drawn:
+/// `aim - PI/2`.
 pub fn gun_rotation_for_aim(aim: f32) -> f32 {
     if !aim.is_finite() {
         return 0.0;
     }
-    aim - PI
+    aim - std::f32::consts::FRAC_PI_2
 }
 
 #[cfg(test)]
@@ -150,11 +148,11 @@ mod item_aim_tests {
     }
 
     #[test]
-    fn gun_art_rotation_compensates_left_facing() {
-        // Aiming right (+X) spins the left-facing art half a turn.
-        assert!((gun_rotation_for_aim(0.0) - -PI).abs() < 1e-6);
-        // Aiming left keeps the art as drawn.
-        assert!(gun_rotation_for_aim(PI).abs() < 1e-6);
+    fn gun_art_rotation_compensates_upward_facing() {
+        // The source art points up, so aim-right turns it a quarter-turn clockwise.
+        assert!((gun_rotation_for_aim(0.0) + FRAC_PI_2).abs() < 1e-6);
+        // Aiming up keeps the art as drawn.
+        assert!(gun_rotation_for_aim(FRAC_PI_2).abs() < 1e-6);
     }
 
     #[test]

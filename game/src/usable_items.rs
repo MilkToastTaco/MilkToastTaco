@@ -49,7 +49,9 @@ pub const IMPACT_EXPLOSION_FILE: &str = "2D/small_explosion1.png";
 
 // Display sizes, px. The gun rides at the walker's hip; bullets streak
 // short + thin (smaller so they read as tracers).
-pub const GUN_SIZE: Vec2 = Vec2::new(72.0, 28.0);
+// Keep the source art's 57:167 aspect ratio; rotation presents its long axis
+// horizontally in-game.
+pub const GUN_SIZE: Vec2 = Vec2::new(72.0 * 57.0 / 167.0, 72.0);
 pub const BULLET_SIZE: Vec2 = Vec2::new(8.0, 4.0);
 pub const BULLET_Z: f32 = 5.0;
 pub const GUN_Z: f32 = 4.0;
