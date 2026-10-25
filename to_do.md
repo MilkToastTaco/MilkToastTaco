@@ -33,7 +33,14 @@
 - [ ] Fix even more severe frame drops when pathfinding (FPS drops to ~20 when there are about 15 police doing lots of pathfinding through trees.)
 - [ ] Change police menu button from `CRTL + P` (Which opens the world editor anyway) to `o` and remove its menu bar option
 - [ ] Add player Customization menu (In the `c` customization menu, under a new `player` category.) So you can choose from diffrent player art. (Right now just the `cute_little_player_guy_small1.png` and `cute_little_player_guy_small2.png` :D)
-- [ ]   Fix the gun art scaling issues (Machine gun, pistol, rifle). They are all squished and stretched and weird. Should be there original sizes and shapes.
+- [ ] Fix the gun art scaling issues (Machine gun, pistol, rifle). They are all squished and stretched and weird. Should be there original sizes and shapes.
+- [ ] Fix issue where when the player dies and the respawn countdown begins, if the player is on foot, they can still fire/use there machine gun.
+- [ ] Add ability for player to Surrender to police, which will remove player wanted level and police will stop shooting.
+- [ ] Add police capture functionality. Police will attempt to catch the player rather then shooting to kill. If they get close enough, there is a 60% chance they will capture the player. A cooldown after every capture attempt. they also have to be close enough to the player to capture them. Police will also adapt there force depending on player wanted level. low wanted level, they might not use weapons. higher player wanted level, they might ocasionally fire. very high wanted level and they will use lethal force.
+- [ ] Add police officer line of sight. Right now police will chase the player to the end of the earth. Have police officers only be able to find the player when they see them. if they cant see the player, they go into 'patrol' mode and wander.
+- [ ] Add diffrent police officer modes. 'patrol calm', 'patrol alert', 'patrol high alert', 'chase'. They will conduct diffrent actions depending on there current mode.
+- [ ] Add a police radar UI element. a black circle with a rotating line that slowly rotates, and any police nearby it detects will show a small green blip, which fades out until the next pass of the line. (Think WW2 radar style ish) Enable/Disable in configuration menu too.
+- [ ] Change wanted level from a max of `10` to a max of `100`. So player wanted level can be more granular, between 0 and 100.
 
 
 ## Misc (Rust):
