@@ -40,8 +40,8 @@
 - [ ] Add police officer line of sight. Right now police will chase the player to the end of the earth. Have police officers only be able to find the player when they see them. if they cant see the player, they go into 'patrol' mode and wander.
 - [ ] Add diffrent police officer modes. 'patrol calm', 'patrol alert', 'patrol high alert', 'chase'. They will conduct diffrent actions depending on there current mode.
 - [ ] Add a police radar UI element. a black circle with a rotating line that slowly rotates, and any police nearby it detects will show a small green blip, which fades out until the next pass of the line. (Think WW2 radar style ish) Enable/Disable in configuration menu too.
-- [ ] Change wanted level from a max of `10` to a max of `100`. So player wanted level can be more granular, between 0 and 100.
 - [ ] Add new police officer types (new artwork added)
+- [ ] Add Wanted level display to HUD (wanted level star art added)
 
 
 ## Misc (Rust):
