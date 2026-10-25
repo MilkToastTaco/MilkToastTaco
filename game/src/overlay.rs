@@ -15,7 +15,6 @@ use crate::config::{ConfigMenuOpen, HudSettings};
 use crate::drive::DriveState;
 use crate::inventory::InventoryUiOpen;
 use crate::map_editor::EditorMode;
-use crate::police::PoliceMenuOpen;
 use crate::players::{
     MultiplayerMenuOpen, Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster,
 };
@@ -46,7 +45,6 @@ impl Plugin for OverlayPlugin {
                 overlay_ui_system,
                 vehicle_menu_system,
                 nametag_system,
-                police_button_system,
             ),
         );
     }
@@ -350,29 +348,6 @@ fn overlay_ui_system(
             });
     }
 
-    Ok(())
-}
-
-fn police_button_system(
-    mut police: ResMut<PoliceMenuOpen>,
-    mut contexts: EguiContexts,
-) -> Result {
-    let ctx = contexts.ctx_mut()?;
-    let viewport = ctx.viewport_rect();
-    egui::Area::new("mtt_police_button".into())
-        .fixed_pos(egui::pos2(viewport.right() - 12.0, viewport.top() + 54.0))
-        .pivot(egui::Align2::RIGHT_TOP)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(egui::Color32::from_black_alpha(190))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(6))
-                .show(ui, |ui| {
-                    if ui.button("Police (Ctrl+P)").clicked() {
-                        police.0 = !police.0;
-                    }
-                });
-        });
     Ok(())
 }
 

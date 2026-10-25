@@ -20,6 +20,7 @@
 use crate::avatar::AvatarMode;
 use crate::collision::WALKER_RADIUS;
 use crate::config::HudSettings;
+use crate::downed::Downed;
 use crate::item_system::item_aim::{
     aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim,
 };
@@ -372,6 +373,8 @@ fn fire_system(
             &crate::players::PlayerInputSource,
             &AvatarMode,
             &crate::walk::WalkState,
+            &PlayerStatus,
+            Option<&Downed>,
             &PlayerHotbar,
             &PlayerAim,
             &mut PlayerGun,
@@ -399,8 +402,11 @@ fn fire_system(
                 || ctx.egui_wants_pointer_input()
         })
         .unwrap_or(false);
-    for (player, source, avatar, walker, bar, aim, mut gun) in &mut players {
+    for (player, source, avatar, walker, status, downed, bar, aim, mut gun) in &mut players {
         gun.state.tick(dt);
+        if status.is_down() || downed.is_some() {
+            continue;
+        }
         let on_foot = avatar.on_foot();
         if !can_fire(&defs.0, &bar.hotbar, on_foot) {
             continue;

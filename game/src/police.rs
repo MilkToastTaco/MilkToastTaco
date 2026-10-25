@@ -1,9 +1,8 @@
 //! Wanted levels and pursuing police officers.
 //!
-//! Press Ctrl+P (or use the HUD button) to adjust a couch player's wanted
-//! level and spawn officers. Officers steer around world obstacles, aim a
-//! pistol at their assigned target, and fire projectiles that use the
-//! existing health/knockdown flow.
+//! Press `O` to adjust a couch player's wanted level and spawn officers.
+//! Officers steer around world obstacles, aim a pistol at their assigned
+//! target, and fire projectiles that use the existing health/knockdown flow.
 
 use crate::avatar::AvatarMode;
 use crate::collision::{resolve_circle, CollisionWorld, StaticShape, WALKER_RADIUS};
@@ -203,8 +202,7 @@ fn toggle_police_menu(
     mut contexts: EguiContexts,
 ) {
     if editor.as_ref().is_some_and(|mode| mode.active)
-        || !keys.just_pressed(KeyCode::KeyP)
-        || !(keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight))
+        || !keys.just_pressed(KeyCode::KeyO)
         || crate::input::typing_in_text_field(&mut contexts)
     {
         return;
@@ -234,7 +232,7 @@ fn police_menu_system(
     let mut spawn_for = None;
     let mut remove_all = false;
     let mut close = false;
-    egui::Window::new("Police — Ctrl+P")
+    egui::Window::new("Police — O")
         .id("mtt_police_menu".into())
         .default_size([390.0, 260.0])
         .max_size([480.0, 500.0])
