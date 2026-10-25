@@ -1,7 +1,7 @@
 //! Player inventory bridge + in-game UI (`inventory`).
 //!
 //! Bridges the data-driven sim (`crate::inventory_system`, i.e.
-//! `game/systems/gameplay/inventory_system/`) and the Bevy freeroam world:
+//! `game/src/gameplay/inventory_system/`) and the Bevy freeroam world:
 //! - [`ItemCatalog`] lists every `data/items.xml` def (id, name, weight…).
 //! - [`PlayerInventory`] is a per-player weight-checked sack component on
 //!   the player entity (see `crate::players`) — default 50 KG, spawns with

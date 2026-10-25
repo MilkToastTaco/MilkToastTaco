@@ -2,7 +2,7 @@
 
 > **Status:** shipped — 2026-10-22
 > **Where:** the Launcher (`launcher/src/main.rs`) + the save system
-> (`game/systems/engine/engine_save_manager.rs`)
+> (`game/src/engine/engine_save_manager.rs`)
 
 ---
 

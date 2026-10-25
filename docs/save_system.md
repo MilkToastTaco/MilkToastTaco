@@ -1,6 +1,6 @@
 # MTT Save System (Rust)
 
-Central save system for Milk Toast Taco (`game/systems/engine/engine_save_*.rs`).
+Central save system for Milk Toast Taco (`game/src/engine/engine_save_*.rs`).
 Every future MTT system persists through here — systems never touch disk directly.
 
 Rust port of the Python save stack (`archive/game_old/core/systems/save_manager.py`,

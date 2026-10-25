@@ -2,7 +2,7 @@
 
 Rust port of the Python radio layer (`archive/game_old/core/systems/radio.py`,
 documented in `docs/radio.md`). Lives at
-`game/systems/gameplay/radio_system/` (see `game/systems/systems_rules.md`:
+`game/src/gameplay/radio_system/` (see `game/src/systems_rules.md`:
 one folder per large system, files prefixed `radio_`):
 
 - `radio_defs.rs` — `data/radio.xml` loader (bands, channels, defaults).

@@ -1,6 +1,6 @@
 # Central Command Bus
 
-Decoupled system-to-system pub/sub in `game/systems/engine/engine_event_bus.rs`.
+Decoupled system-to-system pub/sub in `game/src/engine/engine_event_bus.rs`.
 Systems shout into the void with `emit()`/`post()`; other systems listen with
 `subscribe()`. Nobody imports anybody — the bus is the only shared dependency.
 

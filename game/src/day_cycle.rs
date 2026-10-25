@@ -2,7 +2,7 @@
 //!
 //! Owns the world time of day — deliberately separate from both the lights
 //! ([`crate::lighting`] reads this to place the sun) and the full calendar
-//! sim (`game/systems/gameplay/game_time_system/`, currently dormant and not
+//! sim (`game/src/gameplay/game_time_system/`, currently dormant and not
 //! compiled into the game). When that sim gets wired into the Bevy app, the
 //! bridge is one system: copy its calendar hour into [`TimeOfDay`] here and
 //! everything downstream (lighting included) follows with zero changes.

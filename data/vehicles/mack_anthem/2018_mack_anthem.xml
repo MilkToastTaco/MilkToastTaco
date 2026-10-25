@@ -12,7 +12,7 @@
     <description>Class 8 heavy-duty highway tractor with a 70-inch stand-up sleeper cab and Mack MP8 power.</description>
     <physics mass_kg="8600" top_speed_kmh="125" accel_ms2="2.2" brake_ms2="6.8" drag="0.55" />
     <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
-         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         via game/src/gameplay/vehicle_system/vehicle_arcade.rs):
          wheelbase_px = front-to-rear axle distance (turn radius = wheelbase / tan(lock));
          lateral_grip = body-velocity chase rate (low = drifty tail);
          sprite_scale = art size multiplier over 180x80 base;

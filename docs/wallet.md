@@ -3,7 +3,7 @@
 `game/src/wallet.rs` — the player's money.
 
 The money itself lives in the reusable bank/wallet sim
-(`game/systems/gameplay/bank_wallet_system/`): one balance per owner,
+(`game/src/gameplay/bank_wallet_system/`): one balance per owner,
 plus bank cards, term loans and membership fees. The game only ever
 touches it through the thin bridge in `game/src/wallet.rs`, so a future
 shop, fuel stop, wage or fine just calls `credit` / `debit` instead of
@@ -48,7 +48,7 @@ Each player card shows their balance next to the health and the speed
 
 ## Where the code lives
 
-- `game/systems/gameplay/bank_wallet_system/` — the sim (balances, cards,
+- `game/src/gameplay/bank_wallet_system/` — the sim (balances, cards,
   loans, fees, save state).
 - `game/src/wallet.rs` — the Bevy bridge: the `Wallet` resource, the
   owner mapping, `credit` / `debit` / `balance`, and the bus wiring.

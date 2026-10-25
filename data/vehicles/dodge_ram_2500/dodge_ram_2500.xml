@@ -4,7 +4,7 @@
     <description>Heavy-duty pickup truck. Great for towing and hauling.</description>
     <physics mass_kg="3200" top_speed_kmh="160" accel_ms2="4.0" brake_ms2="8.0" drag="0.45" />
     <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
-         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         via game/src/gameplay/vehicle_system/vehicle_arcade.rs):
          max_forward/max_reverse = top speeds, px/s;
          accel/brake = throttle/braking, px/s^2;
          rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;

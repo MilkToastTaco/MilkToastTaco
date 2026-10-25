@@ -50,42 +50,20 @@ pub mod walk;
 pub mod wallet;
 
 // The central event bus + save codec/registry/manager live under
-// `game/systems/engine/` (pure logic, no Bevy dependency). Wired here so
+// `game/src/engine/` (pure logic, no Bevy dependency). Wired here so
 // the Bevy game shares one process-wide bus: systems shout via
 // `EventBus::emit`/`post`, others listen via `subscribe`, and gameplay
 // sims plug their `EventSink`s in with `bus.event_sink("source")` —
 // nobody imports anybody.
-#[path = "../systems/engine/mod.rs"]
 pub mod engine;
+pub mod gameplay;
+pub mod renderer;
 
-// The data-driven vehicle sim lives under `game/systems/` (see
-// `game/systems/gameplay/vehicle_system/`). It is wired here so the Bevy
-// game can list real `data/vehicles/` defs, derive per-vehicle arcade
-// tuning + art, and offer in-game switching — no hardcoded truck.
-#[path = "../systems/gameplay/delivery_system/mod.rs"]
-pub mod delivery_system;
-#[path = "../systems/gameplay/vehicle_system/mod.rs"]
-pub mod vehicle_system;
-
-// The bank/wallet sim (balances, cards, loans) lives under
-// `game/systems/gameplay/bank_wallet_system/`. Wired here so the game
-// can pay players for deliveries and show their balance — the sim is
-// the reusable piece, `crate::wallet` is the thin Bevy bridge.
-#[path = "../systems/gameplay/bank_wallet_system/mod.rs"]
-pub mod bank_wallet_system;
-
-// The data-driven inventory sim lives under
-// `game/systems/gameplay/inventory_system/`. Wired here so the Bevy game
-// can list real `data/items.xml` defs and offer a weight-based player sack.
-#[path = "../systems/gameplay/inventory_system/mod.rs"]
-pub mod inventory_system;
-
-// The usable-item sim lives under
-// `game/systems/gameplay/item_system/` (hotbar, aim, guns, projectiles).
-// Wired here so the Bevy game can offer the 5-slot hotbar + mouse /
-// right-stick aiming from `data/usable_items.xml`.
-#[path = "../systems/gameplay/item_system/mod.rs"]
-pub mod item_system;
+// Keep the existing crate-root paths while grouping reusable systems under
+// `gameplay`.
+pub use gameplay::{
+    bank_wallet_system, delivery_system, inventory_system, item_system, vehicle_system,
+};
 
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};

@@ -124,7 +124,7 @@ The Bevy game (`mtt_game`) drives every `data/vehicles/` def top-down, so
 each vehicle also carries one optional `<arcade>` block with the driving
 physics (units are arcade pixels; full semantics in `game/src/drive.rs`,
 resolution + `<physics>` derivation fallback in
-`game/systems/gameplay/vehicle_system/vehicle_arcade.rs`).
+`game/src/gameplay/vehicle_system/vehicle_arcade.rs`).
 `<drive>` is accepted as an alias (`<arcade>` wins per-attribute); the
 block merges through `extends=` like everything else.
 

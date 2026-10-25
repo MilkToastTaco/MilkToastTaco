@@ -1,7 +1,7 @@
 //! Wallet bridge (`wallet`).
 //!
 //! The money in the game lives in the reusable bank/wallet sim
-//! (`game/systems/gameplay/bank_wallet_system/`): one balance per owner,
+//! (`game/src/gameplay/bank_wallet_system/`): one balance per owner,
 //! plus cards, loans and fees. This module is the Bevy side of it:
 //!
 //! - [`Wallet`] owns the sim and wires its event sink to the central bus

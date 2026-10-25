@@ -41,9 +41,9 @@ to the game when the eframe UI era was archived to `archive/game_eframe/`.
     world still collides and still exists).
   - `src/delivery.rs` — on-foot delivery interactions, offer UI, and map
     marker presentation; reusable job rules live under
-    `game/systems/gameplay/delivery_system/`.
+    `game/src/gameplay/delivery_system/`.
   - `src/wallet.rs` — the player's money: a thin bridge over the reusable
-    bank/wallet sim (`game/systems/gameplay/bank_wallet_system/`). One
+    bank/wallet sim (`game/src/gameplay/bank_wallet_system/`). One
     wallet per player; delivery payouts land here. See `docs/wallet.md`.
   - `src/downed.rs` — what happens at zero health: you go down, you cannot
     move, you pay the hospital fee and you come back at the start.

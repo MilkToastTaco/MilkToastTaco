@@ -2,7 +2,7 @@
 
 Delivery jobs are the first gameplay system built around placeable map
 locations. The reusable rules are in
-`game/systems/gameplay/delivery_system/`; `game/src/delivery.rs` bridges
+`game/src/gameplay/delivery_system/`; `game/src/delivery.rs` bridges
 those rules to Bevy player input, the World Editor, markers, and the job UI.
 
 ## Placing locations

@@ -9,7 +9,7 @@
   (`-- --vehicle <stem>` starts in that catalog vehicle).
 - Vehicle choosing: `src/vehicles.rs` builds the roster from the real
   `data/vehicles/` defs (per-vehicle `<arcade>` tuning via
-  `systems/gameplay/vehicle_system/vehicle_arcade.rs`, art with Ram
+  `src/gameplay/vehicle_system/vehicle_arcade.rs`, art with Ram
   top-down fallback); `V` or the top-bar `Vehicles` button opens the
   switcher menu (switching keeps position, zeroes speed).
 - Top-down driving: `src/drive.rs` (bicycle physics, pure + tested),
@@ -23,7 +23,7 @@
 - Unified input: `src/input.rs` — keyboard (WASD/arrows, `E`) plus gamepad
   (left stick steers/walks, triggers + stick-Y pedals, `A`/South hops
   in/out). Menus stay keyboard-only for now.
-- Inventory: `systems/gameplay/inventory_system/` (weight-based sack, no
+- Inventory: `src/gameplay/inventory_system/` (weight-based sack, no
   fixed slots — pure + tested, loads real `data/items.xml`) + `src/inventory.rs`
   (50 KG player sack, spawns with 2x bread loaf + 1x water bottle); `Tab` or
   the top-bar `Inventory` button opens the sack window (weight bar + carried
@@ -60,7 +60,7 @@
   24h wrap, auto-cycle + speed, paused in the editor). Lighting reads it;
   the dormant calendar sim can feed it later with one bridge system.
 - Event bus: `src/bus.rs` (`EventBusPlugin` + shared `BusResource`) over
-  `systems/engine/engine_event_bus.rs` — one pub/sub pipe every system
+  `src/engine/engine_event_bus.rs` — one pub/sub pipe every system
   shouts/listen through (`emit` now, `post` for end-of-frame, drained in
   `Last`). Gameplay sims plug their `EventSink`s in with
   `bus_sink_for(&bus.0, "source")`, so new features connect without

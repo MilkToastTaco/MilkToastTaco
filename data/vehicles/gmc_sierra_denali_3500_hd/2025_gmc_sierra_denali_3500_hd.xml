@@ -12,7 +12,7 @@
     <description>Heavy-duty luxury dually pickup powered by a 6.6L Duramax Turbo-Diesel V8 and Allison 10-speed transmission.</description>
     <physics mass_kg="3800" top_speed_kmh="165" accel_ms2="4.2" brake_ms2="8.5" drag="0.44" />
     <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
-         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         via game/src/gameplay/vehicle_system/vehicle_arcade.rs):
          wheelbase_px = front-to-rear axle distance (turn radius = wheelbase / tan(lock));
          lateral_grip = body-velocity chase rate (low = drifty tail);
          sprite_scale = art size multiplier over 180x80 base;

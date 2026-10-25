@@ -3,7 +3,7 @@
     <description>Utility side-by-side vehicle designed for performance and versatility.</description>
     <physics mass_kg="750" top_speed_kmh="80" accel_ms2="3.8" brake_ms2="8.5" drag="0.48" />
     <!-- Arcade top-down tuning (freeroam driving in game/src/drive.rs
-         via game/systems/gameplay/vehicle_system/vehicle_arcade.rs):
+         via game/src/gameplay/vehicle_system/vehicle_arcade.rs):
          max_forward/max_reverse = top speeds, px/s;
          accel/brake = throttle/braking, px/s^2;
          rolling_drag (px/s^2) + speed_drag (1/s) = coast-down;

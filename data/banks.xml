@@ -2,7 +2,7 @@
 <!--
     banks.xml — MTT Bank Catalog
     Loaded by game/core/systems/bank.py (Python, archived) and
-    game/systems/gameplay/bank_wallet_system/bank_wallet_defs.rs (Rust, canonical).
+    game/src/gameplay/bank_wallet_system/bank_wallet_defs.rs (Rust, canonical).
 
     Each <bank> is a joinable bank. All numeric values are per-bank config.
     - subscription_fee : monthly membership fee deducted from wallet (0 = free)

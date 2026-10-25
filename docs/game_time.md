@@ -1,7 +1,7 @@
 # Game Time System
 
 > **Status:** v1 — 2026-09-25
-> **Location:** `game/systems/gameplay/game_time_system/`
+> **Location:** `game/src/gameplay/game_time_system/`
 > **Bus topics:** `game.time_tick`, `game.time_scale_changed`, `game.time_skipped`
 
 ---

@@ -13,7 +13,7 @@ Egui ordering is irrelevant, the window draws in
 time of day: 24-hour wrap, auto-cycle + speed, `clock_label`, ticking paused
 while the Map Editor is open. `lighting` only reads `TimeOfDay` to place the
 sun — it owns no time. The full calendar sim under
-`game/systems/gameplay/game_time_system/` is dormant (not compiled into the
+`game/src/gameplay/game_time_system/` is dormant (not compiled into the
 game); when it gets wired into the Bevy app, the bridge is one system copying
 its calendar hour into `TimeOfDay` — lighting follows with zero changes.
 

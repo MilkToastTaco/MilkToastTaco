@@ -1,7 +1,7 @@
 //! Vehicle catalog + switching (`vehicles`).
 //!
 //! Bridges the data-driven sim (`crate::vehicle_system`, i.e.
-//! `game/systems/gameplay/vehicle_system/`) and the Bevy freeroam world:
+//! `game/src/gameplay/vehicle_system/`) and the Bevy freeroam world:
 //! - [`VehicleCatalog`] lists every `data/vehicles/*/*.xml` def with its
 //!   resolved arcade tuning ([`DriveParams`]) + top-down art path.
 //! - [`PlayerVehicle`] is the per-player vehicle state (one per player

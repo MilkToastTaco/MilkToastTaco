@@ -1,7 +1,7 @@
 # Bank + Wallet System
 
 > **Status:** v1 — 2026-09-26
-> **Location:** `game/systems/gameplay/bank_wallet_system/`
+> **Location:** `game/src/gameplay/bank_wallet_system/`
 > **Bus topics:** `bank.*` (11 topics) + legacy `economy.balance_changed`
 > **Catalog:** `data/banks.xml`
 

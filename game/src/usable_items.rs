@@ -1,6 +1,6 @@
 //! Usable-items Bevy bridge (`usable_items`).
 //!
-//! Renders the `item_system` sim (`game/systems/gameplay/item_system/`):
+//! Renders the `item_system` sim (`game/src/gameplay/item_system/`):
 //! - [`PlayerHotbar`] — per-player 5-slot bar (component on the player
 //!   entity, like bodies). Seeded with the machine gun in slot 1.
 //! - [`PlayerAim`] — per-player aim bearing (mouse world-delta for keyboard

@@ -1,6 +1,6 @@
 //! Central event-bus Bevy glue (`game/src/bus.rs`).
 //!
-//! The bus itself ([`EventBus`]) is pure logic under `game/systems/engine/`
+//! The bus itself ([`EventBus`]) is pure logic under `game/src/engine/`
 //! with no Bevy dependency. This module makes ONE shared instance available
 //! to every Bevy system as a [`Resource`](bevy::prelude::Resource), drains
 //! the deferred queue once per frame, and hands gameplay sims their

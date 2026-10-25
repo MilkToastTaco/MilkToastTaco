@@ -109,7 +109,7 @@
     <field name="dt" type="float" required="true" />
   </event>
 
-  <!-- Game time system (game/systems/gameplay/game_time_system/). -->
+  <!-- Game time system (game/src/gameplay/game_time_system/). -->
   <event topic="game.time_tick">
     <description>
       One game-time frame elapsed. Emitted every tick where game_dt &gt; 0.
@@ -326,7 +326,7 @@
     <field name="weight_kg" type="float" required="false" />
     <field name="volume_m3" type="float" required="false" />
   </event>
-  <!-- Delivery jobs (game/systems/gameplay/delivery_system/). -->
+  <!-- Delivery jobs (game/src/gameplay/delivery_system/). -->
   <event topic="delivery.job_accepted">
     <description>A player accepted a generated delivery job.</description>
     <field name="player_id" type="int" required="true" />
@@ -347,7 +347,7 @@
     <field name="payment" type="int" required="true" />
   </event>
 
-  <!-- Bank + wallet (game/systems/gameplay/bank_wallet_system/). -->
+  <!-- Bank + wallet (game/src/gameplay/bank_wallet_system/). -->
   <event topic="bank.balance_changed">
     <description>A finance owner's money snapshot changed (wallet, card debt, loan debt).</description>
     <field name="owner" type="str" required="true" />
@@ -445,7 +445,7 @@
     <field name="is_member" type="bool" required="true" />
   </event>
 
-  <!-- Save system (game/systems/engine/engine_save_manager.rs). -->
+  <!-- Save system (game/src/engine/engine_save_manager.rs). -->
   <event topic="save.profile_created">
     <description>A new save profile folder was created.</description>
     <field name="profile" type="str" required="true" />
