@@ -42,6 +42,9 @@
 - [ ] Add a police radar UI element. a black circle with a rotating line that slowly rotates, and any police nearby it detects will show a small green blip, which fades out until the next pass of the line. (Think WW2 radar style ish) Enable/Disable in configuration menu too.
 - [ ] Add new police officer types (new artwork added)
 - [x] Add Wanted level display to HUD (wanted level star art added) — done: player cards show the current wanted level and star icon when wanted.
+- [ ] Add Ammunition limits to players machine gun (Right now its infinite) Player has a limited ammount of bullets and also a limited firing ammount (Can only fire so many bullets before machine gun overheats and has a cooldown). Options in Configuration menu to tune cooldown times, enable infinate ammo, etc.
+- [ ] Add new traffic management props to world editor (Art added, just needs implementing as props in the world editor.)
+
 
 
 ## Misc (Rust):
