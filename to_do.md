@@ -44,6 +44,7 @@
 - [x] Add Wanted level display to HUD (wanted level star art added) — done: player cards show the current wanted level and star icon when wanted.
 - [ ] Add Ammunition limits to players machine gun (Right now its infinite) Player has a limited ammount of bullets and also a limited firing ammount (Can only fire so many bullets before machine gun overheats and has a cooldown). Options in Configuration menu to tune cooldown times, enable infinate ammo, etc.
 - [ ] Add new traffic management props to world editor (Art added, just needs implementing as props in the world editor.)
+- [ ] Add new non-lethal police weapons. (Taser, Artwork added) Does a very small ammount of damage, but makes the player walk 30% slower for 3 seconds.
 
 
 
