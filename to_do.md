@@ -46,7 +46,7 @@
 - [x] Add new traffic management props to world editor (Art added, just needs implementing as props in the world editor.) — done: added the police cone, two police barriers, and three road-works signs to the data-driven editor catalog with collision shapes.
 - [x] Add new non-lethal police weapons. (Taser, Artwork added) Does a very small ammount of damage, but makes the player walk 30% slower for 3 seconds. — done: selectable Taser officers fire the new Taser art, deal 2 damage, and slow on-foot players by 30% for 3 seconds; Taser use is available at any positive wanted level.
 - [x] Make the hotbar hide when in a vehicle and un-hide when on foot. — done: each player's hotbar row is drawn only while that player is on foot; the HUD toggle still controls it globally.
-- [ ] Make police radar speed configurable in the configuration menu.
+- [x] Make police radar speed configurable in the configuration menu. — done: the Police settings slider controls radar sweep duration and persists with settings and configuration presets.
 - [ ] Add a Police talking system. When the player fires any shots and police officers are nearby, a text bubble will appear above some police officers saying `shots fired!`. (Dialouge Bubble Artwork added!). a new category in the configuration menu for 'Dialouge'. In here you can configure dialouge fade speed (how long it stays for before fading out)
 - [ ] Add a police ROE system. When the players wanted level is low (1-2), the police will use non-lethal weapons (Tasers) exclusivly and attempt to catch the player. If the player fires any rounds (even if they dont hit the police officers) the police officers are authorized to use lethal force, and it will also instantly raise there wanted level by +5.
 

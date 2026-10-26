@@ -30,7 +30,6 @@ use egui::CornerRadius;
 use std::collections::HashMap;
 
 const POLICE_RADAR_RANGE: f32 = 1200.0;
-const POLICE_RADAR_SWEEP_SECONDS: f32 = 5.0;
 const POLICE_RADAR_BEAM_HALF_WIDTH: f32 = 0.08;
 
 #[derive(Clone, Copy)]
@@ -42,18 +41,31 @@ struct RadarBlip {
 #[derive(Default)]
 struct PoliceRadarState {
     sweep_angle: f32,
+    sweep_seconds: f32,
     blips: HashMap<u32, RadarBlip>,
 }
 
 impl PoliceRadarState {
-    fn update(&mut self, dt: f32, center: Vec2, officers: &[(u32, Vec2)]) {
+    fn update(
+        &mut self,
+        dt: f32,
+        sweep_seconds: f32,
+        center: Vec2,
+        officers: &[(u32, Vec2)],
+    ) {
+        let sweep_seconds = if sweep_seconds.is_finite() {
+            sweep_seconds.clamp(1.0, 20.0)
+        } else {
+            crate::police::PoliceSettings::default().radar_sweep_seconds
+        };
+        self.sweep_seconds = sweep_seconds;
         if dt > 0.0 {
             self.sweep_angle = (self.sweep_angle
-                + std::f32::consts::TAU * dt / POLICE_RADAR_SWEEP_SECONDS)
+                + std::f32::consts::TAU * dt / sweep_seconds)
                 .rem_euclid(std::f32::consts::TAU);
             self.blips.retain(|_, blip| {
                 blip.age += dt;
-                blip.age < POLICE_RADAR_SWEEP_SECONDS
+                blip.age < sweep_seconds
             });
         }
         for (id, pos) in officers {
@@ -169,6 +181,13 @@ fn overlay_ui_system(
                 .collect();
             hud_world.radar.update(
                 hud_world.time.delta_secs(),
+                hud_world
+                    .police_settings
+                    .as_ref()
+                    .map_or(
+                        crate::police::PoliceSettings::default().radar_sweep_seconds,
+                        |settings| settings.radar_sweep_seconds,
+                    ),
                 camera.translation.truncate(),
                 &officers,
             );
@@ -512,7 +531,7 @@ fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) 
         egui::Stroke::new(2.0 * scale, egui::Color32::from_rgb(90, 255, 125)),
     );
     for blip in state.blips.values() {
-        let fade = (1.0 - blip.age / POLICE_RADAR_SWEEP_SECONDS).clamp(0.0, 1.0);
+        let fade = (1.0 - blip.age / state.sweep_seconds.max(1.0)).clamp(0.0, 1.0);
         let alpha = (fade * 255.0) as u8;
         let offset = egui::vec2(blip.offset.x, -blip.offset.y) * (radius / POLICE_RADAR_RANGE);
         painter.circle_filled(
@@ -849,21 +868,31 @@ mod overlay_tests {
     #[test]
     fn radar_detects_nearby_officers_when_the_sweep_passes() {
         let mut radar = PoliceRadarState::default();
-        radar.update(1.25, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
+        radar.update(1.25, 5.0, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
         assert_eq!(radar.blips.len(), 1);
         assert_eq!(radar.blips[&7].age, 0.0);
 
-        radar.update(0.0, Vec2::ZERO, &[(8, Vec2::new(0.0, 1500.0))]);
+        radar.update(0.0, 5.0, Vec2::ZERO, &[(8, Vec2::new(0.0, 1500.0))]);
         assert_eq!(radar.blips.len(), 1, "off-range officers are not detected");
     }
 
     #[test]
     fn radar_blips_fade_out_and_expire_before_the_next_sweep() {
         let mut radar = PoliceRadarState::default();
-        radar.update(1.25, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
-        radar.update(4.9, Vec2::ZERO, &[]);
+        radar.update(1.25, 5.0, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
+        radar.update(4.9, 5.0, Vec2::ZERO, &[]);
         assert!(radar.blips[&7].age >= 4.9);
-        radar.update(0.2, Vec2::ZERO, &[]);
+        radar.update(0.2, 5.0, Vec2::ZERO, &[]);
         assert!(radar.blips.is_empty());
+    }
+
+    #[test]
+    fn radar_sweep_speed_changes_rotation_rate() {
+        let mut fast = PoliceRadarState::default();
+        let mut slow = PoliceRadarState::default();
+        fast.update(1.0, 2.0, Vec2::ZERO, &[]);
+        slow.update(1.0, 10.0, Vec2::ZERO, &[]);
+        assert!((fast.sweep_angle - std::f32::consts::PI).abs() < 1e-6);
+        assert!((slow.sweep_angle - std::f32::consts::TAU / 10.0).abs() < 1e-6);
     }
 }

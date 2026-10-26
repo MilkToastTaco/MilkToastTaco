@@ -71,10 +71,11 @@ impl WantedLevel {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PoliceMenuOpen(pub bool);
 
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct PoliceSettings {
     pub automatic_spawning: bool,
     pub show_radar: bool,
+    pub radar_sweep_seconds: f32,
 }
 
 impl Default for PoliceSettings {
@@ -82,7 +83,18 @@ impl Default for PoliceSettings {
         Self {
             automatic_spawning: false,
             show_radar: true,
+            radar_sweep_seconds: 5.0,
         }
+    }
+}
+
+impl PoliceSettings {
+    pub fn normalize(&mut self) {
+        self.radar_sweep_seconds = if self.radar_sweep_seconds.is_finite() {
+            self.radar_sweep_seconds.clamp(1.0, 20.0)
+        } else {
+            Self::default().radar_sweep_seconds
+        };
     }
 }
 
