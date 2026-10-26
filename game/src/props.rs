@@ -696,7 +696,7 @@ mod props_tests {
         // disk (otherwise the sprite is silently invisible — same rule as
         // the truck art test).
         let cat = load_props_catalog();
-        assert!(cat.len() >= 7, "expected shipped rows, got {}", cat.len());
+        assert!(cat.len() >= 14, "expected shipped rows, got {}", cat.len());
         assert!(cat.get("tree_medium_1").is_some());
         assert!(cat.get("bush_medium_1").is_some());
         assert!(cat.get("traffic_cone_small1").is_some());
@@ -709,6 +709,28 @@ mod props_tests {
             }
         );
         assert!(cat.get("road_arrow_white_1").is_some());
+        for id in [
+            "traffic_cone_police_small1",
+            "traffic_management_police_road_barrier1",
+            "traffic_management_police_road_barrier1_with_stop_text",
+            "traffic_management_sign_road_works_generic1",
+            "traffic_management_sign_road_works_ahead1",
+            "traffic_management_sign_end_of_road_works_generic1",
+        ] {
+            let prop = cat
+                .get(id)
+                .unwrap_or_else(|| panic!("missing traffic prop: {id}"));
+            assert!(prop.blocks_anything(), "traffic prop should collide: {id}");
+        }
+        assert_eq!(
+            cat.get("traffic_management_police_road_barrier1")
+                .expect("police barrier")
+                .collision,
+            PropCollision::Rect {
+                size: Vec2::new(112.0, 44.0),
+                offset: Vec2::new(0.0, -4.0),
+            }
+        );
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("game/ has a parent");

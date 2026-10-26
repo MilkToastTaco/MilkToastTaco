@@ -80,6 +80,50 @@
         blocks="vehicle,walk" solid="true"
         occluder_radius="0" z="1.5" />
 
+  <prop id="traffic_cone_police_small1" label="Traffic cone (police)"
+        asset="2D/world/objects/misc/traffic_cone_small1_police_version.png"
+        width="30" height="44"
+        collision="circle" radius="12" offset_x="0" offset_y="-8"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <prop id="traffic_management_police_road_barrier1" label="Police road barrier"
+        asset="2D/world/objects/misc/traffic_management_police_road_barrier1.png"
+        width="120" height="70"
+        collision="rect" rect_w="112" rect_h="44" offset_x="0" offset_y="-4"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <prop id="traffic_management_police_road_barrier1_with_stop_text"
+        label="Police road barrier (STOP)"
+        asset="2D/world/objects/misc/traffic_management_police_road_barrier1_with_stop_text.png"
+        width="120" height="78"
+        collision="rect" rect_w="112" rect_h="48" offset_x="0" offset_y="-4"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <prop id="traffic_management_sign_road_works_generic1" label="Road works sign"
+        asset="2D/world/objects/misc/traffic_management_sign_road_works_generic1.png"
+        width="74" height="100"
+        collision="circle" radius="12" offset_x="0" offset_y="-42"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <prop id="traffic_management_sign_road_works_ahead1" label="Road works ahead sign"
+        asset="2D/world/objects/misc/traffic_management_sign_road_works_ahead1.png"
+        width="74" height="100"
+        collision="circle" radius="12" offset_x="0" offset_y="-42"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
+  <prop id="traffic_management_sign_end_of_road_works_generic1"
+        label="End of road works sign"
+        asset="2D/world/objects/misc/traffic_management_sign_end_of_road_works_generic1.png"
+        width="74" height="100"
+        collision="circle" radius="12" offset_x="0" offset_y="-42"
+        blocks="vehicle,walk" solid="true"
+        occluder_radius="0" z="1.5" />
+
   <!-- Painted road arrow: pure decal, never blocks, never shadows. -->
   <prop id="road_arrow_white_1" label="Road arrow (white)"
         asset="2D/world/objects/misc/road_arrow_white_1.png"
