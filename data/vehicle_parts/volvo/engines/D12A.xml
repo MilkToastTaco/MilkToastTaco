@@ -2,7 +2,7 @@
 <!-- Volvo D12A — older 12.1L. Catalog-only in v1 (no stock vehicle). -->
 <part id="D12A" type="engine" manufacturer="volvo" name="Volvo D12A">
     <description>12.1L veteran. Cheap, simple, sips fuel.</description>
-    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md). -->
+    <!-- Simulator physics: ratings are COMPUTED (see archive/docs/python/engine_sim.md). -->
     <engine displacement_cc="12100" cylinders="6" compression_ratio="17.0"
             fuel_type="diesel" boost_ratio="2.6" />
 </part>

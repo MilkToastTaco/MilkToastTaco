@@ -2,7 +2,7 @@
 <!-- Volvo D17A — 17L straight-6. Stock on the 2020 FH (part="volvo/D17A"). -->
 <part id="D17A" type="engine" manufacturer="volvo" name="Volvo D17A">
     <description>17L straight-6 flagship, pulls houses.</description>
-    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md). -->
+    <!-- Simulator physics: ratings are COMPUTED (see archive/docs/python/engine_sim.md). -->
     <engine displacement_cc="17000" cylinders="6" compression_ratio="18.0"
             fuel_type="diesel" boost_ratio="2.5"
             mount="FH_T4" />

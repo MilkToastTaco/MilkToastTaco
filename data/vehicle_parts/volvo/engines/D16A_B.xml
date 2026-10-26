@@ -7,7 +7,7 @@
 -->
 <part id="D16A_B" type="engine" manufacturer="volvo" name="Volvo D16A/B">
     <description>16.1L big-bore six (covers A + B revisions).</description>
-    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md). -->
+    <!-- Simulator physics: ratings are COMPUTED (see archive/docs/python/engine_sim.md). -->
     <engine displacement_cc="16100" cylinders="6" compression_ratio="17.8"
             fuel_type="diesel" boost_ratio="2.6" />
 </part>

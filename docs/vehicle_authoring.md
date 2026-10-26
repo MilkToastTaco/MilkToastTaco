@@ -19,10 +19,9 @@ one vehicle doc, make it this one.
    what differs (or use `extends=` — see below).
 4. **Reference parts, don't paste stats**: `<engine part="volvo/D13B" />`
    instead of inline numbers. Inline attributes still work and override the
-   part (handy for de-tunes). `vehicle.compatible_parts` tells you what fits.
-5. **Validate**: run `vehicle.validate` (dev command) or
-   `pytest game/core/tests/test_vehicle_data.py`. Zero errors AND zero
-   warnings required — the suite enforces this on every file, including yours.
+   part (handy for de-tunes). `VehicleSystem::compatible_parts` queries fitment.
+5. **Validate**: run `cargo test -p mtt_game`. The vehicle-system tests
+   validate the shipped data tree and its references.
 
 ## Add a part in 3 steps (example: Volvo D13B)
 
@@ -40,7 +39,7 @@ one vehicle doc, make it this one.
 ```xml
 <part id="D13B" type="engine" manufacturer="volvo" name="Volvo D13B">
     <description>12.8L straight-6, the 2012 FH workhorse.</description>
-    <!-- Ratings are COMPUTED (see docs/engine_sim.md): physics in, figures out. -->
+    <!-- Ratings are COMPUTED (see ../archive/docs/python/engine_sim.md): physics in, figures out. -->
     <engine displacement_cc="12800" cylinders="6" compression_ratio="17.5"
             fuel_type="diesel" boost_ratio="2.7" />
 </part>
@@ -51,7 +50,7 @@ explicit `idle_rpm`/`redline_rpm` overrides (valvetrain-limited mills).
 Engine internals are their own parts (`starter`, `crankshaft`,
 `injectors`, `pistons`, `radiator` — same 3 steps, spec child named
 after the type) fitted as vehicle blocks; missing blocks mean stock
-built-in. `vehicle.engine_info` shows the computed result.
+built-in. `VehicleSystem::engine_info` shows the computed result.
 
 ## Fitment in depth (`fits_*` + mounts)
 
@@ -74,7 +73,7 @@ Two credentials, either grants fit (`is_compatible`):
 - **ids are forever**: vehicles `id`, parts `id` — renames orphan saves and
   break `part=` refs. Get it right on creation.
 - **Family = folder**: `data/vehicles/<family>/` groups model years;
-  `vehicle.list_defs family="volvo_fh"` lists one line.
+  `VehicleSystem::list_defs(Some("volvo_fh"), None)` lists one line.
 - **Years**: `year="2012"` (1886–2100); omit when unknown, never guess.
 - **Slashes never in filenames** (Windows): `D16A/B` became `D16A_B.xml`.
 - **One model, one file**: `volvo_fh/2012_volvo_fh.xml` + `2020_volvo_fh.xml`,
@@ -262,22 +261,18 @@ so the data is ready when those systems land. All three merge through
 | `max_tow_kg` | Rated towing capacity in kg | `>= 0` (`0` = not rated) |
 | `needs_license` | Licence class required (`B` car, `C` truck) | free text, empty = standard |
 
-## Add cargo in 3 steps
-1. **Cargo type**: `data/cargo/<category>/<name>.xml`, root
-   `<cargo id name category>` with exactly one `<bulk state density>` (m3,
-   no dimensions) or `<unit weight length width height>` (counted).
-2. **Capacity on the vehicle**: `<cargo volume="tipper" capacity_m3="15"
-   max_kg="15000" bed_length_m="5.0" bed_width_m="2.4" />` — volume kind
-   from `definitions.xml` decides the allowed classes; weight and space
-   bind independently; units must fit the bed.
-3. **Validate + test-load**: `vehicle.validate`, then
-   `vehicle.load`/`vehicle.cargo` on a spawn. Full rules: `docs/cargo.md`.
+## Cargo (legacy Python system)
+
+The Python load/unload system is not ported. The Rust vehicle sim currently
+exposes `VehicleSystem::set_cargo_weight` for payload weight supplied by an
+external system; it has no cargo catalog or load/unload commands. The
+historical cargo authoring guide is [archived](../archive/docs/python/cargo.md).
 
 ## Common validator errors (and the fix)
 
 | error | meaning | fix |
 |---|---|---|
-| `attr: <engine> has unknown attribute 'powre_kw'` | typo | correct the spelling (see `KNOWN_ATTRS` in `vehicle_validate.py`) |
+| `attr: <engine> has unknown attribute 'powre_kw'` | typo | correct the spelling (see `KNOWN_ATTRS` in `game/src/gameplay/vehicle_system/vehicle_validate.rs`) |
 | `part-ref: references unknown part 'volvo/D31B'` | typo'd ref or missing file | fix ref or add the part file |
 | `duplicate-id` | id taken | pick a unique id |
 | `fitment: ... does not fit (loader would drop it)` | turbo/diff whitelist rejects it | fit a compatible part or widen `fits_*` |

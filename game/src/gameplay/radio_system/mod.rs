@@ -1,7 +1,7 @@
 //! MTT radio system module root (`game/src/gameplay/radio_system/`).
 //!
 //! Rust port of `archive/game_old/core/systems/radio.py` (see
-//! `docs/radio.md`). Per `systems_rules.md` there are no sub-folders
+//! `docs/radio_rust.md`). Per `systems_rules.md` there are no sub-folders
 //! below this directory, and every file in here is prefixed with `radio_`
 //! so its purpose is obvious.
 //!

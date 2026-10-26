@@ -67,7 +67,7 @@ config. `vehicle.list_defs family="volvo_fh"` lists one line's years;
 Each `<vehicle>` carries one child block per subsystem (`physics`, `engine`,
 `fuel`, `transmission`, `drivetrain`, `wheels`, `tires`,
 `damage_weights`, ...). Blocks may be inline stats **or** a reference into
-the parts catalog (see `docs/vehicle_parts.md`), e.g.
+the parts catalog (see `vehicle_parts.md`), e.g.
 `<engine part="volvo/D13B" />` — the part file is the single source of
 truth, inline attributes override it. Missing blocks fall back to code
 defaults; unknown tags are ignored. Fuel types live in `definitions.xml`
@@ -95,7 +95,7 @@ separate family from the existing HD `dodge_ram_2500`.
 - Throttle accelerates toward top speed (drag tapers near the top);
   brake decelerates; no input coasts down. v1 has no reverse.
 - Power/torque/fuel figures come from the engine simulator
-  (`docs/engine_sim.md`) — displacement, compression, boost and the
+  (`engine_sim.md`) — displacement, compression, boost and the
   fitted internals (crankshaft/pistons/injectors) decide them, not
   hardcoded ratings. A fitted turbo scales acceleration
   (`power_scale = 1 + boost/100`) and fuel burn (`fuel_penalty_pct`);

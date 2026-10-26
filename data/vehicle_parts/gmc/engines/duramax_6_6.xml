@@ -2,7 +2,7 @@
 <!-- GMC Duramax 6.6L V8 Turbo-Diesel (L5P) -->
 <part id="duramax_6_6" type="engine" manufacturer="gmc" name="Duramax 6.6L V8 Turbo-Diesel">
     <description>6.6L V8 turbo diesel producing 470 hp and 975 lb-ft of torque.</description>
-    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md).
+    <!-- Simulator physics: ratings are COMPUTED (see archive/docs/python/engine_sim.md).
          Explicit redline: light-duty diesel valvetrain revs to 3400 RPM. -->
     <engine displacement_cc="6600" cylinders="8" compression_ratio="16.0"
             fuel_type="diesel" boost_ratio="2.5" redline_rpm="3400" idle_rpm="700" />

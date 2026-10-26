@@ -7,8 +7,8 @@ everyone and zooms out to keep the whole couch on screen.
 
 This doc covers what's live today plus the architecture contract every
 future system must follow so online / splitscreen land later without a
-rewrite. The long-term server-authority vision still lives in
-`docs/Multiplayer_system.md` — this is the foundation it will build on.
+rewrite. The long-term server-authority vision is preserved in
+`../archive/docs/python/Multiplayer_system.md`.
 
 ## Playing it
 

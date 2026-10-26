@@ -34,7 +34,7 @@
             steer_return_deg_s="300"
             sprite_scale="1.0" sprite_rotation_deg="-180" />
 
-    <!-- Simulator physics: ratings are COMPUTED (see docs/engine_sim.md).
+    <!-- Simulator physics: ratings are COMPUTED (see archive/docs/python/engine_sim.md).
          Explicit redline: family sedan valvetrain, not piston-speed. -->
     <engine displacement_cc="2000" cylinders="4" compression_ratio="10.5"
             fuel_type="petrol" boost_ratio="1.0" redline_rpm="6500" />

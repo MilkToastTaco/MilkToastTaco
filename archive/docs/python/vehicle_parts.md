@@ -44,7 +44,7 @@ Part file shape (spec child is named after the type; generic `<spec>` works too)
 ```xml
 <part id="D13B" type="engine" manufacturer="volvo" name="Volvo D13B">
     <description>12.8L straight-6, the 2012 FH workhorse.</description>
-    <!-- Ratings are COMPUTED (see docs/engine_sim.md): physics in, figures out. -->
+    <!-- Ratings are COMPUTED (see engine_sim.md): physics in, figures out. -->
     <engine displacement_cc="12800" cylinders="6" compression_ratio="17.5"
             fuel_type="diesel" boost_ratio="2.7" mount="FH_T4" />
 </part>
@@ -100,7 +100,7 @@ so dashboards keep working):
 | extras: `bsfc_gpkwh` / `bmep_bar` / `bte` / `rated_rpm` / `engine_source` | 186 / 23.4 / 0.45 / sim | dyno, mod shop |
 
 Full model (Otto efficiency, torque curve, thermal, starter gate):
-`docs/engine_sim.md`.
+`engine_sim.md`.
 
 ## Engine internals (`starter`, `crankshaft`, `injectors`, `pistons`) + `radiator`
 
@@ -193,7 +193,7 @@ every turbo file. Mount tags fix that — either credential grants fit:
   universal. Either credential suffices, so a new `mount="FH_T4"` engine
   fits the old turbo with zero turbo edits.
 - Mounts merge (union) across `extends=` chains.
-- Full rules + authoring steps: `docs/vehicle_authoring.md`.
+- Current authoring guide: `../../docs/vehicle_authoring.md`.
 
 ## Inheritance (`extends=`)
 
@@ -208,7 +208,7 @@ spec, fits and description, overriding per-attribute:
 
 `type` stays required; `manufacturer` defaults to the file's folder (not
 inherited); `aftermarket` inherits when set on the base. Chains and
-`part="none"` semantics mirror vehicles (see `docs/vehicle_authoring.md`).
+`part="none"` semantics mirror vehicles (see `../../docs/vehicle_authoring.md`).
 Missing targets and cycles load standalone (warn) and fail validation.
 
 ## Commands

@@ -34,7 +34,7 @@ Sub-component part blocks on the vehicle (all optional — absent means
 
 All five fit engines through the generic system (`fits_engine` /
 `fits_family` whitelists, `mount="..."` standards, `compatible_parts()`),
-exactly like turbos. See `docs/vehicle_parts.md`.
+exactly like turbos. See `vehicle_parts.md`.
 
 ## Model (v1, 4-stroke Otto/Diesel)
 
@@ -72,6 +72,6 @@ exactly like turbos. See `docs/vehicle_parts.md`.
 
 - `vehicle.engine_info def_id="2012_volvo_fh"` — ratings, curve, cooling,
   starter verdict, fitted sub-parts (+ live rpm/temp for instances).
-- Dyno (`tools/vehicle_dyno.py`): tach redline, torque/power and fuel
+- Dyno (`vehicle_dyno.py`): tach redline, torque/power and fuel
   all flow from the sim; `vehicle.get` carries `rpm`, `coolant_temp_c`,
   `coolant_state`, `engine_source`, `bsfc_gpkwh`.
