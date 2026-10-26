@@ -39,6 +39,8 @@ const FIRE_INTERVAL: f32 = 1.15;
 const CAPTURE_RANGE: f32 = 48.0;
 const CAPTURE_COOLDOWN: f32 = 3.0;
 const CAPTURE_SUCCESS_CHANCE: f32 = 0.6;
+const POLICE_SIGHT_RANGE: f32 = 1200.0;
+const PATROL_TARGET_REACHED_DISTANCE: f32 = 32.0;
 const BULLET_SPEED: f32 = 720.0;
 const BULLET_DAMAGE: f32 = 8.0;
 const BULLET_LIFETIME: f32 = 1.5;
@@ -78,6 +80,15 @@ pub enum PoliceOfficerType {
     Standard,
     Shield,
     Swat,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PoliceOfficerMode {
+    #[default]
+    PatrolCalm,
+    PatrolAlert,
+    PatrolHighAlert,
+    Chase,
 }
 
 impl PoliceOfficerType {
@@ -135,10 +146,13 @@ pub struct PoliceOfficer {
     pub aim: f32,
     pub target: Option<PlayerId>,
     pub officer_type: PoliceOfficerType,
+    pub mode: PoliceOfficerMode,
     pub health: f32,
     fire_cooldown: f32,
     capture_cooldown: f32,
     action_attempts: u32,
+    patrol_target: Vec2,
+    patrol_cooldown: f32,
 }
 
 impl PoliceOfficer {
@@ -392,10 +406,13 @@ fn spawn_officer(
                 aim,
                 target: None,
                 officer_type,
+                mode: PoliceOfficerMode::PatrolCalm,
                 health: officer_type.max_health(),
                 fire_cooldown: 0.25,
                 capture_cooldown: 0.0,
                 action_attempts: 0,
+                patrol_target: pos,
+                patrol_cooldown: 0.0,
             },
         ))
         .id();
@@ -518,32 +535,47 @@ impl WalkStaticIndex {
         statics: &[crate::collision::StaticCollider],
     ) -> Vec<crate::collision::StaticCollider> {
         let search_radius = POLICE_RADIUS * 5.0;
-        let min = Self::cell(pos - Vec2::splat(search_radius));
-        let max = Self::cell(pos + Vec2::splat(search_radius));
+        self.candidates_in_bounds(
+            pos - Vec2::splat(search_radius),
+            pos + Vec2::splat(search_radius),
+        )
+        .into_iter()
+        .filter_map(|index| {
+            let collider = statics[index];
+            let center = match collider.shape {
+                StaticShape::Circle { pos, .. } | StaticShape::Rect { pos, .. } => pos,
+            };
+            (center.distance_squared(pos) <= (search_radius + collider_radius(&collider)).powi(2))
+                .then_some(collider)
+        })
+        .collect()
+    }
+
+    fn line_of_sight(
+        &self,
+        start: Vec2,
+        end: Vec2,
+        statics: &[crate::collision::StaticCollider],
+    ) -> bool {
+        self.candidates_in_bounds(start.min(end), start.max(end))
+            .into_iter()
+            .all(|index| !segment_intersects_static(start, end, &statics[index]))
+    }
+
+    fn candidates_in_bounds(&self, min_pos: Vec2, max_pos: Vec2) -> Vec<usize> {
+        let min = Self::cell(min_pos);
+        let max = Self::cell(max_pos);
         let mut seen = HashSet::new();
         for x in min.0..=max.0 {
             for y in min.1..=max.1 {
                 if let Some(indices) = self.cells.get(&(x, y)) {
-                    for &index in indices {
-                        seen.insert(index);
-                    }
+                    seen.extend(indices.iter().copied());
                 }
             }
         }
         let mut candidates: Vec<_> = seen.into_iter().collect();
         candidates.sort_unstable();
         candidates
-            .into_iter()
-            .filter_map(|index| {
-                let collider = statics[index];
-                let center = match collider.shape {
-                    StaticShape::Circle { pos, .. } | StaticShape::Rect { pos, .. } => pos,
-                };
-                (center.distance_squared(pos)
-                    <= (search_radius + collider_radius(&collider)).powi(2))
-                .then_some(collider)
-            })
-            .collect()
     }
 
     fn cell(pos: Vec2) -> (i32, i32) {
@@ -551,6 +583,108 @@ impl WalkStaticIndex {
             (pos.x / WALK_GRID_CELL_SIZE).floor() as i32,
             (pos.y / WALK_GRID_CELL_SIZE).floor() as i32,
         )
+    }
+}
+
+fn segment_intersects_static(
+    start: Vec2,
+    end: Vec2,
+    collider: &crate::collision::StaticCollider,
+) -> bool {
+    match collider.shape {
+        StaticShape::Circle { pos, radius } => {
+            let segment = end - start;
+            let length_squared = segment.length_squared();
+            let closest = if length_squared <= f32::EPSILON {
+                start
+            } else {
+                start + segment * ((pos - start).dot(segment) / length_squared).clamp(0.0, 1.0)
+            };
+            closest.distance_squared(pos) <= radius * radius
+        }
+        StaticShape::Rect { pos, angle, half } => {
+            let local_start = rotate_vec(start - pos, -angle);
+            let local_end = rotate_vec(end - pos, -angle);
+            segment_intersects_aabb(local_start, local_end, half)
+        }
+    }
+}
+
+fn segment_intersects_aabb(start: Vec2, end: Vec2, half: Vec2) -> bool {
+    let segment = end - start;
+    let mut enter = 0.0_f32;
+    let mut exit = 1.0_f32;
+    for (origin, direction, extent) in [(start.x, segment.x, half.x), (start.y, segment.y, half.y)]
+    {
+        if direction.abs() <= f32::EPSILON {
+            if origin.abs() > extent {
+                return false;
+            }
+            continue;
+        }
+        let first = (-extent - origin) / direction;
+        let second = (extent - origin) / direction;
+        enter = enter.max(first.min(second));
+        exit = exit.min(first.max(second));
+        if enter > exit {
+            return false;
+        }
+    }
+    true
+}
+
+fn patrol_mode(highest_wanted_level: u8) -> PoliceOfficerMode {
+    match highest_wanted_level {
+        0 => PoliceOfficerMode::PatrolCalm,
+        1..=3 => PoliceOfficerMode::PatrolAlert,
+        _ => PoliceOfficerMode::PatrolHighAlert,
+    }
+}
+
+fn patrol_officer(
+    officer: &mut PoliceOfficer,
+    dt: f32,
+    index: &WalkStaticIndex,
+    statics: &[crate::collision::StaticCollider],
+) {
+    officer.patrol_cooldown = (officer.patrol_cooldown - dt).max(0.0);
+    if officer.patrol_cooldown <= 0.0
+        || officer.pos.distance_squared(officer.patrol_target)
+            <= PATROL_TARGET_REACHED_DISTANCE.powi(2)
+    {
+        let first_roll = behavior_roll(officer.id, PlayerId(0), officer.action_attempts);
+        let distance_roll = behavior_roll(
+            officer.id,
+            PlayerId(0),
+            officer.action_attempts.wrapping_add(1),
+        );
+        let duration_roll = behavior_roll(
+            officer.id,
+            PlayerId(0),
+            officer.action_attempts.wrapping_add(2),
+        );
+        officer.action_attempts = officer.action_attempts.wrapping_add(3);
+        officer.patrol_target = officer.pos
+            + Vec2::from_angle(first_roll * std::f32::consts::TAU)
+                * (120.0 + distance_roll * 180.0);
+        officer.patrol_cooldown = 3.0 + duration_roll * 4.0;
+    }
+
+    let speed = match officer.mode {
+        PoliceOfficerMode::PatrolCalm => POLICE_SPEED * 0.35,
+        PoliceOfficerMode::PatrolAlert => POLICE_SPEED * 0.55,
+        PoliceOfficerMode::PatrolHighAlert => POLICE_SPEED * 0.75,
+        PoliceOfficerMode::Chase => POLICE_SPEED,
+    };
+    let direction = steer_around_obstacles(officer.pos, officer.patrol_target, index, statics);
+    let desired = direction * speed;
+    let blend = 1.0 - (-POLICE_ACCELERATION / POLICE_SPEED * dt).exp();
+    officer.vel = officer.vel.lerp(desired, blend);
+    officer.pos += officer.vel * dt;
+    let nearby = index.nearby(officer.pos, statics);
+    officer.pos = resolve_circle(officer.pos, POLICE_RADIUS, &nearby);
+    if officer.vel.length_squared() > 4.0 {
+        officer.heading = turn_toward(officer.heading, officer.vel.to_angle(), 7.0 * dt);
     }
 }
 
@@ -699,11 +833,30 @@ fn police_officer_system(
             pos: if mode.on_foot() { walker.pos } else { car.pos },
         })
         .collect();
+    let highest_wanted_level = candidates
+        .iter()
+        .map(|candidate| candidate.level)
+        .max()
+        .unwrap_or(0);
     let mut captured = Vec::new();
     for (_, mut officer, mut transform) in &mut officers {
         officer.fire_cooldown = (officer.fire_cooldown - dt).max(0.0);
         officer.capture_cooldown = (officer.capture_cooldown - dt).max(0.0);
-        let target = choose_target(officer.pos, &candidates);
+        let previous_mode = officer.mode;
+        let visible_targets: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                officer.pos.distance_squared(candidate.pos) <= POLICE_SIGHT_RANGE.powi(2)
+                    && walk_index.line_of_sight(officer.pos, candidate.pos, &statics)
+            })
+            .collect();
+        let target = choose_target(officer.pos, &visible_targets);
+        officer.mode = if target.is_some() {
+            PoliceOfficerMode::Chase
+        } else {
+            patrol_mode(highest_wanted_level)
+        };
         officer.target = target.map(|target| target.id);
         if let Some(target) = target {
             let offset = target.pos - officer.pos;
@@ -765,7 +918,10 @@ fn police_officer_system(
             }
         } else {
             officer.target = None;
-            officer.vel = officer.vel.lerp(Vec2::ZERO, 1.0 - (-4.0 * dt).exp());
+            if previous_mode == PoliceOfficerMode::Chase {
+                officer.patrol_cooldown = 0.0;
+            }
+            patrol_officer(&mut officer, dt, &walk_index, &statics);
         }
         transform.translation.x = officer.pos.x;
         transform.translation.y = officer.pos.y;
@@ -1086,6 +1242,29 @@ mod tests {
     }
 
     #[test]
+    fn patrol_mode_tracks_wanted_level() {
+        assert_eq!(patrol_mode(0), PoliceOfficerMode::PatrolCalm);
+        assert_eq!(patrol_mode(1), PoliceOfficerMode::PatrolAlert);
+        assert_eq!(patrol_mode(3), PoliceOfficerMode::PatrolAlert);
+        assert_eq!(patrol_mode(4), PoliceOfficerMode::PatrolHighAlert);
+    }
+
+    #[test]
+    fn line_of_sight_is_blocked_by_walkable_static_props_only_in_path() {
+        let statics = vec![StaticCollider {
+            shape: StaticShape::Circle {
+                pos: Vec2::new(50.0, 0.0),
+                radius: 12.0,
+            },
+            blocks_vehicle: true,
+            blocks_walk: true,
+        }];
+        let index = WalkStaticIndex::new(&statics);
+        assert!(!index.line_of_sight(Vec2::ZERO, Vec2::new(100.0, 0.0), &statics));
+        assert!(index.line_of_sight(Vec2::ZERO, Vec2::new(100.0, 50.0), &statics));
+    }
+
+    #[test]
     fn police_officers_have_triple_player_health_and_damage_stops_at_zero() {
         let mut officer = PoliceOfficer {
             id: 0,
@@ -1095,10 +1274,13 @@ mod tests {
             aim: 0.0,
             target: None,
             officer_type: PoliceOfficerType::Standard,
+            mode: PoliceOfficerMode::PatrolCalm,
             health: POLICE_MAX_HEALTH,
             fire_cooldown: 0.0,
             capture_cooldown: 0.0,
             action_attempts: 0,
+            patrol_target: Vec2::ZERO,
+            patrol_cooldown: 0.0,
         };
         assert_eq!(POLICE_MAX_HEALTH, crate::status::MAX_HEALTH * 3.0);
         officer.take_damage(25.0);
