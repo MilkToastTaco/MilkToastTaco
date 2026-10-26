@@ -5,7 +5,7 @@
 //!   entity, like bodies). Seeded with the machine gun in slot 1.
 //! - [`PlayerAim`] — per-player aim bearing (mouse world-delta for keyboard
 //!   owners, right stick for pad owners). The gun orbits the walker.
-//! - [`PlayerGun`] — per-player fire-rate cooldown.
+//! - [`PlayerGun`] — per-player fire-rate, ammunition, and overheat state.
 //! - Gun sprite per player (orbits the walker, visible on foot while a gun
 //!   is highlighted) + bullet entities (visual-only flight, no damage yet).
 //! - Muzzle-flash light per bullet (the standing per-slot pop from
@@ -15,7 +15,7 @@
 //!   `RB` to switch, `LMB` / `RT` to fire on foot).
 //!
 //! Inventory tie-in: slots hold inventory `item_id`s and the panel shows the
-//! live sack count (`xN`); firing itself is infinite-ammo (locked scope).
+//! live sack count (`xN`) alongside the selected machine gun's ammo and heat.
 
 use crate::avatar::AvatarMode;
 use crate::collision::WALKER_RADIUS;
@@ -25,10 +25,11 @@ use crate::item_system::item_aim::{
     aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim,
 };
 use crate::item_system::item_defs::UsableItemDefs;
-use crate::item_system::item_gun::GunState;
+use crate::item_system::item_gun::{GunState, MachineGunSettings};
 use crate::item_system::item_hotbar::{Hotbar, HOTBAR_SLOTS};
 use crate::item_system::item_system::{
-    can_fire, fire_bullet, BULLET_FILE_FALLBACK, GUN_FILE_FALLBACK, MACHINE_GUN_ITEM_ID,
+    can_fire, fire_bullet_with_settings, BULLET_FILE_FALLBACK, GUN_FILE_FALLBACK,
+    MACHINE_GUN_ITEM_ID,
 };
 use crate::lighting::{DayNightCycle, MuzzleFlash, MUZZLE_FLASH_Z};
 use crate::players::{Player, PlayerId};
@@ -78,7 +79,7 @@ pub struct PlayerAim {
     pub angle: f32,
 }
 
-// One player's fire-rate cooldown. Component on the player.
+// One player's fire-rate, ammo, and overheat state. Component on the player.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct PlayerGun {
     pub state: GunState,
@@ -121,6 +122,7 @@ pub struct UsableItemsPlugin;
 impl Plugin for UsableItemsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup_usable_defs)
+            .init_resource::<MachineGunSettings>()
             .add_systems(
                 Update,
                 (
@@ -368,6 +370,7 @@ fn fire_system(
     editor: Option<Res<crate::map_editor::EditorMode>>,
     defs: Option<Res<UsableDefs>>,
     cycle: Option<Res<DayNightCycle>>,
+    machine_gun_settings: Res<MachineGunSettings>,
     mut flashes: Query<(&mut MuzzleFlash, &mut Transform, &mut PointLight2d)>,
     mut players: Query<
         (
@@ -439,7 +442,7 @@ fn fire_system(
         if !held && !edge {
             continue;
         }
-        if let Some(b) = fire_bullet(
+        if let Some(b) = fire_bullet_with_settings(
             &defs.0,
             &bar.hotbar,
             &mut gun.state,
@@ -450,6 +453,7 @@ fn fire_system(
             on_foot,
             held,
             edge,
+            &machine_gun_settings,
         ) {
             let ang = b.vel.1.atan2(b.vel.0);
             commands.spawn((
@@ -683,21 +687,22 @@ fn gun_render_system(
 // slots and live sack counts. Selection is deferred until after drawing.
 #[allow(clippy::too_many_arguments)]
 fn hotbar_ui_system(
-    mut players: Query<(&Player, &mut PlayerHotbar)>,
+    mut players: Query<(&Player, &mut PlayerHotbar, Option<&PlayerGun>)>,
     sacks: Query<(&Player, &crate::inventory::PlayerInventory)>,
     defs: Option<Res<UsableDefs>>,
     settings: Res<HudSettings>,
+    machine_gun_settings: Res<MachineGunSettings>,
     mut contexts: EguiContexts,
 ) -> Result {
     if players.is_empty() || !settings.show_hotbar {
         return Ok(());
     }
     // Owned snapshot for display (the UI closure borrows nothing live).
-    let mut rows: Vec<(PlayerId, Hotbar)> = players
+    let mut rows: Vec<(PlayerId, Hotbar, Option<GunState>)> = players
         .iter()
-        .map(|(p, bar)| (p.id, bar.hotbar.clone()))
+        .map(|(p, bar, gun)| (p.id, bar.hotbar.clone(), gun.map(|gun| gun.state)))
         .collect();
-    rows.sort_by_key(|(id, _)| id.0);
+    rows.sort_by_key(|(id, _, _)| id.0);
     let ctx = contexts.ctx_mut()?;
     let mut picks: Vec<(PlayerId, usize)> = Vec::new();
     let viewport = ctx.viewport_rect();
@@ -711,7 +716,7 @@ fn hotbar_ui_system(
                 .inner_margin(egui::Margin::same((10.0 * settings.scale) as i8))
                 .show(ui, |ui| {
                     ui.vertical(|ui| {
-                        for (id, bar) in &rows {
+                        for (id, bar, gun) in &rows {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new(format!("P{}", id.index() + 1))
@@ -777,6 +782,32 @@ fn hotbar_ui_system(
                                     }
                                 }
                             });
+                            if bar.selected_item() == Some(MACHINE_GUN_ITEM_ID) {
+                                if let Some(gun) = gun {
+                                    if machine_gun_settings.infinite_ammo {
+                                        ui.small("Ammo: infinite");
+                                    } else {
+                                        ui.small(format!(
+                                            "Ammo: {} / {}",
+                                            gun.ammo_remaining(&machine_gun_settings),
+                                            machine_gun_settings.ammo_capacity
+                                        ));
+                                    }
+                                    let heat_text = if gun.overheat_remaining() > 0.0 {
+                                        format!(
+                                            "Overheated: {:.1}s",
+                                            gun.overheat_remaining()
+                                        )
+                                    } else {
+                                        format!(
+                                            "Heat: {} / {}",
+                                            gun.shots_since_cooling(),
+                                            machine_gun_settings.shots_before_overheat
+                                        )
+                                    };
+                                    ui.small(heat_text);
+                                }
+                            }
                         }
                         if settings.show_controls {
                             ui.label(
@@ -792,7 +823,7 @@ fn hotbar_ui_system(
         });
     // Deferred click-selection on the live bars.
     for (id, slot) in picks {
-        for (p, mut bar) in &mut players {
+        for (p, mut bar, _) in &mut players {
             if p.id == id {
                 bar.hotbar.select(slot);
             }

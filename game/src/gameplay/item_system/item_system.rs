@@ -8,12 +8,13 @@
 //!
 //! House rules (locked with the player):
 //! - Guns fire **on foot only** (never from behind the wheel).
-//! - Ammo is **infinite** for now (no sack consumption on fire).
+//! - The player machine gun uses configurable ammo and overheat limits.
 //! - Bullets are **visual-only** (no damage/collision yet — `damage` and
 //!   `owner` ride along for the future combat pass).
 
 use super::item_defs::{UsableItemDefs, UsableKind};
 use super::item_hotbar::Hotbar;
+use super::item_gun::MachineGunSettings;
 use super::item_projectile::Projectile;
 use super::item_aim::{gun_hold_pos, muzzle_tip_pos};
 
@@ -59,6 +60,34 @@ pub fn fire_bullet(
     trigger_held: bool,
     trigger_edge: bool,
 ) -> Option<Projectile> {
+    fire_bullet_with_settings(
+        defs,
+        hotbar,
+        gun,
+        player_x,
+        player_y,
+        aim,
+        owner,
+        on_foot,
+        trigger_held,
+        trigger_edge,
+        &MachineGunSettings::default(),
+    )
+}
+
+pub fn fire_bullet_with_settings(
+    defs: &UsableItemDefs,
+    hotbar: &Hotbar,
+    gun: &mut super::item_gun::GunState,
+    player_x: f32,
+    player_y: f32,
+    aim: f32,
+    owner: u8,
+    on_foot: bool,
+    trigger_held: bool,
+    trigger_edge: bool,
+    machine_gun_settings: &MachineGunSettings,
+) -> Option<Projectile> {
     if !on_foot || !aim.is_finite() {
         return None;
     }
@@ -76,7 +105,12 @@ pub fn fire_bullet(
     if !want_shot {
         return None;
     }
-    if !gun.try_fire(tuning.fire_interval) {
+    let fired = if item_id == MACHINE_GUN_ITEM_ID {
+        gun.try_fire_with_limits(tuning.fire_interval, machine_gun_settings)
+    } else {
+        gun.try_fire(tuning.fire_interval)
+    };
+    if !fired {
         return None;
     }
     // Deterministic-ish spread without an RNG dependency: alternate sides
@@ -160,6 +194,38 @@ mod item_system_tests {
         gun.tick(0.12);
         let spray = fire_bullet(&defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false);
         assert!(spray.is_some());
+    }
+
+    #[test]
+    fn machine_gun_firing_obeys_overheat_limits() {
+        let defs = gun_defs();
+        let bar = Hotbar::with_starter(60);
+        let mut gun = GunState::new();
+        let settings = MachineGunSettings {
+            infinite_ammo: true,
+            shots_before_overheat: 1,
+            overheat_cooldown: 0.5,
+            ..MachineGunSettings::default()
+        };
+        assert!(
+            fire_bullet_with_settings(
+                &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
+            )
+            .is_some()
+        );
+        assert!(
+            fire_bullet_with_settings(
+                &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
+            )
+            .is_none()
+        );
+        gun.tick(settings.overheat_cooldown);
+        assert!(
+            fire_bullet_with_settings(
+                &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
+            )
+            .is_some()
+        );
     }
 
     #[test]

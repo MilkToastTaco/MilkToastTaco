@@ -24,7 +24,7 @@
 //! - [`item_defs`] — `data/usable_items.xml` loader (kinds, gun tuning, art)
 //! - [`item_hotbar`] — [`item_hotbar::Hotbar`] (5 slots, selection, assign)
 //! - [`item_aim`] — aim math (mouse world delta / right stick, muzzle, art)
-//! - [`item_gun`] — [`item_gun::GunState`] (fire-rate cooldown, pure)
+//! - [`item_gun`] — [`item_gun::GunState`] (fire-rate, ammo, and overheat state)
 //! - [`item_projectile`] — [`item_projectile::Projectile`] (bullets, pure)
 //! - [`item_system`] — thin orchestration (can-fire gates, shot builder)
 //! - [`item_validate`] — strict authoring-time checks for `usable_items.xml`

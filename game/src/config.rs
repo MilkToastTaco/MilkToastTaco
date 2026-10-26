@@ -32,6 +32,7 @@ use crate::engine::engine_save_codec::xml_escape;
 use crate::day_cycle::TimeSettings;
 // The view-distance preferences live with the culler (see `crate::culling`).
 use crate::culling::{CullingSettings, MAX_LOD_DISTANCE, MIN_LOD_DISTANCE};
+use crate::item_system::item_gun::MachineGunSettings;
 use crate::police::PoliceSettings;
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +205,7 @@ struct UserSettings {
     time: TimeSettings,
     view: CullingSettings,
     police: PoliceSettings,
+    machine_gun: MachineGunSettings,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -240,6 +242,7 @@ enum ConfigCategory {
     Time,
     View,
     Police,
+    Weapons,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -256,6 +259,7 @@ impl Plugin for ConfigPlugin {
             .init_resource::<TimeSettings>()
             .init_resource::<CullingSettings>()
             .init_resource::<PoliceSettings>()
+            .init_resource::<MachineGunSettings>()
             .init_resource::<ConfigMenuOpen>()
             .init_resource::<ConfigSaveStatus>()
             .init_resource::<ConfigPresets>()
@@ -303,6 +307,7 @@ fn load_user_settings(
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
     mut police: ResMut<PoliceSettings>,
+    mut machine_gun: ResMut<MachineGunSettings>,
     mut presets: ResMut<ConfigPresets>,
 ) {
     match load_configuration_presets() {
@@ -327,6 +332,7 @@ fn load_user_settings(
                 *time = loaded.time;
                 *view = loaded.view;
                 *police = loaded.police;
+                *machine_gun = loaded.machine_gun;
                 return;
             }
             None => warn!("Could not parse settings file: {}", path.display()),
@@ -356,6 +362,7 @@ fn load_user_settings(
                 time: TimeSettings::default(),
                 view: CullingSettings::default(),
                 police: PoliceSettings::default(),
+                machine_gun: MachineGunSettings::default(),
             };
             loaded.normalize();
             *hud = loaded.hud;
@@ -364,6 +371,7 @@ fn load_user_settings(
             *time = loaded.time;
             *view = loaded.view;
             *police = loaded.police;
+            *machine_gun = loaded.machine_gun;
             bevy::log::info!(
                 "Migrated legacy settings from {} — the new file is settings.xml",
                 legacy.display()
@@ -380,6 +388,7 @@ impl UserSettings {
         self.vehicle_handling.normalize();
         self.time.normalize();
         self.view.normalize();
+        self.machine_gun.normalize();
     }
 }
 
@@ -438,6 +447,8 @@ fn save_configuration_presets(presets: &BTreeMap<String, UserSettings>) -> io::R
 //     <time start_hour="10" day_minutes="6" auto_cycle="true" />
 //     <view cull_distant="true" view_distance="3000" />
 //     <police automatic_spawning="false" show_radar="true" />
+//     <machine_gun infinite_ammo="false" ammo_capacity="240"
+//          shots_before_overheat="40" overheat_cooldown="2.0" />
 //   </settings>
 //
 // Hand-rolled so the file stays readable (and editable) by hand, and so
@@ -460,13 +471,15 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
     let time = &settings.time;
     let view = &settings.view;
     let police = &settings.police;
+    let machine_gun = &settings.machine_gun;
     format!(
         "  <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
          \x20 <player art=\"{}\" />\n\
          \x20 <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
          \x20 <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
          \x20 <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
-         \x20 <police automatic_spawning=\"{}\" show_radar=\"{}\" />\n",
+         \x20 <police automatic_spawning=\"{}\" show_radar=\"{}\" />\n\
+         \x20 <machine_gun infinite_ammo=\"{}\" ammo_capacity=\"{}\" shots_before_overheat=\"{}\" overheat_cooldown=\"{}\" />\n",
         hud.show_speedometer,
         hud.show_hotbar,
         hud.show_health,
@@ -500,6 +513,10 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
         view.lod_distance,
         police.automatic_spawning,
         police.show_radar,
+        machine_gun.infinite_ammo,
+        machine_gun.ammo_capacity,
+        machine_gun.shots_before_overheat,
+        machine_gun.overheat_cooldown,
     )
 }
 
@@ -627,6 +644,22 @@ fn settings_from_node(root: roxmltree::Node) -> UserSettings {
         );
         settings.police.show_radar = attr_bool(node, "show_radar", settings.police.show_radar);
     }
+    if let Some(node) = root.children().find(|n| n.has_tag_name("machine_gun")) {
+        settings.machine_gun.infinite_ammo =
+            attr_bool(node, "infinite_ammo", settings.machine_gun.infinite_ammo);
+        settings.machine_gun.ammo_capacity =
+            attr_u32(node, "ammo_capacity", settings.machine_gun.ammo_capacity);
+        settings.machine_gun.shots_before_overheat = attr_u32(
+            node,
+            "shots_before_overheat",
+            settings.machine_gun.shots_before_overheat,
+        );
+        settings.machine_gun.overheat_cooldown = attr_f32(
+            node,
+            "overheat_cooldown",
+            settings.machine_gun.overheat_cooldown,
+        );
+    }
     settings
 }
 
@@ -659,6 +692,19 @@ fn attr_f32(node: roxmltree::Node, name: &str, fallback: f32) -> f32 {
     }
 }
 
+fn attr_u32(node: roxmltree::Node, name: &str, fallback: u32) -> u32 {
+    let Some(raw) = node.attribute(name) else {
+        return fallback;
+    };
+    match raw.trim().parse::<u32>() {
+        Ok(value) => value,
+        _ => {
+            warn!("settings: '{raw}' is not a positive integer for '{name}' — using the default");
+            fallback
+        }
+    }
+}
+
 fn attr_string(node: roxmltree::Node, name: &str) -> Option<String> {
     node.attribute(name).map(|raw| raw.trim().to_string())
 }
@@ -674,6 +720,7 @@ fn config_menu_system(
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
     mut police: ResMut<PoliceSettings>,
+    mut machine_gun: ResMut<MachineGunSettings>,
     mut open: ResMut<ConfigMenuOpen>,
     mut category: ResMut<ConfigCategory>,
     mut save_status: ResMut<ConfigSaveStatus>,
@@ -695,6 +742,7 @@ fn config_menu_system(
         time: *time,
         view: view.clone(),
         police: police.clone(),
+        machine_gun: *machine_gun,
     };
     let preset_names = presets.entries.keys().cloned().collect::<Vec<_>>();
     if open.0 {
@@ -737,6 +785,7 @@ fn config_menu_system(
                                 *time = loaded.time;
                                 *view = loaded.view;
                                 *police = loaded.police;
+                                *machine_gun = loaded.machine_gun;
                                 changed = true;
                                 presets.status = Some("Configuration preset loaded.".to_string());
                             }
@@ -844,6 +893,12 @@ fn config_menu_system(
                             .clicked()
                         {
                             *category = ConfigCategory::Police;
+                        }
+                        if ui
+                            .selectable_label(*category == ConfigCategory::Weapons, "Weapons")
+                            .clicked()
+                        {
+                            *category = ConfigCategory::Weapons;
                         }
                     });
                     ui.separator();
@@ -1125,6 +1180,45 @@ fn config_menu_system(
                                     .checkbox(&mut police.show_radar, "Show police radar")
                                     .changed();
                             }
+                            ConfigCategory::Weapons => {
+                                ui.heading("Weapons");
+                                ui.label("Tune player machine-gun ammunition and overheating.");
+                                ui.separator();
+                                changed |= ui
+                                    .checkbox(&mut machine_gun.infinite_ammo, "Infinite ammo")
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut machine_gun.ammo_capacity,
+                                            1..=1200,
+                                        )
+                                        .text("Ammo capacity"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut machine_gun.shots_before_overheat,
+                                            1..=100,
+                                        )
+                                        .text("Shots before overheat"),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut machine_gun.overheat_cooldown,
+                                            0.5..=10.0,
+                                        )
+                                        .text("Overheat cooldown (seconds)"),
+                                    )
+                                    .changed();
+                                if ui.button("Reset weapon settings to defaults").clicked() {
+                                    *machine_gun = MachineGunSettings::default();
+                                    changed = true;
+                                }
+                            }
                         }
                         if let Some(message) = &save_status.0 {
                             ui.separator();
@@ -1143,6 +1237,7 @@ fn config_menu_system(
         handling.normalize();
         time.normalize();
         view.normalize();
+        machine_gun.normalize();
         *pending_save = true;
     }
     if *pending_save && !ctx.input(|input| input.pointer.any_down()) {
@@ -1153,6 +1248,7 @@ fn config_menu_system(
             time: *time,
             view: view.clone(),
             police: police.clone(),
+            machine_gun: *machine_gun,
         };
         match save_user_settings(&user_settings) {
             Ok(()) => save_status.0 = Some("Settings saved.".to_string()),
@@ -1246,6 +1342,12 @@ mod tests {
                 automatic_spawning: true,
                 show_radar: false,
             },
+            machine_gun: MachineGunSettings {
+                infinite_ammo: true,
+                ammo_capacity: 800,
+                shots_before_overheat: 65,
+                overheat_cooldown: 4.0,
+            },
         };
         let xml = settings_to_xml(&original);
         assert!(xml.contains("<settings"));
@@ -1267,6 +1369,11 @@ mod tests {
             vehicle_handling: VehicleHandlingSettings {
                 mode: HandlingMode::Arcade,
                 coasting_deceleration: 1.25,
+                ..default()
+            },
+            machine_gun: MachineGunSettings {
+                ammo_capacity: 600,
+                shots_before_overheat: 70,
                 ..default()
             },
             ..default()
@@ -1341,6 +1448,7 @@ mod tests {
         );
         assert_eq!(settings.time, TimeSettings::default());
         assert_eq!(settings.police, PoliceSettings::default());
+        assert_eq!(settings.machine_gun, MachineGunSettings::default());
     }
 
     #[test]
@@ -1360,6 +1468,33 @@ mod tests {
         assert_eq!(
             settings_from_xml(malformed).unwrap().police,
             PoliceSettings::default()
+        );
+    }
+
+    #[test]
+    fn machine_gun_settings_round_trip_and_invalid_values_fall_back() {
+        let settings = UserSettings {
+            machine_gun: MachineGunSettings {
+                infinite_ammo: true,
+                ammo_capacity: 900,
+                shots_before_overheat: 75,
+                overheat_cooldown: 3.5,
+            },
+            ..default()
+        };
+        let xml = settings_to_xml(&settings);
+        assert!(xml.contains(
+            r#"<machine_gun infinite_ammo="true" ammo_capacity="900" shots_before_overheat="75" overheat_cooldown="3.5" />"#
+        ));
+        assert_eq!(
+            settings_from_xml(&xml).unwrap().machine_gun,
+            settings.machine_gun
+        );
+
+        let malformed = r#"<settings><machine_gun infinite_ammo="sometimes" ammo_capacity="none" shots_before_overheat="nope" overheat_cooldown="nope" /></settings>"#;
+        assert_eq!(
+            settings_from_xml(malformed).unwrap().machine_gun,
+            MachineGunSettings::default()
         );
     }
 
