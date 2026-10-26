@@ -13,6 +13,7 @@ use crate::status::PlayerStatus;
 use crate::walk::WalkState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use std::collections::{HashMap, HashSet};
 
 pub const POLICE_BODY_FILE: &str = "2D/characters/cute_little_police_guy1.png";
 pub const POLICE_SHIELD_BODY_FILE: &str = "2D/characters/cute_little_police_guy_with_shield1.png";
@@ -39,6 +40,7 @@ const BULLET_SPEED: f32 = 720.0;
 const BULLET_DAMAGE: f32 = 8.0;
 const BULLET_LIFETIME: f32 = 1.5;
 const POLICE_BULLET_RADIUS: f32 = 4.0;
+const WALK_GRID_CELL_SIZE: f32 = 256.0;
 const MUZZLE_FORWARD: f32 = 34.0;
 const MUZZLE_LEFT: f32 = 11.0;
 const HEALTH_BAR_SIZE: Vec2 = Vec2::new(44.0, 5.0);
@@ -443,33 +445,83 @@ fn collider_radius(collider: &crate::collision::StaticCollider) -> f32 {
     }
 }
 
-fn nearby_walk_statics(
-    pos: Vec2,
-    statics: &[crate::collision::StaticCollider],
-) -> Vec<crate::collision::StaticCollider> {
-    statics
-        .iter()
-        .copied()
-        .filter(|collider| {
+#[derive(Default)]
+struct WalkStaticIndex {
+    cells: HashMap<(i32, i32), Vec<usize>>,
+}
+
+impl WalkStaticIndex {
+    fn new(statics: &[crate::collision::StaticCollider]) -> Self {
+        let mut index = Self::default();
+        for (static_index, collider) in statics.iter().enumerate() {
             let center = match collider.shape {
                 StaticShape::Circle { pos, .. } | StaticShape::Rect { pos, .. } => pos,
             };
-            center.distance_squared(pos)
-                <= (POLICE_RADIUS * 5.0 + collider_radius(collider)).powi(2)
-        })
-        .collect()
+            let radius = collider_radius(collider);
+            let min = Self::cell(Vec2::splat(-radius) + center);
+            let max = Self::cell(Vec2::splat(radius) + center);
+            for x in min.0..=max.0 {
+                for y in min.1..=max.1 {
+                    index.cells.entry((x, y)).or_default().push(static_index);
+                }
+            }
+        }
+        index
+    }
+
+    fn nearby(
+        &self,
+        pos: Vec2,
+        statics: &[crate::collision::StaticCollider],
+    ) -> Vec<crate::collision::StaticCollider> {
+        let search_radius = POLICE_RADIUS * 5.0;
+        let min = Self::cell(pos - Vec2::splat(search_radius));
+        let max = Self::cell(pos + Vec2::splat(search_radius));
+        let mut seen = HashSet::new();
+        for x in min.0..=max.0 {
+            for y in min.1..=max.1 {
+                if let Some(indices) = self.cells.get(&(x, y)) {
+                    for &index in indices {
+                        seen.insert(index);
+                    }
+                }
+            }
+        }
+        let mut candidates: Vec<_> = seen.into_iter().collect();
+        candidates.sort_unstable();
+        candidates
+            .into_iter()
+            .filter_map(|index| {
+                let collider = statics[index];
+                let center = match collider.shape {
+                    StaticShape::Circle { pos, .. } | StaticShape::Rect { pos, .. } => pos,
+                };
+                (center.distance_squared(pos)
+                    <= (search_radius + collider_radius(&collider)).powi(2))
+                .then_some(collider)
+            })
+            .collect()
+    }
+
+    fn cell(pos: Vec2) -> (i32, i32) {
+        (
+            (pos.x / WALK_GRID_CELL_SIZE).floor() as i32,
+            (pos.y / WALK_GRID_CELL_SIZE).floor() as i32,
+        )
+    }
 }
 
 fn steer_around_obstacles(
     pos: Vec2,
     target: Vec2,
+    index: &WalkStaticIndex,
     statics: &[crate::collision::StaticCollider],
 ) -> Vec2 {
     let delta = target - pos;
     let Some(goal) = delta.try_normalize() else {
         return Vec2::ZERO;
     };
-    let nearby = nearby_walk_statics(pos, statics);
+    let nearby = index.nearby(pos, statics);
     if nearby.is_empty() {
         return goal;
     }
@@ -499,11 +551,17 @@ fn rotate_vec(vector: Vec2, angle: f32) -> Vec2 {
 fn resolve_officer_collisions(
     positions: &mut [Vec2],
     radius: f32,
-    statics: &[crate::collision::StaticCollider],
+    statics: &[Vec<crate::collision::StaticCollider>],
 ) {
+    let directions: Vec<_> = (0..16)
+        .map(|step| Vec2::from_angle(step as f32 * std::f32::consts::TAU / 16.0))
+        .collect();
     for _ in 0..8 {
-        for pos in positions.iter_mut() {
-            *pos = resolve_circle(*pos, radius, statics);
+        let mut moved = false;
+        for (index, pos) in positions.iter_mut().enumerate() {
+            let fixed = resolve_circle(*pos, radius, &statics[index]);
+            moved |= fixed != *pos;
+            *pos = fixed;
         }
         for first in 0..positions.len() {
             for second in (first + 1)..positions.len() {
@@ -516,24 +574,22 @@ fn resolve_officer_collisions(
                     let original_first = positions[first];
                     let original_second = positions[second];
                     let mut best_first =
-                        resolve_circle(original_first + push * 0.5, radius, statics);
+                        resolve_circle(original_first + push * 0.5, radius, &statics[first]);
                     let mut best_second =
-                        resolve_circle(original_second - push * 0.5, radius, statics);
+                        resolve_circle(original_second - push * 0.5, radius, &statics[second]);
                     let mut best_distance = best_first.distance(best_second);
                     if best_distance < radius * 2.0 - 0.01 {
                         let separation = push.length();
-                        for step in 0..16 {
-                            let direction =
-                                Vec2::from_angle(step as f32 * std::f32::consts::TAU / 16.0);
+                        for direction in &directions {
                             let candidate_first = resolve_circle(
-                                original_first + direction * (separation * 0.5),
+                                original_first + *direction * (separation * 0.5),
                                 radius,
-                                statics,
+                                &statics[first],
                             );
                             let candidate_second = resolve_circle(
-                                original_second - direction * (separation * 0.5),
+                                original_second - *direction * (separation * 0.5),
                                 radius,
-                                statics,
+                                &statics[second],
                             );
                             let distance = candidate_first.distance(candidate_second);
                             if distance > best_distance {
@@ -543,14 +599,18 @@ fn resolve_officer_collisions(
                             }
                         }
                     }
+                    moved |= best_first != original_first || best_second != original_second;
                     positions[first] = best_first;
                     positions[second] = best_second;
                 }
             }
         }
+        if !moved {
+            break;
+        }
     }
-    for pos in positions {
-        *pos = resolve_circle(*pos, radius, statics);
+    for (index, pos) in positions.iter_mut().enumerate() {
+        *pos = resolve_circle(*pos, radius, &statics[index]);
     }
 }
 
@@ -583,6 +643,7 @@ fn police_officer_system(
         .as_deref()
         .map(CollisionWorld::walk_statics)
         .unwrap_or_default();
+    let walk_index = WalkStaticIndex::new(&statics);
     let candidates: Vec<TargetInfo> = players
         .iter()
         .filter(|(_, _, _, _, wanted, status, downed)| {
@@ -603,14 +664,14 @@ fn police_officer_system(
             let distance = offset.length();
             officer.aim = offset.to_angle();
             if distance > ENGAGE_RANGE {
-                let nearby = nearby_walk_statics(officer.pos, &statics);
-                let direction = steer_around_obstacles(officer.pos, target.pos, &nearby);
+                let direction =
+                    steer_around_obstacles(officer.pos, target.pos, &walk_index, &statics);
                 let desired = direction * POLICE_SPEED;
                 let blend = 1.0 - (-POLICE_ACCELERATION / POLICE_SPEED * dt).exp();
                 officer.vel = officer.vel.lerp(desired, blend);
                 let velocity = officer.vel;
                 officer.pos += velocity * dt;
-                let nearby = nearby_walk_statics(officer.pos, &statics);
+                let nearby = walk_index.nearby(officer.pos, &statics);
                 officer.pos = resolve_circle(officer.pos, POLICE_RADIUS, &nearby);
                 if officer.vel.length_squared() > 4.0 {
                     let movement = officer.vel.to_angle();
@@ -655,8 +716,13 @@ fn police_collision_system(
         .as_deref()
         .map(CollisionWorld::walk_statics)
         .unwrap_or_default();
+    let walk_index = WalkStaticIndex::new(&statics);
+    let local_statics: Vec<_> = snapshots
+        .iter()
+        .map(|(_, pos)| walk_index.nearby(*pos, &statics))
+        .collect();
     let mut positions: Vec<Vec2> = snapshots.iter().map(|(_, pos)| *pos).collect();
-    resolve_officer_collisions(&mut positions, POLICE_RADIUS, &statics);
+    resolve_officer_collisions(&mut positions, POLICE_RADIUS, &local_statics);
     for ((entity, _), pos) in snapshots.iter_mut().zip(positions) {
         let (_, mut officer, mut transform) = officers
             .get_mut(*entity)
@@ -972,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn pathfinding_filters_distant_props_before_sampling_directions() {
+    fn pathfinding_spatial_index_filters_distant_props_before_sampling_directions() {
         let mut statics = vec![StaticCollider {
             shape: StaticShape::Circle {
                 pos: Vec2::new(50.0, 0.0),
@@ -989,14 +1055,69 @@ mod tests {
             blocks_vehicle: true,
             blocks_walk: true,
         }));
-        let nearby = nearby_walk_statics(Vec2::ZERO, &statics);
+        let index = WalkStaticIndex::new(&statics);
+        let nearby = index.nearby(Vec2::ZERO, &statics);
         assert_eq!(nearby.len(), 1);
+    }
+
+    #[test]
+    fn pathfinding_spatial_index_matches_nearby_filter_across_cell_boundaries() {
+        let mut statics = vec![
+            StaticCollider {
+                shape: StaticShape::Circle {
+                    pos: Vec2::new(-256.0, 0.0),
+                    radius: 120.0,
+                },
+                blocks_vehicle: true,
+                blocks_walk: true,
+            },
+            StaticCollider {
+                shape: StaticShape::Rect {
+                    pos: Vec2::new(255.0, 255.0),
+                    angle: 0.4,
+                    half: Vec2::new(80.0, 45.0),
+                },
+                blocks_vehicle: true,
+                blocks_walk: true,
+            },
+        ];
+        statics.extend((0..40).map(|index| StaticCollider {
+            shape: StaticShape::Circle {
+                pos: Vec2::new(index as f32 * 180.0 - 900.0, 600.0),
+                radius: 16.0,
+            },
+            blocks_vehicle: true,
+            blocks_walk: true,
+        }));
+
+        let index = WalkStaticIndex::new(&statics);
+        for pos in [
+            Vec2::new(-256.0, 0.0),
+            Vec2::new(-128.0, 128.0),
+            Vec2::new(0.0, 0.0),
+            Vec2::new(255.0, 255.0),
+            Vec2::new(512.0, 512.0),
+        ] {
+            let nearby = index.nearby(pos, &statics);
+            let expected: Vec<_> = statics
+                .iter()
+                .copied()
+                .filter(|collider| {
+                    let center = match collider.shape {
+                        StaticShape::Circle { pos, .. } | StaticShape::Rect { pos, .. } => pos,
+                    };
+                    center.distance_squared(pos)
+                        <= (POLICE_RADIUS * 5.0 + collider_radius(collider)).powi(2)
+                })
+                .collect();
+            assert_eq!(nearby, expected);
+        }
     }
 
     #[test]
     fn officers_are_pushed_apart_to_their_collision_radius() {
         let mut positions = [Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(12.0, 1.0)];
-        resolve_officer_collisions(&mut positions, POLICE_RADIUS, &[]);
+        resolve_officer_collisions(&mut positions, POLICE_RADIUS, &[vec![], vec![], vec![]]);
         for first in 0..positions.len() {
             for second in first + 1..positions.len() {
                 assert!(positions[first].distance(positions[second]) >= POLICE_RADIUS * 2.0 - 0.01);
@@ -1015,7 +1136,7 @@ mod tests {
             blocks_walk: true,
         };
         let mut positions = [Vec2::new(35.0, 0.0), Vec2::new(35.0, 0.0)];
-        resolve_officer_collisions(&mut positions, POLICE_RADIUS, &[wall]);
+        resolve_officer_collisions(&mut positions, POLICE_RADIUS, &[vec![wall], vec![wall]]);
         assert!(positions[0].distance(positions[1]) >= POLICE_RADIUS * 2.0 - 0.01);
     }
 
@@ -1066,8 +1187,9 @@ mod tests {
                 blocks_walk: true,
             }],
         };
-        let direction =
-            steer_around_obstacles(Vec2::ZERO, Vec2::new(500.0, 0.0), &world.walk_statics());
+        let statics = world.walk_statics();
+        let index = WalkStaticIndex::new(&statics);
+        let direction = steer_around_obstacles(Vec2::ZERO, Vec2::new(500.0, 0.0), &index, &statics);
         assert!(direction.x > 0.0);
         assert!(direction.y.abs() > 0.1);
     }
