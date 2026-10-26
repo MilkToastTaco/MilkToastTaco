@@ -371,6 +371,7 @@ fn fire_system(
     defs: Option<Res<UsableDefs>>,
     cycle: Option<Res<DayNightCycle>>,
     machine_gun_settings: Res<MachineGunSettings>,
+    mut shots_fired: MessageWriter<crate::police::ShotsFired>,
     mut flashes: Query<(&mut MuzzleFlash, &mut Transform, &mut PointLight2d)>,
     mut players: Query<
         (
@@ -455,6 +456,10 @@ fn fire_system(
             edge,
             &machine_gun_settings,
         ) {
+            shots_fired.write(crate::police::ShotsFired {
+                player: player.id,
+                pos: walker.pos,
+            });
             let ang = b.vel.1.atan2(b.vel.0);
             commands.spawn((
                 Sprite {

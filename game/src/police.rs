@@ -26,6 +26,8 @@ pub const POLICE_RIFLE_FILE: &str = "2D/world/objects/misc/semi_automatic_rifle1
 pub const POLICE_BULLET_FILE: &str = "2D/world/objects/misc/bullet1.png";
 pub const POLICE_TASER_FILE: &str = "2D/world/objects/misc/police_taser_non_lethal_1.png";
 pub const POLICE_TASER_BULLET_FILE: &str = "2D/world/objects/misc/taser_coil_bullet1.png";
+pub const POLICE_SHOTS_FIRED_BUBBLE_FILE: &str =
+    "2D/dialouge_bubbles/police_dialouge_bubble_shots_fired_text1.png";
 pub const MAX_WANTED_LEVEL: u8 = 10;
 pub const MAX_POLICE_OFFICERS: usize = 32;
 pub const POLICE_BODY_SIZE: Vec2 = Vec2::splat(64.0);
@@ -47,6 +49,10 @@ const CAPTURE_RANGE: f32 = 48.0;
 const CAPTURE_COOLDOWN: f32 = 3.0;
 const CAPTURE_SUCCESS_CHANCE: f32 = 0.6;
 const POLICE_SIGHT_RANGE: f32 = 1200.0;
+const POLICE_DIALOGUE_RANGE: f32 = 1200.0;
+const POLICE_DIALOGUE_SIZE: Vec2 = Vec2::new(132.0, 53.0);
+const POLICE_DIALOGUE_OFFSET: f32 = 88.0;
+const POLICE_DIALOGUE_FADE_SECONDS: f32 = 0.75;
 const PATROL_TARGET_REACHED_DISTANCE: f32 = 32.0;
 const BULLET_SPEED: f32 = 720.0;
 const BULLET_DAMAGE: f32 = 8.0;
@@ -76,6 +82,48 @@ pub struct PoliceSettings {
     pub automatic_spawning: bool,
     pub show_radar: bool,
     pub radar_sweep_seconds: f32,
+}
+
+#[derive(Message, Debug, Clone, Copy)]
+pub struct ShotsFired {
+    pub player: PlayerId,
+    pub pos: Vec2,
+}
+
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct DialogueSettings {
+    pub fade_delay_seconds: f32,
+}
+
+impl Default for DialogueSettings {
+    fn default() -> Self {
+        Self {
+            fade_delay_seconds: 3.0,
+        }
+    }
+}
+
+impl DialogueSettings {
+    pub fn normalize(&mut self) {
+        self.fade_delay_seconds = if self.fade_delay_seconds.is_finite() {
+            self.fade_delay_seconds.clamp(0.5, 15.0)
+        } else {
+            Self::default().fade_delay_seconds
+        };
+    }
+}
+
+fn dialogue_alpha(age: f32, fade_delay: f32) -> f32 {
+    let fade_progress =
+        ((age - fade_delay) / POLICE_DIALOGUE_FADE_SECONDS).clamp(0.0, 1.0);
+    1.0 - fade_progress
+}
+
+#[derive(Component, Debug)]
+struct PoliceDialogueBubble {
+    owner: Entity,
+    age: f32,
+    fade_delay: f32,
 }
 
 impl Default for PoliceSettings {
@@ -266,13 +314,16 @@ impl Plugin for PolicePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PoliceMenuOpen>()
             .init_resource::<PoliceSettings>()
+            .init_resource::<DialogueSettings>()
             .init_resource::<NextOfficerId>()
             .init_resource::<AutoSpawnCooldown>()
+            .add_message::<ShotsFired>()
             .add_systems(
                 Update,
                 (
                     ensure_wanted_levels,
                     toggle_police_menu,
+                    police_dialogue_system,
                     police_officer_system,
                     police_collision_system,
                     police_visual_system,
@@ -282,6 +333,71 @@ impl Plugin for PolicePlugin {
                     .chain(),
             )
             .add_systems(EguiPrimaryContextPass, police_menu_system);
+    }
+}
+
+fn police_dialogue_system(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    time: Res<Time>,
+    settings: Res<DialogueSettings>,
+    mut shots_fired: MessageReader<ShotsFired>,
+    officers: Query<(Entity, &PoliceOfficer)>,
+    mut bubbles: Query<(Entity, &mut PoliceDialogueBubble, &mut Sprite, &mut Transform)>,
+) {
+    let dt = time.delta_secs().max(0.0);
+    for (entity, mut bubble, mut sprite, mut transform) in &mut bubbles {
+        bubble.age += dt;
+        if bubble.age >= bubble.fade_delay + POLICE_DIALOGUE_FADE_SECONDS {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let Some((_, officer)) = officers.get(bubble.owner).ok() else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        sprite.color = Color::srgba(1.0, 1.0, 1.0, dialogue_alpha(bubble.age, bubble.fade_delay));
+        transform.translation.x = officer.pos.x;
+        transform.translation.y = officer.pos.y + POLICE_DIALOGUE_OFFSET;
+    }
+
+    for shot in shots_fired.read() {
+        let mut nearby: Vec<_> = officers
+            .iter()
+            .filter_map(|(entity, officer)| {
+                let distance_squared = officer.pos.distance_squared(shot.pos);
+                (distance_squared <= POLICE_DIALOGUE_RANGE.powi(2))
+                    .then_some((entity, distance_squared))
+            })
+            .collect();
+        nearby.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let bubbles_to_show = 1 + shot.player.0 as usize % 2;
+        for (officer, _) in nearby.into_iter().take(bubbles_to_show) {
+            if let Some((_, mut bubble, _, _)) =
+                bubbles.iter_mut().find(|(_, bubble, _, _)| bubble.owner == officer)
+            {
+                bubble.age = 0.0;
+                bubble.fade_delay = settings.fade_delay_seconds;
+            } else if let Ok((_, officer_data)) = officers.get(officer) {
+                commands.spawn((
+                    Sprite {
+                        image: asset_server.load(POLICE_SHOTS_FIRED_BUBBLE_FILE),
+                        custom_size: Some(POLICE_DIALOGUE_SIZE),
+                        ..default()
+                    },
+                    Transform::from_xyz(
+                        officer_data.pos.x,
+                        officer_data.pos.y + POLICE_DIALOGUE_OFFSET,
+                        5.2,
+                    ),
+                    PoliceDialogueBubble {
+                        owner: officer,
+                        age: 0.0,
+                        fade_delay: settings.fade_delay_seconds,
+                    },
+                ));
+            }
+        }
     }
 }
 
@@ -1331,6 +1447,19 @@ mod tests {
         assert_eq!(weapon_fire_chance(3), 0.2);
         assert_eq!(weapon_fire_chance(6), 0.5);
         assert_eq!(weapon_fire_chance(9), 1.0);
+    }
+
+    #[test]
+    fn shots_fired_dialogue_bubble_fades_after_configured_delay() {
+        assert_eq!(dialogue_alpha(0.0, 3.0), 1.0);
+        assert_eq!(dialogue_alpha(3.0, 3.0), 1.0);
+        assert!((dialogue_alpha(3.375, 3.0) - 0.5).abs() < 1e-6);
+        assert_eq!(dialogue_alpha(3.75, 3.0), 0.0);
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("game crate has a repository root");
+        assert!(root.join("assets").join(POLICE_SHOTS_FIRED_BUBBLE_FILE).is_file());
     }
 
     #[test]

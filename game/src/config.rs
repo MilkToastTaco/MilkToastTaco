@@ -10,6 +10,7 @@
 //!   the shared handling sliders and the driver assists.
 //! - **Time** — when the world starts, how fast a day passes, and whether
 //!   the day/night cycle runs at all.
+//! - **Dialogue** — how long police callout bubbles stay visible before fading.
 //! - **Presets** — save, load, and delete named combinations of all settings.
 //!
 //! Settings live in an XML file in the user's config folder
@@ -33,7 +34,7 @@ use crate::day_cycle::TimeSettings;
 // The view-distance preferences live with the culler (see `crate::culling`).
 use crate::culling::{CullingSettings, MAX_LOD_DISTANCE, MIN_LOD_DISTANCE};
 use crate::item_system::item_gun::MachineGunSettings;
-use crate::police::PoliceSettings;
+use crate::police::{DialogueSettings, PoliceSettings};
 
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerCustomizationSettings {
@@ -205,6 +206,7 @@ struct UserSettings {
     time: TimeSettings,
     view: CullingSettings,
     police: PoliceSettings,
+    dialogue: DialogueSettings,
     machine_gun: MachineGunSettings,
 }
 
@@ -242,6 +244,7 @@ enum ConfigCategory {
     Time,
     View,
     Police,
+    Dialogue,
     Weapons,
 }
 
@@ -259,6 +262,7 @@ impl Plugin for ConfigPlugin {
             .init_resource::<TimeSettings>()
             .init_resource::<CullingSettings>()
             .init_resource::<PoliceSettings>()
+            .init_resource::<DialogueSettings>()
             .init_resource::<MachineGunSettings>()
             .init_resource::<ConfigMenuOpen>()
             .init_resource::<ConfigSaveStatus>()
@@ -307,6 +311,7 @@ fn load_user_settings(
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
     mut police: ResMut<PoliceSettings>,
+    mut dialogue: ResMut<DialogueSettings>,
     mut machine_gun: ResMut<MachineGunSettings>,
     mut presets: ResMut<ConfigPresets>,
 ) {
@@ -332,6 +337,7 @@ fn load_user_settings(
                 *time = loaded.time;
                 *view = loaded.view;
                 *police = loaded.police;
+                *dialogue = loaded.dialogue;
                 *machine_gun = loaded.machine_gun;
                 return;
             }
@@ -362,6 +368,7 @@ fn load_user_settings(
                 time: TimeSettings::default(),
                 view: CullingSettings::default(),
                 police: PoliceSettings::default(),
+                dialogue: DialogueSettings::default(),
                 machine_gun: MachineGunSettings::default(),
             };
             loaded.normalize();
@@ -371,6 +378,7 @@ fn load_user_settings(
             *time = loaded.time;
             *view = loaded.view;
             *police = loaded.police;
+            *dialogue = loaded.dialogue;
             *machine_gun = loaded.machine_gun;
             bevy::log::info!(
                 "Migrated legacy settings from {} — the new file is settings.xml",
@@ -390,6 +398,7 @@ impl UserSettings {
         self.view.normalize();
         self.machine_gun.normalize();
         self.police.normalize();
+        self.dialogue.normalize();
     }
 }
 
@@ -448,6 +457,7 @@ fn save_configuration_presets(presets: &BTreeMap<String, UserSettings>) -> io::R
 //     <time start_hour="10" day_minutes="6" auto_cycle="true" />
 //     <view cull_distant="true" view_distance="3000" />
 //     <police automatic_spawning="false" show_radar="true" radar_sweep_seconds="5.0" />
+//     <dialogue fade_delay_seconds="3.0" />
 //     <machine_gun infinite_ammo="false" ammo_capacity="240"
 //          shots_before_overheat="40" overheat_cooldown="2.0" />
 //   </settings>
@@ -472,6 +482,7 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
     let time = &settings.time;
     let view = &settings.view;
     let police = &settings.police;
+    let dialogue = &settings.dialogue;
     let machine_gun = &settings.machine_gun;
     format!(
         "  <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
@@ -480,6 +491,7 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
          \x20 <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
          \x20 <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
          \x20 <police automatic_spawning=\"{}\" show_radar=\"{}\" radar_sweep_seconds=\"{}\" />\n\
+         \x20 <dialogue fade_delay_seconds=\"{}\" />\n\
          \x20 <machine_gun infinite_ammo=\"{}\" ammo_capacity=\"{}\" shots_before_overheat=\"{}\" overheat_cooldown=\"{}\" />\n",
         hud.show_speedometer,
         hud.show_hotbar,
@@ -515,6 +527,7 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
         police.automatic_spawning,
         police.show_radar,
         police.radar_sweep_seconds,
+        dialogue.fade_delay_seconds,
         machine_gun.infinite_ammo,
         machine_gun.ammo_capacity,
         machine_gun.shots_before_overheat,
@@ -651,6 +664,13 @@ fn settings_from_node(root: roxmltree::Node) -> UserSettings {
             settings.police.radar_sweep_seconds,
         );
     }
+    if let Some(node) = root.children().find(|n| n.has_tag_name("dialogue")) {
+        settings.dialogue.fade_delay_seconds = attr_f32(
+            node,
+            "fade_delay_seconds",
+            settings.dialogue.fade_delay_seconds,
+        );
+    }
     if let Some(node) = root.children().find(|n| n.has_tag_name("machine_gun")) {
         settings.machine_gun.infinite_ammo =
             attr_bool(node, "infinite_ammo", settings.machine_gun.infinite_ammo);
@@ -727,6 +747,7 @@ fn config_menu_system(
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
     mut police: ResMut<PoliceSettings>,
+    mut dialogue: ResMut<DialogueSettings>,
     mut machine_gun: ResMut<MachineGunSettings>,
     mut open: ResMut<ConfigMenuOpen>,
     mut category: ResMut<ConfigCategory>,
@@ -749,6 +770,7 @@ fn config_menu_system(
         time: *time,
         view: view.clone(),
         police: police.clone(),
+        dialogue: *dialogue,
         machine_gun: *machine_gun,
     };
     let preset_names = presets.entries.keys().cloned().collect::<Vec<_>>();
@@ -792,6 +814,7 @@ fn config_menu_system(
                                 *time = loaded.time;
                                 *view = loaded.view;
                                 *police = loaded.police;
+                                *dialogue = loaded.dialogue;
                                 *machine_gun = loaded.machine_gun;
                                 changed = true;
                                 presets.status = Some("Configuration preset loaded.".to_string());
@@ -900,6 +923,15 @@ fn config_menu_system(
                             .clicked()
                         {
                             *category = ConfigCategory::Police;
+                        }
+                        if ui
+                            .selectable_label(
+                                *category == ConfigCategory::Dialogue,
+                                "Dialogue",
+                            )
+                            .clicked()
+                        {
+                            *category = ConfigCategory::Dialogue;
                         }
                         if ui
                             .selectable_label(*category == ConfigCategory::Weapons, "Weapons")
@@ -1197,6 +1229,25 @@ fn config_menu_system(
                                     .changed();
                                 ui.small("Shorter sweeps rotate the radar beam faster.");
                             }
+                            ConfigCategory::Dialogue => {
+                                ui.heading("Dialogue");
+                                ui.label("Configure police callouts when shots are fired nearby.");
+                                ui.separator();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut dialogue.fade_delay_seconds,
+                                            0.5..=15.0,
+                                        )
+                                        .text("Seconds before bubble fades"),
+                                    )
+                                    .changed();
+                                ui.small("After this delay, the bubble fades out over 0.75 seconds.");
+                                if ui.button("Reset dialogue settings to defaults").clicked() {
+                                    *dialogue = DialogueSettings::default();
+                                    changed = true;
+                                }
+                            }
                             ConfigCategory::Weapons => {
                                 ui.heading("Weapons");
                                 ui.label("Tune player machine-gun ammunition and overheating.");
@@ -1256,6 +1307,7 @@ fn config_menu_system(
         view.normalize();
         machine_gun.normalize();
         police.normalize();
+        dialogue.normalize();
         *pending_save = true;
     }
     if *pending_save && !ctx.input(|input| input.pointer.any_down()) {
@@ -1266,6 +1318,7 @@ fn config_menu_system(
             time: *time,
             view: view.clone(),
             police: police.clone(),
+            dialogue: *dialogue,
             machine_gun: *machine_gun,
         };
         match save_user_settings(&user_settings) {
@@ -1361,6 +1414,9 @@ mod tests {
                 show_radar: false,
                 radar_sweep_seconds: 8.0,
             },
+            dialogue: DialogueSettings {
+                fade_delay_seconds: 8.0,
+            },
             machine_gun: MachineGunSettings {
                 infinite_ammo: true,
                 ammo_capacity: 800,
@@ -1394,6 +1450,9 @@ mod tests {
                 ammo_capacity: 600,
                 shots_before_overheat: 70,
                 ..default()
+            },
+            dialogue: DialogueSettings {
+                fade_delay_seconds: 6.0,
             },
             ..default()
         };
@@ -1467,6 +1526,7 @@ mod tests {
         );
         assert_eq!(settings.time, TimeSettings::default());
         assert_eq!(settings.police, PoliceSettings::default());
+        assert_eq!(settings.dialogue, DialogueSettings::default());
         assert_eq!(settings.machine_gun, MachineGunSettings::default());
     }
 
@@ -1507,6 +1567,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(legacy.police.radar_sweep_seconds, 5.0);
+    }
+
+    #[test]
+    fn dialogue_fade_delay_round_trips_and_invalid_values_use_defaults() {
+        let settings = UserSettings {
+            dialogue: DialogueSettings {
+                fade_delay_seconds: 8.0,
+            },
+            ..default()
+        };
+        let xml = settings_to_xml(&settings);
+        assert!(xml.contains(r#"<dialogue fade_delay_seconds="8" />"#));
+        assert_eq!(settings_from_xml(&xml).unwrap().dialogue, settings.dialogue);
+
+        let malformed =
+            settings_from_xml(r#"<settings><dialogue fade_delay_seconds="not-a-number" /></settings>"#)
+                .unwrap();
+        assert_eq!(malformed.dialogue, DialogueSettings::default());
+        let mut out_of_range = UserSettings {
+            dialogue: DialogueSettings {
+                fade_delay_seconds: f32::INFINITY,
+            },
+            ..default()
+        };
+        out_of_range.normalize();
+        assert_eq!(
+            out_of_range.dialogue.fade_delay_seconds,
+            DialogueSettings::default().fade_delay_seconds
+        );
     }
 
     #[test]
