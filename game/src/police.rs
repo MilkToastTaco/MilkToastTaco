@@ -1,6 +1,6 @@
 //! Wanted levels and pursuing police officers.
 //!
-//! Press `O` to adjust a couch player's wanted level and spawn officers.
+//! Press `O` to adjust a couch player's wanted level, surrender, and spawn officers.
 //! Officers steer around world obstacles, aim a pistol at their assigned
 //! target, and fire projectiles that use the existing health/knockdown flow.
 
@@ -231,6 +231,7 @@ fn police_menu_system(
     mut wanted: Query<(&Player, &mut WantedLevel)>,
     positions: Query<(&Player, &AvatarMode, &DriveState, &WalkState)>,
     officers: Query<(Entity, &PoliceOfficer)>,
+    bullets: Query<(Entity, &PoliceBullet)>,
     guns: Query<(Entity, &PoliceOfficerGun)>,
     bars: Query<(Entity, &PoliceOfficerHealthBar)>,
     mut contexts: EguiContexts,
@@ -241,6 +242,7 @@ fn police_menu_system(
     let ctx = contexts.ctx_mut()?;
     let officer_count = officers.iter().count();
     let mut spawn_for = None;
+    let mut surrender_player = None;
     let mut remove_all = false;
     let mut close = false;
     egui::Window::new("Police — O")
@@ -271,6 +273,9 @@ fn police_menu_system(
                         {
                             current.set(value);
                         }
+                    }
+                    if level > 0 && ui.small_button("Surrender").clicked() {
+                        surrender_player = Some(id);
                     }
                     ui.menu_button("Spawn", |ui| {
                         for (officer_type, label) in [
@@ -307,6 +312,16 @@ fn police_menu_system(
             });
         });
 
+    if let Some(id) = surrender_player {
+        if let Some((_, mut level)) = wanted.iter_mut().find(|(player, _)| player.id == id) {
+            level.set(0);
+        }
+        for (entity, bullet) in &bullets {
+            if bullet.target == id {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
     if let Some((id, officer_type)) = spawn_for {
         if officer_count < MAX_POLICE_OFFICERS {
             if let Some((_, mode, car, walker)) =
