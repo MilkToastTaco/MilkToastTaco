@@ -36,6 +36,9 @@ const POLICE_SPEED: f32 = 165.0;
 const POLICE_ACCELERATION: f32 = 520.0;
 const ENGAGE_RANGE: f32 = 300.0;
 const FIRE_INTERVAL: f32 = 1.15;
+const CAPTURE_RANGE: f32 = 48.0;
+const CAPTURE_COOLDOWN: f32 = 3.0;
+const CAPTURE_SUCCESS_CHANCE: f32 = 0.6;
 const BULLET_SPEED: f32 = 720.0;
 const BULLET_DAMAGE: f32 = 8.0;
 const BULLET_LIFETIME: f32 = 1.5;
@@ -134,6 +137,8 @@ pub struct PoliceOfficer {
     pub officer_type: PoliceOfficerType,
     pub health: f32,
     fire_cooldown: f32,
+    capture_cooldown: f32,
+    action_attempts: u32,
 }
 
 impl PoliceOfficer {
@@ -389,6 +394,8 @@ fn spawn_officer(
                 officer_type,
                 health: officer_type.max_health(),
                 fire_cooldown: 0.25,
+                capture_cooldown: 0.0,
+                action_attempts: 0,
             },
         ))
         .id();
@@ -440,6 +447,27 @@ fn choose_target(pos: Vec2, candidates: &[TargetInfo]) -> Option<TargetInfo> {
                     .total_cmp(&a.pos.distance_squared(pos))
             })
         })
+}
+
+fn weapon_fire_chance(wanted_level: u8) -> f32 {
+    match wanted_level {
+        0..=2 => 0.0,
+        3..=5 => 0.2,
+        6..=8 => 0.5,
+        _ => 1.0,
+    }
+}
+
+fn behavior_roll(officer_id: u32, player: PlayerId, attempt: u32) -> f32 {
+    let mut value = officer_id.wrapping_mul(0x9E37_79B9)
+        ^ (player.0 as u32).rotate_left(13)
+        ^ attempt.wrapping_mul(0x85EB_CA6B);
+    value ^= value >> 16;
+    value = value.wrapping_mul(0x7FEB_352D);
+    value ^= value >> 15;
+    value = value.wrapping_mul(0x846C_A68B);
+    value ^= value >> 16;
+    (value >> 8) as f32 / 16_777_216.0
 }
 
 fn turn_toward(current: f32, target: f32, max_step: f32) -> f32 {
@@ -636,15 +664,16 @@ fn police_officer_system(
     time: Res<Time>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
     world: Option<Res<CollisionWorld>>,
-    players: Query<(
+    mut players: Query<(
         &Player,
         &AvatarMode,
         &DriveState,
         &WalkState,
-        &WantedLevel,
+        &mut WantedLevel,
         &PlayerStatus,
         Option<&Downed>,
     )>,
+    bullets: Query<(Entity, &PoliceBullet)>,
     mut officers: Query<(Entity, &mut PoliceOfficer, &mut Transform), Without<PoliceOfficerGun>>,
 ) {
     if editor.as_ref().is_some_and(|mode| mode.active) {
@@ -659,7 +688,7 @@ fn police_officer_system(
         .map(CollisionWorld::walk_statics)
         .unwrap_or_default();
     let walk_index = WalkStaticIndex::new(&statics);
-    let candidates: Vec<TargetInfo> = players
+    let mut candidates: Vec<TargetInfo> = players
         .iter()
         .filter(|(_, _, _, _, wanted, status, downed)| {
             wanted.0 > 0 && !status.is_down() && downed.is_none()
@@ -670,15 +699,39 @@ fn police_officer_system(
             pos: if mode.on_foot() { walker.pos } else { car.pos },
         })
         .collect();
+    let mut captured = Vec::new();
     for (_, mut officer, mut transform) in &mut officers {
         officer.fire_cooldown = (officer.fire_cooldown - dt).max(0.0);
+        officer.capture_cooldown = (officer.capture_cooldown - dt).max(0.0);
         let target = choose_target(officer.pos, &candidates);
         officer.target = target.map(|target| target.id);
         if let Some(target) = target {
             let offset = target.pos - officer.pos;
             let distance = offset.length();
             officer.aim = offset.to_angle();
-            if distance > ENGAGE_RANGE {
+            let mut attempted_capture = false;
+            if distance <= CAPTURE_RANGE && officer.capture_cooldown <= 0.0 {
+                officer.capture_cooldown = CAPTURE_COOLDOWN;
+                let roll = behavior_roll(officer.id, target.id, officer.action_attempts);
+                officer.action_attempts = officer.action_attempts.wrapping_add(1);
+                attempted_capture = true;
+                if roll < CAPTURE_SUCCESS_CHANCE {
+                    captured.push(target.id);
+                    if let Some(candidate) = candidates
+                        .iter_mut()
+                        .find(|candidate| candidate.id == target.id)
+                    {
+                        candidate.level = 0;
+                    }
+                    officer.target = None;
+                    for (entity, bullet) in &bullets {
+                        if bullet.target == target.id {
+                            commands.entity(entity).despawn();
+                        }
+                    }
+                }
+            }
+            if distance > CAPTURE_RANGE {
                 let direction =
                     steer_around_obstacles(officer.pos, target.pos, &walk_index, &statics);
                 let desired = direction * POLICE_SPEED;
@@ -694,7 +747,13 @@ fn police_officer_system(
                 }
             } else {
                 officer.vel = officer.vel.lerp(Vec2::ZERO, 1.0 - (-8.0 * dt).exp());
-                if officer.fire_cooldown <= 0.0 {
+            }
+            if !attempted_capture && distance <= ENGAGE_RANGE && officer.fire_cooldown <= 0.0 {
+                let chance = weapon_fire_chance(target.level);
+                let roll = behavior_roll(officer.id, target.id, officer.action_attempts);
+                officer.fire_cooldown = officer.officer_type.fire_interval();
+                officer.action_attempts = officer.action_attempts.wrapping_add(1);
+                if roll < chance {
                     spawn_police_bullet(
                         &mut commands,
                         &asset_server,
@@ -702,7 +761,6 @@ fn police_officer_system(
                         officer.aim,
                         target.id,
                     );
-                    officer.fire_cooldown = officer.officer_type.fire_interval();
                 }
             }
         } else {
@@ -713,6 +771,13 @@ fn police_officer_system(
         transform.translation.y = officer.pos.y;
         transform.rotation =
             Quat::from_rotation_z(officer.heading + crate::walk::WALKER_BASE_ROTATION);
+    }
+    if !captured.is_empty() {
+        for (player, _, _, _, mut wanted, _, _) in &mut players {
+            if captured.contains(&player.id) {
+                wanted.set(0);
+            }
+        }
     }
 }
 
@@ -1004,6 +1069,23 @@ mod tests {
     }
 
     #[test]
+    fn police_force_escalates_with_wanted_level() {
+        assert_eq!(weapon_fire_chance(2), 0.0);
+        assert_eq!(weapon_fire_chance(3), 0.2);
+        assert_eq!(weapon_fire_chance(6), 0.5);
+        assert_eq!(weapon_fire_chance(9), 1.0);
+    }
+
+    #[test]
+    fn capture_attempt_rolls_average_sixty_percent_success() {
+        let successes = (0..10_000)
+            .filter(|attempt| behavior_roll(17, PlayerId(2), *attempt) < CAPTURE_SUCCESS_CHANCE)
+            .count();
+        let observed = successes as f32 / 10_000.0;
+        assert!((observed - CAPTURE_SUCCESS_CHANCE).abs() < 0.02);
+    }
+
+    #[test]
     fn police_officers_have_triple_player_health_and_damage_stops_at_zero() {
         let mut officer = PoliceOfficer {
             id: 0,
@@ -1015,6 +1097,8 @@ mod tests {
             officer_type: PoliceOfficerType::Standard,
             health: POLICE_MAX_HEALTH,
             fire_cooldown: 0.0,
+            capture_cooldown: 0.0,
+            action_attempts: 0,
         };
         assert_eq!(POLICE_MAX_HEALTH, crate::status::MAX_HEALTH * 3.0);
         officer.take_damage(25.0);
