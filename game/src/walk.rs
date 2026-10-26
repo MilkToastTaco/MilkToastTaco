@@ -27,6 +27,41 @@ pub const WALKER_FILE: &str = "2D/characters/cute_little_player_guy_small1.png";
 // in-game: the fellow faces travel with a `+90°` offset, i.e. entity
 // rotation = heading + PI/2.
 pub const WALKER_BASE_ROTATION: f32 = std::f32::consts::FRAC_PI_2;
+pub const TASER_SLOW_DURATION_SECS: f32 = 3.0;
+pub const TASER_SLOW_SPEED_MULTIPLIER: f32 = 0.7;
+
+#[derive(Component, Debug, Default, Clone, Copy, PartialEq)]
+pub struct TaserSlow {
+    remaining_seconds: f32,
+}
+
+impl TaserSlow {
+    pub fn new(duration: f32) -> Self {
+        let mut slow = Self::default();
+        slow.apply(duration);
+        slow
+    }
+
+    pub fn apply(&mut self, duration: f32) {
+        if duration.is_finite() && duration > 0.0 {
+            self.remaining_seconds = self.remaining_seconds.max(duration);
+        }
+    }
+
+    fn tick(&mut self, dt: f32) {
+        if dt.is_finite() && dt > 0.0 {
+            self.remaining_seconds = (self.remaining_seconds - dt).max(0.0);
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.remaining_seconds > 0.0
+    }
+
+    pub fn remaining_seconds(&self) -> f32 {
+        self.remaining_seconds
+    }
+}
 
 // Walking tuning. One resource per game window (single walker).
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
@@ -149,6 +184,7 @@ type WalkPlayers<'w, 's> = Query<
         &'static crate::avatar::AvatarMode,
         &'static mut WalkState,
         Option<&'static crate::downed::Downed>,
+        Option<&'static mut TaserSlow>,
     ),
     With<crate::players::Player>,
 >;
@@ -169,7 +205,7 @@ fn walk_system(
     }
     if keys.just_pressed(KeyCode::KeyR) {
         let n = players.iter().count();
-        for (player, _, avatar, mut state, _) in &mut players {
+        for (player, _, avatar, mut state, _, _) in &mut players {
             if !avatar.on_foot() {
                 continue;
             }
@@ -181,7 +217,13 @@ fn walk_system(
         }
         return;
     }
-    for (_, source, avatar, mut state, downed) in &mut players {
+    for (_, source, avatar, mut state, downed, slow) in &mut players {
+        let is_slowed = if let Some(mut slow) = slow {
+            slow.tick(time.delta_secs());
+            slow.is_active()
+        } else {
+            false
+        };
         if !avatar.on_foot() {
             continue;
         }
@@ -190,11 +232,15 @@ fn walk_system(
             state.vel = Vec2::ZERO;
             continue;
         }
+        let mut effective_params = *params;
+        if is_slowed {
+            effective_params.max_speed *= TASER_SLOW_SPEED_MULTIPLIER;
+        }
         state.step(
             WalkInput {
                 wish: crate::input::walk_wish_for(*source, &keys, &gamepads),
             },
-            &params,
+            &effective_params,
             time.delta_secs(),
         );
     }
@@ -250,6 +296,34 @@ mod walk_tests {
         let mut s = WalkState::default();
         s.step(wish(1.0, 0.0), &params(), 10.0);
         assert!((s.pace() - params().max_speed).abs() < 1e-3, "pace: {}", s.pace());
+    }
+
+    #[test]
+    fn taser_slow_limits_walk_speed_to_seventy_percent_for_three_seconds() {
+        let mut slow = TaserSlow::default();
+        slow.apply(TASER_SLOW_DURATION_SECS);
+        assert!(slow.is_active());
+        assert_eq!(slow.remaining_seconds(), 3.0);
+
+        let mut slowed_params = params();
+        slowed_params.max_speed *= TASER_SLOW_SPEED_MULTIPLIER;
+        let mut state = WalkState::default();
+        state.step(wish(1.0, 0.0), &slowed_params, 10.0);
+        assert!((state.pace() - params().max_speed * 0.7).abs() < 1e-3);
+
+        slow.tick(3.0);
+        assert!(!slow.is_active());
+    }
+
+    #[test]
+    fn repeated_taser_hits_refresh_but_do_not_stack_slow_duration() {
+        let mut slow = TaserSlow::default();
+        slow.apply(3.0);
+        slow.tick(2.0);
+        slow.apply(1.0);
+        assert_eq!(slow.remaining_seconds(), 1.0);
+        slow.apply(3.0);
+        assert_eq!(slow.remaining_seconds(), 3.0);
     }
 
     #[test]

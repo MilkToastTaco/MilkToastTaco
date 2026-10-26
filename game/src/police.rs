@@ -1,7 +1,7 @@
 //! Wanted levels and pursuing police officers.
 //!
 //! Press `O` to adjust a couch player's wanted level, surrender, and spawn officers.
-//! Officers steer around world obstacles, aim a pistol at their assigned
+//! Officers steer around world obstacles, aim their assigned weapon at a
 //! target, and fire projectiles that use the existing health/knockdown flow.
 
 use crate::avatar::AvatarMode;
@@ -24,13 +24,17 @@ pub const POLICE_SWAT_BODY_FILE: &str = "2D/characters/cute_little_police_SWAT_g
 pub const POLICE_GUN_FILE: &str = "2D/world/objects/misc/semi_automatic_pistol1.png";
 pub const POLICE_RIFLE_FILE: &str = "2D/world/objects/misc/semi_automatic_rifle1.png";
 pub const POLICE_BULLET_FILE: &str = "2D/world/objects/misc/bullet1.png";
+pub const POLICE_TASER_FILE: &str = "2D/world/objects/misc/police_taser_non_lethal_1.png";
+pub const POLICE_TASER_BULLET_FILE: &str = "2D/world/objects/misc/taser_coil_bullet1.png";
 pub const MAX_WANTED_LEVEL: u8 = 10;
 pub const MAX_POLICE_OFFICERS: usize = 32;
 pub const POLICE_BODY_SIZE: Vec2 = Vec2::splat(64.0);
 // Preserve each portrait source image's aspect ratio before rotating it.
 const POLICE_PISTOL_SIZE: Vec2 = Vec2::new(34.0 * 31.0 / 90.0, 34.0);
 const POLICE_RIFLE_SIZE: Vec2 = Vec2::new(34.0 * 30.0 / 167.0, 34.0);
+const POLICE_TASER_SIZE: Vec2 = Vec2::new(34.0 * 22.0 / 81.0, 34.0);
 pub const POLICE_BULLET_SIZE: Vec2 = Vec2::new(8.0, 4.0);
+const POLICE_TASER_BULLET_SIZE: Vec2 = Vec2::new(8.0 * 24.0 / 21.0, 8.0);
 pub const POLICE_RADIUS: f32 = 20.0;
 pub const POLICE_MAX_HEALTH: f32 = crate::status::MAX_HEALTH * 3.0;
 pub const SWAT_MAX_HEALTH: f32 = POLICE_MAX_HEALTH * 3.0;
@@ -46,6 +50,7 @@ const POLICE_SIGHT_RANGE: f32 = 1200.0;
 const PATROL_TARGET_REACHED_DISTANCE: f32 = 32.0;
 const BULLET_SPEED: f32 = 720.0;
 const BULLET_DAMAGE: f32 = 8.0;
+const TASER_DAMAGE: f32 = 2.0;
 const BULLET_LIFETIME: f32 = 1.5;
 const POLICE_BULLET_RADIUS: f32 = 4.0;
 const WALK_GRID_CELL_SIZE: f32 = 256.0;
@@ -93,6 +98,7 @@ pub enum PoliceOfficerType {
     Standard,
     Patrol,
     Goggles,
+    Taser,
     Shield,
     Swat,
 }
@@ -109,14 +115,16 @@ pub enum PoliceOfficerMode {
 impl PoliceOfficerType {
     fn max_health(self) -> f32 {
         match self {
-            Self::Standard | Self::Patrol | Self::Goggles | Self::Shield => POLICE_MAX_HEALTH,
+            Self::Standard | Self::Patrol | Self::Goggles | Self::Taser | Self::Shield => {
+                POLICE_MAX_HEALTH
+            }
             Self::Swat => SWAT_MAX_HEALTH,
         }
     }
 
     fn fire_interval(self) -> f32 {
         match self {
-            Self::Standard | Self::Patrol | Self::Goggles => FIRE_INTERVAL,
+            Self::Standard | Self::Patrol | Self::Goggles | Self::Taser => FIRE_INTERVAL,
             Self::Shield => FIRE_INTERVAL * 2.0,
             Self::Swat => FIRE_INTERVAL * 0.55,
         }
@@ -125,7 +133,7 @@ impl PoliceOfficerType {
     pub(crate) fn incoming_damage_scale(self) -> f32 {
         match self {
             Self::Shield => 0.3,
-            Self::Standard | Self::Patrol | Self::Goggles | Self::Swat => 1.0,
+            Self::Standard | Self::Patrol | Self::Goggles | Self::Taser | Self::Swat => 1.0,
         }
     }
 
@@ -134,6 +142,7 @@ impl PoliceOfficerType {
             Self::Standard => POLICE_BODY_FILE,
             Self::Patrol => POLICE_ALT_BODY_FILE,
             Self::Goggles => POLICE_GOGGLES_BODY_FILE,
+            Self::Taser => POLICE_BODY_FILE,
             Self::Shield => POLICE_SHIELD_BODY_FILE,
             Self::Swat => POLICE_SWAT_BODY_FILE,
         }
@@ -142,6 +151,7 @@ impl PoliceOfficerType {
     fn gun_file(self) -> &'static str {
         match self {
             Self::Swat => POLICE_RIFLE_FILE,
+            Self::Taser => POLICE_TASER_FILE,
             Self::Standard | Self::Patrol | Self::Goggles | Self::Shield => POLICE_GUN_FILE,
         }
     }
@@ -149,8 +159,37 @@ impl PoliceOfficerType {
     fn gun_size(self) -> Vec2 {
         match self {
             Self::Swat => POLICE_RIFLE_SIZE,
+            Self::Taser => POLICE_TASER_SIZE,
             Self::Standard | Self::Patrol | Self::Goggles | Self::Shield => POLICE_PISTOL_SIZE,
         }
+    }
+
+    fn bullet_file(self) -> &'static str {
+        if self == Self::Taser {
+            POLICE_TASER_BULLET_FILE
+        } else {
+            POLICE_BULLET_FILE
+        }
+    }
+
+    fn bullet_size(self) -> Vec2 {
+        if self == Self::Taser {
+            POLICE_TASER_BULLET_SIZE
+        } else {
+            POLICE_BULLET_SIZE
+        }
+    }
+
+    fn bullet_damage(self) -> f32 {
+        if self == Self::Taser {
+            TASER_DAMAGE
+        } else {
+            BULLET_DAMAGE
+        }
+    }
+
+    fn is_taser(self) -> bool {
+        self == Self::Taser
     }
 }
 
@@ -198,6 +237,7 @@ pub struct PoliceBullet {
     pub age: f32,
     pub lifetime: f32,
     pub damage: f32,
+    pub taser: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -318,6 +358,7 @@ fn police_menu_system(
                             (PoliceOfficerType::Standard, "Standard officer"),
                             (PoliceOfficerType::Patrol, "Patrol officer"),
                             (PoliceOfficerType::Goggles, "Goggle officer"),
+                            (PoliceOfficerType::Taser, "Taser officer"),
                             (PoliceOfficerType::Shield, "Shield officer"),
                             (PoliceOfficerType::Swat, "SWAT officer"),
                         ] {
@@ -491,6 +532,18 @@ fn weapon_fire_chance(wanted_level: u8) -> f32 {
         3..=5 => 0.2,
         6..=8 => 0.5,
         _ => 1.0,
+    }
+}
+
+fn officer_fire_chance(officer_type: PoliceOfficerType, wanted_level: u8) -> f32 {
+    if officer_type.is_taser() {
+        if wanted_level > 0 {
+            0.5
+        } else {
+            0.0
+        }
+    } else {
+        weapon_fire_chance(wanted_level)
     }
 }
 
@@ -921,7 +974,7 @@ fn police_officer_system(
                 officer.vel = officer.vel.lerp(Vec2::ZERO, 1.0 - (-8.0 * dt).exp());
             }
             if !attempted_capture && distance <= ENGAGE_RANGE && officer.fire_cooldown <= 0.0 {
-                let chance = weapon_fire_chance(target.level);
+                let chance = officer_fire_chance(officer.officer_type, target.level);
                 let roll = behavior_roll(officer.id, target.id, officer.action_attempts);
                 officer.fire_cooldown = officer.officer_type.fire_interval();
                 officer.action_attempts = officer.action_attempts.wrapping_add(1);
@@ -932,6 +985,7 @@ fn police_officer_system(
                         officer.pos,
                         officer.aim,
                         target.id,
+                        officer.officer_type,
                     );
                 }
             }
@@ -1041,14 +1095,15 @@ fn spawn_police_bullet(
     pos: Vec2,
     aim: f32,
     target: PlayerId,
+    officer_type: PoliceOfficerType,
 ) {
     let left = Vec2::new(-aim.sin(), aim.cos()) * MUZZLE_LEFT;
     let origin = pos + Vec2::from_angle(aim) * MUZZLE_FORWARD + left;
     let velocity = Vec2::from_angle(aim) * BULLET_SPEED;
     commands.spawn((
         Sprite {
-            image: asset_server.load(POLICE_BULLET_FILE),
-            custom_size: Some(POLICE_BULLET_SIZE),
+            image: asset_server.load(officer_type.bullet_file()),
+            custom_size: Some(officer_type.bullet_size()),
             ..default()
         },
         Transform::from_xyz(origin.x, origin.y, 5.0).with_rotation(Quat::from_rotation_z(aim)),
@@ -1057,7 +1112,8 @@ fn spawn_police_bullet(
             vel: velocity,
             age: 0.0,
             lifetime: BULLET_LIFETIME,
-            damage: BULLET_DAMAGE,
+            damage: officer_type.bullet_damage(),
+            taser: officer_type.is_taser(),
         },
     ));
 }
@@ -1103,6 +1159,7 @@ fn automatic_police_spawn_system(
             PoliceOfficerType::Standard | PoliceOfficerType::Patrol | PoliceOfficerType::Goggles => {
                 0
             }
+            PoliceOfficerType::Taser => 0,
             PoliceOfficerType::Shield => 1,
             PoliceOfficerType::Swat => 2,
         }] += 1;
@@ -1154,11 +1211,13 @@ fn police_bullet_system(
     mut impacts: MessageWriter<crate::lighting::ImpactFlash>,
     mut bullets: Query<(Entity, &mut Transform, &mut PoliceBullet)>,
     mut players: Query<(
+        Entity,
         &Player,
         &AvatarMode,
         &DriveState,
         &WalkState,
         &mut PlayerStatus,
+        Option<&mut crate::walk::TaserSlow>,
     )>,
 ) {
     let dt = time.delta_secs();
@@ -1171,13 +1230,22 @@ fn police_bullet_system(
         bullet.age += dt;
         let pos = transform.translation.truncate();
         let mut hit = false;
-        for (player, mode, car, walker, mut status) in &mut players {
+        for (player_entity, player, mode, car, walker, mut status, slow) in &mut players {
             if player.id != bullet.target {
                 continue;
             }
             let target = if mode.on_foot() { walker.pos } else { car.pos };
             if pos.distance(target) <= WALKER_RADIUS + POLICE_BULLET_RADIUS {
                 status.damage(bullet.damage);
+                if bullet.taser && mode.on_foot() {
+                    if let Some(mut slow) = slow {
+                        slow.apply(crate::walk::TASER_SLOW_DURATION_SECS);
+                    } else {
+                        commands.entity(player_entity).insert(crate::walk::TaserSlow::new(
+                            crate::walk::TASER_SLOW_DURATION_SECS,
+                        ));
+                    }
+                }
                 hit = true;
             }
             break;
@@ -1340,6 +1408,23 @@ mod tests {
             assert_eq!(officer_type.gun_file(), POLICE_GUN_FILE);
             assert_eq!(officer_type.gun_size(), POLICE_PISTOL_SIZE);
         }
+    }
+
+    #[test]
+    fn taser_officers_use_taser_art_and_deal_reduced_damage() {
+        assert_eq!(PoliceOfficerType::Taser.body_file(), POLICE_BODY_FILE);
+        assert_eq!(PoliceOfficerType::Taser.gun_file(), POLICE_TASER_FILE);
+        assert_eq!(PoliceOfficerType::Taser.bullet_file(), POLICE_TASER_BULLET_FILE);
+        assert!(PoliceOfficerType::Taser.is_taser());
+        assert_eq!(
+            PoliceOfficerType::Taser.max_health(),
+            PoliceOfficerType::Standard.max_health()
+        );
+        assert!(PoliceOfficerType::Taser.bullet_damage() < BULLET_DAMAGE);
+        assert_eq!(PoliceOfficerType::Standard.bullet_damage(), BULLET_DAMAGE);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 1), 0.5);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 0), 0.0);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 1), 0.0);
     }
 
     #[test]
@@ -1521,6 +1606,8 @@ mod tests {
             POLICE_SWAT_BODY_FILE,
             POLICE_GUN_FILE,
             POLICE_RIFLE_FILE,
+            POLICE_TASER_FILE,
+            POLICE_TASER_BULLET_FILE,
             POLICE_BULLET_FILE,
         ] {
             assert!(
