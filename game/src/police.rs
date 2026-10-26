@@ -271,6 +271,9 @@ pub struct PoliceOfficer {
     patrol_cooldown: f32,
 }
 
+#[derive(Component, Debug, Default)]
+pub struct PoliceRoeStatus;
+
 impl PoliceOfficer {
     pub fn take_damage(&mut self, amount: f32) {
         if amount.is_finite() && amount > 0.0 {
@@ -305,6 +308,7 @@ struct TargetInfo {
     id: PlayerId,
     level: u8,
     pos: Vec2,
+    roe_authorized: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -325,6 +329,7 @@ impl Plugin for PolicePlugin {
                     toggle_police_menu,
                     police_dialogue_system,
                     police_officer_system,
+                    clear_roe_status_when_unwanted,
                     police_collision_system,
                     police_visual_system,
                     automatic_police_spawn_system,
@@ -342,10 +347,12 @@ fn police_dialogue_system(
     time: Res<Time>,
     settings: Res<DialogueSettings>,
     mut shots_fired: MessageReader<ShotsFired>,
+    mut players: Query<(Entity, &Player, &mut WantedLevel, Option<&PoliceRoeStatus>)>,
     officers: Query<(Entity, &PoliceOfficer)>,
     mut bubbles: Query<(Entity, &mut PoliceDialogueBubble, &mut Sprite, &mut Transform)>,
 ) {
     let dt = time.delta_secs().max(0.0);
+    let mut escalated_players = HashSet::new();
     for (entity, mut bubble, mut sprite, mut transform) in &mut bubbles {
         bubble.age += dt;
         if bubble.age >= bubble.fade_delay + POLICE_DIALOGUE_FADE_SECONDS {
@@ -362,6 +369,17 @@ fn police_dialogue_system(
     }
 
     for shot in shots_fired.read() {
+        if escalated_players.insert(shot.player) {
+            if let Some((entity, _, mut wanted, roe_status)) = players
+                .iter_mut()
+                .find(|(_, player, _, _)| player.id == shot.player)
+            {
+                if let Some(new_level) = wanted_level_after_shots(wanted.0, roe_status.is_some()) {
+                    wanted.set(new_level);
+                    commands.entity(entity).insert(PoliceRoeStatus);
+                }
+            }
+        }
         let mut nearby: Vec<_> = officers
             .iter()
             .filter_map(|(entity, officer)| {
@@ -397,6 +415,21 @@ fn police_dialogue_system(
                     },
                 ));
             }
+        }
+    }
+}
+
+fn wanted_level_after_shots(current: u8, already_authorized: bool) -> Option<u8> {
+    (!already_authorized).then(|| current.saturating_add(5).min(MAX_WANTED_LEVEL))
+}
+
+fn clear_roe_status_when_unwanted(
+    mut commands: Commands,
+    players: Query<(Entity, &WantedLevel), With<PoliceRoeStatus>>,
+) {
+    for (entity, wanted) in &players {
+        if wanted.0 == 0 {
+            commands.entity(entity).remove::<PoliceRoeStatus>();
         }
     }
 }
@@ -663,13 +696,19 @@ fn weapon_fire_chance(wanted_level: u8) -> f32 {
     }
 }
 
-fn officer_fire_chance(officer_type: PoliceOfficerType, wanted_level: u8) -> f32 {
-    if officer_type.is_taser() {
-        if wanted_level > 0 {
-            0.5
-        } else {
-            0.0
-        }
+fn officer_fire_chance(
+    officer_type: PoliceOfficerType,
+    wanted_level: u8,
+    roe_authorized: bool,
+) -> f32 {
+    if wanted_level == 0 {
+        0.0
+    } else if officer_type.is_taser() {
+        0.5
+    } else if wanted_level <= 2 && !roe_authorized {
+        0.0
+    } else if roe_authorized {
+        1.0
     } else {
         weapon_fire_chance(wanted_level)
     }
@@ -1006,6 +1045,7 @@ fn police_officer_system(
         &mut WantedLevel,
         &PlayerStatus,
         Option<&Downed>,
+        Option<&PoliceRoeStatus>,
     )>,
     bullets: Query<(Entity, &PoliceBullet)>,
     mut officers: Query<(Entity, &mut PoliceOfficer, &mut Transform), Without<PoliceOfficerGun>>,
@@ -1024,13 +1064,14 @@ fn police_officer_system(
     let walk_index = WalkStaticIndex::new(&statics);
     let mut candidates: Vec<TargetInfo> = players
         .iter()
-        .filter(|(_, _, _, _, wanted, status, downed)| {
+        .filter(|(_, _, _, _, wanted, status, downed, _)| {
             wanted.0 > 0 && !status.is_down() && downed.is_none()
         })
-        .map(|(player, mode, car, walker, wanted, _, _)| TargetInfo {
+        .map(|(player, mode, car, walker, wanted, _, _, roe_status)| TargetInfo {
             id: player.id,
             level: wanted.0.min(MAX_WANTED_LEVEL),
             pos: if mode.on_foot() { walker.pos } else { car.pos },
+            roe_authorized: roe_status.is_some(),
         })
         .collect();
     let highest_wanted_level = candidates
@@ -1102,7 +1143,11 @@ fn police_officer_system(
                 officer.vel = officer.vel.lerp(Vec2::ZERO, 1.0 - (-8.0 * dt).exp());
             }
             if !attempted_capture && distance <= ENGAGE_RANGE && officer.fire_cooldown <= 0.0 {
-                let chance = officer_fire_chance(officer.officer_type, target.level);
+                let chance = officer_fire_chance(
+                    officer.officer_type,
+                    target.level,
+                    target.roe_authorized,
+                );
                 let roll = behavior_roll(officer.id, target.id, officer.action_attempts);
                 officer.fire_cooldown = officer.officer_type.fire_interval();
                 officer.action_attempts = officer.action_attempts.wrapping_add(1);
@@ -1130,7 +1175,7 @@ fn police_officer_system(
             Quat::from_rotation_z(officer.heading + crate::walk::WALKER_BASE_ROTATION);
     }
     if !captured.is_empty() {
-        for (player, _, _, _, mut wanted, _, _) in &mut players {
+        for (player, _, _, _, mut wanted, _, _, _) in &mut players {
             if captured.contains(&player.id) {
                 wanted.set(0);
             }
@@ -1246,14 +1291,14 @@ fn spawn_police_bullet(
     ));
 }
 
-fn dispatch_composition(wanted_level: u8) -> [usize; 3] {
+fn dispatch_composition(wanted_level: u8) -> [usize; 4] {
     match wanted_level {
-        0 => [0, 0, 0],
-        1..=2 => [2, 0, 0],
-        3..=4 => [3, 1, 0],
-        5..=6 => [3, 2, 0],
-        7..=8 => [3, 2, 2],
-        _ => [3, 2, 4],
+        0 => [0, 0, 0, 0],
+        1..=2 => [2, 0, 0, 0],
+        3..=4 => [0, 3, 1, 0],
+        5..=6 => [0, 3, 2, 0],
+        7..=8 => [0, 3, 2, 2],
+        _ => [0, 3, 2, 4],
     }
 }
 
@@ -1277,19 +1322,19 @@ fn automatic_police_spawn_system(
     };
     let level = wanted.0.min(MAX_WANTED_LEVEL);
     let desired = dispatch_composition(level);
-    if desired == [0, 0, 0] {
+    if desired == [0, 0, 0, 0] {
         cooldown.0 = 0.0;
         return;
     }
-    let mut counts = [0usize; 3];
+    let mut counts = [0usize; 4];
     for officer in &officers {
         counts[match officer.officer_type {
-            PoliceOfficerType::Standard | PoliceOfficerType::Patrol | PoliceOfficerType::Goggles => {
-                0
-            }
             PoliceOfficerType::Taser => 0,
-            PoliceOfficerType::Shield => 1,
-            PoliceOfficerType::Swat => 2,
+            PoliceOfficerType::Standard | PoliceOfficerType::Patrol | PoliceOfficerType::Goggles => {
+                1
+            }
+            PoliceOfficerType::Shield => 2,
+            PoliceOfficerType::Swat => 3,
         }] += 1;
     }
     if counts
@@ -1306,6 +1351,7 @@ fn automatic_police_spawn_system(
         return;
     }
     let next_type = [
+        PoliceOfficerType::Taser,
         PoliceOfficerType::Standard,
         PoliceOfficerType::Shield,
         PoliceOfficerType::Swat,
@@ -1450,6 +1496,19 @@ mod tests {
     }
 
     #[test]
+    fn firing_escalates_wanted_level_once_and_clamps_at_maximum() {
+        assert_eq!(wanted_level_after_shots(0, false), Some(5));
+        assert_eq!(wanted_level_after_shots(1, false), Some(6));
+        assert_eq!(wanted_level_after_shots(2, false), Some(7));
+        assert_eq!(
+            wanted_level_after_shots(8, false),
+            Some(MAX_WANTED_LEVEL)
+        );
+        assert_eq!(wanted_level_after_shots(MAX_WANTED_LEVEL, false), Some(MAX_WANTED_LEVEL));
+        assert_eq!(wanted_level_after_shots(1, true), None);
+    }
+
+    #[test]
     fn shots_fired_dialogue_bubble_fades_after_configured_delay() {
         assert_eq!(dialogue_alpha(0.0, 3.0), 1.0);
         assert_eq!(dialogue_alpha(3.0, 3.0), 1.0);
@@ -1563,18 +1622,21 @@ mod tests {
         );
         assert!(PoliceOfficerType::Taser.bullet_damage() < BULLET_DAMAGE);
         assert_eq!(PoliceOfficerType::Standard.bullet_damage(), BULLET_DAMAGE);
-        assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 1), 0.5);
-        assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 0), 0.0);
-        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 1), 0.0);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 1, false), 0.5);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 0, true), 0.0);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 7, true), 0.5);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 1, false), 0.0);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 1, true), 1.0);
+        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 6, true), 1.0);
     }
 
     #[test]
     fn automatic_dispatch_scales_up_and_calls_special_units_at_high_wanted_levels() {
-        assert_eq!(dispatch_composition(0), [0, 0, 0]);
-        assert_eq!(dispatch_composition(2), [2, 0, 0]);
-        assert_eq!(dispatch_composition(5), [3, 2, 0]);
-        assert_eq!(dispatch_composition(8), [3, 2, 2]);
-        assert_eq!(dispatch_composition(10), [3, 2, 4]);
+        assert_eq!(dispatch_composition(0), [0, 0, 0, 0]);
+        assert_eq!(dispatch_composition(2), [2, 0, 0, 0]);
+        assert_eq!(dispatch_composition(5), [0, 3, 2, 0]);
+        assert_eq!(dispatch_composition(8), [0, 3, 2, 2]);
+        assert_eq!(dispatch_composition(10), [0, 3, 2, 4]);
     }
 
     #[test]
@@ -1687,16 +1749,19 @@ mod tests {
                 id: PlayerId(0),
                 level: 3,
                 pos: Vec2::new(10.0, 0.0),
+                roe_authorized: false,
             },
             TargetInfo {
                 id: PlayerId(1),
                 level: 8,
                 pos: Vec2::new(1000.0, 0.0),
+                roe_authorized: false,
             },
             TargetInfo {
                 id: PlayerId(2),
                 level: 8,
                 pos: Vec2::new(20.0, 0.0),
+                roe_authorized: false,
             },
         ];
         assert_eq!(choose_target(Vec2::ZERO, &targets).unwrap().id, PlayerId(2));
@@ -1710,6 +1775,7 @@ mod tests {
                 id: PlayerId(0),
                 level: 0,
                 pos: Vec2::ZERO,
+                roe_authorized: false,
             }]
         )
         .is_none());
