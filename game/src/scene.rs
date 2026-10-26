@@ -23,7 +23,7 @@ use crate::players::{
     Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster, shared_center,
     shared_zoom_step, shared_zoom_target, spawn_pos,
 };
-use crate::walk::{PlayerWalker, WALKER_BASE_ROTATION, WALKER_FILE, WALKER_SIZE, WalkState};
+use crate::walk::{PlayerWalker, WALKER_BASE_ROTATION, WALKER_SIZE, WalkState};
 use bevy::camera::Projection;
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
@@ -206,6 +206,7 @@ impl Plugin for ScenePlugin {
             Update,
             (
                 sync_players_system,
+                sync_player_art_system,
                 follow_camera_system,
                 speed_zoom_system,
                 sync_avatar_visibility_system,
@@ -245,6 +246,7 @@ fn rig_art(
 fn spawn_player_bundle(
     commands: &mut Commands,
     asset_server: &AssetServer,
+    player_art: crate::config::PlayerCustomizationSettings,
     id: PlayerId,
     input: PlayerInputSource,
     home: Vec2,
@@ -283,7 +285,7 @@ fn spawn_player_bundle(
     ));
     commands.spawn((
         Sprite {
-            image: asset_server.load(WALKER_FILE),
+            image: asset_server.load(player_art.art.asset_path()),
             color: tint,
             custom_size: Some(WALKER_SIZE),
             ..default()
@@ -301,6 +303,7 @@ fn setup_scene(
     mut commands: Commands,
     args: Res<RendererArgs>,
     asset_server: Res<AssetServer>,
+    player_art: Option<Res<crate::config::PlayerCustomizationSettings>>,
     roster: Option<Res<PlayersRoster>>,
     catalog: Option<Res<crate::vehicles::VehicleCatalog>>,
     current: Option<Res<crate::vehicles::CurrentVehicle>>,
@@ -347,11 +350,13 @@ fn setup_scene(
         .map(|r| r.active.iter().map(|c| (c.id, c.input)).collect())
         .unwrap_or_else(|| vec![(PlayerId(0), PlayerInputSource::Keyboard)]);
     let n = entries.len().max(1);
+    let player_art = player_art.as_deref().copied().unwrap_or_default();
     for (i, (id, input)) in entries.iter().enumerate() {
         let _ = i;
         spawn_player_bundle(
             &mut commands,
             &asset_server,
+            player_art,
             *id,
             *input,
             spawn_pos(id.index(), n),
@@ -372,6 +377,7 @@ fn sync_players_system(
     args: Res<RendererArgs>,
     catalog: Option<Res<crate::vehicles::VehicleCatalog>>,
     current: Option<Res<crate::vehicles::CurrentVehicle>>,
+    player_art: Option<Res<crate::config::PlayerCustomizationSettings>>,
     players: Query<(Entity, &Player)>,
     mut sources: Query<(&Player, &mut PlayerInputSource)>,
     trucks: Query<(Entity, &PlayerTruck)>,
@@ -411,6 +417,10 @@ fn sync_players_system(
     // Sprites always travel with their player entity (spawned + despawned
     // together), so the player list alone decides who still needs a bundle.
     let (vehicle_file, sprite_size) = rig_art(catalog.as_deref(), current.as_deref(), &args);
+    let player_art = player_art
+        .as_deref()
+        .copied()
+        .unwrap_or_default();
     let n = roster.count();
     for cfg in &roster.active {
         if live.contains(&cfg.id) {
@@ -419,12 +429,29 @@ fn sync_players_system(
         spawn_player_bundle(
             &mut commands,
             &asset_server,
+            player_art,
             cfg.id,
             cfg.input,
             spawn_pos(cfg.id.index(), n),
             vehicle_file.clone(),
             sprite_size,
         );
+    }
+}
+
+fn sync_player_art_system(
+    asset_server: Res<AssetServer>,
+    player_art: Res<crate::config::PlayerCustomizationSettings>,
+    mut walkers: Query<(&PlayerWalker, &mut Sprite)>,
+    mut applied_art: Local<Option<crate::config::PlayerArt>>,
+) {
+    if *applied_art == Some(player_art.art) {
+        return;
+    }
+    *applied_art = Some(player_art.art);
+    let image = asset_server.load(player_art.art.asset_path());
+    for (_, mut sprite) in &mut walkers {
+        sprite.image = image.clone();
     }
 }
 

@@ -1,10 +1,11 @@
 //! In-game configuration menu and persisted user settings.
 //!
-//! The `C` menu configures HUD, vehicle handling, time, world view, police
-//! dispatch, and named configuration presets:
+//! The `C` menu configures HUD, player art, vehicle handling, time, world
+//! view, police dispatch, and named configuration presets:
 //!
 //! - **HUD** — what the overlay shows (speedometer, hotbar, health,
 //!   control hints), the speed unit, and the HUD scale.
+//! - **Player** — the on-foot character artwork.
 //! - **Vehicle Handling** — the driving model (Arcade / Advanced) plus
 //!   the shared handling sliders and the driver assists.
 //! - **Time** — when the world starts, how fast a day passes, and whether
@@ -32,6 +33,42 @@ use crate::day_cycle::TimeSettings;
 // The view-distance preferences live with the culler (see `crate::culling`).
 use crate::culling::{CullingSettings, MAX_LOD_DISTANCE, MIN_LOD_DISTANCE};
 use crate::police::PoliceSettings;
+
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerCustomizationSettings {
+    pub art: PlayerArt,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PlayerArt {
+    #[default]
+    Small1,
+    Small2,
+}
+
+impl PlayerArt {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Small1 => "Small 1",
+            Self::Small2 => "Small 2",
+        }
+    }
+
+    pub fn asset_path(self) -> &'static str {
+        match self {
+            Self::Small1 => crate::walk::WALKER_FILE,
+            Self::Small2 => "2D/characters/cute_little_player_guy_small2.png",
+        }
+    }
+
+    fn from_setting(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "small1" => Some(Self::Small1),
+            "small2" => Some(Self::Small2),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -162,6 +199,7 @@ impl VehicleHandlingSettings {
 #[derive(Debug, Clone, PartialEq, Default)]
 struct UserSettings {
     hud: HudSettings,
+    player: PlayerCustomizationSettings,
     vehicle_handling: VehicleHandlingSettings,
     time: TimeSettings,
     view: CullingSettings,
@@ -197,6 +235,7 @@ pub struct ConfigMenuOpen(pub bool);
 enum ConfigCategory {
     #[default]
     Hud,
+    Player,
     VehicleHandling,
     Time,
     View,
@@ -212,6 +251,7 @@ pub struct ConfigPlugin;
 impl Plugin for ConfigPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HudSettings>()
+            .init_resource::<PlayerCustomizationSettings>()
             .init_resource::<VehicleHandlingSettings>()
             .init_resource::<TimeSettings>()
             .init_resource::<CullingSettings>()
@@ -258,6 +298,7 @@ fn legacy_settings_path() -> io::Result<PathBuf> {
 
 fn load_user_settings(
     mut hud: ResMut<HudSettings>,
+    mut player: ResMut<PlayerCustomizationSettings>,
     mut handling: ResMut<VehicleHandlingSettings>,
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
@@ -281,6 +322,7 @@ fn load_user_settings(
             Some(mut loaded) => {
                 loaded.normalize();
                 *hud = loaded.hud;
+                *player = loaded.player;
                 *handling = loaded.vehicle_handling;
                 *time = loaded.time;
                 *view = loaded.view;
@@ -309,6 +351,7 @@ fn load_user_settings(
                     speed_unit: parsed.speed_unit.unwrap_or_default(),
                     scale: parsed.scale.unwrap_or(1.0),
                 },
+                player: PlayerCustomizationSettings::default(),
                 vehicle_handling: parsed.vehicle_handling.unwrap_or_default(),
                 time: TimeSettings::default(),
                 view: CullingSettings::default(),
@@ -316,6 +359,7 @@ fn load_user_settings(
             };
             loaded.normalize();
             *hud = loaded.hud;
+            *player = loaded.player;
             *handling = loaded.vehicle_handling;
             *time = loaded.time;
             *view = loaded.view;
@@ -386,6 +430,7 @@ fn save_configuration_presets(presets: &BTreeMap<String, UserSettings>) -> io::R
 //   <settings version="1">
 //     <hud show_speedometer="true" show_hotbar="true" show_health="true"
 //          show_controls="true" speed_unit="kmh" scale="1.0" />
+//     <player art="small1" />
 //     <vehicle_handling mode="advanced" top_speed="1.0" acceleration="1.0"
 //          steering="1.0" grip="1.0" braking="1.0"
 //          coasting_deceleration="1.0" traction_control="true"
@@ -408,12 +453,14 @@ fn settings_to_xml(settings: &UserSettings) -> String {
 
 fn settings_sections_to_xml(settings: &UserSettings) -> String {
     let hud = &settings.hud;
+    let player = settings.player;
     let handling = &settings.vehicle_handling;
     let time = &settings.time;
     let view = &settings.view;
     let police = &settings.police;
     format!(
         "  <hud show_speedometer=\"{}\" show_hotbar=\"{}\" show_health=\"{}\" show_controls=\"{}\" speed_unit=\"{}\" scale=\"{}\" />\n\
+         \x20 <player art=\"{}\" />\n\
          \x20 <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
          \x20 <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
          \x20 <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
@@ -427,6 +474,10 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
             SpeedUnit::Mph => "mph",
         },
         hud.scale,
+        match player.art {
+            PlayerArt::Small1 => "small1",
+            PlayerArt::Small2 => "small2",
+        },
         match handling.mode {
             HandlingMode::Arcade => "arcade",
             HandlingMode::Advanced => "advanced",
@@ -523,6 +574,11 @@ fn settings_from_node(root: roxmltree::Node) -> UserSettings {
         hud.scale = attr_f32(node, "scale", hud.scale);
         settings.hud = hud;
     }
+    if let Some(node) = root.children().find(|n| n.has_tag_name("player")) {
+        settings.player.art = attr_string(node, "art")
+            .and_then(|raw| PlayerArt::from_setting(&raw))
+            .unwrap_or_default();
+    }
     if let Some(node) = root.children().find(|n| n.has_tag_name("vehicle_handling")) {
         let mut handling = VehicleHandlingSettings::default();
         handling.mode = attr_string(node, "mode")
@@ -609,6 +665,7 @@ fn attr_string(node: roxmltree::Node, name: &str) -> Option<String> {
 fn config_menu_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut settings: ResMut<HudSettings>,
+    mut player: ResMut<PlayerCustomizationSettings>,
     mut handling: ResMut<VehicleHandlingSettings>,
     mut time: ResMut<TimeSettings>,
     mut view: ResMut<CullingSettings>,
@@ -629,6 +686,7 @@ fn config_menu_system(
     let mut changed = false;
     let active_settings = UserSettings {
         hud: settings.clone(),
+        player: *player,
         vehicle_handling: handling.clone(),
         time: *time,
         view: view.clone(),
@@ -670,6 +728,7 @@ fn config_menu_system(
                                 .cloned()
                             {
                                 *settings = loaded.hud;
+                                *player = loaded.player;
                                 *handling = loaded.vehicle_handling;
                                 *time = loaded.time;
                                 *view = loaded.view;
@@ -750,6 +809,12 @@ fn config_menu_system(
                             *category = ConfigCategory::Hud;
                         }
                         if ui
+                            .selectable_label(*category == ConfigCategory::Player, "Player")
+                            .clicked()
+                        {
+                            *category = ConfigCategory::Player;
+                        }
+                        if ui
                             .selectable_label(
                                 *category == ConfigCategory::VehicleHandling,
                                 "Vehicle Handling",
@@ -825,6 +890,36 @@ fn config_menu_system(
                                     .changed();
                                 if ui.button("Reset HUD to defaults").clicked() {
                                     settings.clone_from(&HudSettings::default());
+                                    changed = true;
+                                }
+                            }
+                            ConfigCategory::Player => {
+                                ui.heading("Player");
+                                ui.label("Choose the artwork used by every on-foot player.");
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.label("Character art");
+                                    egui::ComboBox::from_id_salt("mtt_player_art")
+                                        .selected_text(player.art.label())
+                                        .show_ui(ui, |ui| {
+                                            changed |= ui
+                                                .selectable_value(
+                                                    &mut player.art,
+                                                    PlayerArt::Small1,
+                                                    PlayerArt::Small1.label(),
+                                                )
+                                                .changed();
+                                            changed |= ui
+                                                .selectable_value(
+                                                    &mut player.art,
+                                                    PlayerArt::Small2,
+                                                    PlayerArt::Small2.label(),
+                                                )
+                                                .changed();
+                                        });
+                                });
+                                if ui.button("Reset player art to default").clicked() {
+                                    player.art = PlayerArt::default();
                                     changed = true;
                                 }
                             }
@@ -1046,6 +1141,7 @@ fn config_menu_system(
     if *pending_save && !ctx.input(|input| input.pointer.any_down()) {
         let user_settings = UserSettings {
             hud: settings.clone(),
+            player: *player,
             vehicle_handling: handling.clone(),
             time: *time,
             view: view.clone(),
@@ -1115,6 +1211,9 @@ mod tests {
                 scale: 1.25,
                 ..default()
             },
+            player: PlayerCustomizationSettings {
+                art: PlayerArt::Small2,
+            },
             vehicle_handling: VehicleHandlingSettings {
                 mode: HandlingMode::Arcade,
                 top_speed: 1.2,
@@ -1154,6 +1253,9 @@ mod tests {
                 speed_unit: SpeedUnit::Mph,
                 ..default()
             },
+            player: PlayerCustomizationSettings {
+                art: PlayerArt::Small2,
+            },
             vehicle_handling: VehicleHandlingSettings {
                 mode: HandlingMode::Arcade,
                 coasting_deceleration: 1.25,
@@ -1189,6 +1291,7 @@ mod tests {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
         <settings version="1">
           <hud show_speedometer="banana" scale="not-a-number" speed_unit="furlongs" show_hotbar="no" />
+          <player art="unknown" />
           <vehicle_handling mode="teleport" top_speed="1.4" />
           <time start_hour="99" day_minutes="0" auto_cycle="yes" />
         </settings>"#;
@@ -1198,6 +1301,7 @@ mod tests {
         assert_eq!(settings.hud.speed_unit, SpeedUnit::Kmh);
         assert_eq!(settings.hud.scale, 1.0);
         assert_eq!(settings.vehicle_handling.mode, HandlingMode::Advanced);
+        assert_eq!(settings.player, PlayerCustomizationSettings::default());
         assert_eq!(settings.vehicle_handling.top_speed, 1.4);
         assert_eq!(settings.vehicle_handling.coasting_deceleration, 1.0);
         assert_eq!(settings.time.auto_cycle, true);
@@ -1248,6 +1352,20 @@ mod tests {
             settings_from_xml(malformed).unwrap().police,
             PoliceSettings::default()
         );
+    }
+
+    #[test]
+    fn player_art_options_resolve_to_existing_character_assets() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("game crate has a repository root");
+        for art in [PlayerArt::Small1, PlayerArt::Small2] {
+            assert!(
+                root.join("assets").join(art.asset_path()).is_file(),
+                "missing player art: {}",
+                art.asset_path()
+            );
+        }
     }
 
     // --- legacy JSON migration ---
