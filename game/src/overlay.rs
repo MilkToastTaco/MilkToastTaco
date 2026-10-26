@@ -18,7 +18,7 @@ use crate::map_editor::EditorMode;
 use crate::players::{
     MultiplayerMenuOpen, Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster,
 };
-use crate::police::{WantedLevel, MAX_WANTED_LEVEL};
+use crate::police::{PoliceOfficer, PoliceSettings, WantedLevel, MAX_WANTED_LEVEL};
 use crate::status::PlayerStatus;
 use crate::vehicles::{CurrentVehicle, PlayerVehicle, SwitchVehicle, VehicleCatalog};
 use crate::walk::WalkState;
@@ -27,6 +27,54 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass, EguiTextureHandle};
 use egui::CornerRadius;
+use std::collections::HashMap;
+
+const POLICE_RADAR_RANGE: f32 = 1200.0;
+const POLICE_RADAR_SWEEP_SECONDS: f32 = 5.0;
+const POLICE_RADAR_BEAM_HALF_WIDTH: f32 = 0.08;
+
+#[derive(Clone, Copy)]
+struct RadarBlip {
+    offset: Vec2,
+    age: f32,
+}
+
+#[derive(Default)]
+struct PoliceRadarState {
+    sweep_angle: f32,
+    blips: HashMap<u32, RadarBlip>,
+}
+
+impl PoliceRadarState {
+    fn update(&mut self, dt: f32, center: Vec2, officers: &[(u32, Vec2)]) {
+        if dt > 0.0 {
+            self.sweep_angle = (self.sweep_angle
+                + std::f32::consts::TAU * dt / POLICE_RADAR_SWEEP_SECONDS)
+                .rem_euclid(std::f32::consts::TAU);
+            self.blips.retain(|_, blip| {
+                blip.age += dt;
+                blip.age < POLICE_RADAR_SWEEP_SECONDS
+            });
+        }
+        for (id, pos) in officers {
+            let offset = *pos - center;
+            if offset.length_squared() > POLICE_RADAR_RANGE.powi(2) {
+                continue;
+            }
+            let difference = (offset.to_angle() - self.sweep_angle + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            if difference.abs() <= POLICE_RADAR_BEAM_HALF_WIDTH {
+                self.blips.insert(*id, RadarBlip { offset, age: 0.0 });
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.blips.clear();
+        self.sweep_angle = 0.0;
+    }
+}
 
 // Whether the vehicle switcher window is open (`V` or the top-bar button).
 // A resource (not a `Local`) so the action tray and vehicle switcher can
@@ -77,9 +125,14 @@ type OverlayPlayers<'w, 's> = Query<
 >;
 
 #[derive(SystemParam)]
-struct SurfaceHud<'w> {
+struct OverlayHudWorld<'w, 's> {
     map: Option<Res<'w, crate::surfaces::SurfaceMap>>,
     defs: Option<Res<'w, crate::surfaces::SurfaceDefs>>,
+    police_settings: Option<Res<'w, PoliceSettings>>,
+    officers: Query<'w, 's, &'static PoliceOfficer>,
+    camera: Query<'w, 's, &'static Transform, With<Camera>>,
+    time: Res<'w, Time>,
+    radar: Local<'s, PoliceRadarState>,
 }
 
 // Compact floating HUD and navigation controls; one surface for the whole
@@ -91,7 +144,7 @@ fn overlay_ui_system(
     catalog: Option<Res<VehicleCatalog>>,
     current: Option<Res<CurrentVehicle>>,
     settings: Res<HudSettings>,
-    surfaces: SurfaceHud,
+    mut hud_world: OverlayHudWorld,
     wallet: Option<Res<crate::wallet::Wallet>>,
     wanted_star: Option<Res<WantedStarImage>>,
     mut config_open: ResMut<ConfigMenuOpen>,
@@ -103,6 +156,28 @@ fn overlay_ui_system(
     mut exit: MessageWriter<AppExit>,
     mut contexts: EguiContexts,
 ) -> Result {
+    let radar_enabled = hud_world
+        .police_settings
+        .as_ref()
+        .is_some_and(|settings| settings.show_radar);
+    if radar_enabled {
+        if let Ok(camera) = hud_world.camera.single() {
+            let officers: Vec<_> = hud_world
+                .officers
+                .iter()
+                .map(|officer| (officer.id, officer.pos))
+                .collect();
+            hud_world.radar.update(
+                hud_world.time.delta_secs(),
+                camera.translation.truncate(),
+                &officers,
+            );
+        } else {
+            hud_world.radar.clear();
+        }
+    } else {
+        hud_world.radar.clear();
+    }
     let wanted_star_texture = wanted_star
         .as_ref()
         .map(|star| contexts.add_image(EguiTextureHandle::Strong(star.0.clone())));
@@ -212,10 +287,10 @@ fn overlay_ui_system(
                         color.0.to_srgba(),
                         // What the tyres are standing on (only while driving —
                         // on foot the surface does not matter).
-                        surfaces
+                        hud_world
                             .map
                             .as_ref()
-                            .zip(surfaces.defs.as_ref())
+                            .zip(hud_world.defs.as_ref())
                             .map(|(map, defs)| {
                                 if avatar.on_foot() {
                                     String::new()
@@ -373,6 +448,13 @@ fn overlay_ui_system(
             });
     }
 
+    if radar_enabled {
+        egui::Area::new("mtt_police_radar".into())
+            .fixed_pos(viewport.right_bottom() - egui::vec2(14.0, 14.0))
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .show(ctx, |ui| police_radar_widget(ui, &hud_world.radar, scale));
+    }
+
     if settings.show_controls {
         egui::Area::new("mtt_hud_controls".into())
             .fixed_pos(viewport.left_bottom() + egui::vec2(12.0, -12.0))
@@ -395,6 +477,57 @@ fn overlay_ui_system(
     }
 
     Ok(())
+}
+
+fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) {
+    let diameter = 120.0 * scale;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(diameter, diameter), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    let radius = diameter * 0.5 - 4.0 * scale;
+    painter.circle_filled(center, radius, egui::Color32::from_black_alpha(225));
+    painter.circle_stroke(
+        center,
+        radius,
+        egui::Stroke::new(1.5 * scale, egui::Color32::from_rgb(95, 145, 105)),
+    );
+    for fraction in [0.35, 0.7] {
+        painter.circle_stroke(
+            center,
+            radius * fraction,
+            egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
+        );
+    }
+    painter.line_segment(
+        [center, center + egui::vec2(0.0, -radius)],
+        egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
+    );
+    painter.line_segment(
+        [center, center + egui::vec2(radius, 0.0)],
+        egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
+    );
+    let sweep_end = center + egui::vec2(state.sweep_angle.cos(), -state.sweep_angle.sin()) * radius;
+    painter.line_segment(
+        [center, sweep_end],
+        egui::Stroke::new(2.0 * scale, egui::Color32::from_rgb(90, 255, 125)),
+    );
+    for blip in state.blips.values() {
+        let fade = (1.0 - blip.age / POLICE_RADAR_SWEEP_SECONDS).clamp(0.0, 1.0);
+        let alpha = (fade * 255.0) as u8;
+        let offset = egui::vec2(blip.offset.x, -blip.offset.y) * (radius / POLICE_RADAR_RANGE);
+        painter.circle_filled(
+            center + offset,
+            3.0 * scale,
+            egui::Color32::from_rgba_unmultiplied(75, 255, 110, alpha),
+        );
+    }
+    painter.text(
+        rect.center_top() + egui::vec2(0.0, 5.0 * scale),
+        egui::Align2::CENTER_TOP,
+        "POLICE",
+        egui::FontId::proportional(9.0 * scale),
+        egui::Color32::from_rgb(145, 205, 155),
+    );
 }
 
 // Vehicle switcher window (`V` or the top-bar button): scrollable roster
@@ -711,5 +844,26 @@ mod overlay_tests {
         assert!(fps_label(None).contains("—"));
         assert!(fps_label(Some(f64::NAN)).contains("—"));
         assert!(fps_label(Some(60.0)).contains("60"));
+    }
+
+    #[test]
+    fn radar_detects_nearby_officers_when_the_sweep_passes() {
+        let mut radar = PoliceRadarState::default();
+        radar.update(1.25, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
+        assert_eq!(radar.blips.len(), 1);
+        assert_eq!(radar.blips[&7].age, 0.0);
+
+        radar.update(0.0, Vec2::ZERO, &[(8, Vec2::new(0.0, 1500.0))]);
+        assert_eq!(radar.blips.len(), 1, "off-range officers are not detected");
+    }
+
+    #[test]
+    fn radar_blips_fade_out_and_expire_before_the_next_sweep() {
+        let mut radar = PoliceRadarState::default();
+        radar.update(1.25, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
+        radar.update(4.9, Vec2::ZERO, &[]);
+        assert!(radar.blips[&7].age >= 4.9);
+        radar.update(0.2, Vec2::ZERO, &[]);
+        assert!(radar.blips.is_empty());
     }
 }

@@ -63,9 +63,19 @@ impl WantedLevel {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PoliceMenuOpen(pub bool);
 
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PoliceSettings {
     pub automatic_spawning: bool,
+    pub show_radar: bool,
+}
+
+impl Default for PoliceSettings {
+    fn default() -> Self {
+        Self {
+            automatic_spawning: false,
+            show_radar: true,
+        }
+    }
 }
 
 #[derive(Resource, Debug, Default)]

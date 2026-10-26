@@ -436,6 +436,8 @@ fn save_configuration_presets(presets: &BTreeMap<String, UserSettings>) -> io::R
 //          coasting_deceleration="1.0" traction_control="true"
 //          stability_assist="true" abs="true" />
 //     <time start_hour="10" day_minutes="6" auto_cycle="true" />
+//     <view cull_distant="true" view_distance="3000" />
+//     <police automatic_spawning="false" show_radar="true" />
 //   </settings>
 //
 // Hand-rolled so the file stays readable (and editable) by hand, and so
@@ -464,7 +466,7 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
          \x20 <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
          \x20 <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
          \x20 <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
-         \x20 <police automatic_spawning=\"{}\" />\n",
+         \x20 <police automatic_spawning=\"{}\" show_radar=\"{}\" />\n",
         hud.show_speedometer,
         hud.show_hotbar,
         hud.show_health,
@@ -497,6 +499,7 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
         view.enabled,
         view.lod_distance,
         police.automatic_spawning,
+        police.show_radar,
     )
 }
 
@@ -622,6 +625,7 @@ fn settings_from_node(root: roxmltree::Node) -> UserSettings {
             "automatic_spawning",
             settings.police.automatic_spawning,
         );
+        settings.police.show_radar = attr_bool(node, "show_radar", settings.police.show_radar);
     }
     settings
 }
@@ -1117,6 +1121,9 @@ fn config_menu_system(
                                 ui.small(
                                     "Higher wanted levels call in larger teams, including shield officers and SWAT.",
                                 );
+                                changed |= ui
+                                    .checkbox(&mut police.show_radar, "Show police radar")
+                                    .changed();
                             }
                         }
                         if let Some(message) = &save_status.0 {
@@ -1237,6 +1244,7 @@ mod tests {
             },
             police: PoliceSettings {
                 automatic_spawning: true,
+                show_radar: false,
             },
         };
         let xml = settings_to_xml(&original);
@@ -1340,14 +1348,15 @@ mod tests {
         let settings = UserSettings {
             police: PoliceSettings {
                 automatic_spawning: true,
+                show_radar: false,
             },
             ..default()
         };
         let xml = settings_to_xml(&settings);
-        assert!(xml.contains(r#"<police automatic_spawning="true" />"#));
+        assert!(xml.contains(r#"<police automatic_spawning="true" show_radar="false" />"#));
         assert_eq!(settings_from_xml(&xml).unwrap().police, settings.police);
 
-        let malformed = r#"<settings><police automatic_spawning="sometimes" /></settings>"#;
+        let malformed = r#"<settings><police automatic_spawning="sometimes" show_radar="sometimes" /></settings>"#;
         assert_eq!(
             settings_from_xml(malformed).unwrap().police,
             PoliceSettings::default()
