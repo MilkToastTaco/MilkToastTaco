@@ -45,7 +45,7 @@
 - [x] Add Ammunition limits to players machine gun (Right now its infinite) Player has a limited ammount of bullets and also a limited firing ammount (Can only fire so many bullets before machine gun overheats and has a cooldown). Options in Configuration menu to tune cooldown times, enable infinate ammo, etc. — done: finite ammo, configurable burst/overheat limits, an infinite-ammo toggle, persistent settings/presets, and live hotbar ammo/heat status.
 - [x] Add new traffic management props to world editor (Art added, just needs implementing as props in the world editor.) — done: added the police cone, two police barriers, and three road-works signs to the data-driven editor catalog with collision shapes.
 - [x] Add new non-lethal police weapons. (Taser, Artwork added) Does a very small ammount of damage, but makes the player walk 30% slower for 3 seconds. — done: selectable Taser officers fire the new Taser art, deal 2 damage, and slow on-foot players by 30% for 3 seconds; Taser use is available at any positive wanted level.
-- [ ] Make the hotbar hide when in a vehicle and un-hide when on foot.
+- [x] Make the hotbar hide when in a vehicle and un-hide when on foot. — done: each player's hotbar row is drawn only while that player is on foot; the HUD toggle still controls it globally.
 
 
 ## Misc (Rust):

@@ -687,7 +687,7 @@ fn gun_render_system(
 // slots and live sack counts. Selection is deferred until after drawing.
 #[allow(clippy::too_many_arguments)]
 fn hotbar_ui_system(
-    mut players: Query<(&Player, &mut PlayerHotbar, Option<&PlayerGun>)>,
+    mut players: Query<(&Player, &AvatarMode, &mut PlayerHotbar, Option<&PlayerGun>)>,
     sacks: Query<(&Player, &crate::inventory::PlayerInventory)>,
     defs: Option<Res<UsableDefs>>,
     settings: Res<HudSettings>,
@@ -700,8 +700,12 @@ fn hotbar_ui_system(
     // Owned snapshot for display (the UI closure borrows nothing live).
     let mut rows: Vec<(PlayerId, Hotbar, Option<GunState>)> = players
         .iter()
-        .map(|(p, bar, gun)| (p.id, bar.hotbar.clone(), gun.map(|gun| gun.state)))
+        .filter(|(_, avatar, _, _)| avatar.on_foot())
+        .map(|(p, _, bar, gun)| (p.id, bar.hotbar.clone(), gun.map(|gun| gun.state)))
         .collect();
+    if rows.is_empty() {
+        return Ok(());
+    }
     rows.sort_by_key(|(id, _, _)| id.0);
     let ctx = contexts.ctx_mut()?;
     let mut picks: Vec<(PlayerId, usize)> = Vec::new();
@@ -823,8 +827,8 @@ fn hotbar_ui_system(
         });
     // Deferred click-selection on the live bars.
     for (id, slot) in picks {
-        for (p, mut bar, _) in &mut players {
-            if p.id == id {
+        for (p, avatar, mut bar, _) in &mut players {
+            if p.id == id && avatar.on_foot() {
                 bar.hotbar.select(slot);
             }
         }
