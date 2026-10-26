@@ -16,6 +16,9 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use std::collections::{HashMap, HashSet};
 
 pub const POLICE_BODY_FILE: &str = "2D/characters/cute_little_police_guy1.png";
+pub const POLICE_ALT_BODY_FILE: &str = "2D/characters/cute_little_police_guy2.png";
+pub const POLICE_GOGGLES_BODY_FILE: &str =
+    "2D/characters/cute_little_police_guy2_with_goggles.png";
 pub const POLICE_SHIELD_BODY_FILE: &str = "2D/characters/cute_little_police_guy_with_shield1.png";
 pub const POLICE_SWAT_BODY_FILE: &str = "2D/characters/cute_little_police_SWAT_guy1.png";
 pub const POLICE_GUN_FILE: &str = "2D/world/objects/misc/semi_automatic_pistol1.png";
@@ -88,6 +91,8 @@ struct AutoSpawnCooldown(f32);
 pub enum PoliceOfficerType {
     #[default]
     Standard,
+    Patrol,
+    Goggles,
     Shield,
     Swat,
 }
@@ -104,14 +109,14 @@ pub enum PoliceOfficerMode {
 impl PoliceOfficerType {
     fn max_health(self) -> f32 {
         match self {
-            Self::Standard | Self::Shield => POLICE_MAX_HEALTH,
+            Self::Standard | Self::Patrol | Self::Goggles | Self::Shield => POLICE_MAX_HEALTH,
             Self::Swat => SWAT_MAX_HEALTH,
         }
     }
 
     fn fire_interval(self) -> f32 {
         match self {
-            Self::Standard => FIRE_INTERVAL,
+            Self::Standard | Self::Patrol | Self::Goggles => FIRE_INTERVAL,
             Self::Shield => FIRE_INTERVAL * 2.0,
             Self::Swat => FIRE_INTERVAL * 0.55,
         }
@@ -120,13 +125,15 @@ impl PoliceOfficerType {
     pub(crate) fn incoming_damage_scale(self) -> f32 {
         match self {
             Self::Shield => 0.3,
-            Self::Standard | Self::Swat => 1.0,
+            Self::Standard | Self::Patrol | Self::Goggles | Self::Swat => 1.0,
         }
     }
 
     fn body_file(self) -> &'static str {
         match self {
             Self::Standard => POLICE_BODY_FILE,
+            Self::Patrol => POLICE_ALT_BODY_FILE,
+            Self::Goggles => POLICE_GOGGLES_BODY_FILE,
             Self::Shield => POLICE_SHIELD_BODY_FILE,
             Self::Swat => POLICE_SWAT_BODY_FILE,
         }
@@ -135,14 +142,14 @@ impl PoliceOfficerType {
     fn gun_file(self) -> &'static str {
         match self {
             Self::Swat => POLICE_RIFLE_FILE,
-            Self::Standard | Self::Shield => POLICE_GUN_FILE,
+            Self::Standard | Self::Patrol | Self::Goggles | Self::Shield => POLICE_GUN_FILE,
         }
     }
 
     fn gun_size(self) -> Vec2 {
         match self {
             Self::Swat => POLICE_RIFLE_SIZE,
-            Self::Standard | Self::Shield => POLICE_PISTOL_SIZE,
+            Self::Standard | Self::Patrol | Self::Goggles | Self::Shield => POLICE_PISTOL_SIZE,
         }
     }
 }
@@ -309,6 +316,8 @@ fn police_menu_system(
                     ui.menu_button("Spawn", |ui| {
                         for (officer_type, label) in [
                             (PoliceOfficerType::Standard, "Standard officer"),
+                            (PoliceOfficerType::Patrol, "Patrol officer"),
+                            (PoliceOfficerType::Goggles, "Goggle officer"),
                             (PoliceOfficerType::Shield, "Shield officer"),
                             (PoliceOfficerType::Swat, "SWAT officer"),
                         ] {
@@ -1091,7 +1100,9 @@ fn automatic_police_spawn_system(
     let mut counts = [0usize; 3];
     for officer in &officers {
         counts[match officer.officer_type {
-            PoliceOfficerType::Standard => 0,
+            PoliceOfficerType::Standard | PoliceOfficerType::Patrol | PoliceOfficerType::Goggles => {
+                0
+            }
             PoliceOfficerType::Shield => 1,
             PoliceOfficerType::Swat => 2,
         }] += 1;
@@ -1320,6 +1331,18 @@ mod tests {
     }
 
     #[test]
+    fn alternate_patrol_officers_use_their_art_and_standard_equipment() {
+        assert_eq!(PoliceOfficerType::Patrol.body_file(), POLICE_ALT_BODY_FILE);
+        assert_eq!(PoliceOfficerType::Goggles.body_file(), POLICE_GOGGLES_BODY_FILE);
+        for officer_type in [PoliceOfficerType::Patrol, PoliceOfficerType::Goggles] {
+            assert_eq!(officer_type.max_health(), PoliceOfficerType::Standard.max_health());
+            assert_eq!(officer_type.fire_interval(), PoliceOfficerType::Standard.fire_interval());
+            assert_eq!(officer_type.gun_file(), POLICE_GUN_FILE);
+            assert_eq!(officer_type.gun_size(), POLICE_PISTOL_SIZE);
+        }
+    }
+
+    #[test]
     fn automatic_dispatch_scales_up_and_calls_special_units_at_high_wanted_levels() {
         assert_eq!(dispatch_composition(0), [0, 0, 0]);
         assert_eq!(dispatch_composition(2), [2, 0, 0]);
@@ -1492,6 +1515,8 @@ mod tests {
             .expect("game crate has a repository root");
         for asset in [
             POLICE_BODY_FILE,
+            POLICE_ALT_BODY_FILE,
+            POLICE_GOGGLES_BODY_FILE,
             POLICE_SHIELD_BODY_FILE,
             POLICE_SWAT_BODY_FILE,
             POLICE_GUN_FILE,
