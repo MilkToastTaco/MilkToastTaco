@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<player_effects version="1">
+    <effect Effect_id="1" Effect_name="drunk">
+        <desc>Player is drunk. caused by ... extremely salty lemonade.</desc>
+    </effect>
+    <effect Effect_id="2" Effect_name="wounded">
+        <desc>Player is wounded. You will slowly lose health and your speed is decreased by 40%.</desc>
+    </effect>
+    <effect Effect_id="3" Effect_name="poisoned">
+        <desc>Player is poisoned. You will slowly lose health and your speed is decreased by 30%.</desc>
+    </effect>
+</player_effects>
