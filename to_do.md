@@ -52,6 +52,13 @@
 - [ ] Update World Editor Road system to be easier to use. Add road connections so you can connect 2 roads together to create an intersection (Right now you kind of just have to line it up and make it look ok) So you should be able to drag an end point of a road spline, over any section of another road spline and connect it, and it will make a intersection. this should also be in preperation for future AI vehicle traffic, so they can find there way around (Which would be hard now where none of the roads are actually connected, just 'close enough' to form intersections.)
 - [ ] Add a new Roundabout tool to the world editor. So you can place a roundabout, and tune its settings (Pick how many exits it has, 1-2 lanes, and overall size) and then each exit will have a road point, which you can drag the end point of any road spline to connect to it.
 - [ ] Make the police radar HUD app only show up if the player has a 'Police Scanner' device in there hotbar (Dosent need to be currently selected, but just in there hotbar)
+- [ ] Make the police that show up on the police radar diffrent colors. They are green (there current color) if they are on patrol, but go red if they are chasing the player.
+- [ ] Improve the `avalible pickups` menu for deliveries
+- [ ] Add a new `Minimap` HUD app that is like the police radar, but can show the player where to go for deliveries. (A small orange marker describes the delivery point. If the delivery point is outside the minimaps size, it will go to the edge so the player will know which way to head.) The Minimap HUD app will only show up if the player has a `GPS device` in there hotbar.
+- [ ] Add configuration for the range of the police radar in the `configuration menu`. (So you can change how far the police radar will detect.) (Maybe have a small number on the police radar UI so you can see how far distance its currently set to.)
+- [ ] Make the police retract there weapons when they go into patrol/wander mode.
+- [ ] Make the police stop firing if the player puts there weapona way and stays still. they will walk up to them and capture them.\
+- [ ] Make the police and player collide (so they cant walk on top of each other)
 
 
 
@@ -61,3 +68,4 @@
 
 ## Launcher Related:
 - [ ] Improve the Launchers Mod Repository section (Currently just placeholders)
+- [ ] Remove the experimental 3D option from the launcher.
