@@ -59,8 +59,8 @@
 - [ ] Make the police retract there weapons when they go into patrol/wander mode.
 - [ ] Make the police stop firing if the player puts there weapona way and stays still. they will walk up to them and capture them.\
 - [ ] Make the police and player collide (so they cant walk on top of each other)
-- [ ] Add Medics. When the player is downed, Medics will arrive (Ambulance Troop Carrier will arrive nearby, medics hop out and walk to player) They will then revive the player to full health.
-- [ ] Add an Unconscious message that fades in (Center screen) when the player is downed.
+- [x] Add Medics. When the player is downed, Medics will arrive (Ambulance Troop Carrier will arrive nearby, medics hop out and walk to player) They will then revive the player to full health. — done: a nearby ambulance parks, two medics walk around obstacles to the downed player, and revive them in place with full health.
+- [x] Add an Unconscious message that fades in (Center screen) when the player is downed. — done: the supplied message art fades in at the center while any couch player is down.
  
 
 

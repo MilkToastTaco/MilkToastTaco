@@ -60,9 +60,12 @@ impl Downed {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DownedPlugin;
 
+#[derive(SystemSet, Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DownedSet;
+
 impl Plugin for DownedPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, downed_system);
+        app.add_systems(Update, downed_system.in_set(DownedSet));
     }
 }
 

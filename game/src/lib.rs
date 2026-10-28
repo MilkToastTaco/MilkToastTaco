@@ -35,6 +35,7 @@ pub mod inventory;
 pub mod lighting;
 pub mod map_data;
 pub mod map_editor;
+pub mod medical;
 pub mod overlay;
 pub mod police;
 pub mod players;
@@ -199,6 +200,8 @@ pub fn run() {
         .add_plugins(wallet::WalletPlugin)
         // Knockdowns: what happens when a player runs out of health.
         .add_plugins(downed::DownedPlugin)
+        // Nearby ambulance response and paramedic revives for downed players.
+        .add_plugins(medical::MedicalPlugin)
         // Wanted levels, officer pursuit, and police gunfire.
         .add_plugins(police::PolicePlugin)
         // View-distance culling: world objects past the LOD radius stop

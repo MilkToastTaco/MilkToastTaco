@@ -97,6 +97,9 @@ pub struct VehicleMenuOpen(pub bool);
 #[derive(Resource)]
 struct WantedStarImage(Handle<Image>);
 
+#[derive(Resource)]
+struct UnconsciousMessageImage(Handle<Image>);
+
 // Bevy plugin that owns the overlay (requires `EguiPlugin`, added in
 // [`crate::run`] before this one — it provides the egui context).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +108,8 @@ pub struct OverlayPlugin;
 impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VehicleMenuOpen>()
-            .add_systems(Startup, setup_wanted_star_image)
+            .add_systems(Startup, setup_hud_images)
+            .add_systems(Update, premultiply_unconscious_message_alpha)
             .add_systems(
                 EguiPrimaryContextPass,
                 (overlay_ui_system, vehicle_menu_system, nametag_system),
@@ -113,10 +117,53 @@ impl Plugin for OverlayPlugin {
     }
 }
 
-fn setup_wanted_star_image(mut commands: Commands, asset_server: Res<AssetServer>) {
+fn setup_hud_images(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(WantedStarImage(
         asset_server.load("2D/wanted_level_star1.png"),
     ));
+    commands.insert_resource(UnconsciousMessageImage(
+        asset_server.load(crate::medical::UNCONSCIOUS_MESSAGE_FILE),
+    ));
+}
+
+fn premultiply_unconscious_message_alpha(
+    mut events: MessageReader<AssetEvent<Image>>,
+    mut images: ResMut<Assets<Image>>,
+    message: Option<Res<UnconsciousMessageImage>>,
+) {
+    let Some(message) = message else {
+        return;
+    };
+    for event in events.read() {
+        let AssetEvent::LoadedWithDependencies { id } = event else {
+            continue;
+        };
+        if *id != message.0.id() {
+            continue;
+        }
+        let Some(mut image) = images.get_mut(*id) else {
+            bevy::log::warn!("overlay: unconscious message image loaded without image data");
+            continue;
+        };
+        for y in 0..image.height() {
+            for x in 0..image.width() {
+                let color = image
+                    .get_color_at(x, y)
+                    .expect("loaded unconscious image pixel should be readable");
+                image
+                    .set_color_at(x, y, premultiply_color_alpha(color))
+                    .expect("existing unconscious image pixel should be writable");
+            }
+        }
+    }
+}
+
+fn premultiply_color_alpha(color: Color) -> Color {
+    let mut linear = color.to_linear();
+    linear.red *= linear.alpha;
+    linear.green *= linear.alpha;
+    linear.blue *= linear.alpha;
+    Color::LinearRgba(linear)
 }
 
 // The player bodies the HUD reads (one row per couch player).
@@ -141,6 +188,7 @@ struct OverlayHudWorld<'w, 's> {
     map: Option<Res<'w, crate::surfaces::SurfaceMap>>,
     defs: Option<Res<'w, crate::surfaces::SurfaceDefs>>,
     police_settings: Option<Res<'w, PoliceSettings>>,
+    unconscious_message: Option<Res<'w, UnconsciousMessageImage>>,
     officers: Query<'w, 's, &'static PoliceOfficer>,
     camera: Query<'w, 's, &'static Transform, With<Camera>>,
     time: Res<'w, Time>,
@@ -200,8 +248,34 @@ fn overlay_ui_system(
     let wanted_star_texture = wanted_star
         .as_ref()
         .map(|star| contexts.add_image(EguiTextureHandle::Strong(star.0.clone())));
+    let unconscious_texture = hud_world
+        .unconscious_message
+        .as_ref()
+        .map(|message| contexts.add_image(EguiTextureHandle::Strong(message.0.clone())));
     let ctx = contexts.ctx_mut()?;
     let viewport = ctx.viewport_rect();
+    if let Some(texture) = unconscious_texture {
+        let alpha = players
+            .iter()
+            .filter_map(|(_, _, _, _, _, _, _, downed, _)| downed)
+            .map(|downed| {
+                ((crate::downed::RESPAWN_SECONDS - downed.seconds_left()) / 0.65).clamp(0.0, 1.0)
+            })
+            .fold(0.0_f32, f32::max);
+        if alpha > 0.0 {
+            let width = viewport.width().min(545.0);
+            let size = egui::vec2(width, width * (111.0 / 545.0));
+            egui::Area::new("mtt_unconscious_message".into())
+                .fixed_pos(viewport.center())
+                .pivot(egui::Align2::CENTER_CENTER)
+                .interactable(false)
+                .show(ctx, |ui| {
+                    ui.add(egui::Image::new((texture, size)).tint(
+                        egui::Color32::from_white_alpha((alpha * 255.0).round() as u8),
+                    ));
+                });
+        }
+    }
 
     // The rig name in the tray: the keyboard player's own vehicle (each
     // player owns theirs — the label must not claim someone else's truck).
@@ -843,6 +917,20 @@ fn fps_label(fps: Option<f64>) -> String {
 #[cfg(test)]
 mod overlay_tests {
     use super::*;
+
+    #[test]
+    fn egui_image_alpha_is_premultiplied_before_rendering() {
+        let transparent_white =
+            premultiply_color_alpha(Color::srgba(1.0, 1.0, 1.0, 0.0)).to_linear();
+        assert_eq!(transparent_white.alpha, 0.0);
+        assert_eq!(transparent_white.red, 0.0);
+        assert_eq!(transparent_white.green, 0.0);
+        assert_eq!(transparent_white.blue, 0.0);
+
+        let half_alpha = premultiply_color_alpha(Color::srgba(1.0, 0.0, 0.0, 0.5)).to_linear();
+        assert!((half_alpha.red - 0.5).abs() < 1e-6);
+        assert_eq!(half_alpha.alpha, 0.5);
+    }
 
     #[test]
     fn fps_label_keeps_a_constant_width() {
