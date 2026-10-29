@@ -10,6 +10,7 @@ use crate::downed::Downed;
 use crate::drive::DriveState;
 use crate::players::{Player, PlayerId};
 use crate::status::PlayerStatus;
+use crate::usable_items::{PlayerHotbar, UsableDefs};
 use crate::walk::WalkState;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
@@ -17,8 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const POLICE_BODY_FILE: &str = "2D/characters/cute_little_police_guy1.png";
 pub const POLICE_ALT_BODY_FILE: &str = "2D/characters/cute_little_police_guy2.png";
-pub const POLICE_GOGGLES_BODY_FILE: &str =
-    "2D/characters/cute_little_police_guy2_with_goggles.png";
+pub const POLICE_GOGGLES_BODY_FILE: &str = "2D/characters/cute_little_police_guy2_with_goggles.png";
 pub const POLICE_SHIELD_BODY_FILE: &str = "2D/characters/cute_little_police_guy_with_shield1.png";
 pub const POLICE_SWAT_BODY_FILE: &str = "2D/characters/cute_little_police_SWAT_guy1.png";
 pub const POLICE_GUN_FILE: &str = "2D/world/objects/misc/semi_automatic_pistol1.png";
@@ -64,6 +64,57 @@ const MUZZLE_FORWARD: f32 = 34.0;
 const MUZZLE_LEFT: f32 = 11.0;
 const HEALTH_BAR_SIZE: Vec2 = Vec2::new(44.0, 5.0);
 const HEALTH_BAR_OFFSET: f32 = 42.0;
+// A wanted player holding still ON FOOT with no gun selected is "hands
+// calm": officers stop shooting and walk up to capture instead (their
+// velocity has to drop below a real walk, matching `walk.rs`'s standstill
+// threshold).
+const CAPTURE_STANDSTILL_SPEED: f32 = 20.0;
+
+// True when the wanted player has put their weapon away and is holding
+// still: officers hold fire and walk up to CAPTURE them instead (see
+// [`police_officer_system`]). On-foot only — a player sitting in a car is
+// never "unarmed" to the police. Pure — unit-tested.
+pub(crate) fn player_is_surrendering(selected_item_is_gun: bool, on_foot: bool, vel: Vec2) -> bool {
+    on_foot && !selected_item_is_gun && vel.length() < CAPTURE_STANDSTILL_SPEED
+}
+
+// Officers keep their weapons holstered unless a wanted player is being
+// chased — a calm street shows no drawn guns. Pure — unit-tested.
+fn gun_drawn_for_mode(mode: PoliceOfficerMode) -> bool {
+    matches!(mode, PoliceOfficerMode::Chase)
+}
+
+// Gate for one more shot at a target this frame: a capture attempt takes
+// precedence, a SURRENDERING target (weapon away, standing still) never
+// gets shot, and the normal engage range + fire cooldown hold otherwise.
+// Pure — unit-tested.
+fn officer_wants_to_fire(
+    target_surrendering: bool,
+    attempted_capture: bool,
+    distance: f32,
+    fire_cooldown: f32,
+) -> bool {
+    !attempted_capture && !target_surrendering && distance <= ENGAGE_RANGE && fire_cooldown <= 0.0
+}
+
+// Officers keep their distance from on-foot players: each officer is
+// pushed fully out of every player's combined body radius (players are
+// input-driven and keep their own ground; officers move around anyway).
+// Returns true when any officer moved. Pure — unit-tested.
+fn separate_officers_from_players(positions: &mut [Vec2], players: &[Vec2]) -> bool {
+    let mut moved = false;
+    for pos in positions.iter_mut() {
+        for &player_pos in players {
+            if let Some(push) =
+                crate::collision::circle_vs_circle(*pos, POLICE_RADIUS, player_pos, WALKER_RADIUS)
+            {
+                *pos += push;
+                moved = true;
+            }
+        }
+    }
+    moved
+}
 
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct WantedLevel(pub u8);
@@ -114,8 +165,7 @@ impl DialogueSettings {
 }
 
 fn dialogue_alpha(age: f32, fade_delay: f32) -> f32 {
-    let fade_progress =
-        ((age - fade_delay) / POLICE_DIALOGUE_FADE_SECONDS).clamp(0.0, 1.0);
+    let fade_progress = ((age - fade_delay) / POLICE_DIALOGUE_FADE_SECONDS).clamp(0.0, 1.0);
     1.0 - fade_progress
 }
 
@@ -309,6 +359,8 @@ struct TargetInfo {
     level: u8,
     pos: Vec2,
     roe_authorized: bool,
+    /// Weapon away + standing still: officers hold fire and capture instead.
+    surrendering: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -349,7 +401,12 @@ fn police_dialogue_system(
     mut shots_fired: MessageReader<ShotsFired>,
     mut players: Query<(Entity, &Player, &mut WantedLevel, Option<&PoliceRoeStatus>)>,
     officers: Query<(Entity, &PoliceOfficer)>,
-    mut bubbles: Query<(Entity, &mut PoliceDialogueBubble, &mut Sprite, &mut Transform)>,
+    mut bubbles: Query<(
+        Entity,
+        &mut PoliceDialogueBubble,
+        &mut Sprite,
+        &mut Transform,
+    )>,
 ) {
     let dt = time.delta_secs().max(0.0);
     let mut escalated_players = HashSet::new();
@@ -391,8 +448,9 @@ fn police_dialogue_system(
         nearby.sort_by(|a, b| a.1.total_cmp(&b.1));
         let bubbles_to_show = 1 + shot.player.0 as usize % 2;
         for (officer, _) in nearby.into_iter().take(bubbles_to_show) {
-            if let Some((_, mut bubble, _, _)) =
-                bubbles.iter_mut().find(|(_, bubble, _, _)| bubble.owner == officer)
+            if let Some((_, mut bubble, _, _)) = bubbles
+                .iter_mut()
+                .find(|(_, bubble, _, _)| bubble.owner == officer)
             {
                 bubble.age = 0.0;
                 bubble.fade_delay = settings.fade_delay_seconds;
@@ -1046,8 +1104,10 @@ fn police_officer_system(
         &PlayerStatus,
         Option<&Downed>,
         Option<&PoliceRoeStatus>,
+        Option<&PlayerHotbar>,
     )>,
     bullets: Query<(Entity, &PoliceBullet)>,
+    defs: Option<Res<UsableDefs>>,
     mut officers: Query<(Entity, &mut PoliceOfficer, &mut Transform), Without<PoliceOfficerGun>>,
 ) {
     if editor.as_ref().is_some_and(|mode| mode.active) {
@@ -1062,17 +1122,39 @@ fn police_officer_system(
         .map(CollisionWorld::walk_statics)
         .unwrap_or_default();
     let walk_index = WalkStaticIndex::new(&statics);
+    // A player counts as armed unless we can prove otherwise: a missing
+    // hotbar or missing item definitions means we never guess surrender.
+    let selected_item_is_gun = |bar: Option<&PlayerHotbar>, defs: Option<&UsableDefs>| {
+        let (bar, defs) = match (bar, defs) {
+            (Some(bar), Some(defs)) => (bar, defs),
+            _ => return true,
+        };
+        match bar.hotbar.selected_item() {
+            None => false,
+            Some(id) => match defs.0.get(id) {
+                Some(def) => def.kind == crate::item_system::item_defs::UsableKind::Gun,
+                None => true,
+            },
+        }
+    };
     let mut candidates: Vec<TargetInfo> = players
         .iter()
-        .filter(|(_, _, _, _, wanted, status, downed, _)| {
+        .filter(|(_, _, _, _, wanted, status, downed, _, _)| {
             wanted.0 > 0 && !status.is_down() && downed.is_none()
         })
-        .map(|(player, mode, car, walker, wanted, _, _, roe_status)| TargetInfo {
-            id: player.id,
-            level: wanted.0.min(MAX_WANTED_LEVEL),
-            pos: if mode.on_foot() { walker.pos } else { car.pos },
-            roe_authorized: roe_status.is_some(),
-        })
+        .map(
+            |(player, mode, car, walker, wanted, _, _, roe_status, hotbar)| TargetInfo {
+                id: player.id,
+                level: wanted.0.min(MAX_WANTED_LEVEL),
+                pos: if mode.on_foot() { walker.pos } else { car.pos },
+                roe_authorized: roe_status.is_some(),
+                surrendering: player_is_surrendering(
+                    selected_item_is_gun(hotbar, defs.as_deref()),
+                    mode.on_foot(),
+                    walker.vel,
+                ),
+            },
+        )
         .collect();
     let highest_wanted_level = candidates
         .iter()
@@ -1142,12 +1224,14 @@ fn police_officer_system(
             } else {
                 officer.vel = officer.vel.lerp(Vec2::ZERO, 1.0 - (-8.0 * dt).exp());
             }
-            if !attempted_capture && distance <= ENGAGE_RANGE && officer.fire_cooldown <= 0.0 {
-                let chance = officer_fire_chance(
-                    officer.officer_type,
-                    target.level,
-                    target.roe_authorized,
-                );
+            if officer_wants_to_fire(
+                target.surrendering,
+                attempted_capture,
+                distance,
+                officer.fire_cooldown,
+            ) {
+                let chance =
+                    officer_fire_chance(officer.officer_type, target.level, target.roe_authorized);
                 let roll = behavior_roll(officer.id, target.id, officer.action_attempts);
                 officer.fire_cooldown = officer.officer_type.fire_interval();
                 officer.action_attempts = officer.action_attempts.wrapping_add(1);
@@ -1175,7 +1259,7 @@ fn police_officer_system(
             Quat::from_rotation_z(officer.heading + crate::walk::WALKER_BASE_ROTATION);
     }
     if !captured.is_empty() {
-        for (player, _, _, _, mut wanted, _, _, _) in &mut players {
+        for (player, _, _, _, mut wanted, _, _, _, _) in &mut players {
             if captured.contains(&player.id) {
                 wanted.set(0);
             }
@@ -1186,12 +1270,13 @@ fn police_officer_system(
 fn police_collision_system(
     world: Option<Res<CollisionWorld>>,
     mut officers: Query<(Entity, &mut PoliceOfficer, &mut Transform), Without<PoliceOfficerGun>>,
+    players: Query<(&Player, &AvatarMode, &WalkState)>,
 ) {
     let mut snapshots: Vec<(Entity, Vec2)> = officers
         .iter()
         .map(|(entity, officer, _)| (entity, officer.pos))
         .collect();
-    if snapshots.len() < 2 {
+    if snapshots.is_empty() {
         return;
     }
     let statics = world
@@ -1203,13 +1288,23 @@ fn police_collision_system(
         .iter()
         .map(|(_, pos)| walk_index.nearby(*pos, &statics))
         .collect();
+    let walker_positions: Vec<Vec2> = players
+        .iter()
+        .filter(|(_, mode, _)| mode.on_foot())
+        .map(|(_, _, walker)| walker.pos)
+        .collect();
     let mut positions: Vec<Vec2> = snapshots.iter().map(|(_, pos)| *pos).collect();
     resolve_officer_collisions(&mut positions, POLICE_RADIUS, &local_statics);
-    for ((entity, _), pos) in snapshots.iter_mut().zip(positions) {
+    separate_officers_from_players(&mut positions, &walker_positions);
+    // Pushed officers stay clear of statics too.
+    for (index, pos) in positions.iter_mut().enumerate() {
+        *pos = resolve_circle(*pos, POLICE_RADIUS, &local_statics[index]);
+    }
+    for ((entity, _), pos) in snapshots.iter_mut().zip(&positions) {
         let (_, mut officer, mut transform) = officers
             .get_mut(*entity)
             .expect("officer query entity remains present during collision resolution");
-        officer.pos = pos;
+        officer.pos = *pos;
         transform.translation.x = pos.x;
         transform.translation.y = pos.y;
     }
@@ -1218,7 +1313,7 @@ fn police_collision_system(
 fn police_visual_system(
     officers: Query<(Entity, &PoliceOfficer), Without<PoliceOfficerGun>>,
     mut guns: Query<
-        (&PoliceOfficerGun, &mut Transform),
+        (&PoliceOfficerGun, &mut Transform, &mut Visibility),
         (Without<PoliceOfficer>, Without<PoliceOfficerHealthBar>),
     >,
     mut bars: Query<
@@ -1235,20 +1330,32 @@ fn police_visual_system(
                 officer.aim,
                 officer.health,
                 officer.officer_type.max_health(),
+                officer.mode,
             )
         })
         .collect();
-    for (gun, mut transform) in &mut guns {
-        if let Some((_, pos, aim, _, _)) = poses.iter().find(|(entity, ..)| *entity == gun.owner) {
-            let left = Vec2::new(-aim.sin(), aim.cos()) * MUZZLE_LEFT;
-            let hold = *pos + Vec2::from_angle(*aim) * (MUZZLE_FORWARD * 0.5) + left;
-            transform.translation.x = hold.x;
-            transform.translation.y = hold.y;
-            transform.rotation = Quat::from_rotation_z(*aim + std::f32::consts::FRAC_PI_2);
+    for (gun, mut transform, mut visibility) in &mut guns {
+        if let Some((_, pos, aim, _, _, mode)) =
+            poses.iter().find(|(entity, ..)| *entity == gun.owner)
+        {
+            if gun_drawn_for_mode(*mode) {
+                let left = Vec2::new(-aim.sin(), aim.cos()) * MUZZLE_LEFT;
+                let hold = *pos + Vec2::from_angle(*aim) * (MUZZLE_FORWARD * 0.5) + left;
+                transform.translation.x = hold.x;
+                transform.translation.y = hold.y;
+                transform.rotation = Quat::from_rotation_z(*aim + std::f32::consts::FRAC_PI_2);
+            }
+            visibility.set_if_neq(if gun_drawn_for_mode(*mode) {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            });
+        } else {
+            visibility.set_if_neq(Visibility::Hidden);
         }
     }
     for (bar, mut transform) in &mut bars {
-        if let Some((_, pos, _, health, max_health)) =
+        if let Some((_, pos, _, health, max_health, _)) =
             poses.iter().find(|(entity, ..)| *entity == bar.owner)
         {
             let fraction = (health / max_health).clamp(0.0, 1.0);
@@ -1330,9 +1437,9 @@ fn automatic_police_spawn_system(
     for officer in &officers {
         counts[match officer.officer_type {
             PoliceOfficerType::Taser => 0,
-            PoliceOfficerType::Standard | PoliceOfficerType::Patrol | PoliceOfficerType::Goggles => {
-                1
-            }
+            PoliceOfficerType::Standard
+            | PoliceOfficerType::Patrol
+            | PoliceOfficerType::Goggles => 1,
             PoliceOfficerType::Shield => 2,
             PoliceOfficerType::Swat => 3,
         }] += 1;
@@ -1415,9 +1522,11 @@ fn police_bullet_system(
                     if let Some(mut slow) = slow {
                         slow.apply(crate::walk::TASER_SLOW_DURATION_SECS);
                     } else {
-                        commands.entity(player_entity).insert(crate::walk::TaserSlow::new(
-                            crate::walk::TASER_SLOW_DURATION_SECS,
-                        ));
+                        commands
+                            .entity(player_entity)
+                            .insert(crate::walk::TaserSlow::new(
+                                crate::walk::TASER_SLOW_DURATION_SECS,
+                            ));
                     }
                 }
                 hit = true;
@@ -1500,11 +1609,11 @@ mod tests {
         assert_eq!(wanted_level_after_shots(0, false), Some(5));
         assert_eq!(wanted_level_after_shots(1, false), Some(6));
         assert_eq!(wanted_level_after_shots(2, false), Some(7));
+        assert_eq!(wanted_level_after_shots(8, false), Some(MAX_WANTED_LEVEL));
         assert_eq!(
-            wanted_level_after_shots(8, false),
+            wanted_level_after_shots(MAX_WANTED_LEVEL, false),
             Some(MAX_WANTED_LEVEL)
         );
-        assert_eq!(wanted_level_after_shots(MAX_WANTED_LEVEL, false), Some(MAX_WANTED_LEVEL));
         assert_eq!(wanted_level_after_shots(1, true), None);
     }
 
@@ -1518,7 +1627,10 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("game crate has a repository root");
-        assert!(root.join("assets").join(POLICE_SHOTS_FIRED_BUBBLE_FILE).is_file());
+        assert!(root
+            .join("assets")
+            .join(POLICE_SHOTS_FIRED_BUBBLE_FILE)
+            .is_file());
     }
 
     #[test]
@@ -1601,10 +1713,19 @@ mod tests {
     #[test]
     fn alternate_patrol_officers_use_their_art_and_standard_equipment() {
         assert_eq!(PoliceOfficerType::Patrol.body_file(), POLICE_ALT_BODY_FILE);
-        assert_eq!(PoliceOfficerType::Goggles.body_file(), POLICE_GOGGLES_BODY_FILE);
+        assert_eq!(
+            PoliceOfficerType::Goggles.body_file(),
+            POLICE_GOGGLES_BODY_FILE
+        );
         for officer_type in [PoliceOfficerType::Patrol, PoliceOfficerType::Goggles] {
-            assert_eq!(officer_type.max_health(), PoliceOfficerType::Standard.max_health());
-            assert_eq!(officer_type.fire_interval(), PoliceOfficerType::Standard.fire_interval());
+            assert_eq!(
+                officer_type.max_health(),
+                PoliceOfficerType::Standard.max_health()
+            );
+            assert_eq!(
+                officer_type.fire_interval(),
+                PoliceOfficerType::Standard.fire_interval()
+            );
             assert_eq!(officer_type.gun_file(), POLICE_GUN_FILE);
             assert_eq!(officer_type.gun_size(), POLICE_PISTOL_SIZE);
         }
@@ -1614,7 +1735,10 @@ mod tests {
     fn taser_officers_use_taser_art_and_deal_reduced_damage() {
         assert_eq!(PoliceOfficerType::Taser.body_file(), POLICE_BODY_FILE);
         assert_eq!(PoliceOfficerType::Taser.gun_file(), POLICE_TASER_FILE);
-        assert_eq!(PoliceOfficerType::Taser.bullet_file(), POLICE_TASER_BULLET_FILE);
+        assert_eq!(
+            PoliceOfficerType::Taser.bullet_file(),
+            POLICE_TASER_BULLET_FILE
+        );
         assert!(PoliceOfficerType::Taser.is_taser());
         assert_eq!(
             PoliceOfficerType::Taser.max_health(),
@@ -1625,9 +1749,18 @@ mod tests {
         assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 1, false), 0.5);
         assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 0, true), 0.0);
         assert_eq!(officer_fire_chance(PoliceOfficerType::Taser, 7, true), 0.5);
-        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 1, false), 0.0);
-        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 1, true), 1.0);
-        assert_eq!(officer_fire_chance(PoliceOfficerType::Standard, 6, true), 1.0);
+        assert_eq!(
+            officer_fire_chance(PoliceOfficerType::Standard, 1, false),
+            0.0
+        );
+        assert_eq!(
+            officer_fire_chance(PoliceOfficerType::Standard, 1, true),
+            1.0
+        );
+        assert_eq!(
+            officer_fire_chance(PoliceOfficerType::Standard, 6, true),
+            1.0
+        );
     }
 
     #[test]
@@ -1750,18 +1883,21 @@ mod tests {
                 level: 3,
                 pos: Vec2::new(10.0, 0.0),
                 roe_authorized: false,
+                surrendering: false,
             },
             TargetInfo {
                 id: PlayerId(1),
                 level: 8,
                 pos: Vec2::new(1000.0, 0.0),
                 roe_authorized: false,
+                surrendering: false,
             },
             TargetInfo {
                 id: PlayerId(2),
                 level: 8,
                 pos: Vec2::new(20.0, 0.0),
                 roe_authorized: false,
+                surrendering: false,
             },
         ];
         assert_eq!(choose_target(Vec2::ZERO, &targets).unwrap().id, PlayerId(2));
@@ -1776,6 +1912,7 @@ mod tests {
                 level: 0,
                 pos: Vec2::ZERO,
                 roe_authorized: false,
+                surrendering: false,
             }]
         )
         .is_none());
@@ -1822,5 +1959,58 @@ mod tests {
                 "missing police asset: {asset}"
             );
         }
+    }
+
+    #[test]
+    fn officers_holster_guns_while_patrolling() {
+        assert!(!gun_drawn_for_mode(PoliceOfficerMode::PatrolCalm));
+        assert!(!gun_drawn_for_mode(PoliceOfficerMode::PatrolAlert));
+        assert!(!gun_drawn_for_mode(PoliceOfficerMode::PatrolHighAlert));
+        assert!(gun_drawn_for_mode(PoliceOfficerMode::Chase));
+    }
+
+    #[test]
+    fn holstered_still_player_reads_as_surrendering() {
+        assert!(player_is_surrendering(false, true, Vec2::new(5.0, 0.0)));
+        // A drawn weapon anywhere means no surrender...
+        assert!(!player_is_surrendering(true, true, Vec2::new(5.0, 0.0)));
+        // ...and neither does running with empty hands...
+        assert!(!player_is_surrendering(false, true, Vec2::new(100.0, 0.0)));
+        // ...nor being inside a car where "hands" mean nothing.
+        assert!(!player_is_surrendering(false, false, Vec2::new(5.0, 0.0)));
+        // Exactly the standstill threshold still counts as moving.
+        assert!(!player_is_surrendering(
+            false,
+            true,
+            Vec2::new(CAPTURE_STANDSTILL_SPEED, 0.0)
+        ));
+    }
+
+    #[test]
+    fn surrendering_target_suppresses_officer_fire() {
+        // Not at the officer's mercy (needs range and cooldown checks too)...
+        assert!(officer_wants_to_fire(false, false, ENGAGE_RANGE, 0.0));
+        // ...but a surrendered target is never fired at.
+        assert!(!officer_wants_to_fire(true, false, ENGAGE_RANGE, 0.0));
+        // Capture attempts take precedence over shooting.
+        assert!(!officer_wants_to_fire(false, true, ENGAGE_RANGE, 0.0));
+        // Out of range or on cooldown, as before.
+        assert!(!officer_wants_to_fire(
+            false,
+            false,
+            ENGAGE_RANGE + 0.1,
+            0.0
+        ));
+        assert!(!officer_wants_to_fire(false, false, ENGAGE_RANGE, 0.5));
+    }
+
+    #[test]
+    fn officers_cannot_stand_on_top_of_players() {
+        let mut positions = [Vec2::new(30.0, 0.0), Vec2::new(500.0, 500.0)];
+        let players = [Vec2::new(0.0, 0.0)];
+        assert!(separate_officers_from_players(&mut positions, &players));
+        assert!(positions[0].distance(players[0]) >= POLICE_RADIUS + WALKER_RADIUS - 0.01);
+        // An officer nowhere near a player stays put.
+        assert_eq!(positions[1], Vec2::new(500.0, 500.0));
     }
 }
