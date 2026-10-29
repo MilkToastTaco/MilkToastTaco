@@ -2372,6 +2372,15 @@
   <prop kind="traffic_cone_small1" x="10931.823" y="19460.607" scale="1" rotation="0" />
   <prop kind="traffic_bollard_small1" x="-131.93765" y="516.82526" scale="1" rotation="0" />
   <prop kind="traffic_bollard_small1" x="440.67355" y="854.9928" scale="1" rotation="0" />
+  <prop kind="traffic_management_sign_road_works_ahead1" x="339.86206" y="1211.7832" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="639.18414" y="1369.6403" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="811.784" y="1467.7853" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="909.083" y="1544.7783" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="1012.3045" y="1639.5391" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="1098.6045" y="1729.2234" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="1193.3652" y="1835.8292" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="1257.6672" y="1917.0527" scale="1" rotation="0" />
+  <prop kind="traffic_bollard_small1" x="1310.9701" y="1983.0469" scale="1" rotation="0" />
   <delivery_location id="location_1" name="Pickup 1" type="pickup" x="381.18237" y="-209.77124" />
   <delivery_location id="location_2" name="Pickup 2" type="pickup" x="-13.974243" y="2317.8672" />
   <delivery_location id="location_3" name="Pickup 3" type="pickup" x="3275.6255" y="-2622.9329" />
