@@ -61,6 +61,7 @@
 - [ ] Make the police and player collide (so they cant walk on top of each other)
 - [x] Add Medics. When the player is downed, Medics will arrive (Ambulance Troop Carrier will arrive nearby, medics hop out and walk to player) They will then revive the player to full health. — done: a nearby ambulance parks, two medics walk around obstacles to the downed player, and revive them in place with full health.
 - [x] Add an Unconscious message that fades in (Center screen) when the player is downed. — done: the supplied message art fades in at the center while any couch player is down.
+- [ ] Add T14 Armata vehicle (With functioning, rotatable turret. Should be a system so that other future vehicles can also use it to have moving parts etc.)
  
 
 
