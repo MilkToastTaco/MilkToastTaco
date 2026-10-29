@@ -63,14 +63,25 @@
 - [x] Add an Unconscious message that fades in (Center screen) when the player is downed. — done: the supplied message art fades in at the center while any couch player is down.
 - [ ] Add T14 Armata vehicle (With functioning, rotatable turret. Should be a system so that other future vehicles can also use it to have moving/functional parts etc.)
 - [ ] Fix ambulance getting stuck in trees and Medics not spawning.
-- [ ] 
 
 
 
 ## Misc (Rust):
 - [x] Cleanup `docs/` (Archive old Python related docs) — done: moved legacy Python guides under `archive/docs/python/`, updated active links, and corrected the vehicle authoring guide for Rust.
 - [x] Remove the 10 saves per profile in the launcher. Each profile has one save, no selection needed, profiles are bassically saves. — done: one profile = one save (`saves/profile_<id>/save.xml`); the launcher's 10-slot Career Saves window is gone (Play (Classic) jumps straight into the active profile's save, and each profile row has its own Play/Select/Rename/Delete), the save system lost its slot API, the game's auto-save moved to its own `autosave.xml`, and old slot saves migrate automatically.
+- [ ] Universal MTT Log tool. All mildly important errors, or anything detected by MTT that does not seem right should print to a `\AppData\Roaming\MilkToastTaco\log.md`. And report any game crashes or anything. it should also be formatted, with diffrent error categories (eg. Note, Warning, Error, Fatal etc), and timestamps.
+
 
 ## Launcher Related:
 - [ ] Improve the Launchers Mod Repository section (Currently just placeholders)
 - [ ] Remove the experimental 3D option from the launcher.
+
+
+
+
+
+# Long Term Ideas (Very.. very.. long term..)
+
+## Tools
+- [ ] A dedicated vehicle creation tool. EGUI UI. You should be able to drag in vehicle artwork, define collision shapes, adjust collision shapes, add moving parts, adjust properties, see visual representations (Torque curve, braking, etc) and more.
+- [ ] A Vector Art tool specifically for making Milk Toast Taco artwork. (Simmilar to Affinity style, but simplified slightly). A pen tool for drawing curves and lines. A select tool for moving shapes and objects. Layering system. Etc.
