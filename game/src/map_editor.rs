@@ -3,9 +3,12 @@
 //! Press `P` (or the top-bar `Editor` button) to pause driving and edit
 //! the world directly: `Draw` clicks append road control points to the
 //! selected road, `Select` clicks grab a point (or a placed prop) and drag
-//! it around, `Paint` stamps terrain dabs from the palette with a live
-//! brush, `Props` stamps decor sprites, and `Delivery locations` places
-//! pickup/dropoff markers for generated jobs. Camera pans with WASD/arrows (or middle/right-drag) and
+//! it around — dragging a road END onto another road's line welds the two
+//! roads into a real intersection (saved as a [`RoadLink`], which future
+//! AI traffic routes over, see [`crate::road_network`]) — `Paint` stamps
+//! terrain dabs from the palette with a live brush, `Props` stamps decor
+//! sprites, and `Delivery locations` places pickup/dropoff markers for
+//! generated jobs. Camera pans with WASD/arrows (or middle/right-drag) and
 //! zooms with the wheel about the cursor while editing (in Paint the wheel
 //! sizes the brush instead — hold Ctrl to zoom there); Ctrl + `+`/`-`
 //! zooms from the keyboard anywhere.
@@ -21,8 +24,9 @@
 
 use crate::delivery_system::{DeliveryLocation, DeliveryLocationKind};
 use crate::map_data::{
-    default_map_path, list_map_files, MapData, MapProp, MapRoad, RoadKind, TerrainDab, TerrainDef,
-    MAX_DELIVERY_LOCATIONS, MAX_PROPS,
+    default_map_path, list_map_files, shift_links_after_road_removed, shift_point_links, MapData,
+    MapProp, MapRoad, RoadKind, RoadLink, TerrainDab, TerrainDef, MAX_DELIVERY_LOCATIONS,
+    MAX_PROPS,
 };
 use crate::props::{
     active_prop_id, stamp_props, PreviewPropTile, PropCatalog, PropLayer, PropTextures, PropTile,
@@ -81,6 +85,16 @@ pub const MIN_BRUSH_RADIUS: f32 = 8.0;
 pub const MAX_BRUSH_RADIUS: f32 = 600.0;
 pub const DEFAULT_BRUSH_RADIUS: f32 = 80.0;
 
+// Road-end connection snapping: while dragging a road end, it snaps onto
+// another road's line when released within this many grab radii (14 px ×
+// 3 ≈ 42 screen px — a deliberate connect, not an accidental nudge).
+pub const ENDPOINT_SNAP_FACTOR: f32 = 3.0;
+// Junctions welded to a road follow it until they're pulled beyond this
+// far from its (moved) line; beyond the leash the link stops following
+// (and [`crate::road_network`] ignores drifted links). Repeated small
+// tweaks stay welded, because each drag release re-welds within the leash.
+pub const LINK_LEASH: f32 = 200.0;
+
 // Which part of the working map a change belongs to. The preview
 // re-stamps per layer, so a change only costs what it touches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +150,17 @@ pub struct EditorState {
     // over the canvas, `None` when it is over egui chrome). Drives the
     // draw-tool ghost preview in [`editor_gizmo_system`].
     pub cursor_world: Option<Vec2>,
+    // While dragging a road END point: the road the end would snap onto
+    // (index into `map.roads`) + the exact world position on that road's
+    // sampled line. Updated every drag frame by the pointer system, drawn
+    // as a cyan marker, and APPLIED on release ([`finish_point_drag`]):
+    // landing an end on another road connects them, releasing into open
+    // air disconnects it.
+    pub snap_target: Option<(usize, Vec2)>,
+    // World position the grabbed road point sat at when the drag began.
+    // A bare click (press + release, the point never moved) connects and
+    // disconnects NOTHING — only a real drag gesture does.
+    pub drag_origin: Option<Vec2>,
     // Two-step confirm for the destructive `Clear map` button: first click
     // arms it, second click clears.
     pub clear_armed: bool,
@@ -172,6 +197,8 @@ impl Default for EditorState {
             dirty_road: None,
             history: Vec::new(),
             cursor_world: None,
+            snap_target: None,
+            drag_origin: None,
             clear_armed: false,
             brush_radius: DEFAULT_BRUSH_RADIUS,
             active_terrain: None,
@@ -211,9 +238,7 @@ impl EditorState {
     fn touch_layer(&mut self, layer: MapLayer) {
         match layer {
             MapLayer::Roads => self.roads_revision = self.roads_revision.wrapping_add(1),
-            MapLayer::Terrain => {
-                self.terrain_revision = self.terrain_revision.wrapping_add(1)
-            }
+            MapLayer::Terrain => self.terrain_revision = self.terrain_revision.wrapping_add(1),
             MapLayer::Props => self.props_revision = self.props_revision.wrapping_add(1),
             MapLayer::Locations => {
                 self.locations_revision = self.locations_revision.wrapping_add(1)
@@ -246,6 +271,9 @@ impl EditorState {
             return false;
         };
         self.map = prev;
+        // A half-finished gesture never survives the restore.
+        self.snap_target = None;
+        self.drag_origin = None;
         // Selections may dangle after a restore — clamp them.
         if let Some(ri) = self.selected_road {
             if ri >= self.map.roads.len() {
@@ -608,6 +636,8 @@ fn editor_pointer_system(
     if !mode.active {
         state.dragging = false;
         state.cursor_world = None;
+        state.snap_target = None;
+        state.drag_origin = None;
         *paint_last = None;
         return;
     }
@@ -708,6 +738,13 @@ fn editor_pointer_system(
             if let Some((name, len)) = removed {
                 state.selected_point = None;
                 state.status = format!("Deleted point {pt} of '{name}' ({len} left)");
+                // Point indexes shifted: renumber any connections that
+                // pointed past the deleted one, and keep foreign junctions
+                // on this road welded to its changed line.
+                if let Some(road) = state.map.roads.get_mut(ri) {
+                    shift_point_links(road, pt);
+                }
+                resnap_after_edit(&mut state, ri);
                 state.touch_road(None);
             } else {
                 // Nothing removed — drop the spare snapshot again.
@@ -762,11 +799,19 @@ fn editor_pointer_system(
     *pan_anchor = None;
 
     if over_ui {
-        // Releasing over a panel still ends a drag (no stuck points).
-        // Presses that START over chrome never reach the match below, so a
-        // Save click with Draw armed stamps nothing behind the button.
+        // Releasing over a panel still ends a drag (no stuck points) —
+        // and applies any pending road-end snap first, so finishing a
+        // connection gesture over the panel behaves like finishing it on
+        // the canvas. Presses that START over chrome never reach the match
+        // below, so a Save click with Draw armed stamps nothing behind
+        // the button.
         if !mouse.pressed(MouseButton::Left) {
+            if let Some(message) = finish_point_drag(&mut state) {
+                state.status = message;
+            }
             state.dragging = false;
+            state.snap_target = None;
+            state.drag_origin = None;
         }
         return;
     }
@@ -805,12 +850,14 @@ fn editor_pointer_system(
                     state.selected_prop = None;
                     state.selected_point = None;
                     state.dragging = true;
+                    state.drag_origin = None;
                 } else if prop.is_some() && prop_d <= point_d {
                     state.begin_change();
                     state.selected_prop = prop;
                     state.selected_delivery_location = None;
                     state.selected_point = None;
                     state.dragging = true;
+                    state.drag_origin = None;
                     // Grabbing a prop re-stamps the prop layer once (so the
                     // preview is in sync before the drag starts); during
                     // the drag the prop's own sprite is moved in place
@@ -825,6 +872,16 @@ fn editor_pointer_system(
                             state.selected_prop = None;
                             state.selected_delivery_location = None;
                             state.dragging = true;
+                            // Fresh grab: no stale snap marker from an
+                            // earlier gesture, and the point starts moving
+                            // FROM where it sits.
+                            state.snap_target = None;
+                            state.drag_origin = state
+                                .map
+                                .roads
+                                .get(ri)
+                                .and_then(|r| r.points.get(pi))
+                                .copied();
                         }
                         None => {
                             state.selected_point = None;
@@ -867,10 +924,37 @@ fn editor_pointer_system(
                             state.touch_road(Some(ri));
                         }
                     }
+                    // Endpoint connection snapping: while dragging an END
+                    // point, look for another road's line under the
+                    // cursor. Hit = the end will weld there on release
+                    // (cyan marker via the gizmo system); miss on a
+                    // CONNECTED end means releasing will detach it.
+                    let is_endpoint = state
+                        .map
+                        .roads
+                        .get(ri)
+                        .is_some_and(|road| road.is_endpoint(pi));
+                    state.snap_target = if is_endpoint {
+                        nearest_spline_point(
+                            &state.map,
+                            world,
+                            EditorState::grab_radius(ortho_scale) * ENDPOINT_SNAP_FACTOR,
+                            ri,
+                        )
+                    } else {
+                        None
+                    };
                 }
             }
             if !mouse.pressed(MouseButton::Left) {
+                // Drag finished: apply the pending road-end snap (or
+                // detach), then hand back the gesture state.
+                if let Some(message) = finish_point_drag(&mut state) {
+                    state.status = message;
+                }
                 state.dragging = false;
+                state.snap_target = None;
+                state.drag_origin = None;
             }
         }
         EditorTool::Draw => {
@@ -914,6 +998,12 @@ fn editor_pointer_system(
                     if let Some((name, len)) = undone {
                         state.selected_point = len.checked_sub(1);
                         state.status = format!("'{name}': {len} points");
+                        // The popped point carried a connection (and the
+                        // line changed): drop + re-weld foreign junctions.
+                        if let Some(road) = state.map.roads.get_mut(ri) {
+                            shift_point_links(road, len);
+                        }
+                        resnap_after_edit(&mut state, ri);
                         state.touch_road(None);
                     } else {
                         state.history.pop();
@@ -1095,6 +1185,261 @@ fn nearest_point(map: &MapData, world: Vec2, radius: f32) -> Option<(usize, usiz
     best.map(|(ri, pi, _)| (ri, pi))
 }
 
+// Nearest point ON another road's sampled spline (anywhere along it, not
+// just at control points), within `radius` world units. `skip` is the road
+// being dragged — you connect to ANOTHER road (making a road meet itself
+// is the Closed loop checkbox instead). Pure — unit-tested below.
+//
+// This is the heart of the road-connection gesture: drag a road's end
+// near any section of another road and this finds the exact point on that
+// other road's line where an intersection will form.
+fn nearest_spline_point(
+    map: &MapData,
+    world: Vec2,
+    radius: f32,
+    skip: usize,
+) -> Option<(usize, Vec2)> {
+    let mut best: Option<(usize, Vec2, f32)> = None;
+    for (ri, road) in map.roads.iter().enumerate() {
+        if ri == skip || road.points.len() < 2 {
+            continue;
+        }
+        let spline = RoadSpline {
+            points: road.points.clone(),
+            closed: road.closed,
+            kind: road.kind,
+        };
+        for segment in sample_spline(&spline).windows(2) {
+            let dir = segment[1] - segment[0];
+            let t = if dir.length_squared() <= f32::EPSILON {
+                0.0
+            } else {
+                ((world - segment[0]).dot(dir) / dir.length_squared()).clamp(0.0, 1.0)
+            };
+            let candidate = segment[0] + dir * t;
+            let d = candidate.distance(world);
+            if d <= radius && best.map(|b| d < b.2).unwrap_or(true) {
+                best = Some((ri, candidate, d));
+            }
+        }
+    }
+    best.map(|(ri, pos, _)| (ri, pos))
+}
+
+// Weld `road`'s control point `point` onto the `target` road at `pos`: the
+// point MOVES to `pos` and exactly one connection records it (re-targeting
+// replaces the old link — the end sits in one place, so the last road you
+// aimed at is the connection). Only road ENDS connect, and only onto real
+// roads (2+ points — a one-point stub drives nowhere). Pure — unit-tested
+// below.
+fn connect_road_point(
+    map: &mut MapData,
+    road: usize,
+    point: usize,
+    target: usize,
+    pos: Vec2,
+) -> bool {
+    if road == target {
+        return false;
+    }
+    // The host must be a real road (a one-point stub drives nowhere).
+    let Some(target_road) = map.roads.get(target) else {
+        return false;
+    };
+    if target_road.points.len() < 2 {
+        return false;
+    }
+    let Some(road) = map.roads.get_mut(road) else {
+        return false;
+    };
+    // Only road ENDS connect.
+    if !road.is_endpoint(point) {
+        return false;
+    }
+    // Re-welding to the same host at the same spot (e.g. a held click) is
+    // a no-op — the status line stays quiet.
+    let already = road
+        .links
+        .iter()
+        .any(|l| l.point == point && l.other == target);
+    let moved = road
+        .points
+        .get(point)
+        .map(|p| p.distance(pos) > 0.01)
+        .unwrap_or(true);
+    if already && !moved {
+        return false;
+    }
+    let Some(pt) = road.points.get_mut(point) else {
+        return false;
+    };
+    *pt = pos;
+    road.links.retain(|l| l.point != point);
+    road.links.push(RoadLink {
+        point,
+        other: target,
+    });
+    true
+}
+
+// Drop the connection attached to `road`'s control point `point`. True
+// when a connection was removed. Pure — unit-tested below.
+fn detach_road_point(map: &mut MapData, road: usize, point: usize) -> bool {
+    map.roads
+        .get_mut(road)
+        .map(|r| r.detach(point))
+        .unwrap_or(false)
+}
+
+// Re-weld the junctions pointing at `host` road onto its (possibly moved)
+// line, so tweaking a road keeps its intersections attached. Endpoints
+// beyond [`LINK_LEASH`] from the new line stop following (never yanked
+// across the map). Returns how many endpoints moved. Pure — unit-tested
+// below.
+fn resnap_road_links(map: &mut MapData, host: usize) -> usize {
+    let Some(host_road) = map.roads.get(host) else {
+        return 0;
+    };
+    if host_road.points.len() < 2 {
+        return 0;
+    }
+    let host_line = sample_spline(&RoadSpline {
+        points: host_road.points.clone(),
+        closed: host_road.closed,
+        kind: host_road.kind,
+    });
+    // Collect first, mutate second (the borrow checker wins either way).
+    let mut edits: Vec<(usize, usize, Vec2)> = Vec::new();
+    for (ri, road) in map.roads.iter().enumerate() {
+        if ri == host {
+            continue;
+        }
+        for link in &road.links {
+            if link.other != host || !road.is_endpoint(link.point) {
+                continue;
+            }
+            let Some(pt) = road.points.get(link.point) else {
+                continue;
+            };
+            // Project onto the host's new line.
+            let mut want: Option<Vec2> = None;
+            for segment in host_line.windows(2) {
+                let dir = segment[1] - segment[0];
+                let t = if dir.length_squared() <= f32::EPSILON {
+                    0.0
+                } else {
+                    ((pt - segment[0]).dot(dir) / dir.length_squared()).clamp(0.0, 1.0)
+                };
+                let candidate = segment[0] + dir * t;
+                if want
+                    .map(|w| candidate.distance(*pt) < w.distance(*pt))
+                    .unwrap_or(true)
+                {
+                    want = Some(candidate);
+                }
+            }
+            if let Some(want) = want {
+                if want.distance(*pt) <= LINK_LEASH && (want - *pt).length() > 0.05 {
+                    edits.push((ri, link.point, want));
+                }
+            }
+        }
+    }
+    let moved = edits.len();
+    for (ri, point, pos) in edits {
+        if let Some(road) = map.roads.get_mut(ri) {
+            if let Some(pt) = road.points.get_mut(point) {
+                *pt = pos;
+            }
+        }
+    }
+    moved
+}
+
+// Apply the pending road-end snap of the just-released drag: land the end
+// on the target road (welding the connection), or — released into open
+// air — drop the connection. Also re-welds foreign junctions onto this
+// road if IT moved. Returns a status message when the map changed.
+//
+// Undo is already covered: the snapshot was taken when the pointer
+// grabbed the point (drag start), not here.
+fn finish_point_drag(state: &mut EditorState) -> Option<String> {
+    let (Some(ri), Some(pi), target) =
+        (state.selected_road, state.selected_point, state.snap_target)
+    else {
+        state.drag_origin = None;
+        return None;
+    };
+    let origin = state.drag_origin.take();
+    // A bare click (press + release, the point never moved) touches
+    // nothing: no accidental disconnects on a connected end, no noise on
+    // an unconnected one.
+    let pos_now = state
+        .map
+        .roads
+        .get(ri)
+        .and_then(|r| r.points.get(pi))
+        .copied();
+    let moved = match (origin, pos_now) {
+        (None, _) => true, // safety net: unknown origin behaves as moved
+        (Some(origin), Some(pos_now)) => origin.distance(pos_now) > 0.01,
+        (Some(_), None) => true,
+    };
+    if !moved {
+        return None;
+    }
+    let road_name = state.map.roads.get(ri)?.name.clone();
+    let mut messages: Vec<String> = Vec::new();
+    match target {
+        Some((host, pos)) => {
+            let host_name = state.map.roads.get(host).map(|r| r.name.clone());
+            if let Some(host_name) = host_name {
+                if connect_road_point(&mut state.map, ri, pi, host, pos) {
+                    state.touch_road(Some(ri));
+                    messages.push(format!(
+                        "'{road_name}' connected to '{host_name}' — drag the point away to disconnect."
+                    ));
+                }
+            }
+        }
+        None => {
+            if detach_road_point(&mut state.map, ri, pi) {
+                state.unsaved_changes = true;
+                state.clear_armed = false;
+                messages.push(format!("'{road_name}' disconnected."));
+            }
+        }
+    }
+    // This road's geometry may have moved (snap) — keep foreign junctions
+    // on it welded.
+    if resnap_road_links(&mut state.map, ri) > 0 {
+        state.touch_road(None);
+        messages.push("(junctions re-welded to its new line)".to_string());
+    }
+    if messages.is_empty() {
+        None
+    } else {
+        Some(messages.join(" "))
+    }
+}
+
+// Keep inbound junctions welded after `road`'s points changed outside a
+// drag (point delete, Draw-tool undo of the last point). Restamps all road
+// tiles when junctions moved (their endpoints live on other roads'
+// preview layers).
+fn resnap_after_edit(state: &mut EditorState, road: usize) {
+    if resnap_road_links(&mut state.map, road) > 0 {
+        let name = state
+            .map
+            .roads
+            .get(road)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        state.touch_road(None);
+        state.status = format!("'{name}' changed: junctions re-welded to it.");
+    }
+}
+
 // Clamp a brush radius to the slider/wheel range. Pure — unit-tested.
 fn clamp_brush_radius(r: f32) -> f32 {
     if !r.is_finite() {
@@ -1143,7 +1488,12 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
     }
     for (ri, road) in state.map.roads.iter().enumerate() {
         let selected = Some(ri) == state.selected_road;
-        let line_color = if selected {
+        // While a road end hovers this road as a snap target, the whole
+        // line glows cyan — that's where the intersection will land.
+        let snap_host = state.snap_target.is_some_and(|(target, _)| target == ri);
+        let line_color = if snap_host {
+            Color::srgb_u8(0, 230, 255)
+        } else if selected {
             Color::srgb_u8(255, 180, 50)
         } else if road.kind == RoadKind::Gravel {
             Color::srgb_u8(170, 140, 100)
@@ -1174,6 +1524,21 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
             };
             gizmos.circle_2d(Isometry2d::from_translation(*p), radius, color);
         }
+        // Connection markers: connected ends get a cyan double ring, so
+        // intersections are visible at a glance while editing.
+        let (marker, marker_inner) = if selected {
+            (Color::srgb_u8(120, 230, 255), 5.0)
+        } else {
+            (Color::srgba_u8(120, 230, 255, 160), 4.0)
+        };
+        for link in &road.links {
+            if !road.is_endpoint(link.point) {
+                continue;
+            }
+            let p = road.points[link.point];
+            gizmos.circle_2d(Isometry2d::from_translation(p), 11.0, marker);
+            gizmos.circle_2d(Isometry2d::from_translation(p), marker_inner, marker);
+        }
         // Draw-tool ghost: dashed-feel segment from the last placed point
         // to the live cursor, plus a cursor dot.
         if selected && state.tool == EditorTool::Draw {
@@ -1186,6 +1551,26 @@ fn editor_gizmo_system(mode: Res<EditorMode>, state: Res<EditorState>, mut gizmo
                 );
             }
         }
+    }
+    // Road-end snap preview: while dragging an end over another road's
+    // line, the exact landing spot glows cyan with a guide line from the
+    // dragged point.
+    if let (Some((_, pos)), Some(ri), Some(pi)) =
+        (state.snap_target, state.selected_road, state.selected_point)
+    {
+        if let Some(p) = state.map.roads.get(ri).and_then(|r| r.points.get(pi)) {
+            gizmos.line_2d(*p, pos, Color::srgba_u8(0, 230, 255, 160));
+        }
+        gizmos.circle_2d(
+            Isometry2d::from_translation(pos),
+            16.0,
+            Color::srgb_u8(0, 230, 255),
+        );
+        gizmos.circle_2d(
+            Isometry2d::from_translation(pos),
+            6.0,
+            Color::srgb_u8(0, 230, 255),
+        );
     }
     // Paint-tool brush ghost: a see-through ring at the cursor sized to the
     // live brush radius, tinted with the active palette color — what you see
@@ -1564,14 +1949,14 @@ fn live_road_preview_system(
     // Missing art means a skipped prop. Preview only: collisions rebuild
     // from the base layer on close, never here.
     if last.props_need_restamp(state.props_revision) {
-        let (Some(pt), Some(catalog)) =
-            (prop_stamp.textures.as_ref(), prop_stamp.catalog.as_ref())
+        let (Some(pt), Some(catalog)) = (prop_stamp.textures.as_ref(), prop_stamp.catalog.as_ref())
         else {
             return;
         };
         for (entity, _, _) in preview_props.iter() {
             commands.entity(entity).despawn();
-        }        stamp_props(
+        }
+        stamp_props(
             &mut commands,
             catalog,
             pt,
@@ -1844,7 +2229,7 @@ fn editor_ui_system(
                 }
             });
             ui.small(match state.tool {
-                EditorTool::Select => "Click a point, prop, or location to select it; drag to move. Del deletes it. Right/middle-drag pans.",
+                EditorTool::Select => "Drag a point to move it; drag a road END onto another road's line to connect them (drag it away to disconnect). Del deletes. Right/middle-drag pans.",
                 EditorTool::Draw => "Click the map to append points. Right-click undoes one. Middle-drag pans.",
                 EditorTool::Paint => "Drag to paint the active terrain. Wheel sizes the brush (Ctrl+wheel zooms).",
                 EditorTool::Props => "Click the map to stamp the active prop. Select the placed prop to edit it.",
@@ -1976,15 +2361,37 @@ fn editor_ui_system(
                     let selected_id = state.selected_road;
                     let mut pick: Option<usize> = None;
                     let mut delete_road: Option<usize> = None;
+                    let mut break_connection: Option<(usize, usize)> = None;
+                    // Road names for the connection list (hoisted: the
+                    // per-road loop below already holds a mutable borrow).
+                    let road_names: Vec<String> = state
+                        .map
+                        .roads
+                        .iter()
+                        .map(|r| r.name.clone())
+                        .collect();
                     // `touched` = geometry-affecting change (restamp the
                     // preview); renames only flag unsaved, never restamp.
                     let mut touched = false;
                     let mut renamed = false;
                     for (ri, road) in state.map.roads.iter_mut().enumerate() {
                         let selected = selected_id == Some(ri);
+                        let mut suffix = if road.closed { " ⟳" } else { "" }.to_string();
+                        if !road.links.is_empty() {
+                            suffix.push_str(&format!(" ↔{}", road.links.len()));
+                        }
                         ui.horizontal(|ui| {
                             if ui
-                                .selectable_label(selected, format!("{} ({} pts){}", road.name, road.points.len(), if road.closed { " ⟳" } else { "" }))
+                                .selectable_label(selected, format!("{} ({} pts){}", road.name, road.points.len(), suffix))
+                                .on_hover_text(if road.links.is_empty() {
+                                    "Drag this road's end point onto another road to connect it".to_string()
+                                } else {
+                                    format!(
+                                        "{} connection{} (break them from the panel below)",
+                                        road.links.len(),
+                                        if road.links.len() == 1 { "" } else { "s" },
+                                    )
+                                })
                                 .clicked()
                             {
                                 pick = Some(ri);
@@ -2015,18 +2422,65 @@ fn editor_ui_system(
                                     touched = true;
                                 }
                             });
+                            // Connections: where this road's ends are
+                            // welded, one ✂ click to detach.
+                            if !road.links.is_empty() {
+                                ui.small("connections:");
+                                let names = road_names.clone();
+                                for link in &road.links {
+                                    let (Some(end), Some(host)) = (
+                                        road.points.len().checked_sub(1).and_then(|last| {
+                                            (link.point == 0)
+                                                .then_some("start")
+                                                .or((link.point == last).then_some("end"))
+                                        }),
+                                        names.get(link.other),
+                                    ) else {
+                                        continue;
+                                    };
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("  {end} ↔ {}", *host));
+                                        if ui
+                                            .small_button("✂")
+                                            .on_hover_text("Break this connection")
+                                            .clicked()
+                                        {
+                                            break_connection = Some((ri, link.point));
+                                        }
+                                    });
+                                }
+                            }
+                            ui.small(
+                                "Make an intersection: drag an end point onto another road's line and let go.",
+                            );
                         }
                     }
                     if let Some(ri) = pick {
                         state.selected_road = Some(ri);
                         state.selected_point = None;
                     }
+                    if let Some((ri, point)) = break_connection {
+                        state.begin_change();
+                        if detach_road_point(&mut state.map, ri, point) {
+                            // No geometry moved (pure metadata): flag
+                            // unsaved only, no road restamp.
+                            state.selected_point = None;
+                            state.unsaved_changes = true;
+                            state.status = "Connection broken (drag ends onto roads to reconnect).".to_string();
+                        } else {
+                            state.history.pop();
+                        }
+                    }
                     if let Some(ri) = delete_road {
                         state.begin_change();
                         state.map.roads.remove(ri);
+                        // Every link pointing at `ri` (or past it) would
+                        // now dangle on the wrong road: drop + renumber.
+                        shift_links_after_road_removed(&mut state.map.roads, ri);
                         state.selected_road = None;
                         state.selected_point = None;
-                        state.status = format!("Deleted road {ri}");
+                        state.snap_target = None;
+                        state.status = format!("Deleted road {ri} (connections remapped)");
                         state.touch_road(None);
                     } else if touched {
                         state.touch_road(None);
@@ -2605,6 +3059,8 @@ fn load_map(state: &mut EditorState) {
             state.selected_prop = None;
             state.selected_delivery_location = None;
             state.active_terrain = None;
+            state.snap_target = None;
+            state.drag_origin = None;
             // Undo restores the pre-load work (the snapshot pushed above is
             // kept on purpose).
             if let Ok(modified) = std::fs::metadata(&path).and_then(|m| m.modified()) {
@@ -2663,12 +3119,14 @@ mod map_editor_tests {
                 closed: false,
                 kind: RoadKind::Sealed,
                 points: vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0)],
+                links: Vec::new(),
             },
             MapRoad {
                 name: "b".to_string(),
                 closed: true,
                 kind: RoadKind::Gravel,
                 points: vec![Vec2::new(500.0, 500.0)],
+                links: Vec::new(),
             },
         ];
         map
@@ -2684,6 +3142,240 @@ mod map_editor_tests {
         );
         // Too far away grabs nothing.
         assert_eq!(nearest_point(&map, Vec2::new(300.0, 300.0), 10.0), None);
+    }
+
+    // Two stampable roads, far enough apart to never interfere.
+    fn connectable_map() -> MapData {
+        let mut map = MapData::new("m");
+        // Road "a": horizontal, ends at (0, 0) and (200, 0).
+        map.roads.push(MapRoad {
+            name: "a".to_string(),
+            closed: false,
+            kind: RoadKind::Sealed,
+            points: vec![Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)],
+            links: Vec::new(),
+        });
+        // Road "b": vertical at x=300, spanning y −100..100.
+        map.roads.push(MapRoad {
+            name: "b".to_string(),
+            closed: false,
+            kind: RoadKind::Gravel,
+            points: vec![Vec2::new(300.0, -100.0), Vec2::new(300.0, 100.0)],
+            links: Vec::new(),
+        });
+        map
+    }
+
+    #[test]
+    fn nearest_spline_point_finds_the_line_not_just_points() {
+        let map = connectable_map();
+        // Half-way along road b's line (a real intersection position — no
+        // control point lives here).
+        let hit = nearest_spline_point(&map, Vec2::new(312.0, 0.0), 20.0, 0);
+        assert_eq!(hit, Some((1, Vec2::new(300.0, 0.0))));
+        // The dragged road itself is skipped: road a's own line near itself
+        // never returns road 0.
+        assert_eq!(
+            nearest_spline_point(&map, Vec2::new(312.0, 0.0), 20.0, 1),
+            None
+        );
+        // Too far from every line: nothing.
+        assert_eq!(
+            nearest_spline_point(&map, Vec2::new(312.0, 900.0), 20.0, 0),
+            None
+        );
+    }
+
+    #[test]
+    fn connecting_welds_the_end_and_records_one_link() {
+        let mut map = connectable_map();
+        // Drag road a's end onto b's line at (300, 0).
+        assert!(connect_road_point(&mut map, 0, 1, 1, Vec2::new(300.0, 0.0)));
+        assert_eq!(map.roads[0].points[1], Vec2::new(300.0, 0.0));
+        assert_eq!(map.roads[0].links, vec![RoadLink { point: 1, other: 1 }]);
+        // Re-targeting the same end replaces the link (one end connects to
+        // the road it last landed on).
+        let mut map2 = map.clone();
+        map2.roads.push(MapRoad {
+            name: "c".to_string(),
+            closed: false,
+            kind: RoadKind::Dirt,
+            points: vec![Vec2::new(300.0, 400.0), Vec2::new(300.0, 300.0)],
+            links: Vec::new(),
+        });
+        // Snap road a's end onto road c's end+2 region… c runs (300,400)→(300,300).
+        assert!(connect_road_point(
+            &mut map2,
+            0,
+            1,
+            2,
+            Vec2::new(300.0, 300.0)
+        ));
+        assert_eq!(map2.roads[0].links, vec![RoadLink { point: 1, other: 2 }]);
+    }
+
+    #[test]
+    fn only_real_road_ends_connect() {
+        let mut map = connectable_map();
+        // Interior point of road a: no linker (index 1 is the end here, use
+        // a three-point road to prove the rule).
+        map.roads[0].points.push(Vec2::new(200.0, 200.0));
+        map.roads[0].points.push(Vec2::new(200.0, 300.0));
+        let grabbed = nearest_point(&map, Vec2::new(200.0, 200.0), 30.0);
+        assert_eq!(grabbed, Some((0, 2))); // an interior point (not an end)
+                                           // …so connecting via it must fail (only ends weld).
+        assert!(!connect_road_point(
+            &mut map,
+            0,
+            2,
+            1,
+            Vec2::new(300.0, 0.0)
+        ));
+        assert!(map.roads[0].links.is_empty());
+        // A stub host (single point) refuses junctions.
+        map.roads[1].points.remove(1);
+        assert_eq!(map.roads[1].points.len(), 1);
+        assert!(!connect_road_point(
+            &mut map,
+            0,
+            0,
+            1,
+            Vec2::new(300.0, -100.0)
+        ));
+        // Self-connections are the Closed loop checkbox, never a link.
+        assert!(!connect_road_point(&mut map, 0, 0, 0, Vec2::ZERO));
+    }
+
+    #[test]
+    fn detaching_drops_exactly_that_ends_link() {
+        let mut map = connectable_map();
+        connect_road_point(&mut map, 0, 1, 1, Vec2::new(300.0, 0.0));
+        connect_road_point(&mut map, 0, 0, 1, Vec2::new(300.0, -100.0));
+        assert!(detach_road_point(&mut map, 0, 1));
+        assert_eq!(map.roads[0].links, vec![RoadLink { point: 0, other: 1 }]);
+        // Detaching a bare end (no link) changes nothing.
+        assert!(!detach_road_point(&mut map, 1, 0));
+    }
+
+    #[test]
+    fn dragging_the_host_moves_welded_ends_to_it() {
+        let mut map = connectable_map();
+        connect_road_point(&mut map, 0, 1, 1, Vec2::new(300.0, 0.0));
+        // The user drags road b (the host) far to the right, then lets go.
+        map.roads[1].points[0] = Vec2::new(420.0, -100.0);
+        map.roads[1].points[1] = Vec2::new(420.0, 100.0);
+        let moved = resnap_road_links(&mut map, 1);
+        assert_eq!(moved, 1);
+        // Road a's end re-welded onto b's new line (jumped +120 x).
+        assert_eq!(map.roads[0].points[1], Vec2::new(420.0, 0.0));
+        // The link itself is unchanged.
+        assert_eq!(map.roads[0].links[0].other, 1);
+    }
+
+    #[test]
+    fn ends_beyond_the_leash_stop_following() {
+        let mut map = connectable_map();
+        connect_road_point(&mut map, 0, 1, 1, Vec2::new(300.0, 0.0));
+        // User teleports road b far off across the map in one drag.
+        map.roads[1].points[0] = Vec2::new(3000.0, -100.0);
+        map.roads[1].points[1] = Vec2::new(3000.0, 100.0);
+        assert_eq!(resnap_road_links(&mut map, 1), 0);
+        // Nothing was yanked: road a's end stays where it was.
+        assert_eq!(map.roads[0].points[1], Vec2::new(300.0, 0.0));
+        // The link stays too (the graph builder ignores drifted links).
+        assert_eq!(map.roads[0].links[0].other, 1);
+    }
+
+    #[test]
+    fn releasing_a_dragged_end_applies_the_snap_or_breaks_it() {
+        // Snap: finish with a target → welded + status.
+        let mut state = EditorState::default();
+        state.map = connectable_map();
+        state.selected_road = Some(0);
+        state.selected_point = Some(1);
+        state.snap_target = Some((1, Vec2::new(300.0, 0.0)));
+        let msg = finish_point_drag(&mut state).expect("connects");
+        assert!(msg.contains("'a' connected to 'b'"), "msg: {msg}");
+        assert_eq!(state.map.roads[0].points[1], Vec2::new(300.0, 0.0));
+
+        // Detach: the SAME end released into open air breaks the link.
+        state.snap_target = None;
+        let msg = finish_point_drag(&mut state).expect("detaches");
+        assert!(msg.contains("disconnected"), "msg: {msg}");
+        assert!(state.map.roads[0].links.is_empty());
+
+        // Nothing happened: bare drag of an unconnected end is silent.
+        state.snap_target = None;
+        assert_eq!(finish_point_drag(&mut state), None);
+    }
+
+    #[test]
+    fn deleting_a_point_drops_its_link_and_shifts_later_ones() {
+        let mut map = connectable_map();
+        // Grow road "a" and weld BOTH its ends onto road "b".
+        map.roads[0].points.push(Vec2::new(200.0, 200.0)); // new end at index 2
+        connect_road_point(&mut map, 0, 0, 1, Vec2::new(300.0, -100.0));
+        connect_road_point(&mut map, 0, 2, 1, Vec2::new(300.0, 100.0));
+        assert_eq!(
+            map.roads[0].links,
+            vec![
+                RoadLink { point: 0, other: 1 },
+                RoadLink { point: 2, other: 1 },
+            ]
+        );
+        // The user Del-etes the middle point (index 1): the editor then
+        // shifts the road's links — the end link renumbers 2 → 1, which is
+        // the new last index.
+        map.roads[0].points.remove(1);
+        shift_point_links(&mut map.roads[0], 1);
+        assert_eq!(
+            map.roads[0].links,
+            vec![
+                RoadLink { point: 0, other: 1 },
+                RoadLink { point: 1, other: 1 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bare_click_on_a_road_end_changes_nothing() {
+        let mut state = EditorState::default();
+        let mut map = connectable_map();
+        connect_road_point(&mut map, 0, 1, 1, Vec2::new(300.0, 0.0));
+        state.map = map;
+        state.selected_road = Some(0);
+        state.selected_point = Some(1);
+        // The end was grabbed and released where it already sat: no disconnect.
+        state.drag_origin = Some(Vec2::new(300.0, 0.0));
+        state.snap_target = None;
+        assert_eq!(finish_point_drag(&mut state), None);
+        assert_eq!(
+            state.map.roads[0].links,
+            vec![RoadLink { point: 1, other: 1 }]
+        );
+
+        // ...but the SAME end, actually dragged away into open air (origin
+        // differs), releases the connection.
+        state.map.roads[0].points[1] = Vec2::new(320.0, 40.0);
+        state.drag_origin = Some(Vec2::new(300.0, 0.0));
+        let msg = finish_point_drag(&mut state).expect("detaches");
+        assert!(msg.contains("disconnected"), "msg: {msg}");
+        assert!(state.map.roads[0].links.is_empty());
+    }
+
+    #[test]
+    fn reconnecting_the_same_host_at_the_same_spot_is_a_noop() {
+        let mut map = connectable_map();
+        assert!(connect_road_point(&mut map, 0, 1, 1, Vec2::new(300.0, 0.0)));
+        // Held click, same weld again: false (nothing changed), no dupes.
+        assert!(!connect_road_point(
+            &mut map,
+            0,
+            1,
+            1,
+            Vec2::new(300.0, 0.0)
+        ));
+        assert_eq!(map.roads[0].links.iter().count(), 1);
     }
 
     #[test]

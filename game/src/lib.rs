@@ -40,6 +40,7 @@ pub mod overlay;
 pub mod police;
 pub mod players;
 pub mod props;
+pub mod road_network;
 pub mod roads;
 pub mod scene;
 pub mod status;

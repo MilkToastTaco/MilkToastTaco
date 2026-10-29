@@ -67,13 +67,33 @@ pub const DEFAULT_TERRAIN_LAYER: f32 = 0.1;
 pub const MAX_DABS: usize = 8000;
 
 // One editable road: control points + loop flag. `closed` roads wrap the
-// Catmull-Rom spline through the last point back to the first.
+// Catmull-Rom spline through the last point back to the first. `links`
+// records endpoint connections (see [`RoadLink`]) so future AI traffic
+// knows which roads actually form junctions with each other.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapRoad {
     pub name: String,
     pub closed: bool,
     pub kind: RoadKind,
     pub points: Vec<Vec2>,
+    pub links: Vec<RoadLink>,
+}
+
+// One road connection: THIS road's control point `point` (always an end —
+// 0 or the last point) is welded onto road `other` (an index into the
+// map's road list). Made by dragging an endpoint onto another road in the
+// Map Editor; the junction position is wherever the endpoint was left, so
+// downstream graph building just honours endpoint positions
+// (see `crate::road_network`).
+//
+// `other` is a list INDEX (not a name) on purpose: names are freely
+// editable in the UI, and deleting a road remaps the indexes
+// ([`shift_links_after_road_removed`]) — indexes survive renames and the
+// loader drops anything that no longer resolves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoadLink {
+    pub point: usize,
+    pub other: usize,
 }
 
 // Delivery offers are generated from pickup/dropoff pairs rather than saved
@@ -87,6 +107,53 @@ impl MapRoad {
             closed: false,
             kind: RoadKind::default(),
             points: Vec::new(),
+            links: Vec::new(),
+        }
+    }
+
+    // Drop the connection(s) attached to control point `point`. Returns
+    // true when anything was removed.
+    pub fn detach(&mut self, point: usize) -> bool {
+        let before = self.links.len();
+        self.links.retain(|link| link.point != point);
+        before != self.links.len()
+    }
+
+    // True when a control point is a connectable road end (0 or last).
+    // Point counts under 2 never link (a one-point road drives nowhere).
+    pub fn is_endpoint(&self, point: usize) -> bool {
+        self.points.len() >= 2 && (point == 0 || point + 1 == self.points.len())
+    }
+}
+
+// Renumber a road's links after its control point `removed` was deleted:
+// links ON the removed point drop, links AFTER it shift down. Returns how
+// many links were dropped. Pure — unit-tested.
+pub fn shift_point_links(road: &mut MapRoad, removed: usize) -> usize {
+    let dropped = road
+        .links
+        .iter()
+        .filter(|link| link.point == removed)
+        .count();
+    road.links.retain(|link| link.point != removed);
+    for link in &mut road.links {
+        if link.point > removed {
+            link.point -= 1;
+        }
+    }
+    dropped
+}
+
+// Drop / renumber every road's links after road index `removed` left the
+// list: links pointing at it die, links pointing at later roads shift
+// down. Pure — unit-tested.
+pub fn shift_links_after_road_removed(roads: &mut [MapRoad], removed: usize) {
+    for road in roads {
+        road.links.retain(|link| link.other != removed);
+        for link in &mut road.links {
+            if link.other > removed {
+                link.other -= 1;
+            }
         }
     }
 }
@@ -271,6 +338,16 @@ impl MapData {
             for p in &road.points {
                 out.push_str(&format!("    <point x=\"{}\" y=\"{}\" />\n", p.x, p.y));
             }
+            // Endpoint connections (indexes into the road list). Written
+            // AFTER the points so the file reads top-to-bottom like the
+            // editor's road panel. Old builds ignore these silently —
+            // unknown elements never fail the loader.
+            for link in &road.links {
+                out.push_str(&format!(
+                    "    <link point=\"{}\" other=\"{}\" />\n",
+                    link.point, link.other
+                ));
+            }
             out.push_str("  </road>\n");
         }
         for dab in &self.dabs {
@@ -307,8 +384,8 @@ impl MapData {
     }
 
     // Parse a `<map>` document. `Err` only on unparseable XML or a wrong
-    // root element; everything inside is best-effort (bad points / dabs /
-    // palette rows skipped, unknown elements ignored).
+    // root element; everything inside is best-effort (bad points / links /
+    // dabs / palette rows skipped, unknown elements ignored).
     pub fn from_xml_str(xml: &str) -> Result<Self, String> {
         let doc = roxmltree::Document::parse(xml).map_err(|e| format!("bad map XML: {e}"))?;
         let root = doc.root_element();
@@ -382,6 +459,7 @@ impl MapData {
                         closed,
                         kind,
                         points: Vec::new(),
+                        links: Vec::new(),
                     };
                     for pt in el
                         .children()
@@ -400,6 +478,26 @@ impl MapData {
                             // Missing coords: same skip policy as bad numbers.
                             _ => continue,
                         }
+                    }
+                    // Connections (`<link point other>`) forward-reference
+                    // roads LATER in the file, so they are stored raw and
+                    // validated once the whole document is parsed (see
+                    // `sanitize_links` right after the element loop).
+                    for link in el
+                        .children()
+                        .filter(|n| n.is_element() && n.tag_name().name() == "link")
+                    {
+                        let (Some(ps), Some(os)) =
+                            (link.attribute("point"), link.attribute("other"))
+                        else {
+                            continue;
+                        };
+                        let (Ok(point), Ok(other)) =
+                            (ps.trim().parse::<usize>(), os.trim().parse::<usize>())
+                        else {
+                            continue;
+                        };
+                        road.links.push(RoadLink { point, other });
                     }
                     map.roads.push(road);
                 }
@@ -531,6 +629,9 @@ impl MapData {
                 _ => continue,
             }
         }
+        // Connections forward-reference the road list, so they can only be
+        // validated once ALL roads (and their point counts) are known.
+        sanitize_links(&mut map);
         Ok(map)
     }
 
@@ -596,6 +697,25 @@ fn parse_hex_color(raw: &str) -> Option<[u8; 3]> {
 // `[r, g, b]` → `#RRGGBB` for the `color="..."` attributes.
 fn hex_of(color: [u8; 3]) -> String {
     format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2])
+}
+
+// Loader hygiene for `<link>` rows, run once the full road list is known:
+// drop links that can never form a junction — pointing at their own road,
+// out of range (a hand-edited typo / a link to a deleted road), or attached
+// to a non-endpoint point (only road ENDS connect). Lenient like every
+// other row here: quietly skipped, never fatal.
+fn sanitize_links(map: &mut MapData) {
+    let road_count = map.roads.len();
+    for (ri, road) in map.roads.iter_mut().enumerate() {
+        // Hoisted (the retain closure below borrows `road.links` mutably).
+        let point_count = road.points.len();
+        road.links.retain(|link| {
+            link.other < road_count
+                && link.other != ri
+                && point_count >= 2
+                && (link.point == 0 || link.point + 1 == point_count)
+        });
+    }
 }
 
 // Locate the `data/maps/` dir: walk up from the CWD first (covers cargo +
@@ -684,6 +804,7 @@ mod map_data_tests {
                     closed: false,
                     kind: RoadKind::Sealed,
                     points: vec![Vec2::new(0.0, 0.0), Vec2::new(100.0, 50.5)],
+                    links: Vec::new(),
                 },
                 MapRoad {
                     name: "ring".to_string(),
@@ -694,6 +815,7 @@ mod map_data_tests {
                         Vec2::new(1000.0, 0.0),
                         Vec2::new(1000.0, 1000.0),
                     ],
+                    links: vec![RoadLink { point: 0, other: 0 }],
                 },
             ],
             dabs: vec![
@@ -832,6 +954,99 @@ mod map_data_tests {
             map.roads[0].points,
             vec![Vec2::new(1.0, 2.0), Vec2::new(4.0, 5.0)]
         );
+    }
+
+    #[test]
+    fn road_links_roundtrip_and_forward_reference() {
+        // "bridge" is declared BEFORE the road it connects to: indexes are
+        // order-independent, the loader resolves after the whole file.
+        let xml = "<map name=\"m\">\
+            <road name=\"bridge\" closed=\"false\" type=\"sealed\">\
+              <point x=\"0\" y=\"0\"/>\
+              <point x=\"100\" y=\"0\"/>\
+              <link point=\"1\" other=\"1\" />\
+            </road>\
+            <road name=\"main\" closed=\"false\" type=\"gravel\">\
+              <point x=\"50\" y=\"-50\"/>\
+              <point x=\"50\" y=\"50\"/>\
+              <link point=\"0\" other=\"0\" />\
+            </road></map>";
+        let map = MapData::from_xml_str(xml).expect("parses");
+        assert_eq!(map.roads[0].links, vec![RoadLink { point: 1, other: 1 }]);
+        assert_eq!(map.roads[1].links, vec![RoadLink { point: 0, other: 0 }]);
+        // And what loads round-trips back out unchanged.
+        let back = MapData::from_xml_str(&map.to_xml_string()).expect("roundtrip");
+        assert_eq!(back.roads, map.roads);
+    }
+
+    #[test]
+    fn bogus_links_are_dropped_never_fatal() {
+        let xml = "<map name=\"m\">\
+            <road name=\"a\"><point x=\"0\" y=\"0\"/><point x=\"10\" y=\"0\"/>\
+              <link point=\"5\" other=\"1\" />\
+              <link point=\"oops\" other=\"1\" />\
+              <link other=\"1\" />\
+              <link point=\"0\" other=\"weird\" />\
+              <link point=\"0\" other=\"-1\" />\
+              <link point=\"0\" other=\"1\" />\
+              <link point=\"0\" other=\"0\" />\
+            </road>\
+            <road name=\"b\"><point x=\"0\" y=\"9\"/><point x=\"10\" y=\"9\"/></road>\
+            <road name=\"one\"><point x=\"4\" y=\"4\"/></road>\
+            </map>";
+        let map = MapData::from_xml_str(xml).expect("parses");
+        // Only the reachable, endpoint-based, non-self link survives.
+        assert_eq!(map.roads[0].links, vec![RoadLink { point: 0, other: 1 }]);
+        assert!(map.roads[1].links.is_empty());
+    }
+
+    #[test]
+    fn shift_point_links_drops_and_renumbers() {
+        let mut road = MapRoad::new("a");
+        road.points = vec![Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(2.0, 0.0)];
+        road.links = vec![
+            RoadLink { point: 0, other: 1 },
+            RoadLink { point: 1, other: 2 }, // interior point, will shift
+            RoadLink { point: 2, other: 3 },
+        ];
+        // Deleting point 1 drops the link on it and renumbers point 2 → 1.
+        let dropped = shift_point_links(&mut road, 1);
+        assert_eq!(dropped, 1);
+        assert_eq!(
+            road.links,
+            vec![
+                RoadLink { point: 0, other: 1 },
+                RoadLink { point: 1, other: 3 }
+            ]
+        );
+        // Deleting the LAST point drops its link too (end-only links).
+        shift_point_links(&mut road, 1);
+        assert_eq!(road.links, vec![RoadLink { point: 0, other: 1 }]);
+    }
+
+    #[test]
+    fn shift_links_after_road_removed_keeps_the_rest_ranged() {
+        let mut roads = vec![
+            MapRoad::new("lone"),   // index 0
+            MapRoad::new("pair_a"), // index 1
+            MapRoad::new("pair_b"), // index 2
+        ];
+        roads[0].points = vec![Vec2::ZERO, Vec2::new(1.0, 0.0)];
+        roads[1].points = vec![Vec2::ZERO, Vec2::new(1.0, 0.0)];
+        roads[2].points = vec![Vec2::ZERO, Vec2::new(1.0, 0.0)];
+        roads[0].links = vec![RoadLink { point: 1, other: 2 }];
+        roads[1].links = vec![RoadLink { point: 0, other: 0 }];
+        // Deleting road 1 ("pair_a") — removal first, exactly how the
+        // editor does it: lone's link shifts down (2→1, "pair_b" is index
+        // 1 now), and pair_a's back-link disappears with its owner.
+        roads.remove(1);
+        shift_links_after_road_removed(&mut roads, 1);
+        assert_eq!(roads.len(), 2);
+        assert_eq!(roads[0].links, vec![RoadLink { point: 1, other: 1 }]);
+        // Removing the road a link POINTS at drops that link too.
+        roads.remove(1);
+        shift_links_after_road_removed(&mut roads, 1);
+        assert!(roads[0].links.is_empty());
     }
 
     #[test]

@@ -7,9 +7,14 @@
 //!
 //! DELIBERATELY minimal — predefined roads will replace all of this, so:
 //! - the splines are hardcoded below ([`demo_roads`]: one oval loop);
-//! - no intersections, no banking, no LOD, no culling;
+//! - no banking, no LOD, no culling;
 //! - butt joints show a faint seam (the tile's top/bottom asphalt noise is
 //!   not matched, and nothing blends it).
+//!
+//! Road-to-road intersections DO exist now, as editor metadata
+//! ([`crate::map_data::RoadLink`], welded endpoints) used for future AI
+//! traffic routing ([`crate::road_network`]) — the tiles themselves still
+//! just stamp along each spline.
 //!
 //! Texture facts (`2D/world/textures/road/`
 //! `2lane_narrow_sealed_road1_double_lines.png`, 1105×1461): the road band
@@ -599,12 +604,14 @@ mod roads_tests {
                 closed: false,
                 kind: crate::map_data::RoadKind::Sealed,
                 points: vec![Vec2::new(1.0, 2.0)],
+                links: Vec::new(),
             },
             crate::map_data::MapRoad {
                 name: "real".to_string(),
                 closed: true,
                 kind: crate::map_data::RoadKind::Gravel,
                 points: vec![Vec2::new(0.0, 0.0), Vec2::new(9.0, 9.0)],
+                links: Vec::new(),
             },
         ];
         let splines = splines_from_map(&map);
