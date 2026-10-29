@@ -57,7 +57,7 @@
 - [ ] Add a new `Minimap` HUD app that is like the police radar, but can show the player where to go for deliveries. (A small orange marker describes the delivery point. If the delivery point is outside the minimaps size, it will go to the edge so the player will know which way to head.) The Minimap HUD app will only show up if the player has a `GPS device` in there hotbar.
 - [ ] Add configuration for the range of the police radar in the `configuration menu`. (So you can change how far the police radar will detect.) (Maybe have a small number on the police radar UI so you can see how far distance its currently set to.)
 - [ ] Make the police retract there weapons when they go into patrol/wander mode.
-- [ ] Make the police stop firing if the player puts there weapona way and stays still. they will walk up to them and capture them.\
+- [ ] Make the police stop firing if the player puts there weapon away and stays still. they will walk up to them and capture them.
 - [ ] Make the police and player collide (so they cant walk on top of each other)
 - [x] Add Medics. When the player is downed, Medics will arrive (Ambulance Troop Carrier will arrive nearby, medics hop out and walk to player) They will then revive the player to full health. — done: a nearby ambulance parks, two medics walk around obstacles to the downed player, and revive them in place with full health.
 - [x] Add an Unconscious message that fades in (Center screen) when the player is downed. — done: the supplied message art fades in at the center while any couch player is down.
