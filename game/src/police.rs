@@ -133,6 +133,7 @@ pub struct PoliceSettings {
     pub automatic_spawning: bool,
     pub show_radar: bool,
     pub radar_sweep_seconds: f32,
+    pub radar_range: f32,
 }
 
 #[derive(Message, Debug, Clone, Copy)]
@@ -182,6 +183,7 @@ impl Default for PoliceSettings {
             automatic_spawning: false,
             show_radar: true,
             radar_sweep_seconds: 5.0,
+            radar_range: 1200.0,
         }
     }
 }
@@ -192,6 +194,11 @@ impl PoliceSettings {
             self.radar_sweep_seconds.clamp(1.0, 20.0)
         } else {
             Self::default().radar_sweep_seconds
+        };
+        self.radar_range = if self.radar_range.is_finite() {
+            self.radar_range.clamp(250.0, 5000.0)
+        } else {
+            Self::default().radar_range
         };
     }
 }

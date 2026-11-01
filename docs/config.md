@@ -11,7 +11,7 @@ saved automatically and reloaded the next time you launch the game.
 | **Vehicle Handling** | Driving model (Arcade / Advanced), the shared handling sliders (top speed, acceleration, steering, tyre grip, braking) and the Advanced-only driver assists (traction control, stability assist, ABS). |
 | **Time** | When the world starts, how long a real day takes, and whether the day/night cycle runs. |
 | **View** | "Hide very distant objects" and the view-distance slider (how far from the camera the world keeps drawing). |
-| **Police** | Whether officers are automatically dispatched for wanted players. |
+| **Police** | Automatic dispatch, radar visibility, sweep speed, and detection range. The Police Scanner item must also be on a player's hotbar to show radar. |
 
 At the top of the menu, save the current settings under a name, load a saved
 preset, or delete the selected preset. Saving a name that already exists

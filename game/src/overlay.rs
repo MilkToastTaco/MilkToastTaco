@@ -18,7 +18,9 @@ use crate::map_editor::EditorMode;
 use crate::players::{
     MultiplayerMenuOpen, Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster,
 };
-use crate::police::{PoliceOfficer, PoliceSettings, WantedLevel, MAX_WANTED_LEVEL};
+use crate::police::{
+    PoliceOfficer, PoliceOfficerMode, PoliceSettings, WantedLevel, MAX_WANTED_LEVEL,
+};
 use crate::status::PlayerStatus;
 use crate::vehicles::{CurrentVehicle, PlayerVehicle, SwitchVehicle, VehicleCatalog};
 use crate::walk::WalkState;
@@ -29,19 +31,21 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass, EguiTextureHandle};
 use egui::CornerRadius;
 use std::collections::HashMap;
 
-const POLICE_RADAR_RANGE: f32 = 1200.0;
+const POLICE_SCANNER_ITEM_ID: i32 = 9001;
 const POLICE_RADAR_BEAM_HALF_WIDTH: f32 = 0.08;
 
 #[derive(Clone, Copy)]
 struct RadarBlip {
     offset: Vec2,
     age: f32,
+    chasing: bool,
 }
 
 #[derive(Default)]
 struct PoliceRadarState {
     sweep_angle: f32,
     sweep_seconds: f32,
+    radar_range: f32,
     blips: HashMap<u32, RadarBlip>,
 }
 
@@ -50,8 +54,9 @@ impl PoliceRadarState {
         &mut self,
         dt: f32,
         sweep_seconds: f32,
+        radar_range: f32,
         center: Vec2,
-        officers: &[(u32, Vec2)],
+        officers: &[(u32, Vec2, bool)],
     ) {
         let sweep_seconds = if sweep_seconds.is_finite() {
             sweep_seconds.clamp(1.0, 20.0)
@@ -59,6 +64,12 @@ impl PoliceRadarState {
             crate::police::PoliceSettings::default().radar_sweep_seconds
         };
         self.sweep_seconds = sweep_seconds;
+        let radar_range = if radar_range.is_finite() {
+            radar_range.clamp(250.0, 5000.0)
+        } else {
+            crate::police::PoliceSettings::default().radar_range
+        };
+        self.radar_range = radar_range;
         if dt > 0.0 {
             self.sweep_angle = (self.sweep_angle
                 + std::f32::consts::TAU * dt / sweep_seconds)
@@ -68,16 +79,23 @@ impl PoliceRadarState {
                 blip.age < sweep_seconds
             });
         }
-        for (id, pos) in officers {
+        for (id, pos, chasing) in officers {
             let offset = *pos - center;
-            if offset.length_squared() > POLICE_RADAR_RANGE.powi(2) {
+            if offset.length_squared() > radar_range.powi(2) {
                 continue;
             }
             let difference = (offset.to_angle() - self.sweep_angle + std::f32::consts::PI)
                 .rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI;
             if difference.abs() <= POLICE_RADAR_BEAM_HALF_WIDTH {
-                self.blips.insert(*id, RadarBlip { offset, age: 0.0 });
+                self.blips.insert(
+                    *id,
+                    RadarBlip {
+                        offset,
+                        age: 0.0,
+                        chasing: *chasing,
+                    },
+                );
             }
         }
     }
@@ -190,6 +208,7 @@ struct OverlayHudWorld<'w, 's> {
     police_settings: Option<Res<'w, PoliceSettings>>,
     unconscious_message: Option<Res<'w, UnconsciousMessageImage>>,
     officers: Query<'w, 's, &'static PoliceOfficer>,
+    hotbars: Query<'w, 's, &'static crate::usable_items::PlayerHotbar>,
     camera: Query<'w, 's, &'static Transform, With<Camera>>,
     time: Res<'w, Time>,
     radar: Local<'s, PoliceRadarState>,
@@ -216,16 +235,20 @@ fn overlay_ui_system(
     mut exit: MessageWriter<AppExit>,
     mut contexts: EguiContexts,
 ) -> Result {
-    let radar_enabled = hud_world
-        .police_settings
-        .as_ref()
-        .is_some_and(|settings| settings.show_radar);
+    let has_scanner = hotbars_contain_scanner(hud_world.hotbars.iter());
+    let radar_enabled = police_radar_enabled(hud_world.police_settings.as_deref(), has_scanner);
     if radar_enabled {
         if let Ok(camera) = hud_world.camera.single() {
             let officers: Vec<_> = hud_world
                 .officers
                 .iter()
-                .map(|officer| (officer.id, officer.pos))
+                .map(|officer| {
+                    (
+                        officer.id,
+                        officer.pos,
+                        officer.mode == PoliceOfficerMode::Chase,
+                    )
+                })
                 .collect();
             hud_world.radar.update(
                 hud_world.time.delta_secs(),
@@ -236,6 +259,12 @@ fn overlay_ui_system(
                         crate::police::PoliceSettings::default().radar_sweep_seconds,
                         |settings| settings.radar_sweep_seconds,
                     ),
+                hud_world
+                    .police_settings
+                    .as_ref()
+                    .map_or(crate::police::PoliceSettings::default().radar_range, |settings| {
+                        settings.radar_range
+                    }),
                 camera.translation.truncate(),
                 &officers,
             );
@@ -572,6 +601,16 @@ fn overlay_ui_system(
     Ok(())
 }
 
+fn police_radar_enabled(settings: Option<&PoliceSettings>, has_scanner: bool) -> bool {
+    has_scanner && settings.is_some_and(|settings| settings.show_radar)
+}
+
+fn hotbars_contain_scanner<'a>(
+    mut hotbars: impl Iterator<Item = &'a crate::usable_items::PlayerHotbar>,
+) -> bool {
+    hotbars.any(|bar| bar.hotbar.contains(POLICE_SCANNER_ITEM_ID))
+}
+
 fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) {
     let diameter = 120.0 * scale;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(diameter, diameter), egui::Sense::hover());
@@ -607,11 +646,17 @@ fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) 
     for blip in state.blips.values() {
         let fade = (1.0 - blip.age / state.sweep_seconds.max(1.0)).clamp(0.0, 1.0);
         let alpha = (fade * 255.0) as u8;
-        let offset = egui::vec2(blip.offset.x, -blip.offset.y) * (radius / POLICE_RADAR_RANGE);
+        let offset =
+            egui::vec2(blip.offset.x, -blip.offset.y) * (radius / state.radar_range.max(1.0));
+        let color = if blip.chasing {
+            egui::Color32::from_rgba_unmultiplied(255, 75, 75, alpha)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(75, 255, 110, alpha)
+        };
         painter.circle_filled(
             center + offset,
             3.0 * scale,
-            egui::Color32::from_rgba_unmultiplied(75, 255, 110, alpha),
+            color,
         );
     }
     painter.text(
@@ -620,6 +665,13 @@ fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) 
         "POLICE",
         egui::FontId::proportional(9.0 * scale),
         egui::Color32::from_rgb(145, 205, 155),
+    );
+    painter.text(
+        rect.center_bottom() - egui::vec2(0.0, 5.0 * scale),
+        egui::Align2::CENTER_BOTTOM,
+        format!("{:.0}m", state.radar_range),
+        egui::FontId::proportional(8.0 * scale),
+        egui::Color32::from_gray(170),
     );
 }
 
@@ -956,21 +1008,39 @@ mod overlay_tests {
     #[test]
     fn radar_detects_nearby_officers_when_the_sweep_passes() {
         let mut radar = PoliceRadarState::default();
-        radar.update(1.25, 5.0, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
+        radar.update(
+            1.25,
+            5.0,
+            1200.0,
+            Vec2::ZERO,
+            &[(7, Vec2::new(0.0, 500.0), false)],
+        );
         assert_eq!(radar.blips.len(), 1);
         assert_eq!(radar.blips[&7].age, 0.0);
 
-        radar.update(0.0, 5.0, Vec2::ZERO, &[(8, Vec2::new(0.0, 1500.0))]);
+        radar.update(
+            0.0,
+            5.0,
+            1200.0,
+            Vec2::ZERO,
+            &[(8, Vec2::new(0.0, 1500.0), false)],
+        );
         assert_eq!(radar.blips.len(), 1, "off-range officers are not detected");
     }
 
     #[test]
     fn radar_blips_fade_out_and_expire_before_the_next_sweep() {
         let mut radar = PoliceRadarState::default();
-        radar.update(1.25, 5.0, Vec2::ZERO, &[(7, Vec2::new(0.0, 500.0))]);
-        radar.update(4.9, 5.0, Vec2::ZERO, &[]);
+        radar.update(
+            1.25,
+            5.0,
+            1200.0,
+            Vec2::ZERO,
+            &[(7, Vec2::new(0.0, 500.0), false)],
+        );
+        radar.update(4.9, 5.0, 1200.0, Vec2::ZERO, &[]);
         assert!(radar.blips[&7].age >= 4.9);
-        radar.update(0.2, 5.0, Vec2::ZERO, &[]);
+        radar.update(0.2, 5.0, 1200.0, Vec2::ZERO, &[]);
         assert!(radar.blips.is_empty());
     }
 
@@ -978,9 +1048,57 @@ mod overlay_tests {
     fn radar_sweep_speed_changes_rotation_rate() {
         let mut fast = PoliceRadarState::default();
         let mut slow = PoliceRadarState::default();
-        fast.update(1.0, 2.0, Vec2::ZERO, &[]);
-        slow.update(1.0, 10.0, Vec2::ZERO, &[]);
+        fast.update(1.0, 2.0, 1200.0, Vec2::ZERO, &[]);
+        slow.update(1.0, 10.0, 1200.0, Vec2::ZERO, &[]);
         assert!((fast.sweep_angle - std::f32::consts::PI).abs() < 1e-6);
         assert!((slow.sweep_angle - std::f32::consts::TAU / 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn radar_uses_configured_detection_range_and_chase_state() {
+        let mut radar = PoliceRadarState::default();
+        radar.update(
+            1.25,
+            5.0,
+            600.0,
+            Vec2::ZERO,
+            &[
+                (7, Vec2::new(0.0, 500.0), true),
+                (8, Vec2::new(0.0, 900.0), false),
+            ],
+        );
+        assert_eq!(radar.radar_range, 600.0);
+        assert_eq!(radar.blips.len(), 1);
+        assert!(radar.blips[&7].chasing);
+
+        radar.update(0.0, 5.0, 700.0, Vec2::ZERO, &[]);
+        assert_eq!(radar.radar_range, 700.0);
+    }
+
+    #[test]
+    fn police_radar_requires_the_setting_and_a_hotbar_scanner() {
+        let settings = PoliceSettings::default();
+        assert!(!police_radar_enabled(Some(&settings), false));
+        assert!(police_radar_enabled(Some(&settings), true));
+
+        let mut disabled = settings;
+        disabled.show_radar = false;
+        assert!(!police_radar_enabled(Some(&disabled), true));
+    }
+
+    #[test]
+    fn police_scanner_may_be_in_any_players_hotbar_slot() {
+        use crate::item_system::item_hotbar::Hotbar;
+
+        let empty = crate::usable_items::PlayerHotbar {
+            hotbar: Hotbar::empty(),
+        };
+        let equipped = crate::usable_items::PlayerHotbar {
+            hotbar: Hotbar::with_starter(POLICE_SCANNER_ITEM_ID),
+        };
+        assert!(!hotbars_contain_scanner([&empty].into_iter()));
+        assert!(hotbars_contain_scanner(
+            [&empty, &equipped].into_iter()
+        ));
     }
 }

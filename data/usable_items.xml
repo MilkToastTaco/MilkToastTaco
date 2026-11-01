@@ -32,4 +32,16 @@
              bullet_art="2D/world/objects/misc/bullet1.png" />
     </usable_item>
 
+    <usable_item>
+        <item_id>9001</item_id>
+        <name>police scanner</name>
+        <kind>generic</kind>
+    </usable_item>
+
+    <usable_item>
+        <item_id>9002</item_id>
+        <name>GPS device</name>
+        <kind>generic</kind>
+    </usable_item>
+
 </usable_items>

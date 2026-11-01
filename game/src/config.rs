@@ -456,7 +456,8 @@ fn save_configuration_presets(presets: &BTreeMap<String, UserSettings>) -> io::R
 //          stability_assist="true" abs="true" />
 //     <time start_hour="10" day_minutes="6" auto_cycle="true" />
 //     <view cull_distant="true" view_distance="3000" />
-//     <police automatic_spawning="false" show_radar="true" radar_sweep_seconds="5.0" />
+//     <police automatic_spawning="false" show_radar="true" radar_sweep_seconds="5.0"
+//         radar_range="1200" />
 //     <dialogue fade_delay_seconds="3.0" />
 //     <machine_gun infinite_ammo="false" ammo_capacity="240"
 //          shots_before_overheat="40" overheat_cooldown="2.0" />
@@ -490,7 +491,7 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
          \x20 <vehicle_handling mode=\"{}\" top_speed=\"{}\" acceleration=\"{}\" steering=\"{}\" grip=\"{}\" braking=\"{}\" coasting_deceleration=\"{}\" traction_control=\"{}\" stability_assist=\"{}\" abs=\"{}\" />\n\
          \x20 <time start_hour=\"{}\" day_minutes=\"{}\" auto_cycle=\"{}\" />\n\
          \x20 <view cull_distant=\"{}\" view_distance=\"{}\" />\n\
-         \x20 <police automatic_spawning=\"{}\" show_radar=\"{}\" radar_sweep_seconds=\"{}\" />\n\
+         \x20 <police automatic_spawning=\"{}\" show_radar=\"{}\" radar_sweep_seconds=\"{}\" radar_range=\"{}\" />\n\
          \x20 <dialogue fade_delay_seconds=\"{}\" />\n\
          \x20 <machine_gun infinite_ammo=\"{}\" ammo_capacity=\"{}\" shots_before_overheat=\"{}\" overheat_cooldown=\"{}\" />\n",
         hud.show_speedometer,
@@ -527,6 +528,7 @@ fn settings_sections_to_xml(settings: &UserSettings) -> String {
         police.automatic_spawning,
         police.show_radar,
         police.radar_sweep_seconds,
+        police.radar_range,
         dialogue.fade_delay_seconds,
         machine_gun.infinite_ammo,
         machine_gun.ammo_capacity,
@@ -663,6 +665,8 @@ fn settings_from_node(root: roxmltree::Node) -> UserSettings {
             "radar_sweep_seconds",
             settings.police.radar_sweep_seconds,
         );
+        settings.police.radar_range =
+            attr_f32(node, "radar_range", settings.police.radar_range);
     }
     if let Some(node) = root.children().find(|n| n.has_tag_name("dialogue")) {
         settings.dialogue.fade_delay_seconds = attr_f32(
@@ -1228,6 +1232,16 @@ fn config_menu_system(
                                     )
                                     .changed();
                                 ui.small("Shorter sweeps rotate the radar beam faster.");
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(
+                                            &mut police.radar_range,
+                                            250.0..=5000.0,
+                                        )
+                                        .text("Radar detection range"),
+                                    )
+                                    .changed();
+                                ui.small("Range is measured in world units.");
                             }
                             ConfigCategory::Dialogue => {
                                 ui.heading("Dialogue");
@@ -1413,6 +1427,7 @@ mod tests {
                 automatic_spawning: true,
                 show_radar: false,
                 radar_sweep_seconds: 8.0,
+                radar_range: 2400.0,
             },
             dialogue: DialogueSettings {
                 fade_delay_seconds: 8.0,
@@ -1537,11 +1552,12 @@ mod tests {
                 automatic_spawning: true,
                 show_radar: false,
                 radar_sweep_seconds: 8.0,
+                radar_range: 2400.0,
             },
             ..default()
         };
         let xml = settings_to_xml(&settings);
-        assert!(xml.contains(r#"<police automatic_spawning="true" show_radar="false" radar_sweep_seconds="8" />"#));
+        assert!(xml.contains(r#"<police automatic_spawning="true" show_radar="false" radar_sweep_seconds="8" radar_range="2400" />"#));
         assert_eq!(settings_from_xml(&xml).unwrap().police, settings.police);
 
         let malformed = r#"<settings><police automatic_spawning="sometimes" show_radar="sometimes" /></settings>"#;
@@ -1556,12 +1572,14 @@ mod tests {
         let mut settings = UserSettings {
             police: PoliceSettings {
                 radar_sweep_seconds: f32::INFINITY,
+                radar_range: f32::INFINITY,
                 ..default()
             },
             ..default()
         };
         settings.normalize();
         assert_eq!(settings.police.radar_sweep_seconds, 5.0);
+        assert_eq!(settings.police.radar_range, 1200.0);
         let legacy = settings_from_xml(
             r#"<settings><police automatic_spawning="true" show_radar="false" /></settings>"#,
         )

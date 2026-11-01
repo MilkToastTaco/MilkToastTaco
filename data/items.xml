@@ -369,4 +369,29 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>police scanner</item_name>
+        <item_id>9001</item_id>
+        <value>120</value>
+        <item_description>A portable receiver that displays nearby police radar contacts.</item_description>
+        <weight>0.4</weight>
+        <category>tool</category>
+        <tags>
+            <tag>device</tag>
+            <tag>police_scanner</tag>
+        </tags>
+    </item>
+
+    <item>
+        <item_name>GPS device</item_name>
+        <item_id>9002</item_id>
+        <value>90</value>
+        <item_description>A handheld GPS receiver for navigation to delivery destinations.</item_description>
+        <weight>0.3</weight>
+        <category>tool</category>
+        <tags>
+            <tag>device</tag>
+            <tag>gps</tag>
+        </tags>
+    </item>
 </items>
