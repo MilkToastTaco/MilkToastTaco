@@ -4809,6 +4809,7 @@ dependencies = [
  "bevy_egui",
  "bevy_firefly",
  "chrono",
+ "mtt_logging",
  "roxmltree",
  "serde",
  "serde_json",
@@ -4830,9 +4831,20 @@ dependencies = [
  "chrono",
  "eframe",
  "image 0.24.9",
+ "mtt_logging",
  "roxmltree",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mtt_logging"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -101,6 +101,7 @@ pub use walk::{PlayerWalker, WalkInput, WalkParams, WalkPlugin, WalkState};
 // frame-time diagnostics (feeds the overlay FPS readout) + driving world +
 // minimal egui overlay. Blocking — `main` is the only caller.
 pub fn run() {
+    mtt_logging::install_panic_hook("Game");
     // `--vehicle <stem>` selects the truck art; everything else on the
     // command line is the launcher's business (or ignored).
     let args = RendererArgs::from_args(&std::env::args().collect::<Vec<_>>());
@@ -122,6 +123,12 @@ pub fn run() {
     App::new()
         .add_plugins(
             DefaultPlugins
+                .set(bevy::log::LogPlugin {
+                    custom_layer: |_| {
+                        Some(Box::new(mtt_logging::MarkdownLogLayer::new("Game")))
+                    },
+                    ..default()
+                })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "Milk Toast Taco".to_string(),

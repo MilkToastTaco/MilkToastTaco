@@ -21,7 +21,7 @@
 # Run the 3D demo:    `cargo run -p mtt_game3d`
 
 [workspace]
-members = ["launcher", "game", "game3d"]
+members = ["launcher", "game", "game3d", "logging"]
 # Bare `cargo run` / `cargo build` / `cargo test` target the launcher,
 # which is the main entry point (it spawns the game itself).
 default-members = ["launcher"]
@@ -41,3 +41,6 @@ bevy = "=0.19.0"
 bevy_egui = "0.42"
 # Real-time 2D lighting + shadows (Firefly tracks Bevy minor versions 1:1).
 bevy_firefly = "0.19"
+tracing = "0.1"
+tracing-log = "0.2"
+tracing-subscriber = "0.3"

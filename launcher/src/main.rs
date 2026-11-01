@@ -86,6 +86,14 @@ extern "system" {
 }
 
 fn main() -> eframe::Result<()> {
+    if let Err(error) = mtt_logging::init_tracing("Launcher") {
+        let detail = format!("Could not initialize diagnostic logging: {error}");
+        if let Err(write_error) =
+            mtt_logging::record("Launcher", "Error", "startup", &detail)
+        {
+            eprintln!("{detail}; could not write log.md: {write_error}");
+        }
+    }
     // On Windows the launcher is a console-subsystem exe, so double-clicking
     // it would pop a terminal. Detach right away unless the user asked for
     // a terminal with --dev (or aliases below). FreeConsole() is used instead
