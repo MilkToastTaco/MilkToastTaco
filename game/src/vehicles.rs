@@ -23,7 +23,7 @@
 use crate::drive::{DriveParams, DriveState, DriveVisual, HeadlightMount, PlayerTruck};
 use crate::scene::{DEFAULT_VEHICLE_FILE, RendererArgs, TRUCK_SIZE, resolve_assets_dir};
 use crate::vehicle_system::vehicle_arcade::{self, ArcadeSpec};
-use crate::vehicle_system::vehicle_defs::VehicleDef;
+use crate::vehicle_system::vehicle_defs::{VehicleDef, VehiclePartDef};
 use crate::vehicle_system::vehicle_system::{VehicleSystem, discover_data_dir};
 use bevy::prelude::*;
 use std::collections::HashMap;
@@ -53,6 +53,10 @@ pub struct VehicleEntry {
     pub headlight: HeadlightMount,
     pub top_speed_kmh: f64,
     pub mass_kg: f64,
+    /// Tracked rigs use independent left/right track commands.
+    pub tracked: bool,
+    pub track_turn_rate: f32,
+    pub articulated_parts: Vec<VehiclePartDef>,
 }
 
 // Full showroom, sorted by (category, name) for a stable menu order.
@@ -410,6 +414,7 @@ fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntr
     let uses_fallback_art = asset_file == vehicle_arcade::DEFAULT_TOPDOWN_ART
         && vehicle_arcade::arcade_image_file(def) != vehicle_arcade::DEFAULT_TOPDOWN_ART;
     let phys = def.block("physics");
+    let arcade = def.block("arcade");
     let num = |k: &str, d: f64| {
         phys.get(k)
             .map(|v| v.as_f64(d))
@@ -467,6 +472,15 @@ fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntr
         },
         top_speed_kmh,
         mass_kg,
+        tracked: arcade
+            .get("drive_mode")
+            .map(|value| value.as_str().eq_ignore_ascii_case("tracked"))
+            .unwrap_or(false),
+        track_turn_rate: arcade
+            .get("track_turn_rate")
+            .map(|value| value.as_f64(1.0).clamp(0.1, 4.0) as f32)
+            .unwrap_or(1.0),
+        articulated_parts: def.articulated_parts.clone(),
     }
 }
 
@@ -487,6 +501,9 @@ fn fallback_entry() -> VehicleEntry {
         headlight: HeadlightMount::default(),
         top_speed_kmh: 160.0,
         mass_kg: 3200.0,
+        tracked: false,
+        track_turn_rate: 1.0,
+        articulated_parts: Vec::new(),
     }
 }
 
@@ -540,11 +557,19 @@ mod vehicles_tests {
             "2D/vehicles_full/mack/mack_anthem_truck_sleeper_cab_2018_stock_top_down1.png"
         );
         assert!(!mack.uses_fallback_art);
+        let tank = catalog.get("t14_armata").expect("T-14 Armata");
+        assert!(tank.tracked);
+        assert_eq!(tank.articulated_parts.len(), 1);
+        assert_eq!(tank.articulated_parts[0].id, "turret");
+        assert_eq!(
+            tank.asset_file,
+            "2D/vehicle_parts/military/t14_armata_tank_body_chassis_base_no_turret1.png"
+        );
         // Every entry must resolve to a loadable-looking asset path, and
         // entries without their own art must flag the Ram fallback.
         for e in &catalog.entries {
             assert!(
-                e.asset_file.starts_with("2D/vehicles_full/"),
+                e.asset_file.starts_with("2D/"),
                 "{} bad asset {}",
                 e.id,
                 e.asset_file
@@ -592,6 +617,9 @@ mod vehicles_tests {
                     headlight: HeadlightMount::default(),
                     top_speed_kmh: 120.0,
                     mass_kg: 1500.0,
+                    tracked: false,
+                    track_turn_rate: 1.0,
+                    articulated_parts: Vec::new(),
                 },
                 VehicleEntry {
                     id: "rig_b".to_string(),
@@ -608,6 +636,9 @@ mod vehicles_tests {
                     headlight: HeadlightMount::default(),
                     top_speed_kmh: 90.0,
                     mass_kg: 2500.0,
+                    tracked: false,
+                    track_turn_rate: 1.0,
+                    articulated_parts: Vec::new(),
                 },
             ],
         }

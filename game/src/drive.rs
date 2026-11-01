@@ -259,6 +259,51 @@ impl DriveState {
         );
     }
 
+    /// Advance a tracked rig from independent left/right track commands.
+    /// Differential throttle produces yaw even at a standstill, enabling
+    /// the in-place pivots ordinary wheeled steering cannot make.
+    pub fn step_tracked_on(
+        &mut self,
+        tracks: crate::input::TrackInput,
+        params: &DriveParams,
+        dt: f32,
+        handling: &VehicleHandlingSettings,
+        surface: Surface,
+        max_turn_rate: f32,
+    ) {
+        let left = if tracks.left.is_finite() {
+            tracks.left.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let right = if tracks.right.is_finite() {
+            tracks.right.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let turn_rate = if max_turn_rate.is_finite() {
+            max_turn_rate.clamp(0.1, 4.0)
+        } else {
+            1.0
+        };
+        self.yaw_rate = 0.0;
+        self.step_on(
+            DriveInput {
+                throttle: (left + right) * 0.5,
+                steer: 0.0,
+            },
+            params,
+            dt,
+            handling,
+            surface,
+        );
+        if dt.is_finite() && dt > 0.0 {
+            self.yaw_rate = (right - left) * 0.5 * turn_rate;
+            self.heading =
+                (self.heading + self.yaw_rate * dt).rem_euclid(std::f32::consts::TAU);
+        }
+    }
+
     fn step_internal(
         &mut self,
         input: DriveInput,
@@ -556,6 +601,7 @@ fn drive_truck_system(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<(Entity, &Gamepad)>,
     params: Res<DriveParams>,
+    catalog: Option<Res<crate::vehicles::VehicleCatalog>>,
     handling: Res<VehicleHandlingSettings>,
     mode: Option<Res<crate::map_editor::EditorMode>>,
     surfaces: Option<Res<crate::surfaces::SurfaceMap>>,
@@ -600,13 +646,33 @@ fn drive_truck_system(
             (Some(map), Some(defs)) => map.surface_at(state.pos, defs),
             _ => Surface::default(),
         };
-        state.step_on(
-            crate::input::drive_input_for(*source, &keys, &gamepads),
-            &params,
-            time.delta_secs(),
-            &handling,
-            surface,
-        );
+        let is_tracked = vehicle
+            .as_ref()
+            .and_then(|vehicle| catalog.as_ref()?.get(&vehicle.id))
+            .is_some_and(|entry| entry.tracked);
+        if is_tracked {
+            let turn_rate = vehicle
+                .as_ref()
+                .and_then(|vehicle| catalog.as_ref()?.get(&vehicle.id))
+                .map(|entry| entry.track_turn_rate)
+                .unwrap_or(1.0);
+            state.step_tracked_on(
+                crate::input::track_input_for(*source, &keys, &gamepads),
+                &params,
+                time.delta_secs(),
+                &handling,
+                surface,
+                turn_rate,
+            );
+        } else {
+            state.step_on(
+                crate::input::drive_input_for(*source, &keys, &gamepads),
+                &params,
+                time.delta_secs(),
+                &handling,
+                surface,
+            );
+        }
     }
 }
 
@@ -656,6 +722,25 @@ mod drive_tests {
             throttle: 1.0,
             steer: 0.0,
         }
+    }
+
+    #[test]
+    fn differential_tracks_can_pivot_at_a_standstill() {
+        let mut state = DriveState::default();
+        let handling = VehicleHandlingSettings::default();
+        state.step_tracked_on(
+            crate::input::TrackInput {
+                left: 1.0,
+                right: -1.0,
+            },
+            &params(),
+            0.1,
+            &handling,
+            Surface::default(),
+            1.5,
+        );
+        assert_eq!(state.speed, 0.0);
+        assert!((state.heading - (std::f32::consts::TAU - 0.15)).abs() < 1e-4);
     }
 
     #[test]

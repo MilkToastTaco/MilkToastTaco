@@ -49,6 +49,7 @@ pub mod terrain;
 pub mod usable_items;
 pub mod vehicles;
 pub mod walk;
+pub mod vehicle_parts;
 pub mod wallet;
 
 // The central event bus + save codec/registry/manager live under
@@ -205,6 +206,8 @@ pub fn run() {
         .add_plugins(medical::MedicalPlugin)
         // Wanted levels, officer pursuit, and police gunfire.
         .add_plugins(police::PolicePlugin)
+        // Generic moving/firing sprite parts, used by the T-14 turret.
+        .add_plugins(vehicle_parts::VehiclePartsPlugin)
         // View-distance culling: world objects past the LOD radius stop
         // drawing (the camera still follows the players normally). Separate
         // call: the plugin tuple above is already at the 15-plugin cap.

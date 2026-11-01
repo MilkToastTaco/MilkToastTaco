@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle id="t14_armata" name="T-14 Armata" category="military" year="2015"
+         image="2D/vehicle_parts/military/t14_armata_tank_body_chassis_base_no_turret1.png">
+    <description>Tracked main battle tank with an independently aiming turret.</description>
+    <physics mass_kg="48000" top_speed_kmh="75" accel_ms2="1.8" brake_ms2="5.0" drag="0.5" />
+    <arcade max_forward="250" max_reverse="90" accel="120" brake="320"
+            rolling_drag="36" speed_drag="1.45" turn_rate="1.2"
+            steer_deadband="0" grip_ramp="100" high_speed_fade="0.1"
+            max_steer_angle_deg="30" steer_speed_deg_s="120"
+            steer_return_deg_s="180" sprite_scale="1.0" sprite_rotation_deg="-180"
+            drive_mode="tracked" track_turn_rate="1.35" />
+    <articulated_parts>
+        <part id="turret"
+              image="2D/vehicle_parts/military/t14_armata_tank_turret1.png"
+              mount_x="47" mount_y="11"
+              size_x="184.6" size_y="62"
+              pivot_x="0.742" pivot_y="0.5"
+              control="right_stick" rotation_speed_deg_s="120"
+              muzzle_x="-137" muzzle_y="0"
+              projectile_image="2D/world/objects/misc/bullet1.png"
+              projectile_speed="600" projectile_damage="100"
+              fire_interval_s="1.25" />
+    </articulated_parts>
+    <engine displacement_cc="27000" cylinders="12" compression_ratio="16.0"
+            fuel_type="diesel" boost_ratio="1.0" redline_rpm="2100" />
+    <fuel capacity_l="1600" type="diesel" usage_l_per_100km="300" />
+    <transmission type="automatic" gears="7" />
+    <drivetrain layout="4wd" efficiency="0.85" />
+    <wheels count="14" radius_m="0.35" />
+    <tires kind="tracked" grip="0.95" />
+    <cargo volume="none" capacity_m3="0" max_kg="0" />
+    <economy price="0" version="1" depreciation="0" upkeep_per_km="0" tax_class="military" />
+    <insurance type="5" insured_value="0" deductible="0" premium_year="0" />
+    <compliance roadworthy="false" emissions="N/A" seats="3" max_tow_kg="0" needs_license="military" />
+    <damage_weights engine="35" transmission="20" fuel="15" wheels="10" body="15" electrical="5" />
+</vehicle>

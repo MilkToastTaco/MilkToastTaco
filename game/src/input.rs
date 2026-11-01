@@ -127,6 +127,48 @@ pub fn drive_input_for(
     }
 }
 
+/// Independent left/right track commands for tracked vehicles.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct TrackInput {
+    pub left: f32,
+    pub right: f32,
+}
+
+/// Read tracked driving controls for one player. The left stick's Y axis
+/// drives both tracks forward/reverse, its X axis steers, and LT/RT add
+/// throttle to the left/right tracks respectively.
+pub fn track_input_for(
+    source: crate::players::PlayerInputSource,
+    keys: &ButtonInput<KeyCode>,
+    gamepads: &Query<(Entity, &Gamepad)>,
+) -> TrackInput {
+    use crate::players::PlayerInputSource as Src;
+    match source {
+        Src::Keyboard => {
+            let input = DriveInput::from_keys(keys);
+            TrackInput {
+                left: (input.throttle - input.steer).clamp(-1.0, 1.0),
+                right: (input.throttle + input.steer).clamp(-1.0, 1.0),
+            }
+        }
+        Src::Gamepad(n) => {
+            let mut pads: Vec<(Entity, &Gamepad)> = gamepads.iter().collect();
+            pads.sort_by_key(|(e, _)| e.to_bits());
+            let Some((_, pad)) = pads.get(n) else {
+                return TrackInput::default();
+            };
+            let base = stick(pad.get(GamepadAxis::LeftStickY).unwrap_or(0.0));
+            let steer = -stick(pad.get(GamepadAxis::LeftStickX).unwrap_or(0.0)) - pad.dpad().x;
+            let left_trigger = pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.0);
+            let right_trigger = pad.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
+            TrackInput {
+                left: (base - steer + left_trigger).clamp(-1.0, 1.0),
+                right: (base + steer + right_trigger).clamp(-1.0, 1.0),
+            }
+        }
+    }
+}
+
 // Foot wish for ONE source, world-space, length `<= 1`.
 pub fn walk_wish_for(
     source: crate::players::PlayerInputSource,

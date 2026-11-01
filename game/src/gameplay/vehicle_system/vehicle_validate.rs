@@ -27,6 +27,8 @@ use super::vehicle_defs::{
 };
 use super::vehicle_parts::PART_TYPES;
 
+const ARTICULATED_BLOCKS: &[&str] = &["articulated_parts"];
+
 /// One validator finding.
 #[derive(Debug, Clone)]
 pub struct ValidationIssue {
@@ -123,6 +125,8 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "headlight_inner",
             "headlight_outer_deg",
             "headlight_outer",
+            "drive_mode",
+            "track_turn_rate",
         ],
         "physics" => &["mass_kg", "top_speed_kmh", "accel_ms2", "brake_ms2", "drag", "part"],
         "engine" => &[
@@ -513,6 +517,7 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                     && !PART_BLOCKS.contains(&tag.as_str())
                     && !META_BLOCKS.contains(&tag.as_str())
                     && !ARCADE_BLOCKS.contains(&tag.as_str())
+                    && !ARTICULATED_BLOCKS.contains(&tag.as_str())
                 {
                     issues.push(ValidationIssue::warning(
                         &file,

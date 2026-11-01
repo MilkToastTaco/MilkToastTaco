@@ -194,11 +194,12 @@ pub struct VehicleDef {
     pub insurance: InsuranceSpec,
     /// Legal road status + extras (`<compliance .../>`). No gameplay yet.
     pub compliance: ComplianceSpec,
+    /// Optional independently moving vehicle art/components.
+    pub articulated_parts: Vec<VehiclePartDef>,
     /// Preview art reference (`image="..."` on `<vehicle>`; "" = none).
-    /// Either a path relative to `game/assets/2D/vehicles_full/` (e.g.
-    /// `toyota/toyota_hilux_1983_dualcab_stock1.png`) or a bare stem that
-    /// the UI fuzzy-matches against that dir. Merged through `extends`
-    /// (child wins, like name/category).
+    /// Either a path relative to `assets/2D/vehicles_full/`, a root-relative
+    /// `assets/` path, or a bare stem. Merged through `extends` (child wins,
+    /// like name/category).
     pub image: String,
     pub source: String,
 }
@@ -213,6 +214,29 @@ impl VehicleDef {
     pub fn part_key(&self, name: &str) -> Option<String> {
         self.part_keys.get(name).cloned().flatten()
     }
+}
+
+/// One reusable sprite part mounted to a vehicle body. Coordinates and
+/// dimensions are in the vehicle's displayed pixel space; pivot coordinates
+/// are normalized within the part image.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VehiclePartDef {
+    pub id: String,
+    pub image: String,
+    pub mount_x: f32,
+    pub mount_y: f32,
+    pub size_x: f32,
+    pub size_y: f32,
+    pub pivot_x: f32,
+    pub pivot_y: f32,
+    pub control: String,
+    pub rotation_speed_deg_s: f32,
+    pub muzzle_x: f32,
+    pub muzzle_y: f32,
+    pub projectile_image: String,
+    pub projectile_speed: f32,
+    pub projectile_damage: f32,
+    pub fire_interval_s: f32,
 }
 
 /// Global tick knobs from `<defaults>` (mirrors Python `_DEFAULTS`).
@@ -251,6 +275,7 @@ struct RawVehicle {
     insurance: SpecMap,
     /// Raw `<compliance>` attrs (merged through `extends`, typed in `def_from_merged`).
     compliance: SpecMap,
+    articulated_parts: Vec<VehiclePartDef>,
     source: String,
 }
 
@@ -480,6 +505,63 @@ fn parse_raw_vehicle_el(
         .and_then(|n| n.text())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let articulated_parts = el
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "articulated_parts")
+        .map(|parts| {
+            parts
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "part")
+                .filter_map(|part| {
+                    let id = part.attribute("id").unwrap_or("").trim().to_string();
+                    let image = part.attribute("image").unwrap_or("").trim().to_string();
+                    if id.is_empty() || image.is_empty() {
+                        warn(format!(
+                            "{source}: vehicle '{vid}' has an articulated part without id/image, skipped"
+                        ));
+                        return None;
+                    }
+                    let number = |name: &str, default: f32| {
+                        part.attribute(name)
+                            .and_then(|value| value.parse::<f32>().ok())
+                            .filter(|value| value.is_finite())
+                            .unwrap_or(default)
+                    };
+                    let size_x = number("size_x", 0.0);
+                    let size_y = number("size_y", 0.0);
+                    if size_x <= 0.0 || size_y <= 0.0 {
+                        warn(format!(
+                            "{source}: vehicle '{vid}' articulated part '{id}' has invalid size, skipped"
+                        ));
+                        return None;
+                    }
+                    Some(VehiclePartDef {
+                        id,
+                        image,
+                        mount_x: number("mount_x", 0.0),
+                        mount_y: number("mount_y", 0.0),
+                        size_x,
+                        size_y,
+                        pivot_x: number("pivot_x", 0.5).clamp(0.0, 1.0),
+                        pivot_y: number("pivot_y", 0.5).clamp(0.0, 1.0),
+                        control: part.attribute("control").unwrap_or("").trim().to_string(),
+                        rotation_speed_deg_s: number("rotation_speed_deg_s", 120.0)
+                            .clamp(1.0, 1080.0),
+                        muzzle_x: number("muzzle_x", 0.0),
+                        muzzle_y: number("muzzle_y", 0.0),
+                        projectile_image: part
+                            .attribute("projectile_image")
+                            .unwrap_or("")
+                            .trim()
+                            .to_string(),
+                        projectile_speed: number("projectile_speed", 0.0).max(0.0),
+                        projectile_damage: number("projectile_damage", 0.0).max(0.0),
+                        fire_interval_s: number("fire_interval_s", 1.0).clamp(0.02, 30.0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let opt = |name: &str| {
         el.attribute(name)
             .map(|s| s.trim().to_string())
@@ -510,6 +592,7 @@ fn parse_raw_vehicle_el(
             economy: meta.remove("economy").unwrap_or_default(),
             insurance: meta.remove("insurance").unwrap_or_default(),
             compliance: meta.remove("compliance").unwrap_or_default(),
+            articulated_parts,
             source: source.to_string(),
         },
     ))
@@ -574,6 +657,11 @@ fn merged_raw(raw: &RawVehicle, base: Option<&RawVehicle>) -> RawVehicle {
                 economy,
                 insurance,
                 compliance,
+                articulated_parts: if raw.articulated_parts.is_empty() {
+                    b.articulated_parts.clone()
+                } else {
+                    raw.articulated_parts.clone()
+                },
                 source: raw.source.clone(),
             }
         }
@@ -712,6 +800,7 @@ fn def_from_merged(
         economy: parse_economy(&m.economy, &m.source, &m.id, warn),
         insurance: parse_insurance(&m.insurance, &m.source, &m.id, warn),
         compliance: parse_compliance(&m.compliance, &m.source, &m.id, warn),
+        articulated_parts: m.articulated_parts.clone(),
         source: m.source.clone(),
         ..Default::default()
     };
@@ -1226,6 +1315,38 @@ mod tests {
         let merged_own = merged_raw(&own_raw, Some(&base_raw));
         let own = def_from_merged(&merged_own, Some("base_car".to_string()), &parts, &warn);
         assert_eq!(own.image, "hummer/own.png");
+    }
+
+    #[test]
+    fn articulated_parts_parse_and_inherit_as_a_vehicle_set() {
+        let (warn, _) = quiet_warn();
+        let parse = |xml: &str| {
+            let doc = roxmltree::Document::parse(xml).expect("parses");
+            parse_raw_vehicle_el(doc.root_element(), "parts.xml", "tank", &warn).expect("raw")
+        };
+        let (_, base) = parse(
+            r#"<vehicle id="test_car"><articulated_parts>
+                <part id="turret" image="turret.png" mount_x="12" mount_y="4"
+                      size_x="100" size_y="50" pivot_x="0.7" pivot_y="0.5"
+                      control="right_stick" rotation_speed_deg_s="90"
+                      muzzle_x="-40" projectile_image="shell.png"
+                      projectile_speed="600" projectile_damage="100"
+                      fire_interval_s="1.25" />
+            </articulated_parts></vehicle>"#,
+        );
+        let (_, inherited) = parse(r#"<vehicle id="test_car" extends="base_car" />"#);
+        let merged = merged_raw(&inherited, Some(&base));
+        let registry = PartRegistry::new(warn.clone());
+        let def = def_from_merged(&merged, Some("base_car".to_string()), &registry, &warn);
+        let turret = def.articulated_parts.first().expect("turret part");
+        assert_eq!(turret.id, "turret");
+        assert_eq!(turret.image, "turret.png");
+        assert_eq!(turret.mount_x, 12.0);
+        assert_eq!(turret.mount_y, 4.0);
+        assert_eq!(turret.pivot_x, 0.7);
+        assert_eq!(turret.control, "right_stick");
+        assert_eq!(turret.projectile_image, "shell.png");
+        assert_eq!(turret.fire_interval_s, 1.25);
     }
 
     #[test]

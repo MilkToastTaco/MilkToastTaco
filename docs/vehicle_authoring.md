@@ -105,8 +105,9 @@ showcase plus a thumbnail in the lineup. Resolution order per vehicle:
 
 1. **Explicit `image="..."`** on `<vehicle>` (inherits through `extends=`,
    child wins): a path relative to `game/assets/2D/vehicles_full/`
-   (`image="toyota/toyota_hilux_1983_dualcab_stock1.png"`) or a bare stem
-   to search for (`image="hummer_h3_2006_stock"`).
+   (`image="toyota/toyota_hilux_1983_dualcab_stock1.png"`), a root-relative
+   asset path (`image="2D/vehicle_parts/military/hull.png"`), or a bare
+   stem to search for (`image="hummer_h3_2006_stock"`).
 2. **Filename auto-match**: first PNG whose stem contains the def id, so
    `<vehicle id="hummer_h3_2006" ...>` finds
    `hummer/hummer_h3_2006_stock.png` with no attribute at all.
@@ -213,10 +214,44 @@ realistic one. It adds:
 Omit the whole block (or any attribute) and the game derives sensible
 values from `<physics>` (`mass_kg`, `top_speed_kmh`, `accel_ms2`,
 `brake_ms2`) — light + powerful reads zippy, heavy reads barge-like — so
-old files drive fine with zero edits. Stated art resolves under
-`assets/2D/vehicles_full/`; anything missing falls back to the Ram 2500
+old files drive fine with zero edits. Stated art resolves under `assets/`
+(with ordinary vehicle art under `2D/vehicles_full/`); anything missing
+falls back to the Ram 2500
 top-down (`ram/ram_2500_2025_stock_topdown.png`), badged as `ram art` in
 the in-game vehicle menu so gaps are visible, not silent.
+
+## Articulated vehicle parts
+
+Vehicle art can be split into a body image and independently moving parts.
+The optional `<articulated_parts>` block supports multiple named sprites;
+each part's normalized `pivot_x` / `pivot_y` is the point that rotates, and
+`mount_x` / `mount_y` positions that pivot relative to the vehicle center.
+Sizes, mounts, and muzzle offsets use displayed pixels and scale with the
+vehicle's `sprite_scale`.
+
+```xml
+<articulated_parts>
+    <part id="turret" image="2D/vehicle_parts/military/turret.png"
+          mount_x="47" mount_y="11" size_x="184" size_y="62"
+          pivot_x="0.74" pivot_y="0.5" control="right_stick"
+          rotation_speed_deg_s="120" muzzle_x="-137" muzzle_y="0"
+          projectile_image="2D/world/objects/misc/bullet1.png"
+          projectile_speed="600" projectile_damage="100"
+          fire_interval_s="1.25" />
+</articulated_parts>
+```
+
+`control="right_stick"` makes a gamepad's right stick aim the part in world
+space (Q/E rotate it on keyboard). When projectile settings are supplied,
+gamepad A / keyboard Space fires from the configured muzzle; shells use the
+existing projectile collision and impact behavior. Parts are per-player,
+follow their vehicle's body, and are hidden while the player is on foot.
+
+For tracked rigs, set `drive_mode="tracked"` and `track_turn_rate` in the
+`<arcade>` block. Gamepad left-stick Y drives both tracks forward/reverse,
+left-stick X steers, and LT / RT add throttle to the left / right track.
+The resulting differential can pivot the vehicle in place. Keyboard WASD
+continues to drive and steer tracked rigs.
 
 ## Economy, insurance & compliance blocks (future-proof)
 
