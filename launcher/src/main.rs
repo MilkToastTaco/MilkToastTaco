@@ -399,32 +399,6 @@ impl LauncherApp {
         self.patch_notes_error = error.unwrap_or_default();
     }
 
-    /// Spawn the experimental 3D renderer (game3d/ crate, `mtt_game3d`
-    /// binary — spinning-cube lighting demo for now). No save picker: the
-    /// demo takes no profile/save args yet. Like the 2D launch, the
-    /// launcher closes itself once the renderer is up.
-    fn launch_game3d(&mut self) {
-        self.status_message = "Launching Experimental 3D renderer...".to_string();
-        let Some(exe) = find_game3d_binary() else {
-            self.status_message =
-                "3D renderer isn't built yet — run `cargo build -p mtt_game3d` first!"
-                    .to_string();
-            return;
-        };
-        let result = Command::new(&exe).current_dir(game_root()).spawn();
-        match result {
-            Ok(_) => {
-                self.status_message =
-                    "Experimental 3D renderer launched! (Esc quits)".to_string();
-                self.quit_after_launch = true;
-            }
-            Err(e) => {
-                self.status_message =
-                    format!("Failed to launch 3D renderer executable: {}", e);
-            }
-        }
-    }
-
     /// Placeholder for Tools-view launches. Posts a status message for now;
     /// real tool spawning gets wired in here later.
     fn launch_tool(&mut self, name: &str) {
@@ -649,8 +623,7 @@ impl LauncherApp {
             self.profile_error = "That profile no longer exists.".to_string();
             return;
         }
-        // Classic = the current 2D renderer (the game ignores the mode string
-        // for now; "classic" keeps it distinct from the future 3D mode).
+        // Classic is the current supported game mode.
         self.launch_game_with_save("classic", Some(id));
     }
 
@@ -740,41 +713,6 @@ fn find_game_root(start: &Path) -> Option<PathBuf> {
         }
         if !cur.pop() {
             break;
-        }
-    }
-    None
-}
-
-/// Locate the experimental 3D renderer executable (`mtt_game3d`, from the
-/// game3d/ crate). Prefers `target/debug/mtt_game3d(.exe)`, then release.
-/// Returns None when it hasn't been built yet so the caller can say so
-/// instead of spawning a confusing OS error.
-fn find_game3d_binary() -> Option<PathBuf> {
-    #[cfg(windows)]
-    const EXE: &str = "mtt_game3d.exe";
-    #[cfg(not(windows))]
-    const EXE: &str = "mtt_game3d";
-    let root = game_root();
-    // Workspace builds land in <root>/target/... (the workspace target dir).
-    for rel in [
-        format!("target/debug/{}", EXE),
-        format!("target/release/{}", EXE),
-        format!("game3d/target/debug/{}", EXE),
-        format!("game3d/target/release/{}", EXE),
-    ] {
-        let candidate = root.join(&rel);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    // Compile-time dev fallback: <root>/launcher -> <root>/target/...
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if let Some(root_parent) = manifest.parent() {
-        for profile in ["debug", "release"] {
-            let candidate = root_parent.join("target").join(profile).join(EXE);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
         }
     }
     None
@@ -2464,17 +2402,6 @@ impl eframe::App for LauncherApp {
                         // save, so there is nothing to pick.
                         self.play_active_profile();
                     }
-                    if ui
-                        .add_sized(
-                            [220.0, 32.0],
-                            egui::Button::new("Play (Experimental 3D)"),
-                        )
-                        .clicked()
-                    {
-                        // The new Bevy 3D renderer (game3d/ crate).
-                        self.launch_game3d();
-                    }
-
                     ui.add_space(15.0);
                     ui.label(egui::RichText::new("SETTINGS & COMMUNITY").heading().small());
                     ui.separator();

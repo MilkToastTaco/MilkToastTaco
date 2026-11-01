@@ -50,7 +50,7 @@
 - [x] Add a Police talking system. When the player fires any shots and police officers are nearby, a text bubble will appear above some police officers saying `shots fired!`. (Dialouge Bubble Artwork added!). a new category in the configuration menu for 'Dialouge'. In here you can configure dialouge fade speed (how long it stays for before fading out) — done: player shots alert the nearest one or two nearby officers with the supplied bubble art; Dialogue settings persist the delay before fading in settings and presets.
 - [x] Add a Police ROE system. When the players wanted level is low (1-2), the police will use non-lethal weapons (Tasers) exclusivly and attempt to catch the player. If the player fires any rounds (even if they dont hit the police officers) the police officers are authorized to use lethal force, and it will also instantly raise there wanted level by +5. — done: automatic dispatch sends Tasers only at wanted levels 1–2; standard units hold fire until the player fires, which adds five wanted levels once per pursuit and authorizes lethal force until wanted is cleared.
 - [x] Update World Editor Road system to be easier to use. Add road connections so you can connect 2 roads together to create an intersection (Right now you kind of just have to line it up and make it look ok) So you should be able to drag an end point of a road spline, over any section of another road spline and connect it, and it will make a intersection. this should also be in preperation for future AI vehicle traffic, so they can find there way around (Which would be hard now where none of the roads are actually connected, just 'close enough' to form intersections.) — done: with Select, dragging a road's END point onto any section of another road's line welds it there (the end snaps to the exact point on that road's spline, so intersections line up perfectly instead of "close enough") — the target road glows cyan and a marker shows the landing spot. Releasing into open air disconnects the end. Saved as `<link point other>` rows inside `<road>` (old maps load unchanged); the road list shows ↔ counts, with a ✂ break button per connection and a bare click changing nothing. Deleting roads/points remaps connections automatically, and moving a host road re-welds its junctions to its new line (within a leash, so teleporting never yanks them). Traffic-ready groundwork: `game/src/road_network.rs` turns the saved map into a node/edge graph (one node per junction, dead-end nodes at open road ends, host roads split at every crossing, drifted links ignored) for the future AI vehicles to path over.
-- [ ] Add a new Roundabout tool to the world editor. So you can place a roundabout, and tune its settings (Pick how many exits it has, 1-2 lanes, and overall size) and then each exit will have a road point, which you can drag the end point of any road spline to connect to it.
+- [x] (`postboned`) Add a new Roundabout tool to the world editor. So you can place a roundabout, and tune its settings (Pick how many exits it has, 1-2 lanes, and overall size) and then each exit will have a road point, which you can drag the end point of any road spline to connect to it.
 - [ ] Make the police radar HUD app only show up if the player has a 'Police Scanner' device in there hotbar (Dosent need to be currently selected, but just in there hotbar)
 - [ ] Make the police that show up on the police radar diffrent colors. They are green (there current color) if they are on patrol, but go red if they are chasing the player.
 - [ ] Improve the `avalible pickups` menu for deliveries
@@ -63,6 +63,7 @@
 - [x] Add an Unconscious message that fades in (Center screen) when the player is downed. — done: the supplied message art fades in at the center while any couch player is down.
 - [x] Add T14 Armata vehicle — added data-driven tracked controls, a reusable articulated-part system, and an independently aimed/firing turret.
 - [ ] Fix ambulance getting stuck in trees and Medics not spawning.
+- [ ] Fix T-14 tank turret disapearing when not in use.
 
 
 
@@ -74,7 +75,7 @@
 
 ## Launcher Related:
 - [ ] Improve the Launchers Mod Repository section (Currently just placeholders)
-- [ ] Remove the experimental 3D option from the launcher.
+- [x] Remove the experimental 3D option from the launcher.
 
 
 
