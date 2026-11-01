@@ -178,7 +178,12 @@ fn medical_response_system(
                     goal,
                     &local_statics,
                 );
-                ambulance.pos += direction * AMBULANCE_SPEED * dt;
+                ambulance.pos = step_ambulance_toward(
+                    ambulance.pos,
+                    direction,
+                    delta.length(),
+                    AMBULANCE_SPEED * dt,
+                );
                 ambulance.pos = resolve_circle(ambulance.pos, AMBULANCE_RADIUS, &local_statics);
                 ambulance.heading = direction.to_angle();
                 if ambulance.pos.distance(ambulance.destination) <= AMBULANCE_STOP_DISTANCE {
@@ -339,6 +344,57 @@ fn medical_response_system(
     }
 }
 
+fn step_ambulance_toward(pos: Vec2, direction: Vec2, target_distance: f32, max_step: f32) -> Vec2 {
+    pos + direction * target_distance.min(max_step)
+}
+
+#[cfg(test)]
+mod ambulance_motion_tests {
+    use super::*;
+
+    #[test]
+    fn ambulance_clamps_its_last_step_to_the_destination() {
+        let close = step_ambulance_toward(Vec2::ZERO, Vec2::X, 15.0, 23.0);
+        assert_eq!(close, Vec2::new(15.0, 0.0));
+
+        let farther = step_ambulance_toward(Vec2::ZERO, Vec2::X, 50.0, 23.0);
+        assert_eq!(farther, Vec2::new(23.0, 0.0));
+    }
+
+    #[test]
+    fn ambulance_steering_uses_the_collision_resolved_path_around_a_tree() {
+        let tree = crate::collision::StaticCollider {
+            shape: crate::collision::StaticShape::Circle {
+                pos: Vec2::new(80.0, 0.0),
+                radius: 20.0,
+            },
+            blocks_vehicle: true,
+            blocks_walk: true,
+        };
+        let direction = steer_around_obstacles(
+            Vec2::ZERO,
+            Vec2::new(300.0, 0.0),
+            AMBULANCE_RADIUS,
+            Vec2::X,
+            &[tree],
+        );
+        let next = step_ambulance_toward(Vec2::ZERO, direction, 300.0, 20.0);
+        let resolved = resolve_circle(next, AMBULANCE_RADIUS, &[tree]);
+        assert!(resolved.x > 0.0, "ambulance should make forward progress");
+        assert!(
+            resolved.distance(tree_center(&tree)) >= AMBULANCE_RADIUS + 20.0 - 0.01,
+            "ambulance should not remain embedded in the tree"
+        );
+    }
+
+    fn tree_center(collider: &crate::collision::StaticCollider) -> Vec2 {
+        match collider.shape {
+            crate::collision::StaticShape::Circle { pos, .. } => pos,
+            crate::collision::StaticShape::Rect { .. } => unreachable!(),
+        }
+    }
+}
+
 fn nearby_statics(
     pos: Vec2,
     statics: &[crate::collision::StaticCollider],
@@ -377,10 +433,11 @@ fn steer_around_obstacles(
         let direction = goal.rotate(Vec2::from_angle(step as f32 * 0.24));
         let predicted = pos + direction * radius * 2.5;
         let corrected = resolve_circle(predicted, radius, statics);
-        let score = direction.dot(goal) * 100.0 - corrected.distance(predicted) * 4.0;
+        let safe_direction = (corrected - pos).normalize_or_zero();
+        let score = safe_direction.dot(goal) * 100.0 - corrected.distance(predicted) * 4.0;
         if score > best_score {
             best_score = score;
-            best = direction;
+            best = safe_direction;
         }
     }
     if pos.distance_squared(target) <= 1.0 {

@@ -62,7 +62,7 @@
 - [x] Add Medics. When the player is downed, Medics will arrive (Ambulance Troop Carrier will arrive nearby, medics hop out and walk to player) They will then revive the player to full health. — done: a nearby ambulance parks, two medics walk around obstacles to the downed player, and revive them in place with full health.
 - [x] Add an Unconscious message that fades in (Center screen) when the player is downed. — done: the supplied message art fades in at the center while any couch player is down.
 - [x] Add T14 Armata vehicle — added data-driven tracked controls, a reusable articulated-part system, and an independently aimed/firing turret.
-- [ ] Fix ambulance getting stuck in trees and Medics not spawning.
+- [x] Fix ambulance getting stuck in trees and Medics not spawning. — done: ambulances no longer overshoot close parking targets (which could prevent the medic exit timer from ever starting), and obstacle steering now follows the collision-resolved route around trees.
 - [x] Fix T-14 tank turret disappearing when not in use — turret stays visible on its parked hull; only aiming and firing pause when the player is on foot.
 
 
