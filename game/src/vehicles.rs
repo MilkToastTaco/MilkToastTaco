@@ -48,6 +48,7 @@ pub struct VehicleEntry {
     pub params: DriveParams,
     pub sprite_scale: f32,
     pub sprite_rotation_deg: f32,
+    pub collision_size: Vec2,
     // Night headlight mount from the def's `<arcade headlight_*>` attrs
     // (drives the Firefly cone in `crate::lighting`).
     pub headlight: HeadlightMount,
@@ -188,6 +189,7 @@ fn setup_catalog(
     *params = entry.params;
     visual.scale = entry.sprite_scale;
     visual.base_rotation = entry.sprite_rotation_deg.to_radians();
+    visual.collision_size = entry.collision_size;
     *mount = entry.headlight;
     let id = entry.id.clone();
     commands.insert_resource(catalog);
@@ -261,6 +263,7 @@ fn switch_vehicle_system(
             vehicle.params = entry.params;
             vehicle.visual.scale = entry.sprite_scale;
             vehicle.visual.base_rotation = entry.sprite_rotation_deg.to_radians();
+            vehicle.visual.collision_size = entry.collision_size;
             vehicle.mount = entry.headlight;
             // A different rig under you = no inherited velocity.
             state.speed = 0.0;
@@ -463,6 +466,7 @@ fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntr
         },
         sprite_scale: spec.sprite_scale,
         sprite_rotation_deg: spec.sprite_rotation_deg,
+        collision_size: Vec2::new(spec.collision_width_px, spec.collision_height_px),
         headlight: HeadlightMount {
             forward_px: spec.headlight_forward,
             side_px: spec.headlight_side,
@@ -498,6 +502,7 @@ fn fallback_entry() -> VehicleEntry {
         params: DriveParams::default(),
         sprite_scale: 1.0,
         sprite_rotation_deg: -180.0,
+        collision_size: Vec2::ZERO,
         headlight: HeadlightMount::default(),
         top_speed_kmh: 160.0,
         mass_kg: 3200.0,
@@ -614,6 +619,7 @@ mod vehicles_tests {
                     params,
                     sprite_scale: 1.0,
                     sprite_rotation_deg: -180.0,
+                    collision_size: Vec2::ZERO,
                     headlight: HeadlightMount::default(),
                     top_speed_kmh: 120.0,
                     mass_kg: 1500.0,
@@ -633,6 +639,7 @@ mod vehicles_tests {
                     params: other,
                     sprite_scale: 1.2,
                     sprite_rotation_deg: -180.0,
+                    collision_size: Vec2::ZERO,
                     headlight: HeadlightMount::default(),
                     top_speed_kmh: 90.0,
                     mass_kg: 2500.0,

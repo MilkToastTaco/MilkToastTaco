@@ -107,6 +107,10 @@ pub struct ArcadeSpec {
     /// Extra yaw (degrees) added to the art-facing offset. Default -180
     /// (nose-at-minus-X art like the Ram). Side-view art wants 0/-90.
     pub sprite_rotation_deg: f32,
+    /// Vehicle collision footprint before sprite scaling; zero keeps the
+    /// legacy 85%-of-sprite dimensions.
+    pub collision_width_px: f32,
+    pub collision_height_px: f32,
     /// Headlight cone origin ahead of the vehicle center, px. Default 120
     /// (just ahead of a pickup bumper; long-nose rigs state more).
     pub headlight_forward: f32,
@@ -142,6 +146,8 @@ impl Default for ArcadeSpec {
             steer_return_speed: 300.0_f32.to_radians(),
             sprite_scale: 1.0,
             sprite_rotation_deg: -180.0,
+            collision_width_px: 0.0,
+            collision_height_px: 0.0,
             headlight_forward: 120.0,
             headlight_side: 0.0,
             headlight_radius: 1000.0,
@@ -291,6 +297,10 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
                 &["sprite_rotation_deg", "rotation_deg", "sprite_rotation"],
                 d.sprite_rotation_deg as f64,
             ) as f32,
+            collision_width_px: pick(&a, &["collision_width_px"], d.collision_width_px as f64)
+                .clamp(0.0, 1000.0) as f32,
+            collision_height_px: pick(&a, &["collision_height_px"], d.collision_height_px as f64)
+                .clamp(0.0, 1000.0) as f32,
             // Headlight mount: cone origin + throw + spread, all optional.
             // Long-nose rigs push `forward` out; stadium trucks widen the
             // spread. Clamps keep typos (negative throw, inside-out cone)
@@ -368,6 +378,8 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
         steer_return_speed: (return_deg_s as f32).to_radians(),
         sprite_scale: scale,
         sprite_rotation_deg: d.sprite_rotation_deg,
+        collision_width_px: d.collision_width_px,
+        collision_height_px: d.collision_height_px,
         // Physics-derived files keep the default mount (sedan-sized cone).
         headlight_forward: d.headlight_forward,
         headlight_side: d.headlight_side,
@@ -533,6 +545,19 @@ mod tests {
         assert_eq!(s.sprite_scale, 1.2);
         // Untouched knobs keep defaults.
         assert_eq!(s.brake, ArcadeSpec::default().brake);
+    }
+
+    #[test]
+    fn authored_collision_footprint_is_loaded_and_bounded() {
+        let def = def_with_arcade("collision_width_px=\"220\" collision_height_px=\"72\"");
+        let spec = arcade_spec(&def);
+        assert_eq!(spec.collision_width_px, 220.0);
+        assert_eq!(spec.collision_height_px, 72.0);
+
+        let oversized = def_with_arcade("collision_width_px=\"1200\" collision_height_px=\"-4\"");
+        let bounded = arcade_spec(&oversized);
+        assert_eq!(bounded.collision_width_px, 1000.0);
+        assert_eq!(bounded.collision_height_px, 0.0);
     }
 
     #[test]

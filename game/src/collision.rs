@@ -43,6 +43,16 @@ pub fn vehicle_half_extents(sprite_scale: f32) -> Vec2 {
     TRUCK_SIZE * sprite_scale.max(0.2) * VEHICLE_SHRINK * 0.5
 }
 
+pub fn vehicle_half_extents_for_visual(visual: &DriveVisual) -> Vec2 {
+    let scale = visual.scale.max(0.2);
+    let size = visual.collision_size;
+    if size.is_finite() && size.x > 0.0 && size.y > 0.0 {
+        size * scale * 0.5
+    } else {
+        vehicle_half_extents(scale)
+    }
+}
+
 // One static obstacle in world space (already scaled + rotated from the
 // catalog def + map placement — see `build_statics`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -366,7 +376,16 @@ pub const CAR_SHOVE_TRANSFER: f32 = 0.6;
 //   doesn't re-tunnel straight back in.
 // Pure — unit-tested below.
 pub fn resolve_car_pair(a: CarBody, b: CarBody, half: Vec2) -> Option<(CarBody, CarBody)> {
-    let mtv = obb_vs_obb(a.pos, a.heading, half, b.pos, b.heading, half)?;
+    resolve_car_pair_with_extents(a, b, half, half)
+}
+
+pub fn resolve_car_pair_with_extents(
+    a: CarBody,
+    b: CarBody,
+    half_a: Vec2,
+    half_b: Vec2,
+) -> Option<(CarBody, CarBody)> {
+    let mtv = obb_vs_obb(a.pos, a.heading, half_a, b.pos, b.heading, half_b)?;
     if mtv.length_squared() < 1e-8 {
         return None;
     }
@@ -485,10 +504,14 @@ impl Plugin for CollisionPlugin {
 // walkers for free.
 fn resolve_player_cars(
     time: Res<Time>,
-    visual: Option<Res<DriveVisual>>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
     mut players: Query<
-        (&crate::players::Player, &crate::avatar::AvatarMode, &mut DriveState),
+        (
+            &crate::players::Player,
+            &crate::avatar::AvatarMode,
+            &crate::vehicles::PlayerVehicle,
+            &mut DriveState,
+        ),
         With<crate::players::Player>,
     >,
     mut trucks: Query<(&PlayerTruck, &mut Transform)>,
@@ -496,14 +519,10 @@ fn resolve_player_cars(
     if editor.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    let Some(visual) = visual.as_ref() else {
-        return;
-    };
-    let half = vehicle_half_extents(visual.scale);
     // Snapshot (ids + bodies) — pairs resolve against the same frame.
-    let snap: Vec<(crate::players::PlayerId, CarBody)> = players
+    let snap: Vec<(crate::players::PlayerId, CarBody, Vec2)> = players
         .iter()
-        .map(|(p, _, s)| {
+        .map(|(p, _, vehicle, s)| {
             (
                 p.id,
                 CarBody {
@@ -512,6 +531,7 @@ fn resolve_player_cars(
                     vel: s.vel,
                     speed: s.speed,
                 },
+                vehicle_half_extents_for_visual(&vehicle.visual),
             )
         })
         .collect();
@@ -522,21 +542,23 @@ fn resolve_player_cars(
     // the already-corrected bodies so 3-car stacks separate instead of
     // jittering around the snapshot.
     let mut fixed: std::collections::HashMap<u8, CarBody> =
-        snap.iter().map(|(id, b)| (id.0, *b)).collect();
+        snap.iter().map(|(id, body, _)| (id.0, *body)).collect();
     for i in 0..snap.len() {
         for j in (i + 1)..snap.len() {
-            let (id_a, _) = snap[i];
-            let (id_b, _) = snap[j];
+            let (id_a, _, half_a) = snap[i];
+            let (id_b, _, half_b) = snap[j];
             let live_a = fixed[&id_a.0];
             let live_b = fixed[&id_b.0];
-            if let Some((out_a, out_b)) = resolve_car_pair(live_a, live_b, half) {
+            if let Some((out_a, out_b)) =
+                resolve_car_pair_with_extents(live_a, live_b, half_a, half_b)
+            {
                 fixed.insert(id_a.0, out_a);
                 fixed.insert(id_b.0, out_b);
             }
         }
     }
     let dt = time.delta_secs();
-    for (player, avatar, mut state) in &mut players {
+    for (player, avatar, _, mut state) in &mut players {
         if let Some(next) = fixed.get(&player.id.0) {
             let before = state.pos;
             state.pos = next.pos;
@@ -570,11 +592,15 @@ fn resolve_player_cars(
 // `docs/multiplayer.md` as the next physics step).
 #[allow(clippy::too_many_arguments)]
 fn resolve_vehicle_collisions(
-    visual: Option<Res<DriveVisual>>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
     world: Option<Res<CollisionWorld>>,
     mut players: Query<
-        (&crate::players::Player, &crate::avatar::AvatarMode, &mut DriveState),
+        (
+            &crate::players::Player,
+            &crate::avatar::AvatarMode,
+            &crate::vehicles::PlayerVehicle,
+            &mut DriveState,
+        ),
         With<crate::players::Player>,
     >,
     mut trucks: Query<(&PlayerTruck, &mut Transform)>,
@@ -582,21 +608,21 @@ fn resolve_vehicle_collisions(
     if editor.as_ref().is_some_and(|m| m.active) {
         return;
     }
-    let (Some(visual), Some(world)) = (visual.as_ref(), world.as_ref()) else {
+    let Some(world) = world.as_ref() else {
         return;
     };
     if world.statics.is_empty() {
         return;
     }
-    let half = vehicle_half_extents(visual.scale);
     let list = world.vehicle_statics();
     if list.is_empty() {
         return;
     }
-    for (player, avatar, mut state) in &mut players {
+    for (player, avatar, vehicle, mut state) in &mut players {
         if avatar.on_foot() {
             continue;
         }
+        let half = vehicle_half_extents_for_visual(&vehicle.visual);
         let (pos, vel, speed) =
             resolve_vehicle(state.pos, state.heading, half, state.vel, state.speed, &list);
         let push = pos - state.pos;
@@ -624,13 +650,13 @@ fn resolve_vehicle_collisions(
 // phasing through anyone's doors, including your own).
 #[allow(clippy::too_many_arguments)]
 fn resolve_walker_collisions(
-    visual: Option<Res<DriveVisual>>,
     editor: Option<Res<crate::map_editor::EditorMode>>,
     world: Option<Res<CollisionWorld>>,
     mut players: Query<
         (
             &crate::players::Player,
             &crate::avatar::AvatarMode,
+            &crate::vehicles::PlayerVehicle,
             &DriveState,
             &mut WalkState,
         ),
@@ -646,23 +672,21 @@ fn resolve_walker_collisions(
     };
     let mut list = world.walk_statics();
     // Every parked car is solid for feet.
-    if let Some(visual) = visual.as_ref() {
-        for (_, _, car, _) in &players {
-            list.push(StaticCollider {
-                shape: StaticShape::Rect {
-                    pos: car.pos,
-                    angle: car.heading,
-                    half: vehicle_half_extents(visual.scale),
-                },
-                blocks_vehicle: false,
-                blocks_walk: true,
-            });
-        }
+    for (_, _, vehicle, car, _) in &players {
+        list.push(StaticCollider {
+            shape: StaticShape::Rect {
+                pos: car.pos,
+                angle: car.heading,
+                half: vehicle_half_extents_for_visual(&vehicle.visual),
+            },
+            blocks_vehicle: false,
+            blocks_walk: true,
+        });
     }
     if list.is_empty() {
         return;
     }
-    for (player, avatar, _, mut walker) in &mut players {
+    for (player, avatar, _, _, mut walker) in &mut players {
         if !avatar.on_foot() {
             continue;
         }
@@ -995,5 +1019,44 @@ mod collision_tests {
         // Degenerate scales clamp instead of vanishing (never zero-size).
         let tiny = vehicle_half_extents(0.0);
         assert!(tiny.x > 1.0 && tiny.y > 1.0);
+    }
+
+    #[test]
+    fn cars_with_different_collision_sizes_resolve_asymmetric_bounds() {
+        let a = CarBody {
+            pos: Vec2::ZERO,
+            heading: 0.0,
+            vel: Vec2::ZERO,
+            speed: 0.0,
+        };
+        let b = CarBody {
+            pos: Vec2::new(100.0, 0.0),
+            ..a
+        };
+        let (fixed_a, fixed_b) =
+            resolve_car_pair_with_extents(a, b, Vec2::new(80.0, 20.0), Vec2::new(30.0, 15.0))
+                .expect("overlap");
+        assert!(fixed_b.pos.x - fixed_a.pos.x >= 110.0 - 1e-4);
+    }
+
+    #[test]
+    fn authored_vehicle_collision_size_tracks_sprite_scale() {
+        let visual = DriveVisual {
+            scale: 1.5,
+            collision_size: Vec2::new(120.0, 40.0),
+            ..DriveVisual::default()
+        };
+        assert_eq!(
+            vehicle_half_extents_for_visual(&visual),
+            Vec2::new(90.0, 30.0)
+        );
+        let legacy = DriveVisual {
+            scale: 1.5,
+            ..DriveVisual::default()
+        };
+        assert_eq!(
+            vehicle_half_extents_for_visual(&legacy),
+            vehicle_half_extents(1.5)
+        );
     }
 }

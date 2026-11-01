@@ -10,6 +10,7 @@ mod bridge;
 mod patch_notes;
 // Plugin system backend (data/plugins/<official|community>/*/plugin.xml).
 mod plugins;
+mod tools;
 
 const MAX_PROFILES: usize = 20;
 const MAX_PROFILE_NAME_LEN: usize = 32;
@@ -27,8 +28,8 @@ const LEGACY_PROFILES_REL_PATH: &str = "saves/configuration/launcher_profiles.xm
 const ACTIVE_PROFILE_REL_PATH: &str = "saves/active_profile.xml";
 const PROFILE_FILE_NAME: &str = "profile.xml";
 
-// Other MTT tools launchable from the Tools view. Placeholders for now:
-// entries do nothing except post a "coming soon" status message.
+// Other MTT tools launchable from the Tools view. These remain placeholders;
+// the creator tools have dedicated working windows below.
 const MTT_TOOLS: &[(&str, &str)] = &[
     (
         "World Editor",
@@ -41,10 +42,6 @@ const MTT_TOOLS: &[(&str, &str)] = &[
     (
         "Multiplayer Dedicated Server Creation Tool",
         "Create dedicated MTT servers.",
-    ),
-    (
-        "Vehicle Creator Tool",
-        "Create new vehicles, can be added to mods.",
     ),
     ("Mod Editor", "Create or edit mods."),
     (
@@ -214,6 +211,10 @@ struct LauncherApp {
     show_plugin_browser: bool,
     plugin_browser_tab: PluginBrowserTab,
     plugin_search: String,
+    show_vehicle_creator: bool,
+    vehicle_creator: tools::VehicleCreatorState,
+    show_vector_art: bool,
+    vector_art: tools::VectorArtState,
 }
 
 impl Default for LauncherApp {
@@ -252,6 +253,10 @@ impl Default for LauncherApp {
             show_plugin_browser: false,
             plugin_browser_tab: PluginBrowserTab::Official,
             plugin_search: String::new(),
+            show_vehicle_creator: false,
+            vehicle_creator: tools::VehicleCreatorState::default(),
+            show_vector_art: false,
+            vector_art: tools::VectorArtState::default(),
         }
     }
 }
@@ -2146,6 +2151,22 @@ impl eframe::App for LauncherApp {
         if self.show_plugin_browser {
             self.show_plugin_browser_window(ctx);
         }
+        if self.show_vehicle_creator {
+            tools::show_vehicle_creator_window(
+                ctx,
+                &mut self.show_vehicle_creator,
+                &mut self.vehicle_creator,
+                &game_root(),
+            );
+        }
+        if self.show_vector_art {
+            tools::show_vector_art_window(
+                ctx,
+                &mut self.show_vector_art,
+                &mut self.vector_art,
+                &game_root(),
+            );
+        }
 
         // Very top bar: profile button pinned to the top-right corner.
         egui::TopBottomPanel::top("profile_bar").show(ctx, |ui| {
@@ -2702,8 +2723,30 @@ impl eframe::App for LauncherApp {
                         ActiveView::Tools => {
                             ui.heading("Tools");
                             ui.separator();
-                            ui.label("Launch other Milk Toast Taco tools.");
+                            ui.label("Build vehicle definitions and original game artwork.");
                             ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_sized(
+                                        [210.0, 68.0],
+                                        egui::Button::new("🚙 Vehicle Creator\nAuthor and preview vehicles"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.show_vehicle_creator = true;
+                                }
+                                if ui
+                                    .add_sized(
+                                        [210.0, 68.0],
+                                        egui::Button::new("✒ Vector Art Studio\nDraw layered game art"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.show_vector_art = true;
+                                }
+                            });
+                            ui.separator();
+                            ui.label("Other tools:");
                             egui::ScrollArea::vertical().show(ui, |ui| {
                                 for (name, description) in MTT_TOOLS {
                                     ui.label(egui::RichText::new(*name).strong());

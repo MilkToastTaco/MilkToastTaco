@@ -508,6 +508,9 @@ impl DriveState {
 pub struct DriveVisual {
     pub scale: f32,
     pub base_rotation: f32,
+    /// Vehicle collision footprint before the sprite scale is applied.
+    /// Zero uses the legacy sprite-sized footprint.
+    pub collision_size: Vec2,
 }
 
 impl Default for DriveVisual {
@@ -515,6 +518,7 @@ impl Default for DriveVisual {
         DriveVisual {
             scale: 1.0,
             base_rotation: SPRITE_BASE_ROTATION,
+            collision_size: Vec2::ZERO,
         }
     }
 }

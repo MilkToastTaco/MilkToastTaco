@@ -112,6 +112,8 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "sprite_rotation_deg",
             "rotation_deg",
             "sprite_rotation",
+            "collision_width_px",
+            "collision_height_px",
             "headlight_forward_px",
             "headlight_forward",
             "headlight_x",

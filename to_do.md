@@ -84,5 +84,5 @@
 # Long Term Ideas (Very.. very.. long term..)
 
 ## Tools
-- [ ] A dedicated vehicle creation tool. EGUI UI. You should be able to drag in vehicle artwork, define collision shapes, adjust collision shapes, add moving parts, adjust properties, see visual representations (Torque curve, braking, etc) and more.
-- [ ] A Vector Art tool specifically for making Milk Toast Taco artwork. (Simmilar to Affinity style, but simplified slightly). A pen tool for drawing curves and lines. A select tool for moving shapes and objects. Layering system. Etc.
+- [x] A dedicated vehicle creation tool. EGUI UI. You should be able to drag in vehicle artwork, define collision shapes, adjust collision shapes, add moving parts, adjust properties, see visual representations (Torque curve, braking, etc) and more. — done: the launcher’s Vehicle Creator imports top-down artwork, authors collision footprints and articulated parts, tunes engine/driving properties, previews the footprint and performance, and writes game-ready vehicle XML.
+- [x] A Vector Art tool specifically for making Milk Toast Taco artwork. (Simmilar to Affinity style, but simplified slightly). A pen tool for drawing curves and lines. A select tool for moving shapes and objects. Layering system. Etc. — done: Vector Art Studio supports freehand paths, select/move editing, visible named layers, and transparent PNG + layered SVG export.
