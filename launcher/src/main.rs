@@ -294,6 +294,33 @@ impl LauncherApp {
         self.plugins_warnings = warnings;
     }
 
+    fn open_plugin_folder(&mut self, source: plugins::PluginSource) {
+        let directory = plugins::plugins_dir(&game_root()).join(source.dir_name());
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            self.status_message = format!(
+                "Could not open the {} mod folder: {error}",
+                source.label()
+            );
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        let result = Command::new("explorer").arg(&directory).spawn();
+        #[cfg(target_os = "macos")]
+        let result = Command::new("open").arg(&directory).spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let result = Command::new("xdg-open").arg(&directory).spawn();
+        match result {
+            Ok(_) => self.status_message = format!("Opened {} mod folder.", source.label()),
+            Err(error) => {
+                self.status_message = format!(
+                    "Could not open {} mod folder '{}': {error}",
+                    source.label(),
+                    directory.display()
+                );
+            }
+        }
+    }
+
     /// Flip one plugin's enabled flag, persist, and rescan state.
     fn set_plugin_enabled(&mut self, id: &str, enabled: bool) {
         match plugins::set_plugin_enabled(&game_root(), id, enabled) {
@@ -2490,11 +2517,94 @@ impl eframe::App for LauncherApp {
                             ui.label("Note: Contains 0% Milk, 0% Toast, and 0% Tacos.");
                         }
                         ActiveView::ModRepo => {
-                            ui.heading("Mod Repository");
+                            ui.horizontal(|ui| {
+                                ui.heading("Mod Repository");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("⟳ Refresh").clicked() {
+                                            self.refresh_plugins();
+                                        }
+                                    },
+                                );
+                            });
+                            ui.label("Manage installed community mods and their plugins.");
                             ui.separator();
-                            ui.label("Browse and manage installed community modifications.");
-                            ui.checkbox(&mut true, "Enable Custom Assets");
-                            ui.checkbox(&mut false, "Allow Unverified Mods");
+                            let mut mods_enabled = self.mods_enabled;
+                            if ui.checkbox(&mut mods_enabled, "Enable mods").changed() {
+                                self.mods_enabled = mods_enabled;
+                                self.save_options();
+                            }
+                            let mut third_party = self.third_party_mod_repos;
+                            if ui
+                                .checkbox(
+                                    &mut third_party,
+                                    "Allow third-party mod repositories",
+                                )
+                                .changed()
+                            {
+                                self.third_party_mod_repos = third_party;
+                                self.save_options();
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.button("Open Community Mods Folder").clicked() {
+                                    self.open_plugin_folder(plugins::PluginSource::Community);
+                                }
+                                if ui.button("Open Plugin Browser").clicked() {
+                                    self.plugin_browser_tab = PluginBrowserTab::Community;
+                                    self.show_plugin_browser = true;
+                                }
+                            });
+                            let community_count = self
+                                .plugins
+                                .iter()
+                                .filter(|plugin| {
+                                    plugin.manifest.source == plugins::PluginSource::Community
+                                })
+                                .count();
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{community_count} community mod(s) installed"
+                                ))
+                                .small()
+                                .weak(),
+                            );
+                            ui.label(
+                                egui::RichText::new(
+                                    "There is no online catalogue connected yet. To install a community plugin, place its folder (containing plugin.xml) in data/plugins/community, then refresh.",
+                                )
+                                .small()
+                                .weak(),
+                            );
+                            ui.separator();
+                            let mut toggles = Vec::new();
+                            egui::ScrollArea::vertical().show(ui, |ui| {
+                                let mut found = false;
+                                for plugin in self.plugins.iter().filter(|plugin| {
+                                    plugin.manifest.source == plugins::PluginSource::Community
+                                }) {
+                                    found = true;
+                                    if let Some(enabled) = render_plugin_card(ui, plugin) {
+                                        toggles.push((plugin.manifest.id.clone(), enabled));
+                                    }
+                                    ui.separator();
+                                }
+                                if !found {
+                                    ui.label(
+                                        "No community mods are installed. Open the folder above to get started.",
+                                    );
+                                }
+                                for warning in &self.plugins_warnings {
+                                    ui.label(
+                                        egui::RichText::new(format!("Warning: {warning}"))
+                                            .small()
+                                            .color(egui::Color32::from_rgb(255, 180, 80)),
+                                    );
+                                }
+                            });
+                            for (id, enabled) in toggles {
+                                self.set_plugin_enabled(&id, enabled);
+                            }
                         }
                         ActiveView::Plugins => {
                             ui.horizontal(|ui| {
