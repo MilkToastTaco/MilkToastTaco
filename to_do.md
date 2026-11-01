@@ -63,7 +63,7 @@
 - [x] Add an Unconscious message that fades in (Center screen) when the player is downed. — done: the supplied message art fades in at the center while any couch player is down.
 - [x] Add T14 Armata vehicle — added data-driven tracked controls, a reusable articulated-part system, and an independently aimed/firing turret.
 - [ ] Fix ambulance getting stuck in trees and Medics not spawning.
-- [ ] Fix T-14 tank turret disapearing when not in use.
+- [x] Fix T-14 tank turret disappearing when not in use — turret stays visible on its parked hull; only aiming and firing pause when the player is on foot.
 
 
 

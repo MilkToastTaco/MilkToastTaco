@@ -133,11 +133,7 @@ fn articulated_parts_system(
             transform.translation.y = pivot.y;
             transform.translation.z = PART_Z;
             transform.rotation = Quat::from_rotation_z(part.angle + std::f32::consts::PI);
-            *visibility = if active {
-                Visibility::Visible
-            } else {
-                Visibility::Hidden
-            };
+            *visibility = Visibility::Visible;
 
             let fire_pressed = match *source {
                 PlayerInputSource::Keyboard => keys.just_pressed(KeyCode::Space),
