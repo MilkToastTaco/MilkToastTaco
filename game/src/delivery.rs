@@ -29,6 +29,14 @@ pub struct DeliveryRuntime {
     notice: Option<String>,
 }
 
+impl DeliveryRuntime {
+    pub fn active_destination(&self, player: u8) -> Option<(&str, Vec2)> {
+        self.manager.active_job(player).map(|job| {
+            (job.dropoff.name.as_str(), job.dropoff.pos)
+        })
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryPlugin;
 
@@ -239,32 +247,54 @@ fn delivery_ui_system(
             .unwrap_or("Pickup");
         egui::Window::new(format!("Available jobs · P{}", menu.player.index() + 1))
             .id(egui::Id::new("mtt_delivery_offers"))
-            .default_width(380.0)
+            .default_width(440.0)
             .open(&mut open)
             .show(ctx, |ui| {
-                ui.label(format!("Pickup: {pickup_name}"));
-                ui.label(format!(
-                    "Earned from deliveries: ${}",
+                ui.heading("Delivery board");
+                ui.label(format!("Pickup location: {pickup_name}"));
+                ui.small(format!(
+                    "{} route(s) · ${} earned from deliveries",
+                    offers.len(),
                     runtime.manager.total_earned(menu.player.0)
                 ));
                 ui.separator();
                 if offers.is_empty() {
-                    ui.label("No delivery locations are available yet.");
-                    ui.small("Place at least one Dropoff in the World Editor.");
+                    ui.label("No delivery routes are available yet.");
+                    ui.small("Add a Dropoff in the World Editor to create a route.");
                 }
-                for offer in offers {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.strong(format!("To {}", offer.dropoff.name));
-                            ui.small(format!("{:.0} map units", offer.distance));
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button(format!("Accept · ${}", offer.payment)).clicked() {
-                                accepted = Some((menu.player.0, offer.id));
-                            }
-                        });
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for offer in offers {
+                            ui.group(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.strong(format!("To {}", offer.dropoff.name));
+                                        ui.small(format!(
+                                            "Route · {:.0} map units",
+                                            offer.distance
+                                        ));
+                                        ui.small(format!(
+                                            "Estimated rate · ${:.2} per map unit",
+                                            offer.payment as f32 / offer.distance.max(1.0)
+                                        ));
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .button(format!("Accept · ${}", offer.payment))
+                                                .clicked()
+                                            {
+                                                accepted = Some((menu.player.0, offer.id.clone()));
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                            ui.add_space(4.0);
+                        }
                     });
-                }
             });
         if !open {
             runtime.menu = None;

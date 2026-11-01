@@ -32,6 +32,8 @@ use egui::CornerRadius;
 use std::collections::HashMap;
 
 const POLICE_SCANNER_ITEM_ID: i32 = 9001;
+const GPS_DEVICE_ITEM_ID: i32 = 9002;
+const DELIVERY_MINIMAP_RANGE: f32 = 2000.0;
 const POLICE_RADAR_BEAM_HALF_WIDTH: f32 = 0.08;
 
 #[derive(Clone, Copy)]
@@ -206,9 +208,17 @@ struct OverlayHudWorld<'w, 's> {
     map: Option<Res<'w, crate::surfaces::SurfaceMap>>,
     defs: Option<Res<'w, crate::surfaces::SurfaceDefs>>,
     police_settings: Option<Res<'w, PoliceSettings>>,
+    delivery: Option<Res<'w, crate::delivery::DeliveryRuntime>>,
     unconscious_message: Option<Res<'w, UnconsciousMessageImage>>,
     officers: Query<'w, 's, &'static PoliceOfficer>,
-    hotbars: Query<'w, 's, &'static crate::usable_items::PlayerHotbar>,
+    hotbars: Query<
+        'w,
+        's,
+        (
+            &'static Player,
+            &'static crate::usable_items::PlayerHotbar,
+        ),
+    >,
     camera: Query<'w, 's, &'static Transform, With<Camera>>,
     time: Res<'w, Time>,
     radar: Local<'s, PoliceRadarState>,
@@ -235,8 +245,20 @@ fn overlay_ui_system(
     mut exit: MessageWriter<AppExit>,
     mut contexts: EguiContexts,
 ) -> Result {
-    let has_scanner = hotbars_contain_scanner(hud_world.hotbars.iter());
+    let has_scanner = hotbars_contain_device(
+        hud_world.hotbars.iter().map(|(_, bar)| bar),
+        POLICE_SCANNER_ITEM_ID,
+    );
     let radar_enabled = police_radar_enabled(hud_world.police_settings.as_deref(), has_scanner);
+    let gps_destination = hud_world.delivery.as_ref().and_then(|delivery| {
+        hud_world.hotbars.iter().find_map(|(player, bar)| {
+            bar.hotbar
+                .contains(GPS_DEVICE_ITEM_ID)
+                .then(|| delivery.active_destination(player.id.0))
+                .flatten()
+                .map(|(name, position)| (name.to_owned(), position))
+        })
+    });
     if radar_enabled {
         if let Ok(camera) = hud_world.camera.single() {
             let officers: Vec<_> = hud_world
@@ -577,6 +599,25 @@ fn overlay_ui_system(
             .show(ctx, |ui| police_radar_widget(ui, &hud_world.radar, scale));
     }
 
+    if let Some((destination_name, destination)) = gps_destination {
+        let camera_position = hud_world
+            .camera
+            .single()
+            .map(|camera| camera.translation.truncate())
+            .unwrap_or(Vec2::ZERO);
+        egui::Area::new("mtt_delivery_minimap".into())
+            .fixed_pos(viewport.right_bottom() - egui::vec2(14.0, 146.0))
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("GPS · {destination_name}"))
+                        .small()
+                        .strong(),
+                );
+                delivery_minimap_widget(ui, camera_position, destination, scale);
+            });
+    }
+
     if settings.show_controls {
         egui::Area::new("mtt_hud_controls".into())
             .fixed_pos(viewport.left_bottom() + egui::vec2(12.0, -12.0))
@@ -605,10 +646,11 @@ fn police_radar_enabled(settings: Option<&PoliceSettings>, has_scanner: bool) ->
     has_scanner && settings.is_some_and(|settings| settings.show_radar)
 }
 
-fn hotbars_contain_scanner<'a>(
+fn hotbars_contain_device<'a>(
     mut hotbars: impl Iterator<Item = &'a crate::usable_items::PlayerHotbar>,
+    item_id: i32,
 ) -> bool {
-    hotbars.any(|bar| bar.hotbar.contains(POLICE_SCANNER_ITEM_ID))
+    hotbars.any(|bar| bar.hotbar.contains(item_id))
 }
 
 fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) {
@@ -673,6 +715,56 @@ fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) 
         egui::FontId::proportional(8.0 * scale),
         egui::Color32::from_gray(170),
     );
+}
+
+fn delivery_minimap_widget(ui: &mut egui::Ui, player: Vec2, destination: Vec2, scale: f32) {
+    let diameter = 112.0 * scale;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(diameter, diameter), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    let radius = diameter * 0.5 - 5.0 * scale;
+    let color = egui::Color32::from_rgb(255, 170, 45);
+    painter.circle_filled(center, radius, egui::Color32::from_black_alpha(225));
+    painter.circle_stroke(center, radius, egui::Stroke::new(1.5 * scale, color));
+    painter.circle_stroke(
+        center,
+        radius * 0.5,
+        egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
+    );
+    painter.line_segment(
+        [center + egui::vec2(-radius, 0.0), center + egui::vec2(radius, 0.0)],
+        egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
+    );
+    painter.line_segment(
+        [center + egui::vec2(0.0, -radius), center + egui::vec2(0.0, radius)],
+        egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
+    );
+
+    let offset = destination - player;
+    let marker_offset = delivery_marker_offset(offset, radius - 7.0 * scale);
+    let marker = center + marker_offset;
+    painter.line_segment(
+        [center, marker],
+        egui::Stroke::new(1.5 * scale, color),
+    );
+    painter.circle_filled(center, 3.0 * scale, egui::Color32::from_rgb(100, 220, 130));
+    painter.circle_filled(marker, 4.0 * scale, color);
+    painter.circle_stroke(
+        marker,
+        6.0 * scale,
+        egui::Stroke::new(1.0 * scale, egui::Color32::WHITE),
+    );
+    ui.small(format!("Distance · {:.0} map units", offset.length()));
+}
+
+fn delivery_marker_offset(offset: Vec2, radius: f32) -> egui::Vec2 {
+    let direction = egui::vec2(offset.x, -offset.y);
+    let distance = direction.length();
+    if distance > 0.0 {
+        direction / distance * (distance / DELIVERY_MINIMAP_RANGE).min(1.0) * radius
+    } else {
+        egui::Vec2::ZERO
+    }
 }
 
 // Vehicle switcher window (`V` or the top-bar button): scrollable roster
@@ -1096,9 +1188,33 @@ mod overlay_tests {
         let equipped = crate::usable_items::PlayerHotbar {
             hotbar: Hotbar::with_starter(POLICE_SCANNER_ITEM_ID),
         };
-        assert!(!hotbars_contain_scanner([&empty].into_iter()));
-        assert!(hotbars_contain_scanner(
-            [&empty, &equipped].into_iter()
+        let gps = crate::usable_items::PlayerHotbar {
+            hotbar: Hotbar::with_starter(GPS_DEVICE_ITEM_ID),
+        };
+        assert!(!hotbars_contain_device(
+            [&empty].into_iter(),
+            POLICE_SCANNER_ITEM_ID
         ));
+        assert!(hotbars_contain_device(
+            [&empty, &equipped].into_iter(),
+            POLICE_SCANNER_ITEM_ID
+        ));
+        assert!(hotbars_contain_device(
+            [&empty, &gps].into_iter(),
+            GPS_DEVICE_ITEM_ID
+        ));
+    }
+
+    #[test]
+    fn delivery_minimap_clamps_distant_destinations_to_the_edge() {
+        let radius = 40.0;
+        let near = delivery_marker_offset(Vec2::new(0.0, 1000.0), radius);
+        let far = delivery_marker_offset(Vec2::new(0.0, 5000.0), radius);
+        assert!((near.length() - radius * 0.5).abs() < 1e-5);
+        assert!((far.length() - radius).abs() < 1e-5);
+        assert_eq!(
+            delivery_marker_offset(Vec2::ZERO, radius),
+            egui::Vec2::ZERO
+        );
     }
 }
