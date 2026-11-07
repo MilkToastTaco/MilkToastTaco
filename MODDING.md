@@ -1,6 +1,9 @@
 # This file outlines the Milk Toast Taco Modding system.
 Currently, most of this is **NOT** implemented, and should be treated more as a guide for me (and agents)
 
+The MTT Repo is a **Long Term** Goal. Not to be implemented in the near future.
+Though the `MTT Repo` section added to the launcher will be there, just no actual online database/service for downloading mods, only manually installed mods for now.
+
 
 ## Definition of a Milk Toast Taco Mod
 Milk Toast Taco has 3 categories of user created content.
