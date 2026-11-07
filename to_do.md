@@ -78,6 +78,7 @@
 ## Launcher Related:
 - [x] Improve the Launchers Mod Repository section — it now shows installed community plugins, lets players enable/disable mods, open the install folder or plugin browser, and clearly explains that online catalogue downloads are not available yet.
 - [x] Remove the experimental 3D option from the launcher.
+- [ ] Add Help section to launcher, where the player will get a breif overview of the diffrences between mods/plugins/creations, and a few other key MTT points.
 
 
 
