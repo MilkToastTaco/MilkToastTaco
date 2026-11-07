@@ -32,9 +32,10 @@ Welcome to Milk Toast Taco! I honestly don't know how you found this... but you'
 
 ## What is Milk Toast Taco?
 
-Milk Toast Taco (MTT) is a **simulation game**. I haven't nailed down all the details yet, but think along the lines of [Dwarf Fortress](https://www.bay12games.com/dwarves/) in terms of Systems Complexity.
+Milk Toast Taco (MTT) is a **simulation game**. I haven't nailed down all the details yet, but think along the lines of [Rigs of Rods](https://github.com/RigsOfRods/rigs-of-rods) in terms of sandbox freedom and simulation depth.
 
 I don't really have a hard goal like "done by X date". The aim isn't to beat Farming Simulator 22 or any big-budget Triple A title. It's to be **good enough at a lot of things** that it's fun to play and you can do whatever you like in it, and to make it easy for the community to bend, mod and build on.
+
 
 ## Current Status
 **🚩 2D (Classic)** - `Under Active Development` *(This is the most complete instance of Milk Toast Taco)*
