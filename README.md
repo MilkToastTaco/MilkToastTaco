@@ -28,6 +28,9 @@ Welcome to Milk Toast Taco! I honestly don't know how you found this... but you'
 >
 > Please read `LICENSE.md` before using or redistributing any part of this project.
 >
+> Note that User Created mods are somewhat exempt from this license. you are Free to publish mods for MTT under any license you choose, however you like.
+> Read the full user crated content terms [here](https://github.com/MilkToastTaco/MilkToastTaco?tab=License-1-ov-file#5-community-mods-and-user-created-content)
+>
 > **Publicly readable does not mean unrestricted use.**
 
 ## What is Milk Toast Taco?
