@@ -22,14 +22,14 @@ Welcome to Milk Toast Taco! I honestly don't know how you found this... but you'
 ---
 
 > [!IMPORTANT]
-> **Milk Toast Taco is source-available, NOT open source.**
+> **Milk Toast Taco is source-available, not open source.**
 >
-> The source code is publicly available for viewing, studying, and permitted development purposes. However, its use, modification, and redistribution are subject to the terms of the [Milk Toast Taco Source-Available Licence](LICENSE.md), which is included in the source of this repository.
+> The source code is publicly available for viewing, studying, and permitted development purposes. However, its use, modification, and redistribution are subject to the terms of the [Milk Toast Taco Source-Available License](LICENSE.md), which is included in this repository.
 >
 > Please read `LICENSE.md` before using or redistributing any part of this project.
 >
-> Note that User Created mods are somewhat exempt from this license. you are Free to publish mods for MTT under any license you choose, however you like.
-> Read the full user crated content terms [here](https://github.com/MilkToastTaco/MilkToastTaco?tab=License-1-ov-file#5-community-mods-and-user-created-content)
+> Note that user-created mods are somewhat exempt from this license. You are free to publish mods for MTT under any license you choose.
+> Read the full user-created content terms [here](https://github.com/MilkToastTaco/MilkToastTaco?tab=License-1-ov-file#5-community-mods-and-user-created-content).
 >
 > **Publicly readable does not mean unrestricted use.**
 
