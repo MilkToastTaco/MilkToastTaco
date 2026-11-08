@@ -1,0 +1,57 @@
+# BeamNG_Snowman, exported by TextureCraft
+
+newmtl Default
+Kd 1 1 1
+map_Kd BeamNG_Snowman_Default_BaseColor.png
+map_Pr BeamNG_Snowman_Default_Roughness.png
+map_Pm BeamNG_Snowman_Default_Metallic.png
+norm BeamNG_Snowman_Default_Normal.png
+map_Bump BeamNG_Snowman_Default_Normal.png
+
+newmtl Material.001
+Kd 1 1 1
+map_Kd BeamNG_Snowman_Material.001_BaseColor.png
+map_Pr BeamNG_Snowman_Material.001_Roughness.png
+map_Pm BeamNG_Snowman_Material.001_Metallic.png
+norm BeamNG_Snowman_Material.001_Normal.png
+map_Bump BeamNG_Snowman_Material.001_Normal.png
+
+newmtl Material.002
+Kd 1 1 1
+map_Kd BeamNG_Snowman_Material.002_BaseColor.png
+map_Pr BeamNG_Snowman_Material.002_Roughness.png
+map_Pm BeamNG_Snowman_Material.002_Metallic.png
+norm BeamNG_Snowman_Material.002_Normal.png
+map_Bump BeamNG_Snowman_Material.002_Normal.png
+
+newmtl Material.003
+Kd 1 1 1
+map_Kd BeamNG_Snowman_Material.003_BaseColor.png
+map_Pr BeamNG_Snowman_Material.003_Roughness.png
+map_Pm BeamNG_Snowman_Material.003_Metallic.png
+norm BeamNG_Snowman_Material.003_Normal.png
+map_Bump BeamNG_Snowman_Material.003_Normal.png
+
+newmtl Material.004
+Kd 1 1 1
+map_Kd BeamNG_Snowman_Material.004_BaseColor.png
+map_Pr BeamNG_Snowman_Material.004_Roughness.png
+map_Pm BeamNG_Snowman_Material.004_Metallic.png
+norm BeamNG_Snowman_Material.004_Normal.png
+map_Bump BeamNG_Snowman_Material.004_Normal.png
+
+newmtl Material.006
+Kd 1 1 1
+map_Kd BeamNG_Snowman_Material.006_BaseColor.png
+map_Pr BeamNG_Snowman_Material.006_Roughness.png
+map_Pm BeamNG_Snowman_Material.006_Metallic.png
+norm BeamNG_Snowman_Material.006_Normal.png
+map_Bump BeamNG_Snowman_Material.006_Normal.png
+
+newmtl Material.007
+Kd 1 1 1
+map_Kd BeamNG_Snowman_Material.007_BaseColor.png
+map_Pr BeamNG_Snowman_Material.007_Roughness.png
+map_Pm BeamNG_Snowman_Material.007_Metallic.png
+norm BeamNG_Snowman_Material.007_Normal.png
+map_Bump BeamNG_Snowman_Material.007_Normal.png
