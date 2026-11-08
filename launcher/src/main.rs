@@ -10,6 +10,8 @@ mod bridge;
 mod patch_notes;
 // Plugin system backend (data/plugins/<official|community>/*/plugin.xml).
 mod plugins;
+// Local mod discovery (per-user mods/ folders and ZIP archives).
+mod modding;
 mod tools;
 
 const MAX_PROFILES: usize = 20;
@@ -211,6 +213,10 @@ struct LauncherApp {
     show_plugin_browser: bool,
     plugin_browser_tab: PluginBrowserTab,
     plugin_search: String,
+    // --- Local MTT mods (%APPDATA%/MilkToastTaco/mods/) ---
+    installed_mods: Vec<modding::InstalledMod>,
+    mods_warnings: Vec<String>,
+    mods_directory: String,
     show_vehicle_creator: bool,
     vehicle_creator: tools::VehicleCreatorState,
     show_vector_art: bool,
@@ -253,6 +259,9 @@ impl Default for LauncherApp {
             show_plugin_browser: false,
             plugin_browser_tab: PluginBrowserTab::Official,
             plugin_search: String::new(),
+            installed_mods: Vec::new(),
+            mods_warnings: Vec::new(),
+            mods_directory: String::new(),
             show_vehicle_creator: false,
             vehicle_creator: tools::VehicleCreatorState::default(),
             show_vector_art: false,
@@ -293,6 +302,7 @@ impl LauncherApp {
         app.third_party_mod_repos = config.third_party_mod_repos;
         app.automatic_save_backups = config.automatic_save_backups;
         app.refresh_plugins();
+        app.refresh_mods();
         app
     }
 
@@ -305,33 +315,6 @@ impl LauncherApp {
         let (list, warnings) = plugins::scan_plugins(&root);
         self.plugins = list;
         self.plugins_warnings = warnings;
-    }
-
-    fn open_plugin_folder(&mut self, source: plugins::PluginSource) {
-        let directory = plugins::plugins_dir(&game_root()).join(source.dir_name());
-        if let Err(error) = std::fs::create_dir_all(&directory) {
-            self.status_message = format!(
-                "Could not open the {} mod folder: {error}",
-                source.label()
-            );
-            return;
-        }
-        #[cfg(target_os = "windows")]
-        let result = Command::new("explorer").arg(&directory).spawn();
-        #[cfg(target_os = "macos")]
-        let result = Command::new("open").arg(&directory).spawn();
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let result = Command::new("xdg-open").arg(&directory).spawn();
-        match result {
-            Ok(_) => self.status_message = format!("Opened {} mod folder.", source.label()),
-            Err(error) => {
-                self.status_message = format!(
-                    "Could not open {} mod folder '{}': {error}",
-                    source.label(),
-                    directory.display()
-                );
-            }
-        }
     }
 
     /// Flip one plugin's enabled flag, persist, and rescan state.
@@ -371,6 +354,52 @@ impl LauncherApp {
         )
         .to_lowercase();
         hay.contains(needle)
+    }
+
+    /// Scan locally installed mods and keep per-entry problems visible.
+    fn refresh_mods(&mut self) {
+        match modding::mods_dir() {
+            Ok(directory) => {
+                let (mods, warnings) = modding::scan_mods(&directory);
+                self.installed_mods = mods;
+                self.mods_warnings = warnings;
+                self.mods_directory = directory.display().to_string();
+            }
+            Err(error) => {
+                self.installed_mods.clear();
+                self.mods_warnings = vec![format!("cannot locate user mods directory: {error}")];
+                self.mods_directory.clear();
+            }
+        }
+    }
+
+    fn open_mods_folder(&mut self) {
+        let directory = match modding::mods_dir() {
+            Ok(directory) => directory,
+            Err(error) => {
+                self.status_message = format!("Could not locate the MTT mods folder: {error}");
+                return;
+            }
+        };
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            self.status_message = format!("Could not create the MTT mods folder: {error}");
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        let result = Command::new("explorer").arg(&directory).spawn();
+        #[cfg(target_os = "macos")]
+        let result = Command::new("open").arg(&directory).spawn();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let result = Command::new("xdg-open").arg(&directory).spawn();
+        match result {
+            Ok(_) => self.status_message = "Opened the MTT mods folder.".to_string(),
+            Err(error) => {
+                self.status_message = format!(
+                    "Could not open MTT mods folder '{}': {error}",
+                    directory.display()
+                );
+            }
+        }
     }
 
     /// Persist the current in-memory options to main_config.xml.
@@ -2463,7 +2492,7 @@ impl eframe::App for LauncherApp {
                     ui.separator();
 
                     if ui
-                        .add_sized([220.0, 28.0], egui::Button::new("Mod Repository"))
+                        .add_sized([220.0, 28.0], egui::Button::new("MTT Repo"))
                         .clicked()
                     {
                         self.active_view = ActiveView::ModRepo;
@@ -2547,17 +2576,21 @@ impl eframe::App for LauncherApp {
                         }
                         ActiveView::ModRepo => {
                             ui.horizontal(|ui| {
-                                ui.heading("Mod Repository");
+                                ui.heading("MTT Repo");
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if ui.small_button("⟳ Refresh").clicked() {
-                                            self.refresh_plugins();
+                                            self.refresh_mods();
+                                            self.status_message = format!(
+                                                "MTT Repo refreshed ({} installed mod(s)).",
+                                                self.installed_mods.len()
+                                            );
                                         }
                                     },
                                 );
                             });
-                            ui.label("Manage installed community mods and their plugins.");
+                            ui.label("Browse mods installed on this computer.");
                             ui.separator();
                             let mut mods_enabled = self.mods_enabled;
                             if ui.checkbox(&mut mods_enabled, "Enable mods").changed() {
@@ -2575,55 +2608,93 @@ impl eframe::App for LauncherApp {
                                 self.third_party_mod_repos = third_party;
                                 self.save_options();
                             }
-                            ui.horizontal(|ui| {
-                                if ui.button("Open Community Mods Folder").clicked() {
-                                    self.open_plugin_folder(plugins::PluginSource::Community);
-                                }
-                                if ui.button("Open Plugin Browser").clicked() {
-                                    self.plugin_browser_tab = PluginBrowserTab::Community;
-                                    self.show_plugin_browser = true;
-                                }
-                            });
-                            let community_count = self
-                                .plugins
-                                .iter()
-                                .filter(|plugin| {
-                                    plugin.manifest.source == plugins::PluginSource::Community
-                                })
-                                .count();
+                            if ui.button("Open Mods Folder").clicked() {
+                                self.open_mods_folder();
+                            }
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "{community_count} community mod(s) installed"
+                                    "{} installed · {}",
+                                    self.installed_mods.len(),
+                                    if self.mods_directory.is_empty() {
+                                        "user mods directory unavailable".to_string()
+                                    } else {
+                                        self.mods_directory.clone()
+                                    }
                                 ))
                                 .small()
-                                .weak(),
+                                .weak()
+                                .monospace(),
                             );
                             ui.label(
                                 egui::RichText::new(
-                                    "There is no online catalogue connected yet. To install a community plugin, place its folder (containing plugin.xml) in data/plugins/community, then refresh.",
+                                    "The online catalogue is not connected yet. Install a mod by placing its folder or ZIP here; it must contain moddata.xml.",
                                 )
                                 .small()
                                 .weak(),
                             );
                             ui.separator();
-                            let mut toggles = Vec::new();
                             egui::ScrollArea::vertical().show(ui, |ui| {
-                                let mut found = false;
-                                for plugin in self.plugins.iter().filter(|plugin| {
-                                    plugin.manifest.source == plugins::PluginSource::Community
-                                }) {
-                                    found = true;
-                                    if let Some(enabled) = render_plugin_card(ui, plugin) {
-                                        toggles.push((plugin.manifest.id.clone(), enabled));
+                                if self.installed_mods.is_empty() {
+                                    ui.label("No local mods found yet.");
+                                }
+                                for installed_mod in &self.installed_mods {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(&installed_mod.manifest.name)
+                                                .strong(),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(installed_mod.source.label())
+                                                .small()
+                                                .weak(),
+                                        );
+                                    });
+                                    ui.label(format!(
+                                        "{} · version {} · by {}",
+                                        installed_mod.manifest.id,
+                                        installed_mod.manifest.version,
+                                        installed_mod.manifest.author
+                                    ));
+                                    if !installed_mod.manifest.description.is_empty() {
+                                        ui.label(&installed_mod.manifest.description);
                                     }
+                                    let mut metadata = Vec::new();
+                                    if !installed_mod.manifest.required_mtt_version.is_empty() {
+                                        metadata.push(format!(
+                                            "Requires MTT {}",
+                                            installed_mod.manifest.required_mtt_version
+                                        ));
+                                    }
+                                    if !installed_mod.manifest.release_date.is_empty() {
+                                        metadata.push(format!(
+                                            "Released {}",
+                                            installed_mod.manifest.release_date
+                                        ));
+                                    }
+                                    if !installed_mod.manifest.license.is_empty() {
+                                        metadata.push(format!(
+                                            "License: {}",
+                                            installed_mod.manifest.license
+                                        ));
+                                    }
+                                    if !metadata.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new(metadata.join(" · "))
+                                                .small()
+                                                .weak(),
+                                        );
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(
+                                            installed_mod.location.display().to_string(),
+                                        )
+                                        .small()
+                                        .weak()
+                                        .monospace(),
+                                    );
                                     ui.separator();
                                 }
-                                if !found {
-                                    ui.label(
-                                        "No community mods are installed. Open the folder above to get started.",
-                                    );
-                                }
-                                for warning in &self.plugins_warnings {
+                                for warning in &self.mods_warnings {
                                     ui.label(
                                         egui::RichText::new(format!("Warning: {warning}"))
                                             .small()
@@ -2631,9 +2702,6 @@ impl eframe::App for LauncherApp {
                                     );
                                 }
                             });
-                            for (id, enabled) in toggles {
-                                self.set_plugin_enabled(&id, enabled);
-                            }
                         }
                         ActiveView::Plugins => {
                             ui.horizontal(|ui| {
