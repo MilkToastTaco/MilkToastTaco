@@ -35,6 +35,7 @@ pub mod editor;
 pub mod maps;
 pub mod player;
 pub mod terrain;
+pub mod world_chunks;
 
 // How fast the demo cube spins (radians per second).
 const SPIN_SPEED: f32 = 1.0;

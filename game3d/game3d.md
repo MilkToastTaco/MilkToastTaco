@@ -35,6 +35,16 @@
   tile samples the same global noise at shared edge coordinates, so heights,
   normals, and paint agree across borders with no stitching pass (pinned by
   the `neighbour_chunks_share_seamless_edges` test).
+- Persistent world chunks (`src/world_chunks.rs`) are the first step toward
+  the planned Australia-scale editor, separate from those map-local demo
+  tiles. `ChunkCoord` addresses a fixed 1 km square in a projected-metre
+  grid; negative coordinates use floor semantics. `WorldChunkStore` writes
+  each chunk to `world/chunks/<x>_<z>/terrain.bin` (versioned little-endian
+  height grid) and `objects.ron` (chunk-local object list). New chunks start
+  flat with no objects; loads validate dimensions, finite heights, object
+  values, and matching neighbour edges. The real-world projection/anchor,
+  DEM claiming/downloading, and editor/render integration are still future
+  steps; the existing `data/maps3d/` format remains unchanged.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
@@ -85,5 +95,7 @@
   camera damping) is pure + tested.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
-- Next steps (not built yet): real world content, player control, and
-  sharing saves/profiles with the 2D game.
+- Next steps (not built yet): choose the Australian map projection and
+  coordinate anchor, claim/download DEM terrain into persistent chunks,
+  display and edit those chunks in the world editor, and share
+  saves/profiles with the 2D game.
