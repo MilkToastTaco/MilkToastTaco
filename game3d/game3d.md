@@ -42,9 +42,17 @@
   each chunk to `world/chunks/<x>_<z>/terrain.bin` (versioned little-endian
   height grid) and `objects.ron` (chunk-local object list). New chunks start
   flat with no objects; loads validate dimensions, finite heights, object
-  values, and matching neighbour edges. The real-world projection/anchor,
-  DEM claiming/downloading, and editor/render integration are still future
-  steps; the existing `data/maps3d/` format remains unchanged.
+  values, and matching neighbour edges. DEM claiming/downloading and
+  editor/render integration are still future steps; the existing
+  `data/maps3d/` format remains unchanged.
+- Global coordinates (`src/world_coords.rs`) use GDA2020 latitude/longitude
+  projected to GDA2020 / Australian Albers (EPSG:9473), using the GRS 1980
+  ellipsoid and the EPSG standard parallels. The CRS false origin `(0, 0)`
+  is the permanent world origin; no map or session applies a local offset.
+  Projected easting maps to world X, northing to world Z, and each 1,000 m
+  square maps directly to `ChunkCoord` with floor-based negative handling.
+  Geographic input must be GDA2020 (WGS 84 values are not silently
+  transformed); chunk-local coordinates stay in `[0, 1000)` metres.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
@@ -95,7 +103,6 @@
   camera damping) is pure + tested.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
-- Next steps (not built yet): choose the Australian map projection and
-  coordinate anchor, claim/download DEM terrain into persistent chunks,
-  display and edit those chunks in the world editor, and share
+- Next steps (not built yet): claim/download DEM terrain into persistent
+  chunks, display and edit those chunks in the world editor, and share
   saves/profiles with the 2D game.
