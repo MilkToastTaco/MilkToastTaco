@@ -20,17 +20,17 @@ use crate::world_chunks::{
 
 const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
 
-// Landscape paint bands (sRGB): sand at the shore, grass mid-land, rock
-// on the steeps/highs, snow on the peaks. Blended, not stepped, so the
-// land doesn't stripe.
+// Landscape paint bands (sRGB): keep ordinary hills green, with rock and
+// snow reserved for the upper part of the terrain's full height range.
 const SAND: [f32; 3] = [0.76, 0.70, 0.50];
 const GRASS: [f32; 3] = [0.29, 0.60, 0.23];
 const ROCK: [f32; 3] = [0.45, 0.43, 0.40];
 const SNOW: [f32; 3] = [0.92, 0.93, 0.96];
 
-// Blend two sRGB triplets by t (0 = a, 1 = b).
+// Blend two sRGB triplets with eased endpoints to avoid abrupt-looking bands.
 fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
     [
         a[0] + (b[0] - a[0]) * t,
         a[1] + (b[1] - a[1]) * t,
@@ -42,14 +42,14 @@ fn blend(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 // Pure so tests can pin the palette without building a mesh.
 fn color_for_height(h01: f32) -> [f32; 3] {
     let h = h01.clamp(0.0, 1.0);
-    if h < 0.25 {
-        blend(SAND, GRASS, h / 0.25)
-    } else if h < 0.55 {
-        blend(GRASS, ROCK, (h - 0.25) / 0.30)
-    } else if h < 0.8 {
-        blend(ROCK, SNOW, (h - 0.55) / 0.25)
+    if h < 0.18 {
+        blend(SAND, GRASS, h / 0.18)
+    } else if h < 0.68 {
+        GRASS
+    } else if h < 0.84 {
+        blend(GRASS, ROCK, (h - 0.68) / 0.16)
     } else {
-        SNOW
+        blend(ROCK, SNOW, (h - 0.84) / 0.16)
     }
 }
 
@@ -405,15 +405,27 @@ mod tests {
         }
     }
 
-    // Palette pins: valleys sandy, peaks snowy, mids grassy-ish.
+    // Low terrain stays green; rock and snow blend in gradually near peaks.
     #[test]
-    fn palette_pins_to_height() {
+    fn palette_keeps_hills_green_and_snow_on_peaks() {
         let sand = color_for_height(0.0);
-        let grass = color_for_height(0.4);
+        let hill = color_for_height(0.55);
+        let highland = color_for_height(0.78);
+        let upper_peak = color_for_height(0.94);
         let snow = color_for_height(1.0);
         assert!(sand[0] > sand[2], "valley should be sandy, got {:?}", sand);
-        assert!(grass[1] > grass[0], "midland should be green, got {:?}", grass);
-        assert!(snow[0] > 0.9 && snow[1] > 0.9, "peak should be snowy, got {:?}", snow);
+        assert!(hill[1] > hill[0], "hills should stay green, got {:?}", hill);
+        assert!(
+            highland[1] > highland[0],
+            "upper hills should retain green, got {:?}",
+            highland
+        );
+        assert!(upper_peak[0] > ROCK[0] && upper_peak[0] < SNOW[0]);
+        assert!(
+            snow[0] > 0.9 && snow[1] > 0.9,
+            "peak should be snowy, got {:?}",
+            snow
+        );
     }
 
     // A wild resolution can't blow up allocation (clamped, still valid).

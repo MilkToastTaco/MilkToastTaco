@@ -22,6 +22,8 @@
   - `terrain/mesh.rs`: `build_terrain_mesh` samples any source on a grid
     with smooth gradient normals (the "smooth" in smooth voxels),
     sand/grass/rock/snow height paint with slope darkening, and planar UVs.
+    Hills stay green through most of the height range; rock and snow blend
+    gradually across the upper elevations instead of covering modest peaks.
     Resolution is clamped (1..=256) so wild configs can't blow up. Pure +
     tested.
   - `terrain/mod.rs`: `TerrainConfig` resource (total size, chunk tiling,
