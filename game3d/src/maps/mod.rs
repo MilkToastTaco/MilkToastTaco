@@ -14,7 +14,7 @@
 //!   assets land; `kind` is the future asset hook.
 //!
 //! Loading is total: [`load_map`] never fails — a missing folder or a bad
-//! file warns on the console and falls back to the built-in default hills,
+//! file warns in the game log and falls back to the built-in default hills,
 //! so the game always boots. The active map id comes from `--map=<id>`
 //! (else the default map). [`MapsPlugin`] loads in `build()` and inserts
 //! [`MapDef`] + [`TerrainConfig`] + [`TerrainHeights`] before any other
@@ -296,7 +296,7 @@ pub fn parse_map_xml(text: &str, id: &str) -> Result<MapDef, String> {
 }
 
 /// Load map `id` from `maps_dir` — total function, never fails. Missing
-/// folders/files and bad data warn on the console and fall back (per
+/// folders/files and bad data warn in the game log and fall back (per
 /// piece: bad heightmap -> noise, bad objects -> none, bad map.xml ->
 /// full builtin), so the game always boots onto land.
 pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
@@ -304,9 +304,9 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
     let text = match std::fs::read_to_string(&map_file) {
         Ok(text) => text,
         Err(_) => {
-            eprintln!(
-                "[maps] {} missing — builtin fallback hills it is",
-                map_file.display()
+            crate::logging::warning(
+                "maps",
+                &format!("{} missing — using builtin fallback hills", map_file.display()),
             );
             return builtin_heights(MapDef::builtin(id));
         }
@@ -314,7 +314,14 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
     let mut def = match parse_map_xml(&text, id) {
         Ok(def) => def,
         Err(e) => {
-            eprintln!("[maps] {}: {} — builtin fallback hills it is", map_file.display(), e);
+            crate::logging::warning(
+                "maps",
+                &format!(
+                    "{}: {} — using builtin fallback hills",
+                    map_file.display(),
+                    e
+                ),
+            );
             return builtin_heights(MapDef::builtin(id));
         }
     };
@@ -362,10 +369,9 @@ fn load_height_grid(maps_dir: &Path, id: &str, def: &MapDef) -> Option<HeightGri
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(_) => {
-            eprintln!(
-                "[maps] {} missing — noise fallback for '{}'",
-                path.display(),
-                def.id
+            crate::logging::warning(
+                "maps",
+                &format!("{} missing — using noise fallback for '{}'", path.display(), def.id),
             );
             return None;
         }
@@ -373,7 +379,10 @@ fn load_height_grid(maps_dir: &Path, id: &str, def: &MapDef) -> Option<HeightGri
     let rows = match parse_heights_csv(&text) {
         Ok(rows) => rows,
         Err(e) => {
-            eprintln!("[maps] {}: {} — noise fallback", path.display(), e);
+            crate::logging::warning(
+                "maps",
+                &format!("{}: {} — using noise fallback", path.display(), e),
+            );
             return None;
         }
     };
@@ -382,14 +391,17 @@ fn load_height_grid(maps_dir: &Path, id: &str, def: &MapDef) -> Option<HeightGri
     let expect_x = count_x * def.resolution.max(1) as usize + 1;
     let expect_y = count_y * def.resolution.max(1) as usize + 1;
     if rows.len() != expect_y || rows.iter().any(|r| r.len() != expect_x) {
-        eprintln!(
-            "[maps] {} is {}x{} but '{}' needs {}x{} — noise fallback",
-            path.display(),
-            rows.first().map(|r| r.len()).unwrap_or(0),
-            rows.len(),
-            def.id,
-            expect_x,
-            expect_y
+        crate::logging::warning(
+            "maps",
+            &format!(
+                "{} is {}x{} but '{}' needs {}x{} — using noise fallback",
+                path.display(),
+                rows.first().map(|r| r.len()).unwrap_or(0),
+                rows.len(),
+                def.id,
+                expect_x,
+                expect_y
+            ),
         );
         return None;
     }
@@ -413,15 +425,14 @@ fn load_objects(maps_dir: &Path, id: &str, def: &mut MapDef) {
         Ok(text) => {
             let (objects, warnings) = parse_objects_xml(&text);
             for warn in warnings {
-                eprintln!("[maps] {}: {}", path.display(), warn);
+                crate::logging::warning("maps", &format!("{}: {}", path.display(), warn));
             }
             def.objects = objects;
         }
         Err(_) => {
-            eprintln!(
-                "[maps] {} missing — '{}' gets no objects",
-                path.display(),
-                def.id
+            crate::logging::warning(
+                "maps",
+                &format!("{} missing — '{}' gets no objects", path.display(), def.id),
             );
         }
     }
@@ -438,17 +449,20 @@ impl Plugin for MapsPlugin {
         let args: Vec<String> = std::env::args().collect();
         let id = active_map_id(&args);
         let (def, heights) = load_map(&find_maps_dir(), &id);
-        eprintln!(
-            "[maps] active '{}' by {} ({}x{} chunks{})",
-            def.name,
-            def.author,
-            def.chunks.x.max(1),
-            def.chunks.y.max(1),
-            if def.grid_active {
-                ", authored heights"
-            } else {
-                ", noise land"
-            }
+        crate::logging::note(
+            "maps",
+            &format!(
+                "Active map '{}' by {} ({}x{} chunks{})",
+                def.name,
+                def.author,
+                def.chunks.x.max(1),
+                def.chunks.y.max(1),
+                if def.grid_active {
+                    ", authored heights"
+                } else {
+                    ", noise land"
+                }
+            ),
         );
         app.insert_resource(def.terrain_config());
         app.insert_resource(heights);
@@ -468,6 +482,12 @@ fn spawn_object_markers(
     def: Res<MapDef>,
     heights: Res<TerrainHeights>,
 ) {
+    if !def.objects.is_empty() {
+        crate::logging::note(
+            "maps",
+            &format!("Spawning {} object marker(s)", def.objects.len()),
+        );
+    }
     for obj in def.objects.iter() {
         let ground = heights.height(obj.x, obj.z);
         let size = 0.8 * obj.scale;

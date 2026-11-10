@@ -33,6 +33,7 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 // folders / sculpt panel), not inline here — they are meant to grow
 // (smooth voxels, vehicles, editor tools, ...) without touching this file.
 pub mod editor;
+pub mod logging;
 pub mod maps;
 pub mod player;
 pub mod terrain;
@@ -147,6 +148,7 @@ fn quit_on_esc(
             editor.open = false;
             editor.sculpting = false;
         } else {
+            logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);
         }
     }
@@ -161,23 +163,42 @@ fn quit_on_esc(
 // regrows procedural land. Blocking — `main` is the only caller.
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
+    let log_path = logging::path();
+    mtt_logging::install_panic_hook_at("Game3D", log_path.clone());
+    logging::note("startup", "Experimental 3D game starting");
     let world_settings = match WorldTerrainSettings::from_args(&args) {
         Ok(settings) => settings,
         Err(error) => {
-            eprintln!("[world] invalid world terrain arguments: {}", error);
+            logging::error("world", &format!("Invalid world terrain arguments: {error}"));
             WorldTerrainSettings::default()
         }
     };
+    logging::note(
+        "startup",
+        &format!("Writing Markdown diagnostics to {}", log_path.display()),
+    );
     App::new()
         .insert_resource(world_settings)
         .insert_resource(ClearColor(SKY_BLUE))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Milk Toast Taco — Experimental 3D".to_string(),
-                ..default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(bevy::log::LogPlugin {
+                    custom_layer: |_| {
+                        Some(Box::new(mtt_logging::MarkdownLogLayer::at_path(
+                            "Game3D",
+                            logging::LOG_PATH,
+                        )))
+                    },
+                    ..default()
+                })
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Milk Toast Taco — Experimental 3D".to_string(),
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
         // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
         // build(), before terrain/player startup systems run.
         .add_plugins((
@@ -189,7 +210,12 @@ pub fn run() {
         .add_plugins((EguiPlugin::default(), EditorPlugin))
         .add_systems(Startup, setup_scene)
         .add_systems(Update, (spin_cube, quit_on_esc))
+        .add_systems(Startup, log_game_ready)
         .run();
+}
+
+fn log_game_ready() {
+    logging::note("startup", "Game3D startup systems are ready");
 }
 
 #[cfg(test)]

@@ -4,23 +4,32 @@ use chrono::Utc;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::Context;
-use tracing_subscriber::{Layer, prelude::*};
+use tracing_subscriber::{prelude::*, Layer};
 
 static FILE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 #[derive(Clone, Debug)]
 pub struct MarkdownLogLayer {
     app: &'static str,
+    path: Option<PathBuf>,
 }
 
 impl MarkdownLogLayer {
     pub fn new(app: &'static str) -> Self {
-        Self { app }
+        Self { app, path: None }
+    }
+
+    /// Creates a log layer that appends to a caller-selected Markdown file.
+    pub fn at_path(app: &'static str, path: impl Into<PathBuf>) -> Self {
+        Self {
+            app,
+            path: Some(path.into()),
+        }
     }
 }
 
@@ -45,7 +54,17 @@ where
             tracing::Level::INFO => "Note",
             tracing::Level::DEBUG | tracing::Level::TRACE => "Debug",
         };
-        if let Err(error) = record(self.app, category, event.metadata().target(), &message) {
+        let result = match &self.path {
+            Some(path) => record_to_path(
+                path,
+                self.app,
+                category,
+                event.metadata().target(),
+                &message,
+            ),
+            None => record(self.app, category, event.metadata().target(), &message),
+        };
+        if let Err(error) = result {
             eprintln!("Milk Toast Taco could not write log.md: {error}");
         }
     }
@@ -96,6 +115,15 @@ pub fn init_tracing(app: &'static str) -> Result<(), String> {
 
 /// Records panics as Fatal entries and preserves the platform's normal hook.
 pub fn install_panic_hook(app: &'static str) {
+    install_panic_hook_inner(app, None);
+}
+
+/// Installs a panic hook that writes Fatal entries to a caller-selected log.
+pub fn install_panic_hook_at(app: &'static str, path: impl Into<PathBuf>) {
+    install_panic_hook_inner(app, Some(path.into()));
+}
+
+fn install_panic_hook_inner(app: &'static str, path: Option<PathBuf>) {
     let previous_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
         let payload = panic
@@ -108,7 +136,13 @@ pub fn install_panic_hook(app: &'static str) {
             .location()
             .map(|location| format!(" at {}:{}", location.file(), location.line()))
             .unwrap_or_default();
-        if let Err(error) = record(app, "Fatal", "panic", &format!("{payload}{location}")) {
+        let result = match &path {
+            Some(path) => {
+                record_to_path(path, app, "Fatal", "panic", &format!("{payload}{location}"))
+            }
+            None => record(app, "Fatal", "panic", &format!("{payload}{location}")),
+        };
+        if let Err(error) = result {
             eprintln!("Milk Toast Taco could not write panic to log.md: {error}");
         }
         previous_hook(panic);
@@ -130,8 +164,7 @@ fn log_path() -> io::Result<std::path::PathBuf> {
     let root = std::env::var_os("XDG_CONFIG_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|home| std::path::PathBuf::from(home).join(".config"))
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".config"))
         });
 
     root.map(|root| root.join("MilkToastTaco").join("log.md"))
@@ -144,6 +177,17 @@ fn append_entry(app: &str, category: &str, target: &str, message: &str) -> io::R
 
 pub fn record(app: &str, category: &str, target: &str, message: &str) -> io::Result<()> {
     append_entry(app, category, target, message)
+}
+
+/// Appends a timestamped entry to a caller-selected Markdown log file.
+pub fn record_to_path(
+    path: impl AsRef<Path>,
+    app: &str,
+    category: &str,
+    target: &str,
+    message: &str,
+) -> io::Result<()> {
+    append_entry_at(path.as_ref(), app, category, target, message)
 }
 
 fn append_entry_at(
@@ -165,7 +209,7 @@ fn append_entry_at(
     if file.metadata()?.len() == 0 {
         writeln!(
             file,
-            "# Milk Toast Taco Log\n\nEntries are appended by the launcher and game. Timestamps are UTC.\n"
+            "# Milk Toast Taco Log\n\nEntries are appended by Milk Toast Taco apps. Timestamps are UTC.\n"
         )?;
     }
     let message = message.replace('\r', "").replace('\n', "<br>");
@@ -204,6 +248,18 @@ mod tests {
         append_entry_at(&path, "Game", "Error", "test", "first line\nsecond line").unwrap();
         let contents = fs::read_to_string(&path).unwrap();
         assert!(contents.contains("first line<br>second line"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn caller_selected_path_receives_fatal_entries() {
+        let path = std::env::temp_dir().join(format!(
+            "mtt-log-path-test-{}.md",
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        record_to_path(&path, "Game3D", "Fatal", "startup", "renderer failed").unwrap();
+        let contents = fs::read_to_string(&path).unwrap();
+        assert!(contents.contains("**[Fatal]** `Game3D · startup` — renderer failed"));
         let _ = fs::remove_file(path);
     }
 }

@@ -134,6 +134,15 @@ fn spawn_terrain(
         return;
     }
     let count = chunk_count(&config);
+    crate::logging::note(
+        "terrain",
+        &format!(
+            "Building {} terrain chunks at resolution {} (seed {})",
+            count.x * count.y,
+            config.resolution,
+            config.seed
+        ),
+    );
     // One shared material for every chunk (same paint everywhere).
     let material = materials.add(StandardMaterial {
         base_color: Color::WHITE,
@@ -177,6 +186,10 @@ fn regenerate_on_key(
         return;
     }
     config.seed = config.seed.wrapping_add(1);
+    crate::logging::note(
+        "terrain",
+        &format!("Regenerating procedural terrain with seed {}", config.seed),
+    );
     heights.kind = HeightsKind::Noise(source_for(&config));
     for (mut marker, chunk, handle) in terrain.iter_mut() {
         marker.config = config.clone();

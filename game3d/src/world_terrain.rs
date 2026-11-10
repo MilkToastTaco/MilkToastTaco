@@ -122,7 +122,10 @@ impl Plugin for WorldTerrainPlugin {
             {
                 Ok(neighborhood) => neighborhood,
                 Err(error) => {
-                    eprintln!("[world] could not load chunk neighborhood: {}", error);
+                    crate::logging::error(
+                        "world",
+                        &format!("Could not load chunk neighborhood: {error}"),
+                    );
                     empty_neighborhood(&settings)
                 }
             }
@@ -130,14 +133,18 @@ impl Plugin for WorldTerrainPlugin {
             empty_neighborhood(&settings)
         };
         for warning in &neighborhood.warnings {
-            eprintln!("[world] {}", warning);
+            crate::logging::warning("world", warning);
         }
         if settings.enabled {
-            eprintln!(
-                "[world] loaded {} chunk(s) around ({}, {})",
-                neighborhood.chunks.len(),
-                neighborhood.center.x,
-                neighborhood.center.z
+            crate::logging::note(
+                "world",
+                &format!(
+                    "Loaded {} chunk(s) around ({}, {}) from {}",
+                    neighborhood.chunks.len(),
+                    neighborhood.center.x,
+                    neighborhood.center.z,
+                    settings.world_dir.display()
+                ),
             );
         }
         app.insert_resource(neighborhood)
@@ -182,9 +189,12 @@ fn spawn_world_terrain(
             match build_world_chunk_mesh(chunk, &neighborhood.chunks, (height_min, height_max)) {
                 Ok(mesh) => mesh,
                 Err(error) => {
-                    eprintln!(
-                        "[world] could not mesh chunk ({}, {}): {}",
-                        coord.x, coord.z, error
+                    crate::logging::error(
+                        "world",
+                        &format!(
+                            "Could not mesh chunk ({}, {}): {}",
+                            coord.x, coord.z, error
+                        ),
                     );
                     continue;
                 }

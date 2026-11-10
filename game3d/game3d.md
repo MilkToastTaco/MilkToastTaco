@@ -120,6 +120,10 @@
   camera damping) is pure + tested.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
+- Diagnostics from game3d systems and Bevy are timestamped and appended to
+  `logs/log.md` in the working directory. Entries include a severity and
+  source; panics are recorded as Fatal. Game systems and future mods can use
+  the public `logging` module for notes, warnings, errors, and custom entries.
 - Next steps (not built yet): claim/download DEM terrain into persistent
   chunks, stream chunks as the player travels, edit/save world chunk terrain
   and objects in the world editor, and share saves/profiles with the 2D game.

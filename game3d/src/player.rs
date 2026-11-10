@@ -252,6 +252,14 @@ fn spawn_player(
         heights.height(0.0, 6.0)
     };
     let y = ground + STAND_OFFSET;
+    crate::logging::note(
+        "player",
+        &format!(
+            "Spawned walker at (0.0, {:.2}, 6.0){}",
+            y,
+            if world_mode { " in world-chunk mode" } else { "" }
+        ),
+    );
     commands.spawn((
         Player,
         PlayerHeading(0.0),
@@ -288,6 +296,10 @@ fn toggle_camera_mode(
         CameraMode::First => CameraMode::Third,
         CameraMode::Third => CameraMode::First,
     };
+    crate::logging::note(
+        "player",
+        &format!("Camera mode changed to {:?}", *mode),
+    );
 }
 
 // Click captures the mouse for looking (hidden + locked); opening the
@@ -400,6 +412,7 @@ fn move_player(
         // take-off speed survives this frame's gravity.
         if grounded && keys.just_pressed(KeyCode::Space) {
             velocity.0.y = JUMP_SPEED;
+            crate::logging::note("player", "Player jumped");
         }
 
         // Horizontal: chase the wish velocity, gently in the air.

@@ -218,6 +218,10 @@ fn toggle_editor(
     state.sculpting = false;
     state.arm_overwrite = false;
     if state.open {
+        crate::logging::note(
+            "world_editor",
+            &format!("Opened editor for map '{}'", def.id),
+        );
         // Sculpt needs a grid: bake live noise into one (authored grids
         // are already sculptable, so this is a no-op for them).
         if heights.is_noise() {
@@ -243,6 +247,11 @@ fn toggle_editor(
             .map(|t| t.translation)
             .unwrap_or(Vec3::ZERO);
         state.orbit_dist = ORBIT_DIST;
+    } else {
+        crate::logging::note(
+            "world_editor",
+            &format!("Closed editor for map '{}'", def.id),
+        );
     }
 }
 
@@ -309,6 +318,13 @@ fn sculpt_system(
     if !state.sculpting {
         undo.push(grid);
         state.sculpting = true;
+        crate::logging::note(
+            "world_editor",
+            &format!(
+                "Started {:?} brush stroke at ({:.1}, {:.1}), radius {:.1}",
+                state.tool, point.x, point.z, state.radius
+            ),
+        );
     }
     grid.apply_brush(
         Vec2::new(point.x, point.z),
@@ -443,6 +459,7 @@ fn undo_system(
     let Some(grid) = undo.pop() else {
         return;
     };
+    crate::logging::note("world_editor", "Undid the last terrain sculpt stroke");
     heights.kind = HeightsKind::Grid(grid);
     for (chunk, handle) in chunks.iter() {
         rebuild_chunk_mesh(&mut meshes, &config, heights.as_source(), chunk.coord, handle);
@@ -659,6 +676,7 @@ fn editor_panel(
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
                     match save_as_new(&find_maps_dir(), &name, &def, grid, heights.as_source()) {
                         Ok(note) => {
+                            crate::logging::note("world_editor", &note);
                             def.id = name.clone();
                             def.name = name;
                             def.version = 1;
@@ -670,7 +688,10 @@ fn editor_panel(
                             state.save_name = format!("{}_edit", def.id);
                             state.status = note;
                         }
-                        Err(e) => state.status = e,
+                        Err(e) => {
+                            crate::logging::error("world_editor", &e);
+                            state.status = e;
+                        }
                     }
                 }
             }
@@ -687,10 +708,12 @@ fn editor_panel(
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
                     match overwrite_map(&find_maps_dir(), &mut def, grid, heights.as_source()) {
                         Ok(note) => {
+                            crate::logging::note("world_editor", &note);
                             state.status = note;
                             state.arm_overwrite = false;
                         }
                         Err(e) => {
+                            crate::logging::error("world_editor", &e);
                             state.status = e;
                             state.arm_overwrite = false;
                         }
@@ -713,6 +736,10 @@ fn editor_panel(
             state.open = false;
             state.sculpting = false;
             state.arm_overwrite = false;
+            crate::logging::note(
+                "world_editor",
+                &format!("Closed editor for map '{}'", def.id),
+            );
         }
     });
 }
