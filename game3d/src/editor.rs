@@ -1,8 +1,8 @@
-//! In-game terrain editor: sculpt the map you're standing in.
+//! In-game world editor: sculpt the map you're standing in.
 //!
 //! Toggle with `E` (panel + orbit camera, walker freezes — same manners
-//! as the 2D editor). Phase 1 is sculpt-only: raise / lower / flatten /
-//! smooth brushes driven by the mouse, with dirty-chunk rebuilds (only
+//! as the 2D editor). It currently offers raise / lower / flatten /
+//! smooth / roughen brushes driven by the mouse, with dirty-chunk rebuilds (only
 //! touched tiles re-mesh), capped undo, and a save section offering both
 //! "save as new map" and "overwrite this map" (your call every time).
 //!
@@ -28,6 +28,7 @@ use crate::terrain::{
     HeightSource, TerrainChunk, TerrainConfig, chunk_count, chunk_size,
     rebuild_chunk_mesh,
 };
+use crate::world_terrain::WorldTerrainSettings;
 
 // Brush defaults.
 const DEFAULT_RADIUS: f32 = 4.0;
@@ -192,6 +193,7 @@ impl Plugin for EditorPlugin {
 // `E` opens/closes the editor (ignored while typing in the panel).
 // Opening bakes noise land into a working grid so there is always
 // something sculptable; the orbit rig starts over the walker.
+#[allow(clippy::too_many_arguments)]
 fn toggle_editor(
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
@@ -199,13 +201,17 @@ fn toggle_editor(
     mut heights: ResMut<TerrainHeights>,
     config: Res<TerrainConfig>,
     def: Res<MapDef>,
+    world_settings: Option<Res<WorldTerrainSettings>>,
     players: Query<&Transform, With<Player>>,
 ) {
     let typing = contexts
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(false);
-    if typing || !keys.just_pressed(KeyCode::KeyE) {
+    if world_settings.is_some_and(|settings| settings.enabled)
+        || typing
+        || !keys.just_pressed(KeyCode::KeyE)
+    {
         return;
     }
     state.open = !state.open;
@@ -398,6 +404,7 @@ fn draw_brush_marker(state: Res<EditorState>, mut gizmos: Gizmos) {
         BrushOp::Lower => Color::srgb(1.0, 0.35, 0.3),
         BrushOp::Flatten => Color::srgb(0.35, 0.6, 1.0),
         BrushOp::Smooth => Color::srgb(1.0, 0.9, 0.3),
+        BrushOp::Roughen => Color::srgb(0.85, 0.45, 1.0),
     };
     let r = state.radius;
     let p = point + Vec3::Y * 0.15;
@@ -594,9 +601,9 @@ fn editor_panel(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    egui::Window::new("Terrain Editor").show(ctx, |ui| {
+    egui::Window::new("World Editor").show(ctx, |ui| {
         ui.label(format!(
-            "Map: {} ({}x{} chunks, {} object{}) — {}",
+            "World: {} ({}x{} chunks, {} object{}) — {}",
             def.name,
             def.chunks.x.max(1),
             def.chunks.y.max(1),
@@ -605,15 +612,35 @@ fn editor_panel(
             if heights.is_noise() { "noise land" } else { "authored land" },
         ));
         ui.separator();
-        ui.label("Tool:");
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut state.tool, BrushOp::Raise, "Raise");
-            ui.radio_value(&mut state.tool, BrushOp::Lower, "Lower");
-            ui.radio_value(&mut state.tool, BrushOp::Flatten, "Flatten");
-            ui.radio_value(&mut state.tool, BrushOp::Smooth, "Smooth");
+        ui.label("Brush:");
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut state.tool, BrushOp::Raise, "Raise")
+                .on_hover_text("Push terrain upward.");
+            ui.selectable_value(&mut state.tool, BrushOp::Lower, "Lower")
+                .on_hover_text("Push terrain downward.");
+            ui.selectable_value(&mut state.tool, BrushOp::Flatten, "Flatten")
+                .on_hover_text("Ease terrain toward the height under the brush centre.");
+            ui.selectable_value(&mut state.tool, BrushOp::Smooth, "Smooth")
+                .on_hover_text("Blend terrain toward its local neighbourhood average.");
+            ui.selectable_value(&mut state.tool, BrushOp::Roughen, "Roughen")
+                .on_hover_text("Add repeatable, noisy terrain detail.");
         });
-        ui.add(egui::Slider::new(&mut state.radius, 1.0..=15.0).text("Radius"));
-        ui.add(egui::Slider::new(&mut state.strength, 0.2..=8.0).text("Strength"));
+        let (brush_name, brush_help) = match state.tool {
+            BrushOp::Raise => ("Raise", "Pushes terrain upward."),
+            BrushOp::Lower => ("Lower", "Pushes terrain downward."),
+            BrushOp::Flatten => ("Flatten", "Eases terrain toward the brush-centre height."),
+            BrushOp::Smooth => ("Smooth", "Blends terrain toward its local average."),
+            BrushOp::Roughen => ("Roughen", "Adds deterministic noise; the same stroke is repeatable."),
+        };
+        ui.label(
+            egui::RichText::new(format!("Active brush: {brush_name} — {brush_help}"))
+                .strong()
+                .small(),
+        );
+        ui.horizontal(|ui| {
+            ui.add(egui::Slider::new(&mut state.radius, 1.0..=15.0).text("Radius"));
+            ui.add(egui::Slider::new(&mut state.strength, 0.2..=8.0).text("Strength"));
+        });
         ui.horizontal(|ui| {
             // Undo pops through the panel too (same stack as Ctrl+Z).
             ui.label(format!("Undo: {} stroke{}", undo.grids.len(), if undo.grids.len() == 1 { "" } else { "s" }));

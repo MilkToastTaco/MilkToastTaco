@@ -58,7 +58,7 @@ impl HeightSource for GridHeightSource {
     }
 }
 
-/// Sculpt brush operation (the phase-1 editor toolset).
+/// World-editor terrain sculpt operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BrushOp {
     /// Push land up.
@@ -70,6 +70,8 @@ pub enum BrushOp {
     Flatten,
     /// Ease land toward its local average (melts spikes and steps).
     Smooth,
+    /// Add stable, spatially varied detail without runtime randomness.
+    Roughen,
 }
 
 impl HeightGrid {
@@ -77,8 +79,9 @@ impl HeightGrid {
     /// smooth falloff (full at the middle, zero at the rim). `rate` is
     /// height units per second at the centre (callers scale by frame dt).
     /// Flatten targets the live centre height; smooth blends toward the
-    /// 3x3 neighbourhood average read from the pre-dab grid. Pure grid
-    /// math — the editor calls this, tests pin it.
+    /// 3x3 neighbourhood average read from the pre-dab grid. Roughen adds
+    /// a deterministic per-vertex noise field, so the same stroke always
+    /// produces the same detail. Pure grid math — tests pin it.
     pub fn apply_brush(&mut self, center: Vec2, radius: f32, rate: f32, dt: f32, op: BrushOp) {
         let radius = radius.max(0.0);
         if radius <= 0.0 || dt <= 0.0 || rate <= 0.0 {
@@ -140,10 +143,26 @@ impl HeightGrid {
                         let avg = sum / count as f32;
                         self.heights[idx] = h + (avg - h) * (rate * dt * t).min(1.0);
                     }
+                    BrushOp::Roughen => {
+                        self.heights[idx] += roughen_noise(ix, iz) * rate * 0.25 * dt * t;
+                    }
                 }
             }
         }
     }
+}
+
+// Stable integer hash gives each grid vertex a repeatable noise value; no
+// RNG state means reloads and replays of the same sculpt stroke agree.
+fn roughen_noise(ix: usize, iz: usize) -> f32 {
+    let mut hash =
+        (ix as u32).wrapping_mul(0x9E37_79B9) ^ (iz as u32).wrapping_mul(0x85EB_CA6B) ^ 0xA511_E9B3;
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x7FEB_352D);
+    hash ^= hash >> 15;
+    hash = hash.wrapping_mul(0x846C_A68B);
+    hash ^= hash >> 16;
+    (hash as f32 / u32::MAX as f32) * 2.0 - 1.0
 }
 
 /// Bake any [`HeightSource`] (usually noise) into an editable [`HeightGrid`]
@@ -333,6 +352,20 @@ mod tests {
         grid.apply_brush(Vec2::ZERO, 1.5, 5.0, 1.0, BrushOp::Smooth);
         assert!(grid.heights[2 * 5 + 2] < 9.0);
         assert!(grid.heights[2 * 5 + 2] > 1.0);
+    }
+
+    // Roughening is deterministic, varies nearby vertices, and respects the
+    // brush boundary so repeated strokes are reproducible and undoable.
+    #[test]
+    fn roughen_is_deterministic_and_local() {
+        let mut first = flat_grid();
+        let mut second = flat_grid();
+        first.apply_brush(Vec2::ZERO, 1.5, 2.0, 1.0, BrushOp::Roughen);
+        second.apply_brush(Vec2::ZERO, 1.5, 2.0, 1.0, BrushOp::Roughen);
+        assert_eq!(first.heights, second.heights);
+        assert_eq!(first.heights[0], 1.0);
+        assert!(first.heights[2 * 5 + 2] != first.heights[2 * 5 + 1]);
+        assert!(first.heights.iter().all(|height| height.is_finite()));
     }
 
     // Baking samples the source across the whole footprint.

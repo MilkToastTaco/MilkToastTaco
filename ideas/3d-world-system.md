@@ -24,6 +24,16 @@ This should be designed for creating Milk Toast Tacos map (Which will eventually
   projection; the world-coordinate API does not silently assume or convert
   WGS 84 input.
 
+## Implementation progress
+
+- Stage 1: persistent chunk data (`terrain.bin` + `objects.ron`) and a
+  filesystem store.
+- Stage 2: fixed GDA2020 / Australian Albers world coordinates and chunk
+  address conversion.
+- Stage 3: startup loading/rendering for a selected square of neighboring
+  saved chunks, with shared-edge height reconciliation and cross-chunk
+  normals. Streaming and editor integration are not included yet.
+
 Each chunk is 1kmx1km.
 Each chunk is a self contained unit
 Each chunk holds everything about its patch of ground: terrain, trees, roads, buildings, all together. The world is just “the set of chunks that exist”. If a chunk doesn’t exist yet, that part of Australia is simply unbuilt (ocean, fog, an invisible edge, whatever).

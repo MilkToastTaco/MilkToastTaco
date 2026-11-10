@@ -14,6 +14,11 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
 use super::{TerrainConfig, MIN_RESOLUTION, MAX_RESOLUTION};
+use crate::world_chunks::{
+    ChunkCoord, WorldChunk, CHUNK_SIZE_METRES,
+};
+
+const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
 
 // Landscape paint bands (sRGB): sand at the shore, grass mid-land, rock
 // on the steeps/highs, snow on the peaks. Blended, not stepped, so the
@@ -119,6 +124,152 @@ pub fn build_chunk_mesh(
         config.height_scale,
         source,
     )
+}
+
+/// Build one persistent world chunk from its stored height samples.
+///
+/// The returned mesh is centred on the chunk midpoint (local x/z from
+/// -500..=500 m). Loaded neighbours provide the outside samples used for
+/// central-difference normals, so both sides of a shared edge shade alike.
+pub fn build_world_chunk_mesh(
+    chunk: &WorldChunk,
+    chunks: &std::collections::BTreeMap<ChunkCoord, WorldChunk>,
+    height_range: (f32, f32),
+) -> Result<Mesh, String> {
+    chunk.validate()?;
+    let resolution = chunk.resolution.min(MAX_WORLD_MESH_RESOLUTION) as usize;
+    let side = resolution + 1;
+    let spacing = (CHUNK_SIZE_METRES / resolution as f64) as f32;
+    let local_position = |index: usize| index as f64 * CHUNK_SIZE_METRES / resolution as f64;
+    let sample = |source: &WorldChunk, ix: usize, iz: usize| {
+        source.sample_height(local_position(ix), local_position(iz))
+    };
+    let neighbor = |dx: i32, dz: i32| {
+        let coord = ChunkCoord::new(
+            chunk.coord.x.checked_add(dx)?,
+            chunk.coord.z.checked_add(dz)?,
+        );
+        chunks
+            .get(&coord)
+            .filter(|neighbor| neighbor.resolution == chunk.resolution)
+    };
+    for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+        if let Some(neighbor) = neighbor(dx, dz) {
+            neighbor.validate()?;
+        }
+    }
+    if !height_range.0.is_finite() || !height_range.1.is_finite() {
+        return Err("terrain mesh height range must be finite".to_string());
+    }
+
+    let mut positions = Vec::with_capacity(side * side);
+    let mut normals = Vec::with_capacity(side * side);
+    let mut uvs = Vec::with_capacity(side * side);
+    let mut colors = Vec::with_capacity(side * side);
+    let (min_height, max_height) = height_range;
+    let height_span = (max_height - min_height).max(f32::EPSILON);
+
+    for iz in 0..side {
+        for ix in 0..side {
+            let local_x = local_position(ix);
+            let local_z = local_position(iz);
+            let height = sample(chunk, ix, iz)?;
+            let left = if ix > 0 {
+                sample(chunk, ix - 1, iz)?
+            } else if let Some(west) = neighbor(-1, 0) {
+                west.sample_height(CHUNK_SIZE_METRES - spacing as f64, local_z)?
+            } else {
+                height
+            };
+            let right = if ix < resolution {
+                sample(chunk, ix + 1, iz)?
+            } else if let Some(east) = neighbor(1, 0) {
+                east.sample_height(spacing as f64, local_z)?
+            } else {
+                height
+            };
+            let south = if iz > 0 {
+                sample(chunk, ix, iz - 1)?
+            } else if let Some(south) = neighbor(0, -1) {
+                south.sample_height(local_x, CHUNK_SIZE_METRES - spacing as f64)?
+            } else {
+                height
+            };
+            let north = if iz < resolution {
+                sample(chunk, ix, iz + 1)?
+            } else if let Some(north) = neighbor(0, 1) {
+                north.sample_height(local_x, spacing as f64)?
+            } else {
+                height
+            };
+            let dx_span = if ix > 0 && ix < resolution
+                || ix == 0 && neighbor(-1, 0).is_some()
+                || ix == resolution && neighbor(1, 0).is_some()
+            {
+                spacing * 2.0
+            } else {
+                spacing
+            };
+            let dz_span = if iz > 0 && iz < resolution
+                || iz == 0 && neighbor(0, -1).is_some()
+                || iz == resolution && neighbor(0, 1).is_some()
+            {
+                spacing * 2.0
+            } else {
+                spacing
+            };
+            let normal = Vec3::new(
+                -(right - left) / dx_span,
+                1.0,
+                -(north - south) / dz_span,
+            )
+            .normalize();
+            let h01 = ((height - min_height) / height_span).clamp(0.0, 1.0);
+            let shade = 0.7 + 0.3 * normal.y.clamp(0.0, 1.0);
+            let paint = color_for_height(h01);
+            let linear = Color::srgb(
+                (paint[0] * shade).clamp(0.0, 1.0),
+                (paint[1] * shade).clamp(0.0, 1.0),
+                (paint[2] * shade).clamp(0.0, 1.0),
+            )
+            .to_linear()
+            .to_f32_array();
+
+            positions.push([
+                ix as f32 * spacing - CHUNK_SIZE_METRES as f32 * 0.5,
+                height,
+                iz as f32 * spacing - CHUNK_SIZE_METRES as f32 * 0.5,
+            ]);
+            normals.push(normal.to_array());
+            uvs.push([
+                ix as f32 / resolution as f32,
+                iz as f32 / resolution as f32,
+            ]);
+            colors.push(linear);
+        }
+    }
+
+    let mut indices = Vec::with_capacity(resolution * resolution * 6);
+    for iz in 0..resolution {
+        for ix in 0..resolution {
+            let a = (iz * side + ix) as u32;
+            let b = a + 1;
+            let c = a + side as u32;
+            let d = c + 1;
+            indices.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    Ok(mesh)
 }
 
 // Shared grid builder: `origin` is the tile's min corner, `size` its
@@ -377,5 +528,85 @@ mod tests {
         assert_eq!(chunk_count(&config), UVec2::ONE);
         let mesh = build_chunk_mesh(&config, &FlatHeightSource { height: 1.0 }, IVec2::ZERO);
         assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().len(), 5 * 5);
+    }
+
+    #[test]
+    fn persistent_chunk_meshes_share_height_and_normal_at_seams() {
+        use crate::world_chunks::{ChunkCoord, WorldChunk};
+        use std::collections::BTreeMap;
+
+        let west_coord = ChunkCoord::new(4, -2);
+        let east_coord = ChunkCoord::new(5, -2);
+        let mut west = WorldChunk::blank(west_coord, 2).unwrap();
+        let mut east = WorldChunk::blank(east_coord, 2).unwrap();
+        west.heights = vec![0.0, 5.0, 10.0, 0.0, 5.0, 10.0, 0.0, 5.0, 10.0];
+        east.heights = vec![10.0, 15.0, 20.0, 10.0, 15.0, 20.0, 10.0, 15.0, 20.0];
+        let chunks = BTreeMap::from([(west_coord, west.clone()), (east_coord, east.clone())]);
+
+        let west_mesh = build_world_chunk_mesh(&west, &chunks, (0.0, 20.0)).unwrap();
+        let east_mesh = build_world_chunk_mesh(&east, &chunks, (0.0, 20.0)).unwrap();
+        let side = west.resolution as usize + 1;
+        for row in 0..side {
+            let west_edge = row * side + side - 1;
+            let east_edge = row * side;
+            let west_position = attr_row(&west_mesh, Mesh::ATTRIBUTE_POSITION, west_edge);
+            let east_position = attr_row(&east_mesh, Mesh::ATTRIBUTE_POSITION, east_edge);
+            assert_eq!(west_position[0], 500.0);
+            assert_eq!(east_position[0], -500.0);
+            assert_eq!(west_position[1], east_position[1]);
+            let west_normal = attr_row(&west_mesh, Mesh::ATTRIBUTE_NORMAL, west_edge);
+            let east_normal = attr_row(&east_mesh, Mesh::ATTRIBUTE_NORMAL, east_edge);
+            for axis in 0..3 {
+                assert!((west_normal[axis] - east_normal[axis]).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn persistent_chunk_mesh_renders_stored_heightmap() {
+        use crate::world_chunks::{ChunkCoord, WorldChunk};
+
+        let mut chunk = WorldChunk::blank(ChunkCoord::new(-8, 3), 2).unwrap();
+        chunk.heights = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
+        let chunks = std::collections::BTreeMap::from([(chunk.coord, chunk.clone())]);
+        let mesh = build_world_chunk_mesh(&chunk, &chunks, (1.0, 9.0)).unwrap();
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let heights: Vec<f32> = positions
+            .as_float3()
+            .unwrap()
+            .iter()
+            .map(|position| position[1])
+            .collect();
+        assert_eq!(heights, chunk.heights);
+        assert_eq!(
+            positions.as_float3().unwrap()[0],
+            [-500.0, 1.0, -500.0]
+        );
+        assert_eq!(
+            positions.as_float3().unwrap()[8],
+            [500.0, 9.0, 500.0]
+        );
+    }
+
+    #[test]
+    fn persistent_chunk_mesh_caps_render_resolution() {
+        use crate::world_chunks::{ChunkCoord, WorldChunk};
+
+        let resolution = MAX_WORLD_MESH_RESOLUTION + 1;
+        let chunk = WorldChunk {
+            coord: ChunkCoord::new(0, 0),
+            resolution,
+            heights: vec![2.0; (resolution as usize + 1).pow(2)],
+            objects: Vec::new(),
+        };
+        let chunks = std::collections::BTreeMap::from([(chunk.coord, chunk.clone())]);
+        let mesh = build_world_chunk_mesh(&chunk, &chunks, (2.0, 2.0)).unwrap();
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let side = MAX_WORLD_MESH_RESOLUTION as usize + 1;
+        assert_eq!(positions.len(), side * side);
+        assert_eq!(
+            mesh.indices().unwrap().len(),
+            MAX_WORLD_MESH_RESOLUTION as usize * MAX_WORLD_MESH_RESOLUTION as usize * 6
+        );
     }
 }

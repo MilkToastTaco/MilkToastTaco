@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
 
 /// One world chunk covers a kilometre in each horizontal direction.
@@ -20,7 +21,7 @@ static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Stable integer address for a chunk. Increasing `x` moves east and
 /// increasing `z` moves north; negative coordinates use floor semantics.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ChunkCoord {
     pub x: i32,
     pub z: i32,
@@ -337,6 +338,166 @@ impl WorldChunkStore {
             .map_err(|error| format!("could not create {}: {}", dir.display(), error))?;
         write_chunk_files(&dir, chunk)
     }
+
+    /// Load the square neighbourhood around `center`. Missing chunks are
+    /// expected and skipped; corrupt files warn and do not block good chunks.
+    /// All loaded chunks use the same resolution so shared borders have the
+    /// same vertex spacing. Inconsistent shared heights are averaged in
+    /// memory across shared vertices to prevent visible cracks.
+    pub fn load_neighborhood(
+        &self,
+        center: ChunkCoord,
+        radius: u32,
+    ) -> Result<WorldChunkNeighborhood, String> {
+        if radius > MAX_NEIGHBORHOOD_RADIUS {
+            return Err(format!(
+                "chunk neighborhood radius must not exceed {}",
+                MAX_NEIGHBORHOOD_RADIUS
+            ));
+        }
+        let mut chunks = std::collections::BTreeMap::new();
+        let mut warnings = Vec::new();
+        let radius = radius as i64;
+        for z_offset in -radius..=radius {
+            for x_offset in -radius..=radius {
+                let Some(x) = (center.x as i64)
+                    .checked_add(x_offset)
+                    .and_then(|value| i32::try_from(value).ok())
+                else {
+                    continue;
+                };
+                let Some(z) = (center.z as i64)
+                    .checked_add(z_offset)
+                    .and_then(|value| i32::try_from(value).ok())
+                else {
+                    continue;
+                };
+                let coord = ChunkCoord::new(x, z);
+                match self.load_chunk(coord) {
+                    Ok(Some(chunk)) => {
+                        chunks.insert(coord, chunk);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        warnings.push(format!("skipping chunk ({}, {}): {}", x, z, error))
+                    }
+                }
+            }
+        }
+
+        let resolution = chunks.values().next().map(|chunk| chunk.resolution);
+        if let Some(resolution) = resolution {
+            chunks.retain(|coord, chunk| {
+                if chunk.resolution == resolution {
+                    true
+                } else {
+                    warnings.push(format!(
+                        "skipping chunk ({}, {}): resolution {} differs from loaded neighborhood resolution {}",
+                        coord.x, coord.z, chunk.resolution, resolution
+                    ));
+                    false
+                }
+            });
+        }
+        let reconciled_edges = reconcile_shared_vertices(&mut chunks);
+        if reconciled_edges > 0 {
+            warnings.push(format!(
+                "reconciled {} shared terrain vertices whose saved heights differed",
+                reconciled_edges
+            ));
+        }
+        Ok(WorldChunkNeighborhood {
+            center,
+            radius: radius as u32,
+            chunks,
+            warnings,
+        })
+    }
+}
+
+/// Maximum number of chunks loaded outward from the centre on each axis.
+pub const MAX_NEIGHBORHOOD_RADIUS: u32 = 4;
+
+/// Loaded terrain area centered on one chunk. Meshes use the centre chunk's
+/// midpoint as local render origin to keep Bevy f32 transforms precise.
+#[derive(Clone, Debug, Resource)]
+pub struct WorldChunkNeighborhood {
+    pub center: ChunkCoord,
+    pub radius: u32,
+    pub chunks: std::collections::BTreeMap<ChunkCoord, WorldChunk>,
+    pub warnings: Vec<String>,
+}
+
+impl WorldChunkNeighborhood {
+    /// Terrain height at a local render-space position relative to the
+    /// centre chunk midpoint. Returns `None` when that chunk is not loaded.
+    pub fn sample_render_height(&self, x: f32, z: f32) -> Option<f32> {
+        if !x.is_finite() || !z.is_finite() {
+            return None;
+        }
+        let (center_x, center_z) = self.center.world_origin_metres();
+        let world_x = center_x + CHUNK_SIZE_METRES * 0.5 + x as f64;
+        let world_z = center_z + CHUNK_SIZE_METRES * 0.5 + z as f64;
+        let coord = ChunkCoord::from_world_position(world_x, world_z).ok()?;
+        let chunk = self.chunks.get(&coord)?;
+        let local = ChunkCoord::local_position(world_x, world_z).ok()?;
+        chunk.sample_height(local.0, local.1).ok()
+    }
+
+    /// Whether a local render-space point is inside the loaded area.
+    pub fn contains_render_position(&self, x: f32, z: f32) -> bool {
+        if !x.is_finite() || !z.is_finite() {
+            return false;
+        }
+        let extent = (self.radius as f64 + 0.5) * CHUNK_SIZE_METRES;
+        (x as f64) >= -extent && (x as f64) < extent && (z as f64) >= -extent && (z as f64) < extent
+    }
+}
+
+fn reconcile_shared_vertices(
+    chunks: &mut std::collections::BTreeMap<ChunkCoord, WorldChunk>,
+) -> usize {
+    let mut shared: std::collections::BTreeMap<(i64, i64), (f64, usize)> =
+        std::collections::BTreeMap::new();
+    for chunk in chunks.values() {
+        let resolution = chunk.resolution as i64;
+        let base_x = chunk.coord.x as i64 * resolution;
+        let base_z = chunk.coord.z as i64 * resolution;
+        let side = chunk.resolution as usize + 1;
+        for iz in 0..side {
+            for ix in 0..side {
+                let key = (base_x + ix as i64, base_z + iz as i64);
+                let entry = shared.entry(key).or_insert((0.0, 0));
+                entry.0 += chunk.heights[iz * side + ix] as f64;
+                entry.1 += 1;
+            }
+        }
+    }
+
+    let mut adjusted = 0;
+    for chunk in chunks.values_mut() {
+        let resolution = chunk.resolution as i64;
+        let base_x = chunk.coord.x as i64 * resolution;
+        let base_z = chunk.coord.z as i64 * resolution;
+        let side = chunk.resolution as usize + 1;
+        for iz in 0..side {
+            for ix in 0..side {
+                let key = (base_x + ix as i64, base_z + iz as i64);
+                let Some((sum, count)) = shared.get(&key) else {
+                    continue;
+                };
+                if *count > 1 {
+                    let idx = iz * side + ix;
+                    let average = (*sum / *count as f64) as f32;
+                    if (chunk.heights[idx] - average).abs() > SEAM_TOLERANCE_METRES {
+                        adjusted += 1;
+                    }
+                    chunk.heights[idx] = average;
+                }
+            }
+        }
+    }
+    adjusted
 }
 
 fn validate_resolution(resolution: u32) -> Result<(), String> {
@@ -527,5 +688,47 @@ mod tests {
         east.heights[3] = 5.25;
         assert!(west.validate_shared_edge(&east, ChunkEdge::East).is_err());
         assert!(west.validate_shared_edge(&east, ChunkEdge::North).is_err());
+    }
+
+    #[test]
+    fn neighborhood_loads_adjacent_chunks_and_reconciles_shared_edges() {
+        let root = test_world_dir();
+        let store = WorldChunkStore::new(&root);
+        let center_coord = ChunkCoord::new(0, 0);
+        let east_coord = ChunkCoord::new(1, 0);
+        let mut center = WorldChunk::blank(center_coord, 2).unwrap();
+        let mut east = WorldChunk::blank(east_coord, 2).unwrap();
+        center.heights = vec![0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 0.0, 1.0, 2.0];
+        east.heights = vec![8.0, 9.0, 10.0, 8.0, 9.0, 10.0, 8.0, 9.0, 10.0];
+        store.save_chunk(&center).unwrap();
+        store.save_chunk(&east).unwrap();
+
+        let neighborhood = store.load_neighborhood(center_coord, 1).unwrap();
+        assert_eq!(neighborhood.chunks.len(), 2);
+        assert!(!neighborhood.warnings.is_empty());
+        let loaded_center = &neighborhood.chunks[&center_coord];
+        let loaded_east = &neighborhood.chunks[&east_coord];
+        assert!(loaded_center
+            .validate_shared_edge(loaded_east, ChunkEdge::East)
+            .is_ok());
+        assert_eq!(neighborhood.sample_render_height(0.0, 0.0), Some(1.0));
+        assert!(neighborhood.sample_render_height(501.0, 0.0).is_some());
+        assert!(neighborhood.sample_render_height(-501.0, 0.0).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn neighborhood_skips_chunks_with_incompatible_resolution() {
+        let root = test_world_dir();
+        let store = WorldChunkStore::new(&root);
+        let center = ChunkCoord::new(0, 0);
+        store.create_chunk(center, 2).unwrap();
+        store.create_chunk(ChunkCoord::new(1, 0), 4).unwrap();
+
+        let neighborhood = store.load_neighborhood(center, 1).unwrap();
+        assert_eq!(neighborhood.chunks.len(), 1);
+        assert_eq!(neighborhood.chunks[&center].resolution, 2);
+        assert_eq!(neighborhood.warnings.len(), 1);
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -30,6 +30,8 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use crate::editor::EditorState;
 use crate::terrain::{HeightSource, Terrain};
 use crate::maps::TerrainHeights;
+use crate::world_chunks::WorldChunkNeighborhood;
+use crate::world_terrain::WorldTerrainSettings;
 
 // Walk speed in world units per second.
 const WALK_SPEED: f32 = 6.0;
@@ -237,8 +239,19 @@ fn spawn_player(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     heights: Res<TerrainHeights>,
+    world_settings: Option<Res<WorldTerrainSettings>>,
+    world_chunks: Option<Res<WorldChunkNeighborhood>>,
 ) {
-    let y = heights.height(0.0, 6.0) + STAND_OFFSET;
+    let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
+    let ground = if world_mode {
+        world_chunks
+            .as_ref()
+            .and_then(|chunks| chunks.sample_render_height(0.0, 6.0))
+            .unwrap_or_else(|| heights.height(0.0, 6.0))
+    } else {
+        heights.height(0.0, 6.0)
+    };
+    let y = ground + STAND_OFFSET;
     commands.spawn((
         Player,
         PlayerHeading(0.0),
@@ -332,6 +345,8 @@ fn move_player(
     keys: Res<ButtonInput<KeyCode>>,
     terrain: Query<&Terrain>,
     heights: Res<TerrainHeights>,
+    world_settings: Option<Res<WorldTerrainSettings>>,
+    world_chunks: Option<Res<WorldChunkNeighborhood>>,
     editor: Res<EditorState>,
     look: Res<LookAngles>,
     mode: Res<CameraMode>,
@@ -344,11 +359,33 @@ fn move_player(
     if editor.open {
         return;
     }
-    let Some(land) = terrain.iter().next() else {
-        return;
+    let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
+    let half_extent = if world_mode {
+        Vec2::splat(
+            (world_chunks
+                .as_ref()
+                .map(|chunks| chunks.radius)
+                .unwrap_or(0) as f32
+                + 0.5)
+                * 1_000.0
+                - EDGE_MARGIN,
+        )
+    } else {
+        let Some(land) = terrain.iter().next() else {
+            return;
+        };
+        Vec2::new(land.config.size.x, land.config.size.y) * 0.5 - Vec2::splat(EDGE_MARGIN)
     };
-    let half_extent =
-        Vec2::new(land.config.size.x, land.config.size.y) * 0.5 - Vec2::splat(EDGE_MARGIN);
+    let ground_height = |x: f32, z: f32| {
+        if world_mode {
+            world_chunks
+                .as_ref()
+                .and_then(|chunks| chunks.sample_render_height(x, z))
+                .unwrap_or_else(|| heights.height(x, z))
+        } else {
+            heights.height(x, z)
+        }
+    };
     let dt = time.delta_secs();
     let wish = wish_dir(&keys);
     let world_wish = camera_relative_wish(wish, look.yaw);
@@ -356,7 +393,7 @@ fn move_player(
 
     for (mut transform, mut heading, mut velocity) in players.iter_mut() {
         let ground_centre =
-            heights.height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
+            ground_height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
         let grounded = transform.translation.y <= ground_centre + 0.05;
 
         // Jump off the ground (Space). Checked before integration so the
@@ -378,14 +415,24 @@ fn move_player(
             transform.translation.y,
             transform.translation.z + velocity.0.z * dt,
         );
-        let bounded = clamp_bounds(stepped, half_extent);
+        let mut bounded = clamp_bounds(stepped, half_extent);
+        if world_mode
+            && world_chunks
+                .as_ref()
+                .and_then(|chunks| chunks.sample_render_height(bounded.x, bounded.z))
+                .is_none()
+        {
+            bounded.x = transform.translation.x;
+            bounded.z = transform.translation.z;
+            velocity.0.x = 0.0;
+            velocity.0.z = 0.0;
+        }
         transform.translation.x = bounded.x;
         transform.translation.z = bounded.z;
 
         // Vertical: fall / land (feet never sink — that sampling IS the
         // terrain collision, and rising land steps you up for free).
-        let ground_now =
-            heights.height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
+        let ground_now = ground_height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
         let (new_y, new_vy, _) =
             integrate_vertical(transform.translation.y, velocity.0.y, ground_now, dt);
         transform.translation.y = new_y;

@@ -26,6 +26,7 @@ use editor::{EditorPlugin, EditorState};
 use maps::MapsPlugin;
 use player::PlayerPlugin;
 use terrain::TerrainPlugin;
+use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
 // The terrain + player + map + editor systems live in their own modules
 // (config + height sources + mesher / walker + follow cam / authored map
@@ -37,6 +38,7 @@ pub mod player;
 pub mod terrain;
 pub mod world_coords;
 pub mod world_chunks;
+pub mod world_terrain;
 
 // How fast the demo cube spins (radians per second).
 const SPIN_SPEED: f32 = 1.0;
@@ -158,7 +160,16 @@ fn quit_on_esc(
 // mouse for looking, `V` flips first/third person, `E` sculpts, `T`
 // regrows procedural land. Blocking — `main` is the only caller.
 pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    let world_settings = match WorldTerrainSettings::from_args(&args) {
+        Ok(settings) => settings,
+        Err(error) => {
+            eprintln!("[world] invalid world terrain arguments: {}", error);
+            WorldTerrainSettings::default()
+        }
+    };
     App::new()
+        .insert_resource(world_settings)
         .insert_resource(ClearColor(SKY_BLUE))
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -169,7 +180,12 @@ pub fn run() {
         }))
         // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
         // build(), before terrain/player startup systems run.
-        .add_plugins((MapsPlugin, TerrainPlugin, PlayerPlugin))
+        .add_plugins((
+            MapsPlugin,
+            WorldTerrainPlugin,
+            TerrainPlugin,
+            PlayerPlugin,
+        ))
         .add_plugins((EguiPlugin::default(), EditorPlugin))
         .add_systems(Startup, setup_scene)
         .add_systems(Update, (spin_cube, quit_on_esc))

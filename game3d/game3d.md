@@ -43,7 +43,7 @@
   height grid) and `objects.ron` (chunk-local object list). New chunks start
   flat with no objects; loads validate dimensions, finite heights, object
   values, and matching neighbour edges. DEM claiming/downloading and
-  editor/render integration are still future steps; the existing
+  world-editor integration are still future steps; the existing
   `data/maps3d/` format remains unchanged.
 - Global coordinates (`src/world_coords.rs`) use GDA2020 latitude/longitude
   projected to GDA2020 / Australian Albers (EPSG:9473), using the GRS 1980
@@ -53,6 +53,20 @@
   square maps directly to `ChunkCoord` with floor-based negative handling.
   Geographic input must be GDA2020 (WGS 84 values are not silently
   transformed); chunk-local coordinates stay in `[0, 1000)` metres.
+- Persistent chunk terrain (`src/world_terrain.rs` and
+  `terrain/mesh.rs`) can be previewed by launching with
+  `--world-chunk=412,-873` or `--world-latlon=-31.95,115.86`. Optional
+  `--world-dir=PATH` selects the world folder (default `world`) and
+  `--world-radius=N` loads a square around the selected chunk (default 1,
+  at most 4). Missing chunks are left unbuilt; unreadable chunks are
+  skipped with a warning. Loaded terrain is meshed from its stored height
+  grid (render resolution is capped at 128 quads per side), placed relative
+  to the selected chunk to preserve float precision, and sampled by the
+  walker. Shared border samples are reconciled on load;
+  adjacent chunk meshes also use each other's edge samples for matching
+  normals. World mode leaves the existing map/editor data untouched and
+  disables the map-local sculpt editor; runtime streaming and sculpt/save
+  integration are still future work.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
@@ -73,21 +87,22 @@
 - Controls: `--map=<id>` picks the world, `WASD`/arrows walk
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `V` flips first/third
-  person (first is the default), `E` opens the editor, `Esc` frees the
+  person (first is the default), `E` opens the World Editor, `Esc` frees the
   mouse first, then closes the editor, then quits, `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
-- Editor (`src/editor.rs` — in-game sculpt panel, phase 1 tools only):
-  press `E`, the walker freezes and the camera becomes an orbit rig
-  (`RMB`-drag orbit, wheel zoom, `WASD` pan). `LMB` sculpts with raise /
-  lower / flatten / smooth brushes (radius + strength sliders, tool-tinted
-  ring cursor), picking ray-marches the live height math (no GPU picking).
-  Opening bakes noise maps into an editable grid; dabs re-mesh only
-  overlapped tiles; `Ctrl+Z` undoes whole strokes (25 deep). Saving offers
-  both "save as new map" (fresh folder, never clobbers) and two-click
-  "overwrite this map" (atomic writes, version bump, objects carried over
-  with ground-baked y). Brushes, picking, dirty-tile math, and both
-  serializers round-trip through tests.
+- World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `E`,
+  the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
+  wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /
+  smooth / roughen brushes (radius + strength sliders, clearly selected
+  brush, tool-tinted ring cursor), picking ray-marches the live height math
+  (no GPU picking). Roughen uses a stable spatial noise field, so the same
+  stroke is repeatable. Opening bakes noise maps into an editable grid;
+  dabs re-mesh only overlapped tiles; `Ctrl+Z` undoes whole strokes (25
+  deep). Saving offers both "save as new map" (fresh folder, never
+  clobbers) and two-click "overwrite this map" (atomic writes, version
+  bump, objects carried over with ground-baked y). Brushes, picking,
+  dirty-tile math, and both serializers round-trip through tests.
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue
   capsule walker with smoothed kinematic arcade movement. Velocity ramps
   toward the wish direction (snappy on the ground, floaty air control),
@@ -104,5 +119,5 @@
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Next steps (not built yet): claim/download DEM terrain into persistent
-  chunks, display and edit those chunks in the world editor, and share
-  saves/profiles with the 2D game.
+  chunks, stream chunks as the player travels, edit/save world chunk terrain
+  and objects in the world editor, and share saves/profiles with the 2D game.

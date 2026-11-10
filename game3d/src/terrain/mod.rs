@@ -16,6 +16,7 @@
 use bevy::prelude::*;
 
 use crate::maps::{HeightsKind, TerrainHeights};
+use crate::world_terrain::WorldTerrainSettings;
 
 pub mod height_source;
 pub mod mesh;
@@ -127,7 +128,11 @@ fn spawn_terrain(
     mut materials: ResMut<Assets<StandardMaterial>>,
     config: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
+    world_settings: Option<Res<WorldTerrainSettings>>,
 ) {
+    if world_settings.is_some_and(|settings| settings.enabled) {
+        return;
+    }
     let count = chunk_count(&config);
     // One shared material for every chunk (same paint everywhere).
     let material = materials.add(StandardMaterial {
@@ -160,7 +165,11 @@ fn regenerate_on_key(
     mut heights: ResMut<TerrainHeights>,
     mut terrain: Query<(&mut Terrain, &TerrainChunk, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
+    world_settings: Option<Res<WorldTerrainSettings>>,
 ) {
+    if world_settings.is_some_and(|settings| settings.enabled) {
+        return;
+    }
     if !keys.just_pressed(KeyCode::KeyT) {
         return;
     }
