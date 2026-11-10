@@ -39,6 +39,6 @@ Oh also, if you drink Coffee, you will become delusional. Because that is 100% r
 
 Oh yeah and like effects. like Delusional, Drunk, Poisened, etc. they might have diffrent modifiers of player properties too? (Like if your poisened, you will slowly lose health until death, unless you get an antidote maybe?)
 
-Oh and NPCs should be able to call authorities. Like if they spot a player or another NPC that might be overheating, they can call an ambulance. (Or if the player sees an NPC they can too?) (Or maybe just use a firstaid kit of they have one and its only a minor injury?)
+Oh and NPCs should be able to call authorities. Like if they spot a player or another NPC that might be overheating (lol like a radiator?), they can call an ambulance. (Or if the player sees an NPC they can too?) (Or maybe just use a firstaid kit of they have one and its only a minor injury?)
 
 And bassically everything in MTT should be configurable. The Options menu will be like a labrinth of endless options (Oooh maybe we should call it that? Instead of 'options menu' its 'da menu of endless options'! yesssss >:D)
