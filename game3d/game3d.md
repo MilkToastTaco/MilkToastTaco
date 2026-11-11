@@ -20,12 +20,11 @@
     fractal value noise, rolling hills in `0..=height_scale`, same seed =
     same world) + `FlatHeightSource`. Pure + tested.
   - `terrain/mesh.rs`: `build_terrain_mesh` samples any source on a grid
-    with smooth gradient normals (the "smooth" in smooth voxels),
-    sand/grass/rock/snow height paint with slope darkening, and planar UVs.
-    Hills stay green through most of the height range; rock and snow blend
-    gradually across the upper elevations instead of covering modest peaks.
-    Resolution is clamped (1..=256) so wild configs can't blow up. Pure +
-    tested.
+    with smooth gradient normals (the "smooth" in smooth voxels) and
+    world-scaled planar UVs. Terrain uses a repeating grass texture, with
+    each texture tile covering four world metres so the detail stays
+    consistent across map and persistent-world chunk seams. Resolution is
+    clamped (1..=256) so wild configs can't blow up. Pure + tested.
   - `terrain/mod.rs`: `TerrainConfig` resource (total size, chunk tiling,
     per-chunk resolution, height scale, seed, octaves), `Terrain` component
     (live config copy for future editor brushes), `TerrainChunk` component

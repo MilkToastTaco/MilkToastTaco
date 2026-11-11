@@ -191,6 +191,11 @@ pub fn run() {
                     },
                     ..default()
                 })
+                // 3D assets live in the repository-level assets folder.
+                .set(bevy::asset::AssetPlugin {
+                    file_path: "../assets".to_string(),
+                    ..default()
+                })
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "Milk Toast Taco — Experimental 3D".to_string(),

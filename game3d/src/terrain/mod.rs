@@ -15,6 +15,8 @@
 
 use bevy::prelude::*;
 
+use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+
 use crate::maps::{HeightsKind, TerrainHeights};
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -37,6 +39,29 @@ pub fn rebuild_chunk_mesh(
     if let Some(mut mesh) = meshes.get_mut(&handle.0) {
         *mesh = build_chunk_mesh(config, source, coord);
     }
+}
+
+// Shared by map terrain and persistent world chunks so both render the same
+// repeating grass surface with a consistent material.
+pub(crate) fn terrain_material(
+    asset_server: &AssetServer,
+    materials: &mut Assets<StandardMaterial>,
+) -> Handle<StandardMaterial> {
+    let texture = asset_server
+        .load_builder()
+        .with_settings(|settings: &mut ImageLoaderSettings| {
+            settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                address_mode_u: ImageAddressMode::Repeat,
+                address_mode_v: ImageAddressMode::Repeat,
+                ..ImageSamplerDescriptor::linear()
+            });
+        })
+        .load("3D/textures/Grass/Grass_01-512x512.png");
+    materials.add(StandardMaterial {
+        base_color_texture: Some(texture),
+        perceptual_roughness: 1.0,
+        ..default()
+    })
 }
 
 // Grid resolution guards: 1 quad at minimum, 256 (66k verts) at maximum
@@ -120,12 +145,11 @@ impl Plugin for TerrainPlugin {
 // One-shot: tile the ACTIVE map's footprint into one mesh entity per
 // chunk, sampling the shared [`TerrainHeights`] source (noise or authored
 // grid — the mesher can't tell the difference, which is the point).
-// Base colour stays white so the mesher's per-vertex landscape paint shows
-// through un-tinted; full roughness keeps the sun soft, not plasticky.
 fn spawn_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
     config: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
     world_settings: Option<Res<WorldTerrainSettings>>,
@@ -143,12 +167,7 @@ fn spawn_terrain(
             config.seed
         ),
     );
-    // One shared material for every chunk (same paint everywhere).
-    let material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 1.0,
-        ..default()
-    });
+    let material = terrain_material(&asset_server, &mut materials);
     for cx in 0..count.x as i32 {
         for cz in 0..count.y as i32 {
             let coord = IVec2::new(cx, cz);
