@@ -13,9 +13,13 @@
 //! with [`build_terrain_mesh`] — `regenerate_on_key` below is the tiny
 //! built-in demo of exactly that flow.
 
-use bevy::prelude::*;
-
-use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+use bevy::{
+    image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin},
+    prelude::*,
+    render::render_resource::AsBindGroup,
+    shader::ShaderRef,
+};
 
 use crate::maps::{HeightsKind, TerrainHeights};
 use crate::world_terrain::WorldTerrainSettings;
@@ -24,7 +28,33 @@ pub mod height_source;
 pub mod mesh;
 
 pub use height_source::{FlatHeightSource, HeightSource, NoiseHeightSource};
-pub use mesh::{build_chunk_mesh, build_terrain_mesh, chunk_count, chunk_origin, chunk_size, sample_normal};
+pub use mesh::{
+    build_chunk_mesh, build_terrain_mesh, chunk_count, chunk_origin, chunk_size, sample_normal,
+};
+
+pub(crate) type TerrainPbrMaterial = ExtendedMaterial<StandardMaterial, TerrainMaterialExtension>;
+
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(crate) struct TerrainMaterialExtension {
+    #[texture(100)]
+    #[sampler(101)]
+    sand: Handle<Image>,
+    #[texture(102)]
+    #[sampler(103)]
+    dirt: Handle<Image>,
+    #[texture(104)]
+    #[sampler(105)]
+    grass: Handle<Image>,
+    #[texture(106)]
+    #[sampler(107)]
+    rock: Handle<Image>,
+}
+
+impl MaterialExtension for TerrainMaterialExtension {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/game3d_terrain.wgsl".into()
+    }
+}
 
 // Rebuild one live chunk tile's mesh from `source`, in place. Sculpt dabs
 // (a few touched tiles) and full regrows (every tile) share this — touched
@@ -41,26 +71,35 @@ pub fn rebuild_chunk_mesh(
     }
 }
 
-// Shared by map terrain and persistent world chunks so both render the same
-// repeating grass surface with a consistent material.
+// Shared by map terrain and persistent world chunks so both blend the same
+// repeating surface textures with a consistent material.
 pub(crate) fn terrain_material(
     asset_server: &AssetServer,
-    materials: &mut Assets<StandardMaterial>,
-) -> Handle<StandardMaterial> {
-    let texture = asset_server
-        .load_builder()
-        .with_settings(|settings: &mut ImageLoaderSettings| {
-            settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                address_mode_u: ImageAddressMode::Repeat,
-                address_mode_v: ImageAddressMode::Repeat,
-                ..ImageSamplerDescriptor::linear()
-            });
-        })
-        .load("3D/textures/Grass/Grass_01-512x512.png");
-    materials.add(StandardMaterial {
-        base_color_texture: Some(texture),
-        perceptual_roughness: 1.0,
-        ..default()
+    materials: &mut Assets<TerrainPbrMaterial>,
+) -> Handle<TerrainPbrMaterial> {
+    let repeating_texture = |path| {
+        asset_server
+            .load_builder()
+            .with_settings(|settings: &mut ImageLoaderSettings| {
+                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::Repeat,
+                    address_mode_v: ImageAddressMode::Repeat,
+                    ..ImageSamplerDescriptor::linear()
+                });
+            })
+            .load(path)
+    };
+    materials.add(TerrainPbrMaterial {
+        base: StandardMaterial {
+            perceptual_roughness: 1.0,
+            ..default()
+        },
+        extension: TerrainMaterialExtension {
+            sand: repeating_texture("3D/textures/Dirt/Dirt_18-512x512.png"),
+            dirt: repeating_texture("3D/textures/Dirt/Dirt_01-512x512.png"),
+            grass: repeating_texture("3D/textures/Grass/Grass_10-512x512.png"),
+            rock: repeating_texture("3D/textures/Stone/Stone_01-512x512.png"),
+        },
     })
 }
 
@@ -136,7 +175,8 @@ pub struct TerrainPlugin;
 
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TerrainConfig>()
+        app.add_plugins(MaterialPlugin::<TerrainPbrMaterial>::default())
+            .init_resource::<TerrainConfig>()
             .add_systems(Startup, spawn_terrain)
             .add_systems(Update, regenerate_on_key);
     }
@@ -148,7 +188,7 @@ impl Plugin for TerrainPlugin {
 fn spawn_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<TerrainPbrMaterial>>,
     asset_server: Res<AssetServer>,
     config: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,

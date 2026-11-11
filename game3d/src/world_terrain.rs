@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 
-use crate::terrain::{mesh::build_world_chunk_mesh, terrain_material};
+use crate::terrain::{mesh::build_world_chunk_mesh, terrain_material, TerrainPbrMaterial};
 use crate::world_chunks::{
     ChunkCoord, WorldChunkNeighborhood, WorldChunkStore, CHUNK_SIZE_METRES, MAX_NEIGHBORHOOD_RADIUS,
 };
@@ -164,17 +164,29 @@ fn empty_neighborhood(settings: &WorldTerrainSettings) -> WorldChunkNeighborhood
 fn spawn_world_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<TerrainPbrMaterial>>,
     asset_server: Res<AssetServer>,
     neighborhood: Res<WorldChunkNeighborhood>,
 ) {
     if neighborhood.chunks.is_empty() {
         return;
     }
+    let mut height_min = f32::INFINITY;
+    let mut height_max = f32::NEG_INFINITY;
+    for chunk in neighborhood.chunks.values() {
+        for height in &chunk.heights {
+            height_min = height_min.min(*height);
+            height_max = height_max.max(*height);
+        }
+    }
     let material = terrain_material(&asset_server, &mut materials);
 
     for (coord, chunk) in &neighborhood.chunks {
-        let mesh = match build_world_chunk_mesh(chunk, &neighborhood.chunks) {
+        let mesh = match build_world_chunk_mesh(
+            chunk,
+            &neighborhood.chunks,
+            (height_min, height_max),
+        ) {
             Ok(mesh) => mesh,
             Err(error) => {
                 crate::logging::error(

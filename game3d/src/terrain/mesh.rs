@@ -20,9 +20,35 @@ use crate::world_chunks::{
 
 const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
 
-// One texture tile covers four world metres, keeping detail consistent
-// across both the small map terrain and kilometre-scale world chunks.
-const TERRAIN_TEXTURE_SCALE: f32 = 0.25;
+// One texture tile covers about 2.86 world metres, roughly 29% smaller than
+// the previous 4 m scale. 350 tiles fit each 1 km world chunk exactly.
+const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
+
+// Texture blend weights are packed as sand, dirt, grass, and rock channels.
+fn surface_weights(height: f32) -> [f32; 4] {
+    let h = height.clamp(0.0, 1.0);
+    if h < 0.08 {
+        [1.0, 0.0, 0.0, 0.0]
+    } else if h < 0.18 {
+        let t = smooth_blend((h - 0.08) / 0.10);
+        [1.0 - t, t, 0.0, 0.0]
+    } else if h < 0.30 {
+        let t = smooth_blend((h - 0.18) / 0.12);
+        [0.0, 1.0 - t, t, 0.0]
+    } else if h < 0.68 {
+        [0.0, 0.0, 1.0, 0.0]
+    } else if h < 0.88 {
+        let t = smooth_blend((h - 0.68) / 0.20);
+        [0.0, 0.0, 1.0 - t, t]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
+fn smooth_blend(value: f32) -> f32 {
+    let t = value.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 /// Smooth surface normal at (x, z) from the source's own gradient
 /// (central differences). Analytic-ish normals like these shade smoothly
@@ -50,8 +76,8 @@ pub fn chunk_size(config: &TerrainConfig) -> Vec2 {
 /// World-space min corner of chunk `coord` (`(0, 0)` = min-x/min-z tile).
 /// Neighbouring chunks derive their shared edge from this same arithmetic
 /// over the same global source, so edge vertices coincide and heights,
-/// normals, and paint all agree — that shared sampling is what makes seams
-/// invisible (no stitching pass needed).
+/// normals, and texture weights all agree — that shared sampling is what
+/// makes seams invisible (no stitching pass needed).
 pub fn chunk_origin(config: &TerrainConfig, coord: IVec2) -> Vec2 {
     let size = chunk_size(config);
     Vec2::new(
@@ -65,14 +91,16 @@ pub fn chunk_origin(config: &TerrainConfig, coord: IVec2) -> Vec2 {
 /// Single grid centred on the origin covering the whole footprint, y-up,
 /// `resolution` quads per side (clamped to [`MIN_RESOLUTION`]
 /// ..=[`MAX_RESOLUTION`] so a wild config can't allocate the moon).
-/// Planar UVs use world-space coordinates, so the terrain texture repeats at
-/// a consistent scale across chunk boundaries. Kept for tests and one-shot
-/// previews; the game tiles [`build_chunk_mesh`] instead.
+/// Vertex colour channels carry sand/dirt/grass/rock blend weights; planar
+/// UVs use world-space coordinates so texture detail remains consistent
+/// across chunk boundaries. Kept for tests and previews; gameplay tiles
+/// [`build_chunk_mesh`] instead.
 pub fn build_terrain_mesh(config: &TerrainConfig, source: &dyn HeightSource) -> Mesh {
     build_grid(
         Vec2::new(-config.size.x * 0.5, -config.size.y * 0.5),
         config.size,
         config.resolution,
+        config.height_scale,
         source,
     )
 }
@@ -90,6 +118,7 @@ pub fn build_chunk_mesh(
         chunk_origin(config, coord),
         chunk_size(config),
         config.resolution,
+        config.height_scale,
         source,
     )
 }
@@ -102,6 +131,7 @@ pub fn build_chunk_mesh(
 pub fn build_world_chunk_mesh(
     chunk: &WorldChunk,
     chunks: &std::collections::BTreeMap<ChunkCoord, WorldChunk>,
+    height_range: (f32, f32),
 ) -> Result<Mesh, String> {
     chunk.validate()?;
     let resolution = chunk.resolution.min(MAX_WORLD_MESH_RESOLUTION) as usize;
@@ -125,9 +155,15 @@ pub fn build_world_chunk_mesh(
             neighbor.validate()?;
         }
     }
+    if !height_range.0.is_finite() || !height_range.1.is_finite() {
+        return Err("terrain mesh height range must be finite".to_string());
+    }
     let mut positions = Vec::with_capacity(side * side);
     let mut normals = Vec::with_capacity(side * side);
     let mut uvs = Vec::with_capacity(side * side);
+    let mut colors = Vec::with_capacity(side * side);
+    let (min_height, max_height) = height_range;
+    let height_span = (max_height - min_height).max(f32::EPSILON);
 
     for iz in 0..side {
         for ix in 0..side {
@@ -184,6 +220,7 @@ pub fn build_world_chunk_mesh(
                 -(north - south) / dz_span,
             )
             .normalize();
+            let h01 = ((height - min_height) / height_span).clamp(0.0, 1.0);
             positions.push([
                 ix as f32 * spacing - CHUNK_SIZE_METRES as f32 * 0.5,
                 height,
@@ -194,6 +231,7 @@ pub fn build_world_chunk_mesh(
                 local_x as f32 * TERRAIN_TEXTURE_SCALE,
                 local_z as f32 * TERRAIN_TEXTURE_SCALE,
             ]);
+            colors.push(surface_weights(h01));
         }
     }
 
@@ -215,6 +253,7 @@ pub fn build_world_chunk_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
     Ok(mesh)
 }
@@ -226,6 +265,7 @@ fn build_grid(
     origin: Vec2,
     size: Vec2,
     resolution: u32,
+    height_scale: f32,
     source: &dyn HeightSource,
 ) -> Mesh {
     let res = resolution.clamp(MIN_RESOLUTION, MAX_RESOLUTION) as usize;
@@ -236,6 +276,7 @@ fn build_grid(
     let mut positions = Vec::with_capacity(n * n);
     let mut normals = Vec::with_capacity(n * n);
     let mut uvs = Vec::with_capacity(n * n);
+    let mut colors = Vec::with_capacity(n * n);
 
     for iz in 0..n {
         for ix in 0..n {
@@ -244,9 +285,15 @@ fn build_grid(
             let z = origin.y + iz as f32 * cell_z;
             let h = source.height(x, z);
             let normal = sample_normal(source, x, z, cell_x.min(cell_z));
+            let height01 = if height_scale > 0.0 {
+                h / height_scale
+            } else {
+                0.0
+            };
             positions.push([x, h, z]);
             normals.push(normal.to_array());
             uvs.push([x * TERRAIN_TEXTURE_SCALE, z * TERRAIN_TEXTURE_SCALE]);
+            colors.push(surface_weights(height01));
         }
     }
 
@@ -271,6 +318,7 @@ fn build_grid(
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(Indices::U32(indices));
     mesh
 }
@@ -298,9 +346,12 @@ mod tests {
         assert_eq!(pos.len(), 5 * 5);
         let idx = mesh.indices().unwrap();
         assert_eq!(idx.len(), 4 * 4 * 6);
-        assert_eq!(attr_row2(&mesh, Mesh::ATTRIBUTE_UV_0, 0), [-1.25, -1.25]);
-        assert_eq!(attr_row2(&mesh, Mesh::ATTRIBUTE_UV_0, 24), [1.25, 1.25]);
-        assert!(mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_none());
+        assert_eq!(attr_row2(&mesh, Mesh::ATTRIBUTE_UV_0, 0), [-1.75, -1.75]);
+        assert_eq!(attr_row2(&mesh, Mesh::ATTRIBUTE_UV_0, 24), [1.75, 1.75]);
+        assert_eq!(
+            attr_row4(&mesh, Mesh::ATTRIBUTE_COLOR, 0),
+            surface_weights(0.2)
+        );
         // Every index points at a real vertex.
         for i in idx.iter() {
             assert!(i < 25, "index {} out of range", i);
@@ -333,6 +384,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn terrain_height_blends_sand_dirt_grass_and_rock() {
+        let assert_weights = |height, expected: [f32; 4]| {
+            let actual = surface_weights(height);
+            for (actual, expected) in actual.into_iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-5);
+            }
+        };
+        assert_weights(-1.0, [1.0, 0.0, 0.0, 0.0]);
+        assert_weights(0.0, [1.0, 0.0, 0.0, 0.0]);
+        assert_weights(0.24, [0.0, 0.5, 0.5, 0.0]);
+        assert_weights(0.5, [0.0, 0.0, 1.0, 0.0]);
+        assert_weights(0.78, [0.0, 0.0, 0.5, 0.5]);
+        assert_weights(1.0, [0.0, 0.0, 0.0, 1.0]);
+        for height in (0..=100).map(|step| step as f32 / 100.0) {
+            let weights = surface_weights(height);
+            assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+            assert!(weights.iter().all(|weight| (0.0..=1.0).contains(weight)));
+        }
+    }
+
     // A wild resolution can't blow up allocation (clamped, still valid).
     #[test]
     fn wild_resolution_is_clamped() {
@@ -362,6 +434,13 @@ mod tests {
         match mesh.attribute(attr).unwrap() {
             VertexAttributeValues::Float32x2(rows) => rows[vert],
             other => panic!("expected Float32x2 attribute, got {:?}", other),
+        }
+    }
+
+    fn attr_row4(mesh: &Mesh, attr: MeshVertexAttribute, vert: usize) -> [f32; 4] {
+        match mesh.attribute(attr).unwrap() {
+            VertexAttributeValues::Float32x4(rows) => rows[vert],
+            other => panic!("expected Float32x4 attribute, got {:?}", other),
         }
     }
 
@@ -450,8 +529,8 @@ mod tests {
         east.heights = vec![10.0, 15.0, 20.0, 10.0, 15.0, 20.0, 10.0, 15.0, 20.0];
         let chunks = BTreeMap::from([(west_coord, west.clone()), (east_coord, east.clone())]);
 
-        let west_mesh = build_world_chunk_mesh(&west, &chunks).unwrap();
-        let east_mesh = build_world_chunk_mesh(&east, &chunks).unwrap();
+        let west_mesh = build_world_chunk_mesh(&west, &chunks, (0.0, 20.0)).unwrap();
+        let east_mesh = build_world_chunk_mesh(&east, &chunks, (0.0, 20.0)).unwrap();
         let side = west.resolution as usize + 1;
         for row in 0..side {
             let west_edge = row * side + side - 1;
@@ -468,8 +547,7 @@ mod tests {
             }
             let west_uv = attr_row2(&west_mesh, Mesh::ATTRIBUTE_UV_0, west_edge);
             let east_uv = attr_row2(&east_mesh, Mesh::ATTRIBUTE_UV_0, east_edge);
-            let repeated_offset = west_uv[0] - east_uv[0];
-            assert!((repeated_offset - repeated_offset.round()).abs() < 1e-6);
+            assert_eq!(west_uv[0] - east_uv[0], 350.0);
         }
     }
 
@@ -480,7 +558,7 @@ mod tests {
         let mut chunk = WorldChunk::blank(ChunkCoord::new(-8, 3), 2).unwrap();
         chunk.heights = vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0];
         let chunks = std::collections::BTreeMap::from([(chunk.coord, chunk.clone())]);
-        let mesh = build_world_chunk_mesh(&chunk, &chunks).unwrap();
+        let mesh = build_world_chunk_mesh(&chunk, &chunks, (1.0, 9.0)).unwrap();
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
         let heights: Vec<f32> = positions
             .as_float3()
@@ -511,7 +589,7 @@ mod tests {
             objects: Vec::new(),
         };
         let chunks = std::collections::BTreeMap::from([(chunk.coord, chunk.clone())]);
-        let mesh = build_world_chunk_mesh(&chunk, &chunks).unwrap();
+        let mesh = build_world_chunk_mesh(&chunk, &chunks, (2.0, 2.0)).unwrap();
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
         let side = MAX_WORLD_MESH_RESOLUTION as usize + 1;
         assert_eq!(positions.len(), side * side);

@@ -20,11 +20,18 @@
     fractal value noise, rolling hills in `0..=height_scale`, same seed =
     same world) + `FlatHeightSource`. Pure + tested.
   - `terrain/mesh.rs`: `build_terrain_mesh` samples any source on a grid
-    with smooth gradient normals (the "smooth" in smooth voxels) and
-    world-scaled planar UVs. Terrain uses a repeating grass texture, with
-    each texture tile covering four world metres so the detail stays
-    consistent across map and persistent-world chunk seams. Resolution is
-    clamped (1..=256) so wild configs can't blow up. Pure + tested.
+    with smooth gradient normals (the "smooth" in smooth voxels), height-
+    blended sand, dirt, grass, and stone textures, and world-scaled planar
+    UVs. Low ground fades from sand through dirt, ordinary elevations stay
+    grassy, and high ground blends into stone. The textures repeat about
+    every 2.86 world metres (350 repeats per kilometre), preserving detail
+    and alignment across persistent-world chunk seams. Sand uses Dirt_18,
+    soil uses Dirt_01, grass uses Grass_10, and high ground uses Stone_01.
+    Blend bands are normalized by the map height scale: sand/dirt at 8-18%,
+    dirt/grass at 18-30%, grass through 68%, and grass/stone at 68-88%.
+    Persistent world chunks use the loaded neighbourhood's height range.
+    Resolution is clamped (1..=256) so wild configs can't blow up. Pure +
+    tested.
   - `terrain/mod.rs`: `TerrainConfig` resource (total size, chunk tiling,
     per-chunk resolution, height scale, seed, octaves), `Terrain` component
     (live config copy for future editor brushes), `TerrainChunk` component
@@ -34,8 +41,9 @@
 - Chunking: the demo world tiles **5x5 chunks** over a 100x100 footprint
   (64 quads per chunk side). Seams are invisible by construction — every
   tile samples the same global noise at shared edge coordinates, so heights,
-  normals, and paint agree across borders with no stitching pass (pinned by
-  the `neighbour_chunks_share_seamless_edges` test).
+  normals, surface blends, and texture coordinates agree across borders with
+  no stitching pass (pinned by the `neighbour_chunks_share_seamless_edges`
+  test).
 - Persistent world chunks (`src/world_chunks.rs`) are the first step toward
   the planned Australia-scale editor, separate from those map-local demo
   tiles. `ChunkCoord` addresses a fixed 1 km square in a projected-metre
