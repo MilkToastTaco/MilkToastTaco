@@ -1,9 +1,7 @@
 //! `mtt_game3d` — Milk Toast Taco experimental 3D renderer.
 //!
-//! Proof-of-concept Bevy 3D window: one spinning cube on a ground plane
-//! under a shadow-casting directional light + ambient fill. It proves the
-//! 3D pipeline (meshes, materials, lights, shadows) works before any real
-//! gameplay gets built on top of it.
+//! Experimental Bevy 3D game: rolling terrain, a walker, a time-driven
+//! atmospheric sky, and a World Editor.
 //!
 //! Launched from the `mtt_launcher` ("Play (Experimental 3D)" button,
 //! which spawns the `mtt_game3d` binary), or directly via
@@ -11,13 +9,11 @@
 //!
 //! [`run`] composes everything for the thin `src/main.rs` binary entry.
 //!
-//! The demo window pairs the spinning cube with three systems:
-//! [`terrain`] (heightmap hills the sun + shadows prove out on),
-//! [`player`] (a WASD walker glued to those hills with a follow camera),
-//! and [`maps`] (the authored world both sample). [`editor`] opens an
-//! in-game sculpt panel over the top of it all.
+//! The window combines [`terrain`] (heightmap hills), [`player`] (a WASD
+//! walker and follow camera), [`time_of_day`] (the independent world clock),
+//! [`sky`] (atmosphere and sunlight), and [`maps`] (authored worlds).
+//! [`editor`] opens an in-game sculpt panel over the top of it all.
 
-use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::EguiPlugin;
@@ -25,7 +21,9 @@ use bevy_egui::EguiPlugin;
 use editor::{EditorPlugin, EditorState};
 use maps::MapsPlugin;
 use player::PlayerPlugin;
+use sky::SkyPlugin;
 use terrain::TerrainPlugin;
+use time_of_day::TimeOfDayPlugin;
 use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
 // The terrain + player + map + editor systems live in their own modules
@@ -36,25 +34,15 @@ pub mod editor;
 pub mod logging;
 pub mod maps;
 pub mod player;
+pub mod sky;
 pub mod terrain;
+pub mod time_of_day;
 pub mod world_coords;
 pub mod world_chunks;
 pub mod world_terrain;
 
 // How fast the demo cube spins (radians per second).
 const SPIN_SPEED: f32 = 1.0;
-// Sky-blue background (daylight `SkyBlue` #4196b8) so the window reads as
-// day instead of apocalypse-black. Bevy renders `ClearColor` wherever no
-// mesh covers the camera, so this one resource is the whole sky for now
-// (a gradient skybox / sun disc can replace it later without touching
-// anything else).
-const SKY_BLUE: Color = Color::srgb(
-    65.0 / 255.0,  // 0x41
-    150.0 / 255.0, // 0x96
-    184.0 / 255.0, // 0xB8
-);
-
-
 // Size of the demo cube (world units, 1x1x1).
 const CUBE_SIZE: f32 = 1.5;
 // Hover height of the demo cube: clears the default terrain peaks
@@ -77,34 +65,13 @@ fn spin_step(current: f32, speed: f32, dt: f32) -> f32 {
     (current + speed * dt) % std::f32::consts::TAU
 }
 
-// One-shot scene setup: shadow-casting sun, soft ambient fill, and the
-// spinning cube landmark. The ground comes from the `TerrainPlugin`
-// (heightmap hills) and the camera from the `PlayerPlugin` (follow cam) —
-// the cube's shadow lands on real landscape, which is the lighting proof
-// that matters.
+// One-shot scene setup for the spinning cube landmark. The sky and its
+// independent sun live in `sky`; terrain and camera have their own plugins.
 fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Sun: warm directional light with shadow maps on (the cube's shadow
-    // on the ground is the whole point of this demo).
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 3000.0,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        Transform::from_xyz(6.0, 10.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
-    // Ambient fill so shadowed faces read instead of going pitch black.
-    // (In Bevy 0.19 the scene-wide ambient is the `GlobalAmbientLight`
-    // resource; per-camera `AmbientLight` components override it.)
-    commands.insert_resource(GlobalAmbientLight {
-        color: Color::srgb(0.6, 0.7, 1.0),
-        brightness: 400.0,
-        ..default()
-    });
     // The star of the show: a warm-orange cube hovering over the hills.
     commands.spawn((
         SpinningCube,
@@ -154,13 +121,9 @@ fn quit_on_esc(
     }
 }
 
-// Entry point shared by the binary: 3D Bevy window (titled as the
-// experimental renderer) + authored map + terrain land + walker + demo
-// cube + spin + first/third-person cam + in-game sculpt editor +
-// Esc-to-quit. `--map=<id>` picks the world, `WASD`/arrows walk
-// (camera-relative), `Shift` sprints, `Space` jumps, click captures the
-// mouse for looking, `V` flips first/third person, `E` sculpts, `T`
-// regrows procedural land. Blocking — `main` is the only caller.
+// Entry point shared by the binary: experimental 3D window with authored
+// terrain, player, live atmosphere and time-of-day lighting, and the in-game
+// editor. Blocking — `main` is the only caller.
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let log_path = logging::path();
@@ -179,7 +142,7 @@ pub fn run() {
     );
     App::new()
         .insert_resource(world_settings)
-        .insert_resource(ClearColor(SKY_BLUE))
+        .insert_resource(ClearColor(Color::BLACK))
         .add_plugins(
             DefaultPlugins
                 .set(bevy::log::LogPlugin {
@@ -211,6 +174,8 @@ pub fn run() {
             WorldTerrainPlugin,
             TerrainPlugin,
             PlayerPlugin,
+            TimeOfDayPlugin,
+            SkyPlugin,
         ))
         .add_plugins((EguiPlugin::default(), EditorPlugin))
         .add_systems(Startup, setup_scene)

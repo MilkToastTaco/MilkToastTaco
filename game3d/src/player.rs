@@ -32,6 +32,7 @@ use crate::terrain::{HeightSource, Terrain};
 use crate::maps::TerrainHeights;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
+use crate::sky::atmosphere_camera_components;
 
 // Walk speed in world units per second.
 const WALK_SPEED: f32 = 6.0;
@@ -278,6 +279,7 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         FollowCamera,
         Camera3d::default(),
+        atmosphere_camera_components(),
         Transform::from_xyz(0.0, 10.0, 16.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }

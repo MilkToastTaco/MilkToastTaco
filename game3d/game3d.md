@@ -4,11 +4,17 @@
   button spawns `target/{debug,release}/mtt_game3d(.exe)` with no args
   (it takes none yet; shows a friendly status if the binary isn't built).
 - Or run directly: `cargo run -p mtt_game3d`
-- Current state is a lighting proof-of-concept, not a game yet: one warm
-  spinning cube (`src/lib.rs`: `setup_scene` + `spin_cube`) hovering over
-  rolling heightmap hills, lit by a shadow-casting directional sun plus a
-  cool ambient fill (`GlobalAmbientLight`). The cube's shadow on real
-  landscape is the proof the 3D lighting pipeline is live.
+- Current state is an experimental 3D game: a warm spinning cube and walker
+  over rolling hills, with Bevy's physically based Earth atmosphere, a moving
+  shadow-casting sun, and ambient light that changes from day through twilight
+  to night. Press `L` for the Lighting panel to set the time, pause or resume
+  the cycle, and choose how long an in-game day lasts.
+- `src/time_of_day.rs` owns the independent `TimeOfDay` resource and clock
+  plugin. Sky and future systems can read the clock without depending on the
+  atmosphere or lighting implementation.
+- `src/sky.rs` creates the atmospheric scattering medium, sun, and lighting
+  controls. The player's camera uses Bevy's atmosphere settings and
+  environment-map lighting; clouds are not part of this first pass.
 - Spin math is pure + tested (`spin_step`: speed * dt with TAU wrap, so
   long sessions never drift); the system stores the angle in a `SpinAngle`
   component so rendering always goes through that one helper.
@@ -96,7 +102,8 @@
 - Controls: `--map=<id>` picks the world, `WASD`/arrows walk
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `V` flips first/third
-  person (first is the default), `E` opens the World Editor, `Esc` frees the
+  person (first is the default), `L` opens the Lighting panel, `E` opens the
+  World Editor, `Esc` frees the
   mouse first, then closes the editor, then quits, `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
