@@ -26,13 +26,14 @@ use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 
 use crate::editor::EditorState;
-use crate::terrain::{HeightSource, Terrain};
 use crate::maps::TerrainHeights;
+use crate::sky::atmosphere_camera_components;
+use crate::terrain::{HeightSource, Terrain};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
-use crate::sky::atmosphere_camera_components;
 
 // Walk speed in world units per second.
 const WALK_SPEED: f32 = 6.0;
@@ -221,15 +222,9 @@ impl Plugin for PlayerPlugin {
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
                 Update,
-                (
-                    toggle_camera_mode,
-                    lock_cursor,
-                    look_player,
-                    move_player,
-                    follow_camera,
-                )
-                    .chain(),
+                (toggle_camera_mode, look_player, move_player, follow_camera).chain(),
             );
+        app.add_systems(EguiPrimaryContextPass, lock_cursor);
     }
 }
 
@@ -310,6 +305,7 @@ fn toggle_camera_mode(
 fn lock_cursor(
     mouse: Res<ButtonInput<MouseButton>>,
     editor: Res<EditorState>,
+    mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Ok(mut cursor) = cursors.single_mut() else {
@@ -320,7 +316,11 @@ fn lock_cursor(
         cursor.visible = true;
         return;
     }
-    if mouse.just_pressed(MouseButton::Left) {
+    let pointer_busy = contexts
+        .ctx_mut()
+        .map(|ctx| ctx.egui_wants_pointer_input())
+        .unwrap_or(true);
+    if mouse.just_pressed(MouseButton::Left) && !pointer_busy {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }
