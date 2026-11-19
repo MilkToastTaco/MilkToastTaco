@@ -32,6 +32,7 @@ use crate::editor::EditorState;
 use crate::maps::TerrainHeights;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{DensityVolume, HeightSource, Terrain};
+use crate::vehicle::{Driving, Vehicle, VehicleState};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -62,7 +63,7 @@ const PITCH_LIMIT: f32 = 1.45;
 const BODY_RADIUS: f32 = 0.4;
 const BODY_LENGTH: f32 = 1.0;
 // Feet rest on the terrain, so the capsule centre hovers half its height.
-const STAND_OFFSET: f32 = BODY_LENGTH * 0.5 + BODY_RADIUS;
+pub(crate) const STAND_OFFSET: f32 = BODY_LENGTH * 0.5 + BODY_RADIUS;
 // Keep this far from the world edge so you can't leave the land.
 const EDGE_MARGIN: f32 = 1.0;
 // Player paint: bright blue (reads against green hills + orange cube).
@@ -80,7 +81,7 @@ struct PlayerHeading(f32);
 /// Live velocity of the walker: `x/z` steer across the land, `y` is the
 /// vertical (jump/gravity) speed. Smoothed every frame, never snapped.
 #[derive(Component, Default)]
-struct PlayerVelocity(Vec3);
+pub(crate) struct PlayerVelocity(pub(crate) Vec3);
 
 /// Marker on the camera so follow + editor systems find it.
 #[derive(Component)]
@@ -222,7 +223,14 @@ impl Plugin for PlayerPlugin {
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
                 Update,
-                (toggle_camera_mode, look_player, move_player, follow_camera).chain(),
+                (
+                    toggle_camera_mode,
+                    look_player,
+                    move_player,
+                    crate::vehicle::drive_vehicles,
+                    follow_camera,
+                )
+                    .chain(),
             );
         app.add_systems(EguiPrimaryContextPass, lock_cursor);
     }
@@ -288,9 +296,10 @@ fn spawn_camera(mut commands: Commands) {
 fn toggle_camera_mode(
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
+    driving: Res<Driving>,
     mut mode: ResMut<CameraMode>,
 ) {
-    if editor.open || !keys.just_pressed(KeyCode::KeyV) {
+    if editor.open || driving.vehicle.is_some() || !keys.just_pressed(KeyCode::KeyV) {
         return;
     }
     *mode = match *mode {
@@ -335,10 +344,12 @@ fn lock_cursor(
 fn look_player(
     mut motion: MessageReader<MouseMotion>,
     editor: Res<EditorState>,
+    driving: Res<Driving>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<LookAngles>,
 ) {
-    if editor.open {
+    if editor.open || driving.vehicle.is_some() {
+        for _ in motion.read() {}
         return;
     }
     let locked = cursors
@@ -368,14 +379,15 @@ fn move_player(
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
     editor: Res<EditorState>,
     look: Res<LookAngles>,
+    driving: Res<Driving>,
     mode: Res<CameraMode>,
     mut players: Query<
         (&mut Transform, &mut PlayerHeading, &mut PlayerVelocity),
         With<Player>,
     >,
 ) {
-    // Frozen while the editor is open (the orbit rig owns movement then).
-    if editor.open {
+    // Frozen while the editor or a vehicle owns movement.
+    if editor.open || driving.vehicle.is_some() {
         return;
     }
     let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
@@ -476,18 +488,41 @@ fn move_player(
 // — FPS views must be tight), third-person booms trail behind the look
 // direction with exponential damping. The body hides in first person so
 // you never stare at the inside of your own head.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn follow_camera(
     time: Res<Time>,
     players: Query<&Transform, With<Player>>,
     editor: Res<EditorState>,
     mode: Res<CameraMode>,
     look: Res<LookAngles>,
+    driving: Res<Driving>,
+    vehicles: Query<
+        (&Transform, &VehicleState),
+        (With<Vehicle>, Without<Player>, Without<FollowCamera>),
+    >,
     mut cameras: Query<&mut Transform, (With<FollowCamera>, Without<Player>)>,
     mut bodies: Query<&mut Visibility, With<Player>>,
 ) {
     // Yields to the editor's orbit rig while open.
     if editor.open {
+        return;
+    }
+    if let Some(vehicle) = driving.vehicle {
+        for mut visibility in bodies.iter_mut() {
+            *visibility = Visibility::Hidden;
+        }
+        if let Ok((body, state)) = vehicles.get(vehicle) {
+            let forward = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z;
+            let goal = body.translation - forward * 8.0 + Vec3::Y * 4.0;
+            let target = body.translation + forward * 2.0 + Vec3::Y;
+            let weight = damp_factor(5.0, time.delta_secs());
+            for mut cam in cameras.iter_mut() {
+                cam.translation = cam.translation.lerp(goal, weight);
+                let desired =
+                    Transform::from_translation(cam.translation).looking_at(target, Vec3::Y);
+                cam.rotation = cam.rotation.slerp(desired.rotation, weight);
+            }
+        }
         return;
     }
     let Some(body) = players.iter().next() else {

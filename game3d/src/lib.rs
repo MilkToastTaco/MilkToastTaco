@@ -24,6 +24,7 @@ use player::PlayerPlugin;
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
 use time_of_day::TimeOfDayPlugin;
+use vehicle::VehiclePlugin;
 use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
 // The terrain + player + map + editor systems live in their own modules
@@ -37,6 +38,7 @@ pub mod player;
 pub mod sky;
 pub mod terrain;
 pub mod time_of_day;
+pub mod vehicle;
 pub mod world_coords;
 pub mod world_chunks;
 pub mod world_terrain;
@@ -174,6 +176,7 @@ pub fn run() {
             WorldTerrainPlugin,
             TerrainPlugin,
             PlayerPlugin,
+            VehiclePlugin,
             TimeOfDayPlugin,
             SkyPlugin,
         ))

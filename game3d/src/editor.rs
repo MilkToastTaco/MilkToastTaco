@@ -289,6 +289,7 @@ impl Plugin for EditorPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 (
+                    crate::vehicle::interact_vehicle,
                     toggle_editor,
                     sculpt_system,
                     orbit_camera_system,
@@ -296,13 +297,14 @@ impl Plugin for EditorPlugin {
                     undo_system,
                     rebuild_pending_density_meshes,
                     editor_panel,
+                    crate::vehicle::vehicle_hint,
                 )
                     .chain(),
             );
     }
 }
 
-// `E` opens/closes the editor (ignored while typing in the panel).
+// `E` away from vehicles or `F2` opens/closes the editor, except while typing.
 // Opening bakes noise land into a working grid so there is always
 // something sculptable; the orbit rig starts over the walker.
 #[allow(clippy::too_many_arguments)]
@@ -315,6 +317,7 @@ fn toggle_editor(
     config: Res<TerrainConfig>,
     def: Res<MapDef>,
     world_settings: Option<Res<WorldTerrainSettings>>,
+    driving: Res<crate::vehicle::Driving>,
     players: Query<&Transform, With<Player>>,
 ) {
     let typing = contexts
@@ -323,7 +326,9 @@ fn toggle_editor(
         .unwrap_or(false);
     if world_settings.is_some_and(|settings| settings.enabled)
         || typing
-        || !keys.just_pressed(KeyCode::KeyE)
+        || !(keys.just_pressed(KeyCode::F2)
+            || (keys.just_pressed(KeyCode::KeyE) && !driving.interaction_handled))
+        || driving.vehicle.is_some()
     {
         return;
     }

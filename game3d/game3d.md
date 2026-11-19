@@ -102,12 +102,15 @@
 - Controls: `--map=<id>` picks the world, `WASD`/arrows walk
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `V` flips first/third
-  person (first is the default), `L` opens the Lighting panel, `E` opens the
-  World Editor, `Esc` frees the
+  person (first is the default), `L` opens the Lighting panel, `E` enters
+  a nearby vehicle or opens the World Editor away from vehicles; `F2`
+  also opens the editor. In a vehicle, `W` accelerates, `S` brakes and
+  reverses, `A`/`D` steer, and `E` exits after stopping. `Esc` frees the
   mouse first, then closes the editor, then quits, `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
-- World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `E`,
+- World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`
+  (or `E` away from a vehicle),
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere
   brushes, plus raise / lower / flatten / smooth / roughen surface tools
@@ -136,6 +139,14 @@
   camera-relative. All the math (wish dir, camera-relative steering,
   acceleration, gravity/landing, look angles, bounds, turning with wrap,
   camera damping) is pure + tested.
+- Vehicle (`src/vehicle.rs`): a starter shape-based car spawns near the
+  walker. Entering hides the walker and eases the camera behind the car;
+  leaving restores the previous on-foot camera mode. Four independent wheel
+  positions sample the terrain and drive a damped body suspension, tilt,
+  steering and wheel animation. Driving is a kinematic prototype rather than
+  rigid-body physics: it does not yet collide with props, simulate tyre
+  forces or drive through caves. See `docs/vehicle_3d.md` for tuning and
+  limitations.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Diagnostics from game3d systems and Bevy are timestamped and appended to

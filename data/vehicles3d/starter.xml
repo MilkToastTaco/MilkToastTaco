@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Prototype vehicle dimensions are metres; speeds and acceleration use seconds. -->
+<vehicle wheelbase="2.7" track="1.6" wheel_radius="0.38"
+         acceleration="7.0" braking="12.0" reverse_speed="7.0" top_speed="25.0"
+         steering_degrees="32.0" spring_frequency="3.0" spring_damping="0.8" />
