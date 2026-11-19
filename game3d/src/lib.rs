@@ -18,6 +18,7 @@ use bevy::prelude::*;
 use avian3d::prelude::PhysicsPlugins;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::EguiPlugin;
+use std::path::{Path, PathBuf};
 
 use editor::{EditorPlugin, EditorState};
 use maps::MapsPlugin;
@@ -125,6 +126,19 @@ fn quit_on_esc(
     }
 }
 
+// Bevy resolves relative asset directories from the executable, not the CWD.
+fn resolve_assets_dir(cwd: &Path, exe_dir: &Path, manifest_dir: &Path) -> PathBuf {
+    for start in [cwd, exe_dir] {
+        for parent in start.ancestors() {
+            let candidate = parent.join("assets");
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
+    }
+    manifest_dir.parent().unwrap_or(manifest_dir).join("assets")
+}
+
 // Entry point shared by the binary: experimental 3D window with authored
 // terrain, player, live atmosphere and time-of-day lighting, and the in-game
 // editor. Blocking — `main` is the only caller.
@@ -144,6 +158,13 @@ pub fn run() {
         "startup",
         &format!("Writing Markdown diagnostics to {}", log_path.display()),
     );
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    let exe = std::env::current_exe().unwrap_or_else(|_| cwd.clone());
+    let assets = resolve_assets_dir(
+        &cwd,
+        exe.parent().unwrap_or(&cwd),
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+    );
     App::new()
         .insert_resource(world_settings)
         .insert_resource(Time::<Fixed>::from_hz(120.0))
@@ -161,7 +182,7 @@ pub fn run() {
                 })
                 // 3D assets live in the repository-level assets folder.
                 .set(bevy::asset::AssetPlugin {
-                    file_path: "../assets".to_string(),
+                    file_path: assets.to_string_lossy().into_owned(),
                     ..default()
                 })
                 .set(WindowPlugin {
@@ -199,6 +220,15 @@ fn log_game_ready() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asset_resolver_finds_repo_from_external_executable() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = manifest.parent().unwrap();
+        let missing = root.join("nonexistent-asset-test-location");
+        assert_eq!(resolve_assets_dir(&missing, &missing, manifest), root.join("assets"));
+        assert_eq!(resolve_assets_dir(manifest, &missing, manifest), root.join("assets"));
+    }
 
     // Spin advances proportionally to speed * dt.
     #[test]

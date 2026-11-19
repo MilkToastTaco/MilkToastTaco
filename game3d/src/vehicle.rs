@@ -17,6 +17,9 @@ use crate::world_terrain::WorldTerrainSettings;
 const ENTRY_DISTANCE: f32 = 3.2;
 const REST_HEIGHT: f32 = 0.85;
 const SUSPENSION_TRAVEL: f32 = 0.35;
+const WHEEL_MODEL: &str = "3D/vehicles/parts/mtt_wheel1.glb";
+// The authored wheel's radius is approximately 0.9513 m; its axle is Z.
+const WHEEL_MODEL_RADIUS: f32 = 0.9513;
 
 #[derive(Resource, Default)]
 pub struct Driving {
@@ -170,11 +173,17 @@ fn wheel_offset(config: &VehicleConfig, index: usize) -> Vec3 {
     )
 }
 
+fn wheel_model_transform(radius: f32) -> Transform {
+    Transform::from_rotation(Quat::from_rotation_y(FRAC_PI_2))
+        .with_scale(Vec3::splat(radius / WHEEL_MODEL_RADIUS))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_vehicle(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
     config: Res<VehicleConfig>,
     heights: Res<TerrainHeights>,
     density: Option<Res<DensityVolume>>,
@@ -197,7 +206,6 @@ fn spawn_vehicle(
             .unwrap_or_else(|| heights.height(0.0, 0.0))
     };
     let body_material = materials.add(Color::srgb(0.75, 0.12, 0.08));
-    let wheel_material = materials.add(Color::srgb(0.035, 0.035, 0.04));
     let body_mesh = meshes.add(Cuboid::new(
         config.track + 0.25,
         0.65,
@@ -208,7 +216,7 @@ fn spawn_vehicle(
         0.7,
         config.wheelbase * 0.48,
     ));
-    let wheel_mesh = meshes.add(Cylinder::new(config.wheel_radius, 0.28));
+    let wheel_scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(WHEEL_MODEL));
     commands
         .spawn((
             Vehicle,
@@ -241,13 +249,18 @@ fn spawn_vehicle(
                 Transform::from_xyz(0.0, 0.65, 0.15),
             ));
             for index in 0..4 {
-                parent.spawn((
-                    Wheel { index },
-                    Mesh3d(wheel_mesh.clone()),
-                    MeshMaterial3d(wheel_material.clone()),
-                    Transform::from_translation(wheel_offset(&config, index) - Vec3::Y * 0.45)
-                        .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
-                ));
+                parent
+                    .spawn((
+                        Wheel { index },
+                        Transform::from_translation(wheel_offset(&config, index) - Vec3::Y * 0.45),
+                        Visibility::default(),
+                    ))
+                    .with_children(|wheel| {
+                        wheel.spawn((
+                            WorldAssetRoot(wheel_scene.clone()),
+                            wheel_model_transform(config.wheel_radius),
+                        ));
+                    });
             }
         });
 }
@@ -390,9 +403,8 @@ fn animate_wheels(
         let offset = wheel_offset(&config, wheel.index);
         transform.translation = offset - Vec3::Y * state.wheel_lengths[wheel.index];
         let steer = if wheel.index < 2 { state.steering } else { 0.0 };
-        transform.rotation = Quat::from_rotation_y(steer)
-            * Quat::from_rotation_x(-state.wheel_spin)
-            * Quat::from_rotation_z(FRAC_PI_2);
+        transform.rotation =
+            Quat::from_rotation_y(steer) * Quat::from_rotation_x(-state.wheel_spin);
     }
 }
 
@@ -716,5 +728,19 @@ mod tests {
         assert!(wheel_offset(&config, 0).x < 0.0);
         assert!(wheel_offset(&config, 3).z > 0.0);
         assert!(wheel_offset(&config, 3).x > 0.0);
+    }
+
+    #[test]
+    fn wheel_model_axle_and_radius_match_physics() {
+        let radius = VehicleConfig::default().wheel_radius;
+        let transform = wheel_model_transform(radius);
+        assert!((transform.rotation * Vec3::Z - Vec3::X).length() < 1e-5);
+        assert!((transform.scale.x * WHEEL_MODEL_RADIUS - radius).abs() < 1e-6);
+        let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("assets")
+            .join(WHEEL_MODEL);
+        assert!(model.is_file(), "missing wheel model: {}", model.display());
     }
 }

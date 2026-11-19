@@ -71,6 +71,8 @@
 - [x] Add Volumetric editing (Via the world editor) + Volumetric persistance (Save and load actual density fields instead of converting back into height grids.) — done: the map editor has 3D Add/Carve brushes and persists canonical density fields; legacy heightmaps remain loadable, with a projected CSV kept for compatibility.
 - [ ] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.
 - [ ] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.)
+- [ ] Make the vehicles steering not so instant. Right now it goes from 0% -> 100% turn in an instant. it should be more gradual.
+- [ ] Add a button for unflipping the vehicle. (Rights it)
 
 
 ## Misc (Rust):
