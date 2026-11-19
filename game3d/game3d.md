@@ -123,6 +123,8 @@
   up to two background tasks extract tile snapshots, and repeat edits are
   coalesced until the newest terrain has been rendered, including after the
   editor closes. Repeated samples and tiles are deduplicated in stroke undo.
+  Terrain collision is also rebuilt in the background; physics stays paused
+  after closing until the outstanding editor changes have caught up.
   `Ctrl+Z` re-meshes only tiles touched by that stroke (25 deep).
   "Save as new map" and
   two-click overwrite store the density field and objects, plus a compatible

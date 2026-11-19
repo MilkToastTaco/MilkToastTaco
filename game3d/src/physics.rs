@@ -1,25 +1,54 @@
 //! Static collision meshes track the rendered terrain, including editor rebuilds.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use avian3d::prelude::*;
-use bevy::asset::{AssetEvent, AssetId};
+use bevy::asset::{AssetEvent, AssetEventSystems, AssetId};
 use bevy::prelude::*;
+use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
-use crate::editor::EditorState;
+use crate::editor::{EditorState, TerrainMeshTasks};
 use crate::terrain::{TerrainChunk, TerrainConfig};
 use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
-#[derive(Component)]
-struct TerrainColliderSynced;
+const MAX_COLLIDER_TASKS: usize = 2;
+
+#[derive(Resource)]
+struct TerrainColliderTasks {
+    tracked: HashMap<Entity, AssetId<Mesh>>,
+    pending: VecDeque<Entity>,
+    queued: HashSet<Entity>,
+    active: HashMap<Entity, ColliderTask>,
+    waiting_for_editor: bool,
+    idle_frames: u8,
+}
+
+impl Default for TerrainColliderTasks {
+    fn default() -> Self {
+        Self {
+            tracked: HashMap::new(),
+            pending: VecDeque::new(),
+            queued: HashSet::new(),
+            active: HashMap::new(),
+            waiting_for_editor: true,
+            idle_frames: 0,
+        }
+    }
+}
+
+struct ColliderTask {
+    mesh: AssetId<Mesh>,
+    task: Task<Option<Collider>>,
+}
 
 pub struct TerrainPhysicsPlugin;
 
 impl Plugin for TerrainPhysicsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_boundary_walls)
-            .add_systems(Update, sync_terrain_colliders)
+        app.init_resource::<TerrainColliderTasks>()
+            .add_systems(Startup, spawn_boundary_walls)
+            .add_systems(PostUpdate, sync_terrain_colliders.after(AssetEventSystems))
             .add_systems(
                 FixedPostUpdate,
                 pause_for_editor.before(PhysicsSystems::First),
@@ -27,23 +56,29 @@ impl Plugin for TerrainPhysicsPlugin {
     }
 }
 
-fn pause_for_editor(editor: Res<EditorState>, mut time: ResMut<Time<Physics>>) {
-    if editor.open {
+fn pause_for_editor(
+    editor: Res<EditorState>,
+    tasks: Res<TerrainColliderTasks>,
+    mut time: ResMut<Time<Physics>>,
+) {
+    if editor.open || tasks.waiting_for_editor {
         time.pause();
     } else {
         time.unpause();
     }
 }
 
-#[allow(clippy::type_complexity)]
+// Coalesce updates per entity while keeping an old collider until its replacement
+// is ready. Completed snapshots are discarded if a newer edit is already queued.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_terrain_colliders(
     mut commands: Commands,
     mut events: MessageReader<AssetEvent<Mesh>>,
     meshes: Res<Assets<Mesh>>,
-    terrain: Query<
-        (Entity, &Mesh3d, Has<TerrainColliderSynced>),
-        Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>,
-    >,
+    mut tasks: ResMut<TerrainColliderTasks>,
+    editor: Res<EditorState>,
+    mesh_tasks: Res<TerrainMeshTasks>,
+    terrain: Query<(Entity, &Mesh3d), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
 ) {
     let changed: HashSet<AssetId<Mesh>> = events
         .read()
@@ -54,26 +89,92 @@ fn sync_terrain_colliders(
             _ => None,
         })
         .collect();
-    for (entity, handle, synced) in &terrain {
-        if synced && !changed.contains(&handle.0.id()) {
+    let live: HashSet<Entity> = terrain.iter().map(|(entity, _)| entity).collect();
+    tasks.tracked.retain(|entity, _| live.contains(entity));
+    tasks.active.retain(|entity, _| live.contains(entity));
+    tasks.pending.retain(|entity| live.contains(entity));
+    tasks.queued.retain(|entity| live.contains(entity));
+    for (entity, handle) in &terrain {
+        let id = handle.0.id();
+        if tasks.tracked.insert(entity, id) != Some(id) || changed.contains(&id) {
+            if tasks.queued.insert(entity) {
+                tasks.pending.push_back(entity);
+            }
+            if meshes.get(id).is_none_or(|mesh| mesh.count_vertices() == 0) {
+                commands.entity(entity).remove::<Collider>();
+            }
+        }
+    }
+
+    let mut completed = Vec::new();
+    for (entity, job) in &mut tasks.active {
+        if let Some(result) = future::block_on(future::poll_once(&mut job.task)) {
+            completed.push((*entity, job.mesh, result));
+        }
+    }
+    for (entity, mesh, result) in completed {
+        tasks.active.remove(&entity);
+        if tasks.queued.contains(&entity)
+            || tasks.tracked.get(&entity) != Some(&mesh)
+            || meshes.get(mesh).is_none()
+        {
             continue;
         }
-        let mut entity = commands.entity(entity);
-        let Some(mesh) = meshes.get(&handle.0) else {
+        if let Some(collider) = result {
+            commands
+                .entity(entity)
+                .insert((RigidBody::Static, collider));
+        } else {
+            crate::logging::error("physics", "Could not create terrain collider from mesh");
+            commands.entity(entity).remove::<Collider>();
+        }
+    }
+    // At most one job per entity, and at most two expensive builds at once.
+    while !editor.sculpting && tasks.active.len() < MAX_COLLIDER_TASKS {
+        let Some(index) = tasks
+            .pending
+            .iter()
+            .position(|entity| !tasks.active.contains_key(entity))
+        else {
+            break;
+        };
+        let entity = tasks.pending.remove(index).unwrap();
+        tasks.queued.remove(&entity);
+        let Ok((_, handle)) = terrain.get(entity) else {
+            continue;
+        };
+        let id = handle.0.id();
+        let Some(mesh) = meshes.get(id) else {
             crate::logging::warning(
                 "physics",
                 "Terrain mesh is unavailable; removing its collider",
             );
-            entity.remove::<Collider>().insert(TerrainColliderSynced);
+            commands.entity(entity).remove::<Collider>();
             continue;
         };
         if mesh.count_vertices() == 0 {
-            entity.remove::<Collider>().insert(TerrainColliderSynced);
-        } else if let Some(collider) = Collider::trimesh_from_mesh(mesh) {
-            entity.insert((RigidBody::Static, collider, TerrainColliderSynced));
+            commands.entity(entity).remove::<Collider>();
+            continue;
+        }
+        let snapshot = mesh.clone();
+        let task = AsyncComputeTaskPool::get()
+            .spawn(async move { Collider::trimesh_from_mesh(&snapshot) });
+        tasks.active.insert(entity, ColliderTask { mesh: id, task });
+    }
+
+    // Wait for the final editor mesh asset events before resuming the car.
+    // Ordinary runtime deformation keeps physics running against the last collider.
+    if editor.open {
+        tasks.waiting_for_editor = true;
+        tasks.idle_frames = 0;
+    } else if tasks.waiting_for_editor {
+        if mesh_tasks.is_busy(&editor) || !tasks.pending.is_empty() || !tasks.active.is_empty() {
+            tasks.idle_frames = 0;
         } else {
-            crate::logging::error("physics", "Could not create terrain collider from mesh");
-            entity.remove::<Collider>().insert(TerrainColliderSynced);
+            tasks.idle_frames = tasks.idle_frames.saturating_add(1);
+            if tasks.idle_frames >= 2 {
+                tasks.waiting_for_editor = false;
+            }
         }
     }
 }
@@ -166,10 +267,13 @@ mod tests {
             PhysicsPlugins::default(),
         ))
         .init_asset::<Mesh>()
+        .init_resource::<EditorState>()
+        .init_resource::<TerrainMeshTasks>()
+        .init_resource::<TerrainColliderTasks>()
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 60.0,
         )))
-        .add_systems(Update, sync_terrain_colliders);
+        .add_systems(PostUpdate, sync_terrain_colliders.after(AssetEventSystems));
         let handle = app
             .world_mut()
             .resource_mut::<Assets<Mesh>>()
@@ -181,16 +285,18 @@ mod tests {
         ));
         app.finish();
         app.cleanup();
-        for _ in 0..10 {
+        for _ in 0..120 {
             app.update();
+            std::thread::sleep(Duration::from_millis(1));
         }
         assert!((ray_distance(&mut app).unwrap() - 9.5).abs() < 0.05);
         *app.world_mut()
             .resource_mut::<Assets<Mesh>>()
             .get_mut(&handle)
             .unwrap() = Mesh::from(Cuboid::new(4.0, 4.0, 4.0));
-        for _ in 0..10 {
+        for _ in 0..120 {
             app.update();
+            std::thread::sleep(Duration::from_millis(1));
         }
         assert!((ray_distance(&mut app).unwrap() - 8.0).abs() < 0.05);
         app.world_mut()
@@ -200,6 +306,177 @@ mod tests {
             app.update();
         }
         assert!(ray_distance(&mut app).is_none());
+    }
+
+    #[test]
+    fn stale_collider_jobs_are_coalesced_and_never_installed() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_resource::<EditorState>()
+            .init_resource::<TerrainMeshTasks>()
+            .init_resource::<TerrainColliderTasks>()
+            .add_systems(PostUpdate, sync_terrain_colliders.after(AssetEventSystems));
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::new(4.0, 1.0, 4.0));
+        let entity = app
+            .world_mut()
+            .spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(handle.clone())))
+            .id();
+        app.finish();
+        app.cleanup();
+        app.update();
+        let (send, receive) = std::sync::mpsc::channel();
+        let old_mesh = Mesh::from(Cuboid::new(4.0, 1.0, 4.0));
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            receive.recv().unwrap();
+            Collider::trimesh_from_mesh(&old_mesh)
+        });
+        app.world_mut()
+            .resource_mut::<TerrainColliderTasks>()
+            .active
+            .insert(
+                entity,
+                ColliderTask {
+                    mesh: handle.id(),
+                    task,
+                },
+            );
+        for height in [2.0, 4.0] {
+            *app.world_mut()
+                .resource_mut::<Assets<Mesh>>()
+                .get_mut(&handle)
+                .unwrap() = Mesh::from(Cuboid::new(4.0, height, 4.0));
+            app.update();
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<TerrainColliderTasks>().pending.len(),
+            1
+        );
+        send.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !app
+            .world()
+            .resource::<TerrainColliderTasks>()
+            .pending
+            .is_empty()
+        {
+            app.update();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            app.world().get::<Collider>(entity).is_none(),
+            "stale collider was installed"
+        );
+        while !app
+            .world()
+            .resource::<TerrainColliderTasks>()
+            .active
+            .is_empty()
+        {
+            app.update();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.world().get::<Collider>(entity).is_some());
+
+        let (send, receive) = std::sync::mpsc::channel();
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            receive.recv().unwrap();
+            Collider::trimesh_from_mesh(&Mesh::from(Cuboid::new(4.0, 4.0, 4.0)))
+        });
+        app.world_mut()
+            .resource_mut::<TerrainColliderTasks>()
+            .active
+            .insert(
+                entity,
+                ColliderTask {
+                    mesh: handle.id(),
+                    task,
+                },
+            );
+        app.world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .remove(handle.id());
+        app.update();
+        app.update();
+        assert!(app.world().get::<Collider>(entity).is_none());
+        send.send(()).unwrap();
+        while !app
+            .world()
+            .resource::<TerrainColliderTasks>()
+            .active
+            .is_empty()
+        {
+            app.update();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.world().get::<Collider>(entity).is_none());
+    }
+
+    #[test]
+    fn editor_defers_builds_and_waits_for_colliders_before_resuming() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_resource::<EditorState>()
+            .init_resource::<TerrainMeshTasks>()
+            .init_resource::<TerrainColliderTasks>()
+            .add_systems(PostUpdate, sync_terrain_colliders.after(AssetEventSystems));
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Cuboid::new(4.0, 1.0, 4.0));
+        app.world_mut()
+            .spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(handle)));
+        app.finish();
+        app.cleanup();
+        {
+            let mut editor = app.world_mut().resource_mut::<EditorState>();
+            editor.open = true;
+            editor.sculpting = true;
+        }
+        app.update();
+        assert_eq!(
+            app.world().resource::<TerrainColliderTasks>().pending.len(),
+            1
+        );
+        assert!(app
+            .world()
+            .resource::<TerrainColliderTasks>()
+            .active
+            .is_empty());
+        {
+            let mut editor = app.world_mut().resource_mut::<EditorState>();
+            editor.open = false;
+            editor.sculpting = false;
+        }
+        app.update();
+        assert!(
+            app.world()
+                .resource::<TerrainColliderTasks>()
+                .waiting_for_editor
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while app
+            .world()
+            .resource::<TerrainColliderTasks>()
+            .waiting_for_editor
+        {
+            app.update();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app
+            .world()
+            .resource::<TerrainColliderTasks>()
+            .active
+            .is_empty());
     }
 
     #[test]
@@ -213,6 +490,10 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .init_resource::<EditorState>()
+        .insert_resource(TerrainColliderTasks {
+            waiting_for_editor: false,
+            ..default()
+        })
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
             1.0 / 60.0,
         )))

@@ -7,10 +7,18 @@ not add physics to the 2D game.
 
 Map and persistent-world terrain colliders are generated from the same
 Surface Nets meshes used for rendering. When an editor job or terrain
-regeneration replaces a mesh, the collider is rebuilt after the asset change;
-empty chunks have no collider. Physics pauses while the World Editor is open
-and resumes when it closes. Background mesh jobs may finish after closing,
-so their colliders update as each new mesh becomes available.
+regeneration replaces a mesh, collider construction runs on up to two
+background tasks. Updates for the same chunk are coalesced, and an older
+result cannot replace a newer mesh. Empty or removed meshes lose their
+colliders. Physics pauses while the World Editor is open and remains paused
+after closing until pending terrain meshes and colliders have caught up.
+Collider builds are deferred during a brush stroke to leave more time for
+interactive editing.
+
+Outside the editor, physics continues against the last completed collider
+while an updated one is built; collision therefore trails the visible terrain
+briefly. This also applies to future runtime deformation, which must account
+for that delay rather than assuming instantaneous collision updates.
 
 Map marker cubes have static box colliders. Invisible walls bound maps and
 the exposed edges of loaded persistent chunks, while shared edges stay

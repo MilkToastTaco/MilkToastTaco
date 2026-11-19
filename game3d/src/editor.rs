@@ -100,8 +100,14 @@ impl Default for EditorState {
 }
 
 #[derive(Resource, Default)]
-struct TerrainMeshTasks {
+pub(crate) struct TerrainMeshTasks {
     active: HashMap<IVec2, MeshTask>,
+}
+
+impl TerrainMeshTasks {
+    pub(crate) fn is_busy(&self, state: &EditorState) -> bool {
+        !self.active.is_empty() || !state.pending_meshes.is_empty()
+    }
 }
 
 struct MeshTask {
@@ -274,11 +280,8 @@ pub fn dirty_chunks(config: &TerrainConfig, center: Vec2, radius: f32) -> Vec<IV
     out
 }
 
-/// Bevy glue: toggle, sculpt, orbit, ring, undo, panel. Everything runs
-/// chained in `EguiPrimaryContextPass` (never `Update`): bevy_egui only
-/// honours context calls inside its pass — drawing or even touching the
-/// context from `Update` panics on unapplied texture deltas (house rule,
-/// same as the 2D editor).
+/// Bevy glue: context-dependent editor systems run in the egui pass.
+/// Background mesh results are applied in Update before asset events flush.
 pub struct EditorPlugin;
 
 impl Plugin for EditorPlugin {
@@ -286,6 +289,7 @@ impl Plugin for EditorPlugin {
         app.init_resource::<EditorState>()
             .init_resource::<UndoStack>()
             .init_resource::<TerrainMeshTasks>()
+            .add_systems(Update, rebuild_pending_density_meshes)
             .add_systems(
                 EguiPrimaryContextPass,
                 (
@@ -295,7 +299,6 @@ impl Plugin for EditorPlugin {
                     orbit_camera_system,
                     draw_brush_marker,
                     undo_system,
-                    rebuild_pending_density_meshes,
                     editor_panel,
                     crate::vehicle::vehicle_hint,
                 )
