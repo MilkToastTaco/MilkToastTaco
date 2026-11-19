@@ -4,10 +4,12 @@ The starter car appears near the player in both map and persistent-world
 mode. Walk close and press **E** to enter; the walker is hidden and the
 camera eases behind the car. **W/S** accelerate and brake/reverse, **A/D**
 steer, and the arrow keys also work. Stop before pressing **E** to exit.
+While driving, press **R** or click **Right vehicle (R)** to lift the car
+upright and stop its motion. Press **Esc** first if the mouse is captured.
 The previous first/third-person walking camera mode is retained.
 
-**E** still opens the World Editor away from a car; **F2** opens it even
-when standing close to one. Exit the car before opening the editor.
+**F2** is the only World Editor shortcut. Exit the car before opening it;
+**E** is reserved for entering and exiting vehicles.
 
 `data/vehicles3d/starter.xml` controls wheelbase, track, wheel radius,
 acceleration, braking, speed limits, steering lock, suspension frequency
@@ -22,6 +24,10 @@ forces act at each contact. Gravity, collisions, and the resulting body
 pitch, roll and torque are solved by Avian. The visible wheels steer, rotate
 and move with suspension travel, but are not independent rigid bodies.
 The unoccupied car applies a parking brake.
+At startup the car is placed above the highest sampled terrain under its
+footprint and settles onto its suspension. Righting it uses nearby collision
+surfaces and preserves its horizontal heading; space is still required above
+and around the vehicle.
 
 Terrain colliders follow the rendered density meshes, including caves and
 terrain updates. Boundaries block the edge of a map and the exposed edges

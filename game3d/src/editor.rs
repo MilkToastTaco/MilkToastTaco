@@ -1,6 +1,6 @@
 //! In-game world editor: sculpt the map you're standing in.
 //!
-//! Toggle with `E` (panel + orbit camera, walker freezes — same manners
+//! Toggle with `F2` (panel + orbit camera, walker freezes — same manners
 //! as the 2D editor). It currently offers raise / lower / flatten /
 //! smooth / roughen brushes driven by the mouse, with dirty-chunk rebuilds (only
 //! touched tiles re-mesh), capped undo, and a save section offering both
@@ -301,15 +301,25 @@ impl Plugin for EditorPlugin {
                     undo_system,
                     editor_panel,
                     crate::vehicle::vehicle_hint,
+                    crate::vehicle::reset_vehicle,
                 )
                     .chain(),
             );
     }
 }
 
-// `E` away from vehicles or `F2` opens/closes the editor, except while typing.
+// `F2` opens/closes the editor, except while typing.
 // Opening bakes noise land into a working grid so there is always
 // something sculptable; the orbit rig starts over the walker.
+fn editor_toggle_requested(
+    keys: &ButtonInput<KeyCode>,
+    typing: bool,
+    world_mode: bool,
+    in_vehicle: bool,
+) -> bool {
+    keys.just_pressed(KeyCode::F2) && !typing && !world_mode && !in_vehicle
+}
+
 #[allow(clippy::too_many_arguments)]
 fn toggle_editor(
     keys: Res<ButtonInput<KeyCode>>,
@@ -327,12 +337,12 @@ fn toggle_editor(
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(false);
-    if world_settings.is_some_and(|settings| settings.enabled)
-        || typing
-        || !(keys.just_pressed(KeyCode::F2)
-            || (keys.just_pressed(KeyCode::KeyE) && !driving.interaction_handled))
-        || driving.vehicle.is_some()
-    {
+    if !editor_toggle_requested(
+        &keys,
+        typing,
+        world_settings.is_some_and(|settings| settings.enabled),
+        driving.vehicle.is_some(),
+    ) {
         return;
     }
     state.open = !state.open;
@@ -1103,6 +1113,17 @@ mod tests {
     use crate::maps::HeightGrid;
     use crate::terrain::height_source::FlatHeightSource;
 
+    #[test]
+    fn only_f2_toggles_the_editor() {
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyE);
+        assert!(!editor_toggle_requested(&keys, false, false, false));
+        keys.press(KeyCode::F2);
+        assert!(editor_toggle_requested(&keys, false, false, false));
+        assert!(!editor_toggle_requested(&keys, true, false, false));
+        assert!(!editor_toggle_requested(&keys, false, true, false));
+        assert!(!editor_toggle_requested(&keys, false, false, true));
+    }
     // Down rays hit flat land exactly; sky rays miss.
     #[test]
     fn march_hits_flat_and_misses_sky() {

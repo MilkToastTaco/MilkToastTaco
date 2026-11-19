@@ -72,7 +72,7 @@
 - [ ] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.
 - [ ] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.)
 - [ ] Make the vehicles steering not so instant. Right now it goes from 0% -> 100% turn in an instant. it should be more gradual.
-- [ ] Add a button for unflipping the vehicle. (Rights it)
+- [x] Add a button for unflipping the vehicle. (Rights it) — done: while driving, press R or click the on-screen button to right the 3D car.
 
 
 ## Misc (Rust):

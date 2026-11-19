@@ -17,6 +17,7 @@ use crate::world_terrain::WorldTerrainSettings;
 const ENTRY_DISTANCE: f32 = 3.2;
 const REST_HEIGHT: f32 = 0.85;
 const SUSPENSION_TRAVEL: f32 = 0.35;
+const SPAWN_EXTRA_CLEARANCE: f32 = 0.25;
 const WHEEL_MODEL: &str = "3D/vehicles/parts/mtt_wheel1.glb";
 // The authored wheel's radius is approximately 0.9513 m; its axle is Z.
 const WHEEL_MODEL_RADIUS: f32 = 0.9513;
@@ -26,6 +27,9 @@ pub struct Driving {
     pub vehicle: Option<Entity>,
     pub interaction_handled: bool,
 }
+
+#[derive(Resource, Default)]
+pub(crate) struct VehicleResetRequest(bool);
 
 #[derive(Resource, Clone)]
 pub(crate) struct VehicleConfig {
@@ -145,6 +149,7 @@ pub struct VehiclePlugin;
 impl Plugin for VehiclePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Driving>()
+            .init_resource::<VehicleResetRequest>()
             .insert_resource(VehicleConfig::load())
             .add_systems(Startup, spawn_vehicle)
             .add_systems(
@@ -178,6 +183,22 @@ fn wheel_model_transform(radius: f32) -> Transform {
         .with_scale(Vec3::splat(radius / WHEEL_MODEL_RADIUS))
 }
 
+// Sample the chassis footprint, not just its centre, before dropping it in.
+fn vehicle_spawn_height(
+    config: &VehicleConfig,
+    mut ground_at: impl FnMut(Vec3) -> Option<f32>,
+) -> Option<f32> {
+    let half_width = (config.track + 0.25) * 0.5;
+    let half_length = (config.wheelbase + 1.0) * 0.5;
+    let mut highest = f32::NEG_INFINITY;
+    for x in [-half_width, 0.0, half_width] {
+        for z in [-half_length, 0.0, half_length] {
+            highest = highest.max(ground_at(Vec3::new(x, 0.0, z))?);
+        }
+    }
+    Some(highest + REST_HEIGHT + SUSPENSION_TRAVEL + SPAWN_EXTRA_CLEARANCE)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_vehicle(
     mut commands: Commands,
@@ -185,25 +206,42 @@ fn spawn_vehicle(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     config: Res<VehicleConfig>,
+    terrain: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
     density: Option<Res<DensityVolume>>,
     world: Option<Res<WorldTerrainSettings>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
 ) {
-    let ground = if world.as_ref().is_some_and(|w| w.enabled) {
-        let Some(ground) = chunks
-            .as_ref()
-            .and_then(|c| c.sample_render_height(0.0, 0.0))
-        else {
-            crate::logging::warning("vehicle", "No loaded terrain at the vehicle spawn point");
-            return;
+    let world_mode = world.as_ref().is_some_and(|w| w.enabled);
+    let Some(spawn_height) = vehicle_spawn_height(&config, |position| {
+        let position = if world_mode {
+            position
+        } else {
+            Vec3::new(
+                position
+                    .x
+                    .clamp(-terrain.size.x * 0.5, terrain.size.x * 0.5),
+                position.y,
+                position
+                    .z
+                    .clamp(-terrain.size.y * 0.5, terrain.size.y * 0.5),
+            )
         };
-        ground
-    } else {
-        density
-            .as_ref()
-            .and_then(|d| d.surface_height(0.0, 0.0))
-            .unwrap_or_else(|| heights.height(0.0, 0.0))
+        ground_at(
+            position,
+            &terrain,
+            &heights,
+            density.as_deref(),
+            world_mode,
+            chunks.as_deref(),
+        )
+        .or_else(|| (!world_mode).then(|| heights.height(position.x, position.z)))
+    }) else {
+        crate::logging::warning(
+            "vehicle",
+            "No loaded terrain under the vehicle spawn footprint",
+        );
+        return;
     };
     let body_material = materials.add(Color::srgb(0.75, 0.12, 0.08));
     let body_mesh = meshes.add(Cuboid::new(
@@ -234,7 +272,7 @@ fn spawn_vehicle(
             ),
             AngularDamping(0.8),
             LinearDamping(0.03),
-            Transform::from_xyz(0.0, ground + REST_HEIGHT, 0.0),
+            Transform::from_xyz(0.0, spawn_height, 0.0),
             Visibility::default(),
         ))
         .with_children(|parent| {
@@ -408,7 +446,7 @@ fn animate_wheels(
     }
 }
 
-/// E is consumed before the editor sees it, but only near/in a vehicle.
+/// Enter or exit a nearby vehicle with E.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn interact_vehicle(
     keys: Res<ButtonInput<KeyCode>>,
@@ -492,8 +530,10 @@ pub(crate) fn interact_vehicle(
 
 pub(crate) fn vehicle_hint(
     mut contexts: EguiContexts,
+    keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
+    mut reset: ResMut<VehicleResetRequest>,
     vehicles: Query<(Entity, &Transform, &LinearVelocity), With<Vehicle>>,
     players: Query<&Transform, (With<Player>, Without<Vehicle>)>,
 ) {
@@ -519,15 +559,86 @@ pub(crate) fn vehicle_hint(
         })
     };
     if let (Some(text), Ok(ctx)) = (text, contexts.ctx_mut()) {
+        let in_vehicle = driving.vehicle.is_some();
+        if in_vehicle && !ctx.egui_wants_keyboard_input() && keys.just_pressed(KeyCode::KeyR) {
+            reset.0 = true;
+        }
         egui::Area::new(egui::Id::new("vehicle_hint"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0])
-            .interactable(false)
+            .interactable(in_vehicle)
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| {
                     ui.label(text);
+                    if in_vehicle && ui.button("Right vehicle (R)").clicked() {
+                        reset.0 = true;
+                    }
                 });
             });
     }
+}
+
+// Reset only the occupied vehicle, keeping its horizontal heading and using
+// nearby collision surfaces rather than a heightmap that could skip a cave.
+#[allow(clippy::type_complexity)]
+pub(crate) fn reset_vehicle(
+    mut commands: Commands,
+    mut request: ResMut<VehicleResetRequest>,
+    driving: Res<Driving>,
+    config: Res<VehicleConfig>,
+    spatial: SpatialQuery,
+    mut vehicles: Query<
+        (
+            &mut Transform,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
+            &mut VehicleState,
+        ),
+        With<Vehicle>,
+    >,
+) {
+    if !std::mem::take(&mut request.0) {
+        return;
+    }
+    let Some(entity) = driving.vehicle else {
+        return;
+    };
+    let Ok((mut transform, mut velocity, mut angular_velocity, mut state)) =
+        vehicles.get_mut(entity)
+    else {
+        crate::logging::warning(
+            "vehicle",
+            "Cannot right the occupied vehicle: it is unavailable",
+        );
+        return;
+    };
+    let forward = transform.rotation * Vec3::NEG_Z;
+    let horizontal = Vec2::new(forward.x, forward.z);
+    let yaw = if horizontal.length_squared() > 0.0001 {
+        (-horizontal.x).atan2(-horizontal.y)
+    } else {
+        state.yaw
+    };
+    let upright = Quat::from_rotation_y(yaw);
+    let mut height = transform.translation.y + 0.5;
+    let filter = SpatialQueryFilter::from_excluded_entities([entity]);
+    for index in 0..4 {
+        let origin = transform.translation + upright * wheel_offset(&config, index) + Vec3::Y * 0.5;
+        if let Some(hit) = spatial.cast_ray(origin, Dir3::NEG_Y, 5.0, true, &filter) {
+            if hit.normal.y > 0.2 {
+                height = height.max(origin.y - hit.distance + REST_HEIGHT + SPAWN_EXTRA_CLEARANCE);
+            }
+        }
+    }
+    transform.translation.y = height;
+    transform.rotation = upright;
+    velocity.0 = Vec3::ZERO;
+    angular_velocity.0 = Vec3::ZERO;
+    state.yaw = yaw;
+    state.speed = 0.0;
+    state.steering = 0.0;
+    state.wheel_lengths = [(REST_HEIGHT - config.wheel_radius) + SUSPENSION_TRAVEL; 4];
+    commands.entity(entity).remove::<Sleeping>();
+    crate::logging::note("vehicle", "Righted the occupied vehicle");
 }
 
 #[cfg(test)]
@@ -555,6 +666,8 @@ mod tests {
         .init_resource::<EditorState>()
         .init_resource::<VehicleConfig>()
         .init_resource::<Driving>()
+        .init_resource::<VehicleResetRequest>()
+        .add_systems(Update, reset_vehicle)
         .add_systems(
             FixedPostUpdate,
             drive_vehicles
@@ -600,6 +713,68 @@ mod tests {
         for _ in 0..count {
             app.update();
         }
+    }
+
+    #[test]
+    fn spawn_clears_the_highest_part_of_the_footprint() {
+        let config = VehicleConfig::default();
+        let height = vehicle_spawn_height(&config, |position| {
+            Some(if position.x > 0.0 && position.z < 0.0 {
+                4.0
+            } else {
+                1.0
+            })
+        })
+        .unwrap();
+        assert!(height > 4.0 + REST_HEIGHT + SUSPENSION_TRAVEL);
+        assert!(vehicle_spawn_height(&config, |_| None).is_none());
+    }
+
+    #[test]
+    fn reset_rights_only_the_occupied_body_and_clears_momentum() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        frames(&mut app, 120);
+        let yaw = 0.7;
+        {
+            let mut transform = app.world_mut().get_mut::<Transform>(vehicle).unwrap();
+            transform.rotation =
+                Quat::from_rotation_y(yaw) * Quat::from_rotation_z(std::f32::consts::PI);
+        }
+        app.world_mut()
+            .get_mut::<LinearVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::new(1.0, 0.0, 2.0);
+        app.world_mut()
+            .get_mut::<AngularVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::splat(1.0);
+        app.world_mut().resource_mut::<VehicleResetRequest>().0 = true;
+        app.update();
+        let transform = app.world().get::<Transform>(vehicle).unwrap();
+        assert!((transform.rotation * Vec3::Y - Vec3::Y).length() < 1e-4);
+        assert!(
+            (transform.rotation * Vec3::NEG_Z - Quat::from_rotation_y(yaw) * Vec3::NEG_Z).length()
+                < 0.02
+        );
+        assert!(transform.translation.y > 0.9);
+        assert_eq!(
+            app.world().get::<LinearVelocity>(vehicle).unwrap().0,
+            Vec3::ZERO
+        );
+        assert_eq!(
+            app.world().get::<AngularVelocity>(vehicle).unwrap().0,
+            Vec3::ZERO
+        );
+        frames(&mut app, 120);
+        let transform = app.world().get::<Transform>(vehicle).unwrap();
+        assert!(transform.translation.y > 0.6 && transform.translation.y < 1.1);
+        assert!((transform.rotation * Vec3::Y).y > 0.98);
+
+        app.world_mut().resource_mut::<Driving>().vehicle = None;
+        let before = *app.world().get::<Transform>(vehicle).unwrap();
+        app.world_mut().resource_mut::<VehicleResetRequest>().0 = true;
+        app.world_mut().run_schedule(Update);
+        assert_eq!(*app.world().get::<Transform>(vehicle).unwrap(), before);
     }
 
     #[test]
@@ -682,7 +857,10 @@ mod tests {
             .get_mut::<Transform>(vehicle)
             .unwrap()
             .translation
-            .y = source.height(0.0, 0.0) + REST_HEIGHT;
+            .y = vehicle_spawn_height(&VehicleConfig::default(), |position| {
+            volume.surface_height(position.x, position.z)
+        })
+        .unwrap();
         for x in 1..=3 {
             for z in 1..=3 {
                 let mesh = build_density_chunk_mesh(&terrain, &volume, IVec2::new(x, z)).unwrap();

@@ -103,14 +103,13 @@
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `V` flips first/third
   person (first is the default), `L` opens the Lighting panel, `E` enters
-  a nearby vehicle or opens the World Editor away from vehicles; `F2`
-  also opens the editor. In a vehicle, `W` accelerates, `S` brakes and
-  reverses, `A`/`D` steer, and `E` exits after stopping. `Esc` frees the
+  a nearby vehicle; `F2` opens the World Editor. In a vehicle, `W`
+  accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
+  vehicle, and `E` exits after stopping. `Esc` frees the
   mouse first, then closes the editor, then quits, `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
-- World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`
-  (or `E` away from a vehicle),
+- World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere
   brushes, plus raise / lower / flatten / smooth / roughen surface tools
@@ -147,6 +146,8 @@
   chassis as a rigid body, with four raycast wheel contacts, spring forces
   and grip-limited acceleration, braking and steering. Terrain and marker
   props have colliders; map/world edges block leaving loaded terrain.
+  The car starts above the terrain and settles onto its suspension; `R` or
+  the on-screen button lifts it upright if it overturns.
   Visible wheels are animated rather than independent rigid bodies. See
   `docs/vehicle_3d.md` and `docs/physics_3d.md` for tuning and limitations.
 - Like `mtt_game`, the binary keeps its console visible during early
