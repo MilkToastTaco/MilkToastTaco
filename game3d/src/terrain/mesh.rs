@@ -581,6 +581,7 @@ mod tests {
             coord: ChunkCoord::new(0, 0),
             resolution,
             heights: vec![2.0; (resolution as usize + 1).pow(2)],
+            density: None,
             objects: Vec::new(),
         };
         let chunks = std::collections::BTreeMap::from([(chunk.coord, chunk.clone())]);

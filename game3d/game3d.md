@@ -50,13 +50,14 @@
   tiles. `ChunkCoord` addresses a fixed 1 km square in a projected-metre
   grid; negative coordinates use floor semantics. `WorldChunkStore` writes
   each chunk to `world/chunks/<x>_<z>/terrain.bin` (versioned little-endian
-  height grid) and `objects.ron` (chunk-local object list). The current
-  runtime converts those existing height grids into padded density volumes
-  before Surface Nets extraction; the saved format has not yet migrated to
-  editable voxel data. New chunks start flat with no objects; loads validate
-  dimensions, finite heights, object values, and matching neighbour edges.
-  DEM claiming/downloading and persistent volumetric editing remain future
-  steps.
+  height grid), canonical `density.bin` (the exact sampled field), and
+  `objects.ron` (chunk-local object list). Legacy height-only chunks are
+  converted to padded density volumes at runtime, and save operations promote
+  height-only chunks to density storage. Loads round-trip field bounds,
+  spacing, dimensions, and samples. New chunks start
+  flat with no objects; loads validate terrain dimensions, finite values,
+  object data, and matching neighbour edges. DEM claiming/downloading and
+  editing persistent world chunks remain future steps.
 - Global coordinates (`src/world_coords.rs`) use GDA2020 latitude/longitude
   projected to GDA2020 / Australian Albers (EPSG:9473), using the GRS 1980
   ellipsoid and the EPSG standard parallels. The CRS false origin `(0, 0)`
@@ -76,15 +77,17 @@
   precision, and sampled by the walker. Shared border samples are
   reconciled on load; padded density samples keep adjacent Surface Nets
   meshes aligned. World mode leaves the existing map/editor data untouched
-  and disables the map-local sculpt editor; runtime streaming and
-  volumetric editing/save integration are still future work.
+  and disables the map-local sculpt editor; runtime streaming and editing
+  persistent world chunks remain future work.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
-  chunk size, resolution, height scale, noise seed/octaves, optional
-  legacy heightmap + objects file refs). Existing maps load unchanged and
-  their height grids are converted to density volumes for rendering. Ships
-  with `default_hills` (5x5 noise hills + 3 demo props).
+  chunk size, resolution, height scale, noise seed/octaves, optional legacy
+  heightmap, canonical density, and objects file refs). Existing maps load
+  unchanged: a valid density file is preferred, while old height grids/noise
+  are converted as a compatibility fallback. Saves also keep a projected
+  heights CSV for older map tooling. Ships with `default_hills` (5x5 noise
+  hills + 3 demo props).
   - `maps/heightmap.rs`: optional authored heights CSV (one big grid,
     row-major from min-z); bilinear `GridHeightSource` speaks the plain
     `HeightSource` dialect, so authored land plugs in with zero
@@ -106,15 +109,17 @@
   "Milk Toast Taco — Experimental 3D".
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `E`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
-  wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /
-  smooth / roughen brushes (radius + strength sliders, clearly selected
-  brush, tool-tinted ring cursor), picking ray-marches the live density
+  wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere
+  brushes, plus raise / lower / flatten / smooth / roughen surface tools
+  (radius + strength sliders, clearly selected brush, tool-tinted ring
+  cursor), picking ray-marches the live density
   field (no GPU picking). Roughen uses a stable spatial noise field, so the
   same stroke is repeatable. Opening bakes noise maps into an editable grid;
-  dabs update matching density columns and re-mesh only overlapped tiles;
-  `Ctrl+Z` undoes whole strokes (25 deep). Saving still writes compatible
-  height grids and objects using "save as new map" or two-click overwrite.
-  Fully volumetric brush operations and saved density data are follow-up work.
+  the surface tools shift density columns without discarding caves, while
+  Add/Carve modify samples inside a 3D sphere. Dabs re-mesh only overlapped
+  tiles; `Ctrl+Z` undoes whole strokes (25 deep). "Save as new map" and
+  two-click overwrite store the density field and objects, plus a compatible
+  height projection. Legacy height-only maps continue to load.
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue
   capsule walker with smoothed kinematic arcade movement. Velocity ramps
   toward the wish direction (snappy on the ground, floaty air control),

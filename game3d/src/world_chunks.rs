@@ -2,7 +2,8 @@
 //!
 //! This is the data foundation for the planned 1 km world editor. It is
 //! intentionally separate from the current map-local demo terrain: each
-//! integer coordinate owns a `terrain.bin` height grid and `objects.ron`.
+//! integer coordinate owns a compatible `terrain.bin` height grid, optional
+//! canonical `density.bin`, and `objects.ron`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -11,6 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bevy::prelude::Resource;
 use serde::{Deserialize, Serialize};
+
+use crate::terrain::density::DensityVolume;
 
 /// One world chunk covers a kilometre in each horizontal direction.
 pub const CHUNK_SIZE_METRES: f64 = 1_000.0;
@@ -89,6 +92,9 @@ pub struct WorldChunk {
     pub resolution: u32,
     /// Row-major from the south-west corner: `heights[iz * side + ix]`.
     pub heights: Vec<f32>,
+    /// Canonical volumetric terrain when present; `None` denotes a legacy
+    /// height-only chunk that is converted during runtime loading.
+    pub density: Option<DensityVolume>,
     pub objects: Vec<ChunkObject>,
 }
 
@@ -101,6 +107,7 @@ impl WorldChunk {
             coord,
             resolution,
             heights: vec![0.0; side * side],
+            density: None,
             objects: Vec::new(),
         })
     }
@@ -113,6 +120,22 @@ impl WorldChunk {
                 "chunk ({}, {}) contains a non-finite terrain height",
                 self.coord.x, self.coord.z
             ));
+        }
+        if let Some(density) = &self.density {
+            let render_resolution = self.resolution.min(128) as usize;
+            let spacing = (CHUNK_SIZE_METRES / render_resolution as f64) as f32;
+            if density.dimensions[0] != render_resolution + 3
+                || density.dimensions[2] != render_resolution + 3
+                || (density.spacing.x - spacing).abs() > 1e-3
+                || (density.spacing.z - spacing).abs() > 1e-3
+                || (density.origin.x + 500.0 + spacing).abs() > 1e-2
+                || (density.origin.z + 500.0 + spacing).abs() > 1e-2
+            {
+                return Err(format!(
+                    "chunk ({}, {}) density field does not match its terrain grid",
+                    self.coord.x, self.coord.z
+                ));
+            }
         }
         for object in &self.objects {
             if object.id.trim().is_empty()
@@ -272,7 +295,7 @@ impl WorldChunkStore {
 
     /// Create an unclaimed chunk without overwriting existing world data.
     pub fn create_chunk(&self, coord: ChunkCoord, resolution: u32) -> Result<WorldChunk, String> {
-        let chunk = WorldChunk::blank(coord, resolution)?;
+        let chunk = canonical_density_chunk(WorldChunk::blank(coord, resolution)?)?;
         let parent = self.world_dir.join("chunks");
         fs::create_dir_all(&parent)
             .map_err(|error| format!("could not create {}: {}", parent.display(), error))?;
@@ -315,6 +338,32 @@ impl WorldChunkStore {
         let terrain_path = dir.join("terrain.bin");
         let terrain = read_terrain_file(&terrain_path)?;
         let (resolution, heights) = decode_terrain(&terrain)?;
+        let density_path = dir.join("density.bin");
+        let density = match fs::metadata(&density_path) {
+            Ok(metadata) => {
+                let max_size = 44 + crate::terrain::density::MAX_DENSITY_SAMPLES * 4;
+                if metadata.len() > max_size as u64 {
+                    return Err(format!(
+                        "{} is too large to be a valid density file",
+                        density_path.display()
+                    ));
+                }
+                let bytes = fs::read(&density_path).map_err(|error| {
+                    format!("could not read {}: {}", density_path.display(), error)
+                })?;
+                Some(DensityVolume::from_bytes(&bytes).map_err(|error| {
+                    format!("could not decode {}: {}", density_path.display(), error)
+                })?)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(format!(
+                    "could not inspect {}: {}",
+                    density_path.display(),
+                    error
+                ));
+            }
+        };
         let objects_path = dir.join("objects.ron");
         let objects_text = fs::read_to_string(&objects_path)
             .map_err(|error| format!("could not read {}: {}", objects_path.display(), error))?;
@@ -324,19 +373,21 @@ impl WorldChunkStore {
             coord,
             resolution,
             heights,
+            density,
             objects,
         };
         chunk.validate()?;
         Ok(Some(chunk))
     }
 
-    /// Save a chunk, replacing its two data files atomically one at a time.
+    /// Save a chunk, promoting height-only input to canonical density storage.
     pub fn save_chunk(&self, chunk: &WorldChunk) -> Result<(), String> {
+        let chunk = canonical_density_chunk(chunk.clone())?;
         chunk.validate()?;
         let dir = self.chunk_dir(chunk.coord);
         fs::create_dir_all(&dir)
             .map_err(|error| format!("could not create {}: {}", dir.display(), error))?;
-        write_chunk_files(&dir, chunk)
+        write_chunk_files(&dir, &chunk)
     }
 
     /// Load the square neighbourhood around `center`. Missing chunks are
@@ -413,6 +464,34 @@ impl WorldChunkStore {
             warnings,
         })
     }
+}
+
+fn canonical_density_chunk(mut chunk: WorldChunk) -> Result<WorldChunk, String> {
+    if chunk.density.is_some() {
+        return Ok(chunk);
+    }
+    let (min_height, max_height) = chunk
+        .heights
+        .iter()
+        .copied()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), value| {
+            (min.min(value), max.max(value))
+        });
+    if !min_height.is_finite() || !max_height.is_finite() {
+        return Err("cannot convert invalid height data to density".to_string());
+    }
+    let neighborhood = WorldChunkNeighborhood {
+        center: chunk.coord,
+        radius: 0,
+        chunks: [(chunk.coord, chunk.clone())].into_iter().collect(),
+        warnings: Vec::new(),
+    };
+    chunk.density = Some(crate::terrain::density::bake_world_chunk_density(
+        &chunk,
+        &neighborhood,
+        (min_height, max_height),
+    )?);
+    Ok(chunk)
 }
 
 /// Maximum number of chunks loaded outward from the centre on each axis.
@@ -514,6 +593,14 @@ fn write_chunk_files(dir: &Path, chunk: &WorldChunk) -> Result<(), String> {
     let terrain_path = dir.join("terrain.bin");
     atomic_write(&terrain_path, &encode_terrain(chunk))
         .map_err(|error| format!("could not write {}: {}", terrain_path.display(), error))?;
+    let density_path = dir.join("density.bin");
+    if let Some(density) = &chunk.density {
+        atomic_write(&density_path, &density.to_bytes())
+            .map_err(|error| format!("could not write {}: {}", density_path.display(), error))?;
+    } else if density_path.exists() {
+        fs::remove_file(&density_path)
+            .map_err(|error| format!("could not remove {}: {}", density_path.display(), error))?;
+    }
     let objects_path = dir.join("objects.ron");
     let objects = ron::ser::to_string_pretty(&chunk.objects, ron::ser::PrettyConfig::default())
         .map_err(|error| format!("could not encode chunk objects: {}", error))?;
@@ -648,6 +735,15 @@ mod tests {
         let mut chunk = store.create_chunk(coord, 2).unwrap();
         assert!(store.create_chunk(coord, 2).is_err());
         chunk.heights = vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+        chunk.density = Some(
+            DensityVolume::new(
+                bevy::prelude::Vec3::new(-1_000.0, -250.0, -1_000.0),
+                bevy::prelude::Vec3::new(500.0, 250.0, 500.0),
+                [5, 3, 5],
+                vec![1.0; 75],
+            )
+            .unwrap(),
+        );
         chunk.objects.push(ChunkObject {
             id: "tree-1".to_string(),
             kind: "tree".to_string(),
@@ -659,7 +755,22 @@ mod tests {
         store.save_chunk(&chunk).unwrap();
         assert_eq!(store.load_chunk(coord).unwrap(), Some(chunk));
         assert!(store.chunk_dir(coord).join("terrain.bin").is_file());
+        assert!(store.chunk_dir(coord).join("density.bin").is_file());
         assert!(store.chunk_dir(coord).join("objects.ron").is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saving_legacy_chunk_promotes_it_to_density_storage() {
+        let root = test_world_dir();
+        let store = WorldChunkStore::new(&root);
+        let coord = ChunkCoord::new(1, -1);
+        let mut chunk = WorldChunk::blank(coord, 2).unwrap();
+        chunk.density = None;
+        store.save_chunk(&chunk).unwrap();
+        let loaded = store.load_chunk(coord).unwrap().unwrap();
+        assert!(loaded.density.is_some());
+        assert!(store.chunk_dir(coord).join("density.bin").is_file());
         fs::remove_dir_all(root).unwrap();
     }
 

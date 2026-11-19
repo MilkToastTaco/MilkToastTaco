@@ -1,8 +1,8 @@
 //! Sampled terrain density fields and Surface Nets mesh extraction.
 //!
 //! Positive values are solid and negative values are empty. Heightmap data
-//! converts to a density field at load time, keeping existing maps editable
-//! while allowing later tools to make fully three-dimensional changes.
+//! converts to a density field for legacy maps, and versioned field files
+//! preserve volumetric edits across saves.
 
 use std::ops::Range;
 
@@ -10,14 +10,15 @@ use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
-use super::{chunk_count, TerrainConfig};
-use crate::world_chunks::{WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+use super::{TerrainConfig, chunk_count};
+use crate::world_chunks::{CHUNK_SIZE_METRES, WorldChunk, WorldChunkNeighborhood};
 
-const MAX_DENSITY_SAMPLES: usize = 16_000_000;
+pub const MAX_DENSITY_SAMPLES: usize = 16_000_000;
 const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
+const DENSITY_MAGIC: &[u8; 8] = b"MTTDENS1";
 
 /// A regular 3D scalar field. Density is stored x-fastest, then z, then y.
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct DensityVolume {
     pub origin: Vec3,
     pub spacing: Vec3,
@@ -77,6 +78,263 @@ impl DensityVolume {
             dimensions,
             samples,
         })
+    }
+
+    /// Decode a versioned density file. The validated constructor enforces
+    /// bounds and rejects malformed or non-finite persisted data.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        const HEADER_SIZE: usize = 8 + 6 * 4 + 3 * 4;
+        if bytes.len() < HEADER_SIZE || &bytes[..8] != DENSITY_MAGIC {
+            return Err("density file has an unknown or incomplete header".to_string());
+        }
+        let mut offset = 8;
+        let mut read_f32 = || {
+            let value = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            offset += 4;
+            value
+        };
+        let origin = Vec3::new(read_f32(), read_f32(), read_f32());
+        let spacing = Vec3::new(read_f32(), read_f32(), read_f32());
+        let mut dimensions = [0usize; 3];
+        for dimension in &mut dimensions {
+            *dimension = u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize;
+            offset += 4;
+        }
+        let count = dimensions
+            .iter()
+            .try_fold(1usize, |total, dimension| total.checked_mul(*dimension))
+            .ok_or_else(|| "density dimensions overflow".to_string())?;
+        if count > MAX_DENSITY_SAMPLES {
+            return Err(format!(
+                "density file contains {count} samples; limit is {MAX_DENSITY_SAMPLES}"
+            ));
+        }
+        let expected =
+            offset
+                .checked_add(count.checked_mul(4).ok_or_else(|| {
+                    "density file sample count overflows its byte length".to_string()
+                })?)
+                .ok_or_else(|| "density file length overflows".to_string())?;
+        if bytes.len() != expected {
+            return Err(format!(
+                "density file has {} bytes; expected {expected}",
+                bytes.len()
+            ));
+        }
+        let samples = bytes[offset..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|raw| f32::from_le_bytes(*raw))
+            .collect();
+        Self::new(origin, spacing, dimensions, samples)
+    }
+
+    /// Encode exact field bounds, spacing, dimensions, and samples.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(44 + self.samples.len() * 4);
+        bytes.extend_from_slice(DENSITY_MAGIC);
+        for value in self
+            .origin
+            .to_array()
+            .into_iter()
+            .chain(self.spacing.to_array())
+        {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for dimension in self.dimensions {
+            bytes.extend_from_slice(&(dimension as u32).to_le_bytes());
+        }
+        for sample in &self.samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// Number of stored lattice samples.
+    pub fn sample_count(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// Restore a set of changed samples, used by the editor's stroke undo.
+    pub fn sample_position(&self, index: usize) -> Option<Vec3> {
+        let [nx, _, nz] = self.dimensions;
+        if index >= self.samples.len() {
+            return None;
+        }
+        let x = index % nx;
+        let z = (index / nx) % nz;
+        let y = index / (nx * nz);
+        Some(
+            self.origin
+                + Vec3::new(
+                    x as f32 * self.spacing.x,
+                    y as f32 * self.spacing.y,
+                    z as f32 * self.spacing.z,
+                ),
+        )
+    }
+
+    /// Restore samples by world position so undo remains valid if a stroke
+    /// caused the vertical field to grow.
+    pub fn restore_samples(&mut self, values: &[(Vec3, f32)]) {
+        let [nx, ny, nz] = self.dimensions;
+        for (position, value) in values {
+            let grid = (*position - self.origin) / self.spacing;
+            let x = grid.x.round();
+            let y = grid.y.round();
+            let z = grid.z.round();
+            if x < 0.0 || y < 0.0 || z < 0.0 || x >= nx as f32 || y >= ny as f32 || z >= nz as f32 {
+                continue;
+            }
+            let index = self.sample_index(x as usize, y as usize, z as usize);
+            self.samples[index] = *value;
+        }
+    }
+
+    /// Shift complete vertical columns, preserving any caves or overhangs.
+    /// Returned values contain the samples' pre-edit world positions.
+    pub fn offset_columns(
+        &mut self,
+        offsets: &[(usize, usize, f32)],
+    ) -> Result<Vec<(Vec3, f32)>, String> {
+        let [nx, ny, nz] = self.dimensions;
+        let expansion = offsets
+            .iter()
+            .filter(|(x, z, delta)| *x < nx && *z < nz && delta.is_finite())
+            .map(|(_, _, delta)| delta.abs())
+            .fold(0.0_f32, f32::max);
+        let top = self.origin.y + (ny - 1) as f32 * self.spacing.y;
+        if expansion > 0.0 {
+            self.ensure_vertical_range(self.origin.y - expansion, top + expansion)?;
+        }
+        let [nx, ny, nz] = self.dimensions;
+        let mut changed = Vec::new();
+        for (x, z, delta) in offsets {
+            if *x >= nx || *z >= nz || !delta.is_finite() || *delta == 0.0 {
+                continue;
+            }
+            for y in 0..ny {
+                let index = self.sample_index(*x, y, *z);
+                let Some(position) = self.sample_position(index) else {
+                    continue;
+                };
+                changed.push((position, self.samples[index]));
+                self.samples[index] += delta;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Push or carve a spherical brush into the live scalar field. Returned
+    /// values are the pre-edit samples needed for a compact undo record.
+    pub fn apply_spherical_brush(
+        &mut self,
+        center: Vec3,
+        radius: f32,
+        strength: f32,
+        dt: f32,
+        add: bool,
+    ) -> Result<Vec<(Vec3, f32)>, String> {
+        if !center.is_finite() || !radius.is_finite() || !strength.is_finite() || !dt.is_finite() {
+            return Err("density brush has non-finite parameters".to_string());
+        }
+        if radius <= 0.0 || strength <= 0.0 || dt <= 0.0 {
+            return Ok(Vec::new());
+        }
+        self.ensure_vertical_range(center.y - radius, center.y + radius)?;
+        let [nx, ny, nz] = self.dimensions;
+        let grid_center = (center - self.origin) / self.spacing;
+        let grid_radius = radius / self.spacing;
+        let min_x = (grid_center.x - grid_radius.x).floor().max(0.0) as usize;
+        let max_x = (grid_center.x + grid_radius.x).ceil().min((nx - 1) as f32) as usize;
+        let min_y = (grid_center.y - grid_radius.y).floor().max(0.0) as usize;
+        let max_y = (grid_center.y + grid_radius.y).ceil().min((ny - 1) as f32) as usize;
+        let min_z = (grid_center.z - grid_radius.z).floor().max(0.0) as usize;
+        let max_z = (grid_center.z + grid_radius.z).ceil().min((nz - 1) as f32) as usize;
+        let mut changed = Vec::new();
+        for y in min_y..=max_y {
+            for z in min_z..=max_z {
+                for x in min_x..=max_x {
+                    let position = self.origin
+                        + Vec3::new(
+                            x as f32 * self.spacing.x,
+                            y as f32 * self.spacing.y,
+                            z as f32 * self.spacing.z,
+                        );
+                    let distance = position.distance(center);
+                    if distance >= radius {
+                        continue;
+                    }
+                    let falloff = 1.0 - (distance / radius).powi(2);
+                    let index = self.sample_index(x, y, z);
+                    let previous = self.samples[index];
+                    let delta = strength * dt * falloff;
+                    self.samples[index] = if add {
+                        previous + delta
+                    } else {
+                        previous - delta
+                    };
+                    changed.push((
+                        self.origin
+                            + Vec3::new(
+                                x as f32 * self.spacing.x,
+                                y as f32 * self.spacing.y,
+                                z as f32 * self.spacing.z,
+                            ),
+                        previous,
+                    ));
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    fn ensure_vertical_range(&mut self, min_y: f32, max_y: f32) -> Result<(), String> {
+        let old_dimensions = self.dimensions;
+        let old_bottom = self.origin.y;
+        let old_top = old_bottom + (old_dimensions[1] - 1) as f32 * self.spacing.y;
+        let prepend = ((old_bottom - min_y) / self.spacing.y).ceil().max(0.0) as usize;
+        let append = ((max_y - old_top) / self.spacing.y).ceil().max(0.0) as usize;
+        if prepend == 0 && append == 0 {
+            return Ok(());
+        }
+        let new_height = old_dimensions[1]
+            .checked_add(prepend)
+            .and_then(|height| height.checked_add(append))
+            .ok_or_else(|| "expanded density height overflows".to_string())?;
+        let dimensions = [old_dimensions[0], new_height, old_dimensions[2]];
+        let count = dimensions
+            .iter()
+            .try_fold(1usize, |total, dimension| total.checked_mul(*dimension))
+            .ok_or_else(|| "expanded density dimensions overflow".to_string())?;
+        if count > MAX_DENSITY_SAMPLES {
+            return Err(format!(
+                "expanded density volume needs {count} samples; limit is {MAX_DENSITY_SAMPLES}"
+            ));
+        }
+        let mut samples = vec![0.0; count];
+        let old_top_layer = old_dimensions[1] - 1;
+        for y in 0..new_height {
+            let old_y = y as isize - prepend as isize;
+            for z in 0..old_dimensions[2] {
+                for x in 0..old_dimensions[0] {
+                    let value = if old_y < 0 {
+                        self.get(x, 0, z) + (-old_y as f32) * self.spacing.y
+                    } else if old_y as usize > old_top_layer {
+                        self.get(x, old_top_layer, z)
+                            - (old_y as usize - old_top_layer) as f32 * self.spacing.y
+                    } else {
+                        self.get(x, old_y as usize, z)
+                    };
+                    samples[(y * dimensions[2] + z) * dimensions[0] + x] = value;
+                }
+            }
+        }
+        self.origin.y -= prepend as f32 * self.spacing.y;
+        self.dimensions = dimensions;
+        self.samples = samples;
+        Ok(())
     }
 
     /// Convert a height source to a bounded density field. The vertical
@@ -173,7 +431,7 @@ impl DensityVolume {
             }
         }
         Self::new(
-            Vec3::new(origin_x, min_y, origin_z),
+            Vec3::new(origin_x - spacing_x, min_y, origin_z - spacing_z),
             Vec3::new(spacing_x, spacing_y, spacing_z),
             dimensions,
             samples,
@@ -367,14 +625,43 @@ pub fn build_density_chunk_mesh(
     )
 }
 
-/// Convert an existing persistent height chunk to a padded density volume
-/// and extract its owned Surface Nets faces. Legacy `terrain.bin` files
-/// remain the source of truth until the world editor writes voxel data.
+/// Render a stored density volume directly, or convert an existing
+/// height-only chunk before extracting its owned Surface Nets faces.
 pub fn build_world_chunk_mesh(
     chunk: &WorldChunk,
     neighborhood: &WorldChunkNeighborhood,
     height_range: (f32, f32),
 ) -> Result<Mesh, String> {
+    chunk.validate()?;
+    if !height_range.0.is_finite() || !height_range.1.is_finite() || height_range.0 > height_range.1
+    {
+        return Err("persistent terrain height range is invalid".to_string());
+    }
+    let resolution = chunk.resolution.min(128) as usize;
+    if let Some(volume) = &chunk.density {
+        let spacing = (CHUNK_SIZE_METRES / resolution as f64) as f32;
+        if volume.dimensions[0] != resolution + 3
+            || volume.dimensions[2] != resolution + 3
+            || (volume.spacing.x - spacing).abs() > 1e-3
+            || (volume.spacing.z - spacing).abs() > 1e-3
+            || (volume.origin.x + 500.0 + spacing).abs() > 1e-2
+            || (volume.origin.z + 500.0 + spacing).abs() > 1e-2
+        {
+            return Err("persistent density field does not match its chunk grid".to_string());
+        }
+        return build_surface_nets_mesh(volume, 1..resolution + 1, 1..resolution + 1, height_range);
+    }
+    let volume = bake_world_chunk_density(chunk, neighborhood, height_range)?;
+    build_surface_nets_mesh(&volume, 1..resolution + 1, 1..resolution + 1, height_range)
+}
+
+/// Convert legacy height storage into a reusable, padded density field.
+/// Neighbour samples are used at the edge so migrated chunks align exactly.
+pub fn bake_world_chunk_density(
+    chunk: &WorldChunk,
+    neighborhood: &WorldChunkNeighborhood,
+    height_range: (f32, f32),
+) -> Result<DensityVolume, String> {
     chunk.validate()?;
     if !height_range.0.is_finite() || !height_range.1.is_finite() || height_range.0 > height_range.1
     {
@@ -415,7 +702,7 @@ pub fn build_world_chunk_mesh(
             )
         },
     )?;
-    build_surface_nets_mesh(&volume, 1..resolution + 1, 1..resolution + 1, height_range)
+    Ok(volume)
 }
 
 /// Extract the Surface Nets mesh for a rectangle of x/z cells. Cell ranges
@@ -661,6 +948,30 @@ mod tests {
     }
 
     #[test]
+    fn density_fields_roundtrip_exactly() {
+        let volume = plane_volume();
+        assert_eq!(
+            DensityVolume::from_bytes(&volume.to_bytes()).unwrap(),
+            volume
+        );
+        assert!(DensityVolume::from_bytes(b"bad density").is_err());
+    }
+
+    #[test]
+    fn spherical_brush_carves_3d_and_restores_by_position() {
+        let mut volume = plane_volume();
+        let center = Vec3::new(2.0, 2.0, 2.0);
+        let before = volume.sample(center);
+        let changed = volume
+            .apply_spherical_brush(center, 1.5, 2.0, 1.0, false)
+            .unwrap();
+        assert!(volume.sample(center) < before);
+        assert!(!changed.is_empty());
+        volume.restore_samples(&changed);
+        assert_eq!(volume.sample(center), before);
+    }
+
+    #[test]
     fn height_source_becomes_a_signed_density_field() {
         let config = TerrainConfig {
             size: Vec2::splat(4.0),
@@ -689,9 +1000,11 @@ mod tests {
             .as_float3()
             .unwrap();
         assert!(!positions.is_empty());
-        assert!(positions
-            .iter()
-            .all(|position| (position[1] - 2.0).abs() < 1e-5));
+        assert!(
+            positions
+                .iter()
+                .all(|position| (position[1] - 2.0).abs() < 1e-5)
+        );
         let indices = mesh.indices().unwrap();
         assert!(!indices.is_empty());
         let triangle_indices = indices.iter().collect::<Vec<_>>();
@@ -766,6 +1079,46 @@ mod tests {
             .as_float3()
             .unwrap();
         assert!(normals.iter().all(|normal| normal[1] > 0.99));
+    }
+
+    #[test]
+    fn persistent_chunk_mesh_uses_saved_density_instead_of_legacy_heights() {
+        let coord = crate::world_chunks::ChunkCoord::new(0, 0);
+        let mut chunk = WorldChunk::blank(coord, 2).unwrap();
+        let mut samples = Vec::new();
+        for y in 0..4 {
+            for _z in 0..5 {
+                for _x in 0..5 {
+                    samples.push(10.0 - y as f32 * 10.0);
+                }
+            }
+        }
+        chunk.density = Some(
+            DensityVolume::new(
+                Vec3::new(-1_000.0, 0.0, -1_000.0),
+                Vec3::new(500.0, 10.0, 500.0),
+                [5, 4, 5],
+                samples,
+            )
+            .unwrap(),
+        );
+        let neighborhood = WorldChunkNeighborhood {
+            center: coord,
+            radius: 0,
+            chunks: [(coord, chunk.clone())].into_iter().collect(),
+            warnings: Vec::new(),
+        };
+        let mesh = build_world_chunk_mesh(&chunk, &neighborhood, (0.0, 20.0)).unwrap();
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(
+            positions
+                .iter()
+                .all(|position| (position[1] - 10.0).abs() < 1e-4)
+        );
     }
 
     #[test]

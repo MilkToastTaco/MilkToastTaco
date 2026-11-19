@@ -4,7 +4,8 @@
 //! - `map.xml` — the record: id, name, author, version, description, map
 //!   size in chunks (`<chunks x="4" y="9" />` = 36 tiles), chunk size,
 //!   resolution, height scale, noise seed/octaves (procedural base),
-//!   optional `<heightmap file="..." />`, optional `<objects file="..." />`.
+//!   optional `<heightmap file="..." />`, optional canonical
+//!   `<density file="..." />`, optional `<objects file="..." />`.
 //! - heights CSV — the authored land (one big grid, row-major from min-z,
 //!   matching mesher order). Missing or corrupt = seeded-noise fallback
 //!   with a warning, never a crash. No fully-procedural maps: noise is the
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 
 use crate::terrain::{
-    HeightSource, NoiseHeightSource, TerrainConfig,
+    DensityVolume, HeightSource, NoiseHeightSource, TerrainConfig,
 };
 
 pub mod heightmap;
@@ -113,6 +114,8 @@ pub struct MapDef {
     pub octaves: u32,
     /// Heightmap file referenced by the map (even when it failed to load).
     pub heightmap_file: Option<String>,
+    /// Optional canonical volumetric terrain file (heightmaps remain a fallback).
+    pub density_file: Option<String>,
     /// Objects file referenced by the map.
     pub objects_file: Option<String>,
     /// True when an authored grid is actually driving the land.
@@ -137,6 +140,7 @@ impl MapDef {
             seed: 1337,
             octaves: 4,
             heightmap_file: None,
+            density_file: None,
             objects_file: None,
             grid_active: false,
             objects: Vec::new(),
@@ -289,6 +293,7 @@ pub fn parse_map_xml(text: &str, id: &str) -> Result<MapDef, String> {
         seed: child_num(&root, "seed", 1337),
         octaves: child_num(&root, "octaves", 4),
         heightmap_file: file_ref("heightmap"),
+        density_file: file_ref("density"),
         objects_file: file_ref("objects"),
         grid_active: false, // resolved by the loader below, not the XML
         objects: Vec::new(), // loaded from the objects file below
@@ -300,6 +305,16 @@ pub fn parse_map_xml(text: &str, id: &str) -> Result<MapDef, String> {
 /// piece: bad heightmap -> noise, bad objects -> none, bad map.xml ->
 /// full builtin), so the game always boots onto land.
 pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
+    let (def, heights, _) = load_map_with_density(maps_dir, id);
+    (def, heights)
+}
+
+/// Load a map and its optional canonical density field. Invalid or missing
+/// density data warns and leaves the legacy height/noise path available.
+pub fn load_map_with_density(
+    maps_dir: &Path,
+    id: &str,
+) -> (MapDef, TerrainHeights, Option<DensityVolume>) {
     let map_file = maps_dir.join(id).join("map.xml");
     let text = match std::fs::read_to_string(&map_file) {
         Ok(text) => text,
@@ -308,7 +323,8 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
                 "maps",
                 &format!("{} missing — using builtin fallback hills", map_file.display()),
             );
-            return builtin_heights(MapDef::builtin(id));
+            let (def, heights) = builtin_heights(MapDef::builtin(id));
+            return (def, heights, None);
         }
     };
     let mut def = match parse_map_xml(&text, id) {
@@ -322,7 +338,8 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
                     e
                 ),
             );
-            return builtin_heights(MapDef::builtin(id));
+            let (def, heights) = builtin_heights(MapDef::builtin(id));
+            return (def, heights, None);
         }
     };
     // Authored heights (optional): one grid over the whole footprint.
@@ -338,7 +355,58 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
         },
     };
     load_objects(maps_dir, id, &mut def);
-    (def, heights)
+    let density = load_density_volume(maps_dir, id, &def);
+    (def, heights, density)
+}
+
+fn load_density_volume(maps_dir: &Path, id: &str, def: &MapDef) -> Option<DensityVolume> {
+    let file = def.density_file.as_ref()?;
+    let path = maps_dir.join(id).join(file);
+    let result = (|| {
+        let metadata = std::fs::metadata(&path)
+            .map_err(|error| format!("could not inspect {}: {error}", path.display()))?;
+        if metadata.len() > (44 + crate::terrain::density::MAX_DENSITY_SAMPLES * 4) as u64 {
+            return Err(format!(
+                "{} is too large to be a valid density file",
+                path.display()
+            ));
+        }
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        let volume = DensityVolume::from_bytes(&bytes)?;
+        let config = def.terrain_config();
+        let cells_x = config.chunks.x.max(1) as usize * config.resolution.clamp(1, 256) as usize;
+        let cells_z = config.chunks.y.max(1) as usize * config.resolution.clamp(1, 256) as usize;
+        let spacing_x = config.size.x / cells_x as f32;
+        let spacing_z = config.size.y / cells_z as f32;
+        if volume.dimensions[0] != cells_x + 3 || volume.dimensions[2] != cells_z + 3 {
+            return Err(format!(
+                "{} does not match the map footprint",
+                path.display()
+            ));
+        }
+        if (volume.spacing.x - spacing_x).abs() > 1e-4
+            || (volume.spacing.z - spacing_z).abs() > 1e-4
+            || (volume.origin.x + config.size.x * 0.5 + spacing_x).abs() > 1e-3
+            || (volume.origin.z + config.size.y * 0.5 + spacing_z).abs() > 1e-3
+        {
+            return Err(format!(
+                "{} has incompatible map coordinates",
+                path.display()
+            ));
+        }
+        Ok(volume)
+    })();
+    match result {
+        Ok(volume) => Some(volume),
+        Err(error) => {
+            crate::logging::warning(
+                "maps",
+                &format!("{error} — using the compatible heightmap/noise terrain"),
+            );
+            None
+        }
+    }
 }
 
 // Noise source a def describes (fallback + future editor clay).
@@ -448,11 +516,11 @@ impl Plugin for MapsPlugin {
     fn build(&self, app: &mut App) {
         let args: Vec<String> = std::env::args().collect();
         let id = active_map_id(&args);
-        let (def, heights) = load_map(&find_maps_dir(), &id);
+        let (def, heights, density) = load_map_with_density(&find_maps_dir(), &id);
         crate::logging::note(
             "maps",
             &format!(
-                "Active map '{}' by {} ({}x{} chunks{})",
+                "Active map '{}' by {} ({}x{} chunks{}, {})",
                 def.name,
                 def.author,
                 def.chunks.x.max(1),
@@ -461,11 +529,19 @@ impl Plugin for MapsPlugin {
                     ", authored heights"
                 } else {
                     ", noise land"
+                },
+                if density.is_some() {
+                    "saved density field"
+                } else {
+                    "height compatibility data"
                 }
             ),
         );
         app.insert_resource(def.terrain_config());
         app.insert_resource(heights);
+        if let Some(density) = density {
+            app.insert_resource(density);
+        }
         app.insert_resource(def);
         app.add_systems(Startup, spawn_object_markers);
     }
@@ -481,6 +557,7 @@ fn spawn_object_markers(
     mut materials: ResMut<Assets<StandardMaterial>>,
     def: Res<MapDef>,
     heights: Res<TerrainHeights>,
+    density: Option<Res<DensityVolume>>,
 ) {
     if !def.objects.is_empty() {
         crate::logging::note(
@@ -489,7 +566,10 @@ fn spawn_object_markers(
         );
     }
     for obj in def.objects.iter() {
-        let ground = heights.height(obj.x, obj.z);
+        let ground = density
+            .as_ref()
+            .and_then(|volume| volume.surface_height(obj.x, obj.z))
+            .unwrap_or_else(|| heights.height(obj.x, obj.z));
         let size = 0.8 * obj.scale;
         commands.spawn((
             obj.clone(),
@@ -532,6 +612,7 @@ mod tests {
             <seed>99</seed>\
             <octaves>2</octaves>\
             <heightmap file=\"heights.csv\" />\
+            <density file=\"density.bin\" />\
             <objects file=\"objects.xml\" />\
             </map>",
             "vale",
@@ -545,6 +626,7 @@ mod tests {
         assert_eq!(def.chunks.x * def.chunks.y, 36);
         assert_eq!(def.total_size(), Vec2::new(80.0, 180.0));
         assert_eq!(def.heightmap_file.as_deref(), Some("heights.csv"));
+        assert_eq!(def.density_file.as_deref(), Some("density.bin"));
         assert!(!def.grid_active);
         let config = def.terrain_config();
         assert_eq!(config.size, Vec2::new(80.0, 180.0));
@@ -595,5 +677,38 @@ mod tests {
         assert_eq!(def.objects.len(), 3);
         assert_eq!(def.terrain_config().size, Vec2::new(100.0, 100.0));
         assert!(heights.height(0.0, 6.0) >= 0.0);
+    }
+
+    #[test]
+    fn saved_density_field_loads_as_map_terrain() {
+        let root = std::env::temp_dir().join(format!(
+            "mtt-map-density-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let map_dir = root.join("field");
+        std::fs::create_dir_all(&map_dir).unwrap();
+        std::fs::write(
+            map_dir.join("map.xml"),
+            "<map id=\"field\"><chunks x=\"1\" y=\"1\" /><chunk_size>20</chunk_size>\
+             <resolution>2</resolution><density file=\"density.bin\" /></map>",
+        )
+        .unwrap();
+        let volume = DensityVolume::new(
+            Vec3::new(-20.0, -2.0, -20.0),
+            Vec3::new(10.0, 1.0, 10.0),
+            [5, 5, 5],
+            vec![1.0; 125],
+        )
+        .unwrap();
+        std::fs::write(map_dir.join("density.bin"), volume.to_bytes()).unwrap();
+
+        let (def, _, loaded) = load_map_with_density(&root, "field");
+        assert_eq!(def.density_file.as_deref(), Some("density.bin"));
+        assert_eq!(loaded, Some(volume));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

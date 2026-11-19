@@ -3,7 +3,7 @@
 //! Height sources and authored height grids are compatibility inputs. They
 //! convert to [`DensityVolume`] at load time, and Surface Nets builds the
 //! live map and persistent-world terrain from that shared representation.
-//! The World Editor updates affected density columns and rebuilds only
+//! The World Editor updates affected density samples and rebuilds only
 //! overlapping meshes. Legacy heightfield mesh helpers remain available for
 //! compatibility and tests.
 
@@ -196,6 +196,7 @@ impl Plugin for TerrainPlugin {
 // One-shot: tile the ACTIVE map's footprint into one mesh entity per
 // chunk, sampling the shared [`TerrainHeights`] source (noise or authored
 // grid — the mesher can't tell the difference, which is the point).
+#[allow(clippy::too_many_arguments)]
 fn spawn_terrain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -203,17 +204,23 @@ fn spawn_terrain(
     asset_server: Res<AssetServer>,
     config: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
+    saved_density: Option<Res<DensityVolume>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
 ) {
-    let volume = match DensityVolume::from_height_source(&config, heights.as_source()) {
-        Ok(volume) => volume,
-        Err(error) => {
-            crate::logging::error("terrain", &format!("Could not build density volume: {error}"));
-            commands.insert_resource(DensityVolume::default());
-            return;
-        }
+    let volume = match saved_density.as_deref() {
+        Some(volume) => volume.clone(),
+        None => match DensityVolume::from_height_source(&config, heights.as_source()) {
+            Ok(volume) => volume,
+            Err(error) => {
+                crate::logging::error("terrain", &format!("Could not build density volume: {error}"));
+                commands.insert_resource(DensityVolume::default());
+                return;
+            }
+        },
     };
-    commands.insert_resource(volume.clone());
+    if saved_density.is_none() {
+        commands.insert_resource(volume.clone());
+    }
     if world_settings.is_some_and(|settings| settings.enabled) {
         return;
     }

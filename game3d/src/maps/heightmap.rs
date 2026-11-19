@@ -61,6 +61,10 @@ impl HeightSource for GridHeightSource {
 /// World-editor terrain sculpt operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BrushOp {
+    /// Add a spherical solid volume.
+    Add,
+    /// Remove density inside a spherical volume.
+    Carve,
     /// Push land up.
     #[default]
     Raise,
@@ -119,6 +123,7 @@ impl HeightGrid {
                 let t = 1.0 - (dist / radius).powi(2);
                 let idx = iz * self.nx + ix;
                 match op {
+                    BrushOp::Add | BrushOp::Carve => {}
                     BrushOp::Raise => self.heights[idx] += rate * dt * t,
                     BrushOp::Lower => self.heights[idx] -= rate * dt * t,
                     BrushOp::Flatten => {

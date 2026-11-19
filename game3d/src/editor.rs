@@ -6,13 +6,13 @@
 //! touched tiles re-mesh), capped undo, and a save section offering both
 //! "save as new map" and "overwrite this map" (your call every time).
 //!
-//! Height grids remain the editable-map compatibility format. Opening the
-//! editor bakes noise into a grid; each dab updates the matching columns in
-//! the shared density volume and rebuilds overlapped Surface Nets tiles.
-//! Saving still writes the compatible height grid + objects. Picking uses
-//! the live density field, and the ray/dirty-tile math is unit-tested.
+//! Density is the editable and saved source of truth; height grids remain a
+//! compatibility projection. Opening the editor bakes noise into a grid for
+//! legacy surface tools, while Add/Carve directly edit 3D samples. Dabs
+//! rebuild overlapped Surface Nets tiles, and map saves include density plus
+//! a projected height grid. Picking uses the live density field.
 
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
@@ -43,7 +43,7 @@ const ORBIT_MAX_PITCH: f32 = 1.45;
 // Ray-march stride (world units) and reach for brush picking.
 const MARCH_STEP: f32 = 0.5;
 const MARCH_MAX_DIST: f32 = 500.0;
-// Undo depth (whole-grid snapshots per stroke).
+// Maximum retained undo strokes.
 const UNDO_DEPTH: usize = 25;
 
 /// Editor UI + camera + stroke state. `open` freezes the walker and hands
@@ -75,7 +75,7 @@ impl Default for EditorState {
     fn default() -> Self {
         Self {
             open: false,
-            tool: BrushOp::Raise,
+            tool: BrushOp::Add,
             radius: DEFAULT_RADIUS,
             strength: DEFAULT_STRENGTH,
             brush_point: None,
@@ -91,22 +91,55 @@ impl Default for EditorState {
     }
 }
 
-/// Capped undo stack: one whole-grid snapshot per sculpt stroke.
+/// One height-grid compatibility snapshot plus sparse density changes per stroke.
 #[derive(Resource, Default)]
 pub struct UndoStack {
-    grids: Vec<crate::maps::HeightGrid>,
+    strokes: Vec<UndoStroke>,
+    active: Option<UndoStroke>,
+}
+
+#[derive(Default)]
+struct UndoStroke {
+    grid: Option<crate::maps::HeightGrid>,
+    density_samples: Vec<(Vec3, f32)>,
+    seen_samples: HashSet<[u32; 3]>,
 }
 
 impl UndoStack {
-    fn push(&mut self, grid: &crate::maps::HeightGrid) {
-        if self.grids.len() >= UNDO_DEPTH {
-            self.grids.remove(0);
-        }
-        self.grids.push(grid.clone());
+    fn begin(&mut self, grid: &crate::maps::HeightGrid) {
+        self.active = Some(UndoStroke {
+            grid: Some(grid.clone()),
+            ..default()
+        });
     }
 
-    fn pop(&mut self) -> Option<crate::maps::HeightGrid> {
-        self.grids.pop()
+    fn record_density_samples(&mut self, samples: Vec<(Vec3, f32)>) {
+        let Some(active) = &mut self.active else {
+            return;
+        };
+        for (position, value) in samples {
+            let key = [
+                position.x.to_bits(),
+                position.y.to_bits(),
+                position.z.to_bits(),
+            ];
+            if active.seen_samples.insert(key) {
+                active.density_samples.push((position, value));
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(active) = self.active.take() {
+            if self.strokes.len() >= UNDO_DEPTH {
+                self.strokes.remove(0);
+            }
+            self.strokes.push(active);
+        }
+    }
+
+    fn pop(&mut self) -> Option<UndoStroke> {
+        self.strokes.pop()
     }
 }
 
@@ -234,6 +267,7 @@ fn toggle_editor(
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
+    mut undo: ResMut<UndoStack>,
     mut heights: ResMut<TerrainHeights>,
     config: Res<TerrainConfig>,
     def: Res<MapDef>,
@@ -251,6 +285,7 @@ fn toggle_editor(
         return;
     }
     state.open = !state.open;
+    undo.finish();
     state.sculpting = false;
     state.arm_overwrite = false;
     if state.open {
@@ -311,9 +346,8 @@ fn pointer_busy(contexts: &mut EguiContexts) -> bool {
         .unwrap_or(false)
 }
 
-// Per-frame sculpt: track the brush point under the cursor; while LMB is
-// held, dab the brush (dt-scaled) and re-mesh overlapped tiles. Stroke
-// start pushes one undo snapshot.
+// Per-frame sculpt: track the brush point under the cursor; density brushes
+// edit a 3D sphere while legacy surface tools shift whole density columns.
 #[allow(clippy::too_many_arguments)]
 fn sculpt_system(
     time: Res<Time>,
@@ -343,58 +377,92 @@ fn sculpt_system(
     };
     let holding = mouse.pressed(MouseButton::Left);
     if !holding {
+        if state.sculpting {
+            undo.finish();
+        }
         state.sculpting = false;
         return;
     }
     let Some(point) = state.brush_point else {
+        if state.sculpting {
+            undo.finish();
+        }
         state.sculpting = false;
         return;
     };
-    // The land must be a grid to sculpt (toggle ensures this; belt first).
-    {
+    if !state.sculpting {
         let HeightsKind::Grid(grid) = &mut heights.kind else {
             return;
         };
-        if !state.sculpting {
-            undo.push(grid);
-            state.sculpting = true;
-            crate::logging::note(
-                "world_editor",
-                &format!(
-                    "Started {:?} brush stroke at ({:.1}, {:.1}), radius {:.1}",
-                    state.tool, point.x, point.z, state.radius
-                ),
-            );
-        }
-        grid.apply_brush(
-            Vec2::new(point.x, point.z),
-            state.radius,
-            state.strength,
-            time.delta_secs(),
-            state.tool,
+        undo.begin(grid);
+        state.sculpting = true;
+        crate::logging::note(
+            "world_editor",
+            &format!(
+                "Started {:?} brush stroke at ({:.1}, {:.1}), radius {:.1}",
+                state.tool, point.x, point.z, state.radius
+            ),
         );
     }
-    let (x_cells, z_cells) = density_cells(&volume, Vec2::new(point.x, point.z), state.radius);
-    match volume.update_height_region(heights.as_source(), x_cells, z_cells) {
-        Ok(true) => match DensityVolume::from_height_source(&config, heights.as_source()) {
-            Ok(updated) => *volume = updated,
+    let dt = time.delta_secs();
+    let changed = if matches!(state.tool, BrushOp::Add | BrushOp::Carve) {
+        match volume.apply_spherical_brush(
+            point,
+            state.radius,
+            state.strength,
+            dt,
+            state.tool == BrushOp::Add,
+        ) {
+            Ok(changed) => changed,
             Err(error) => {
-                crate::logging::error(
-                    "world_editor",
-                    &format!("Could not expand terrain density volume: {error}"),
-                );
+                crate::logging::error("world_editor", &error);
+                undo.finish();
                 state.sculpting = false;
                 return;
             }
-        },
-        Ok(false) => {}
-        Err(error) => {
-            crate::logging::error(
-                "world_editor",
-                &format!("Could not update terrain density: {error}"),
+        }
+    } else {
+        let (x_cells, z_cells) = density_cells(&volume, Vec2::new(point.x, point.z), state.radius);
+        let (offsets, grid_before) = {
+            let HeightsKind::Grid(grid) = &mut heights.kind else {
+                return;
+            };
+            let before = grid.clone();
+            grid.apply_brush(
+                Vec2::new(point.x, point.z),
+                state.radius,
+                state.strength,
+                dt,
+                state.tool,
             );
-            state.sculpting = false;
-            return;
+            let mut offsets = Vec::new();
+            for z in z_cells.clone() {
+                for x in x_cells.clone() {
+                    let world_x = volume.origin.x + x as f32 * volume.spacing.x;
+                    let world_z = volume.origin.z + z as f32 * volume.spacing.z;
+                    let delta = grid.sample(world_x, world_z) - before.sample(world_x, world_z);
+                    if delta.abs() > f32::EPSILON {
+                        offsets.push((x, z, delta));
+                    }
+                }
+            }
+            (offsets, before)
+        };
+        match volume.offset_columns(&offsets) {
+            Ok(changed) => changed,
+            Err(error) => {
+                crate::logging::error("world_editor", &error);
+                heights.kind = HeightsKind::Grid(grid_before);
+                undo.finish();
+                state.sculpting = false;
+                return;
+            }
+        }
+    };
+    undo.record_density_samples(changed);
+    if matches!(state.tool, BrushOp::Add | BrushOp::Carve) {
+        if let HeightsKind::Grid(grid) = &mut heights.kind {
+            update_height_projection(grid, &volume, Vec2::new(point.x, point.z), state.radius);
         }
     }
     let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius);
@@ -425,6 +493,29 @@ fn density_cells(volume: &DensityVolume, center: Vec2, radius: f32) -> (Range<us
         cell_range(center.x, volume.origin.x, volume.spacing.x, volume.dimensions[0]),
         cell_range(center.y, volume.origin.z, volume.spacing.z, volume.dimensions[2]),
     )
+}
+
+fn update_height_projection(
+    grid: &mut crate::maps::HeightGrid,
+    volume: &DensityVolume,
+    center: Vec2,
+    radius: f32,
+) {
+    let min_x = (((center.x - radius - grid.origin.x) / grid.cell).floor()).max(0.0) as usize;
+    let max_x = (((center.x + radius - grid.origin.x) / grid.cell).ceil())
+        .min((grid.nx - 1) as f32) as usize;
+    let min_z = (((center.y - radius - grid.origin.y) / grid.cell).floor()).max(0.0) as usize;
+    let max_z = (((center.y + radius - grid.origin.y) / grid.cell).ceil())
+        .min((grid.ny - 1) as f32) as usize;
+    for z in min_z..=max_z {
+        for x in min_x..=max_x {
+            let world_x = grid.origin.x + x as f32 * grid.cell;
+            let world_z = grid.origin.y + z as f32 * grid.cell;
+            if let Some(height) = volume.surface_height(world_x, world_z) {
+                grid.heights[z * grid.nx + x] = height;
+            }
+        }
+    }
 }
 
 // Orbit rig while open: RMB-drag orbits, wheel zooms, WASD/arrows pan the
@@ -502,6 +593,8 @@ fn draw_brush_marker(state: Res<EditorState>, mut gizmos: Gizmos) {
         return;
     };
     let color = match state.tool {
+        BrushOp::Add => Color::srgb(0.3, 1.0, 0.3),
+        BrushOp::Carve => Color::srgb(1.0, 0.35, 0.3),
         BrushOp::Raise => Color::srgb(0.3, 1.0, 0.3),
         BrushOp::Lower => Color::srgb(1.0, 0.35, 0.3),
         BrushOp::Flatten => Color::srgb(0.35, 0.6, 1.0),
@@ -543,18 +636,14 @@ fn undo_system(
     if !ctrl || !keys.just_pressed(KeyCode::KeyZ) {
         return;
     }
-    let Some(grid) = undo.pop() else {
+    let Some(stroke) = undo.pop() else {
         return;
     };
     crate::logging::note("world_editor", "Undid the last terrain sculpt stroke");
-    heights.kind = HeightsKind::Grid(grid);
-    *volume = match DensityVolume::from_height_source(&config, heights.as_source()) {
-        Ok(volume) => volume,
-        Err(error) => {
-            crate::logging::error("world_editor", &format!("Could not restore terrain density: {error}"));
-            return;
-        }
-    };
+    if let Some(grid) = stroke.grid {
+        heights.kind = HeightsKind::Grid(grid);
+    }
+    volume.restore_samples(&stroke.density_samples);
     for (chunk, handle) in chunks.iter() {
         if let Err(error) =
             rebuild_density_chunk_mesh(&mut meshes, &config, &volume, chunk.coord, handle)
@@ -587,6 +676,7 @@ fn serialize_map_xml(
     def: &MapDef,
     version: u32,
     heightmap: Option<&str>,
+    density: Option<&str>,
     objects: Option<&str>,
 ) -> String {
     let total = def.total_size();
@@ -610,6 +700,9 @@ fn serialize_map_xml(
     if let Some(file) = heightmap {
         out.push_str(&format!("    <heightmap file=\"{}\" />\n", file));
     }
+    if let Some(file) = density {
+        out.push_str(&format!("    <density file=\"{}\" />\n", file));
+    }
     if let Some(file) = objects {
         out.push_str(&format!("    <objects file=\"{}\" />\n", file));
     }
@@ -624,14 +717,21 @@ fn atomic_write(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+fn atomic_write_bytes(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path)
+}
+
 // "Save as new map": fresh folder under data/maps3d/ with map.xml +
-// heights.csv (+ objects.xml when there are objects). Refuses to clobber
+// density.bin, a compatibility heights.csv, and optional objects.xml. Refuses to clobber
 // an existing folder — pick another name or overwrite instead.
 fn save_as_new(
     maps_dir: &std::path::Path,
     name: &str,
     def: &MapDef,
     grid: &crate::maps::HeightGrid,
+    volume: &DensityVolume,
     heights: &dyn HeightSource,
 ) -> Result<String, String> {
     let dir = maps_dir.join(name);
@@ -642,11 +742,21 @@ fn save_as_new(
     let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
     atomic_write(
         &dir.join("map.xml"),
-        &serialize_map_xml(name, name, def, 1, Some("heights.csv"), objects_file),
+        &serialize_map_xml(
+            name,
+            name,
+            def,
+            1,
+            Some("heights.csv"),
+            Some("density.bin"),
+            objects_file,
+        ),
     )
     .map_err(|e| format!("map.xml failed: {}", e))?;
     atomic_write(&dir.join("heights.csv"), &serialize_heights_csv(grid))
         .map_err(|e| format!("heights.csv failed: {}", e))?;
+    atomic_write_bytes(&dir.join("density.bin"), &volume.to_bytes())
+        .map_err(|e| format!("density.bin failed: {}", e))?;
     if !def.objects.is_empty() {
         let baked: Vec<crate::maps::MapObject> = def
             .objects
@@ -662,13 +772,15 @@ fn save_as_new(
     Ok(format!("Saved as new map '{}' — now editing it!", name))
 }
 
-// "Overwrite this map": heights.csv (+ map.xml ref bump + objects) back
+// "Overwrite this map": density.bin, compatibility heights.csv, and objects
+// back
 // into the open map's folder. Creates the folder when the map was a
 // builtin fallback (first save christens it).
 fn overwrite_map(
     maps_dir: &std::path::Path,
     def: &mut MapDef,
     grid: &crate::maps::HeightGrid,
+    volume: &DensityVolume,
     heights: &dyn HeightSource,
 ) -> Result<String, String> {
     let dir = maps_dir.join(&def.id);
@@ -676,11 +788,21 @@ fn overwrite_map(
     let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
     atomic_write(
         &dir.join("map.xml"),
-        &serialize_map_xml(&def.id.clone(), &def.name.clone(), def, def.version + 1, Some("heights.csv"), objects_file),
+        &serialize_map_xml(
+            &def.id.clone(),
+            &def.name.clone(),
+            def,
+            def.version + 1,
+            Some("heights.csv"),
+            Some("density.bin"),
+            objects_file,
+        ),
     )
     .map_err(|e| format!("map.xml failed: {}", e))?;
     atomic_write(&dir.join("heights.csv"), &serialize_heights_csv(grid))
         .map_err(|e| format!("heights.csv failed: {}", e))?;
+    atomic_write_bytes(&dir.join("density.bin"), &volume.to_bytes())
+        .map_err(|e| format!("density.bin failed: {}", e))?;
     if !def.objects.is_empty() {
         let baked: Vec<crate::maps::MapObject> = def
             .objects
@@ -695,6 +817,7 @@ fn overwrite_map(
     }
     def.version += 1;
     def.heightmap_file = Some("heights.csv".to_string());
+    def.density_file = Some("density.bin".to_string());
     def.objects_file = objects_file.map(|s| s.to_string());
     def.grid_active = true;
     Ok(format!("Overwrote '{}' (now v{})!", def.id, def.version))
@@ -708,7 +831,8 @@ fn editor_panel(
     mut state: ResMut<EditorState>,
     mut def: ResMut<MapDef>,
     heights: Res<TerrainHeights>,
-    undo: Res<UndoStack>,
+    volume: Res<DensityVolume>,
+    mut undo: ResMut<UndoStack>,
 ) {
     if !state.open {
         return;
@@ -729,6 +853,10 @@ fn editor_panel(
         ui.separator();
         ui.label("Brush:");
         ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut state.tool, BrushOp::Add, "Add")
+                .on_hover_text("Add solid terrain in a 3D sphere.");
+            ui.selectable_value(&mut state.tool, BrushOp::Carve, "Carve")
+                .on_hover_text("Remove solid terrain in a 3D sphere, including caves.");
             ui.selectable_value(&mut state.tool, BrushOp::Raise, "Raise")
                 .on_hover_text("Push terrain upward.");
             ui.selectable_value(&mut state.tool, BrushOp::Lower, "Lower")
@@ -741,6 +869,8 @@ fn editor_panel(
                 .on_hover_text("Add repeatable, noisy terrain detail.");
         });
         let (brush_name, brush_help) = match state.tool {
+            BrushOp::Add => ("Add", "Adds solid terrain in a 3D sphere."),
+            BrushOp::Carve => ("Carve", "Removes solid terrain in a 3D sphere."),
             BrushOp::Raise => ("Raise", "Pushes terrain upward."),
             BrushOp::Lower => ("Lower", "Pushes terrain downward."),
             BrushOp::Flatten => ("Flatten", "Eases terrain toward the brush-centre height."),
@@ -758,7 +888,7 @@ fn editor_panel(
         });
         ui.horizontal(|ui| {
             // Undo pops through the panel too (same stack as Ctrl+Z).
-            ui.label(format!("Undo: {} stroke{}", undo.grids.len(), if undo.grids.len() == 1 { "" } else { "s" }));
+            ui.label(format!("Undo: {} stroke{}", undo.strokes.len(), if undo.strokes.len() == 1 { "" } else { "s" }));
         });
         ui.separator();
         ui.label("Save:");
@@ -772,13 +902,21 @@ fn editor_panel(
                 if name.is_empty() {
                     state.status = "Give the new map a name first!".to_string();
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
-                    match save_as_new(&find_maps_dir(), &name, &def, grid, heights.as_source()) {
+                    match save_as_new(
+                        &find_maps_dir(),
+                        &name,
+                        &def,
+                        grid,
+                        &volume,
+                        heights.as_source(),
+                    ) {
                         Ok(note) => {
                             crate::logging::note("world_editor", &note);
                             def.id = name.clone();
                             def.name = name;
                             def.version = 1;
                             def.heightmap_file = Some("heights.csv".to_string());
+                            def.density_file = Some("density.bin".to_string());
                             if !def.objects.is_empty() {
                                 def.objects_file = Some("objects.xml".to_string());
                             }
@@ -804,7 +942,13 @@ fn editor_panel(
                     state.arm_overwrite = true;
                     state.status = "Overwrite armed — click again to write!".to_string();
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
-                    match overwrite_map(&find_maps_dir(), &mut def, grid, heights.as_source()) {
+                    match overwrite_map(
+                        &find_maps_dir(),
+                        &mut def,
+                        grid,
+                        &volume,
+                        heights.as_source(),
+                    ) {
                         Ok(note) => {
                             crate::logging::note("world_editor", &note);
                             state.status = note;
@@ -825,13 +969,14 @@ fn editor_panel(
         ui.separator();
         ui.label(
             egui::RichText::new(
-                "LMB sculpt · RMB orbit · wheel zoom · WASD pan · Ctrl+Z undo · T regrows noise (editor closed) · E/Esc close",
+                "LMB sculpt · Add/Carve edit a 3D volume · RMB orbit · wheel zoom · WASD pan · Ctrl+Z undo · E/Esc close",
             )
             .small()
             .weak(),
         );
         if ui.button("Close editor").clicked() {
             state.open = false;
+            undo.finish();
             state.sculpting = false;
             state.arm_overwrite = false;
             crate::logging::note(
@@ -947,10 +1092,63 @@ mod tests {
             chunks: UVec2::new(4, 9),
             ..MapDef::builtin("vale")
         };
-        let text = serialize_map_xml("vale", "Vale", &def, 3, Some("heights.csv"), Some("objects.xml"));
+        let text = serialize_map_xml(
+            "vale",
+            "Vale",
+            &def,
+            3,
+            Some("heights.csv"),
+            Some("density.bin"),
+            Some("objects.xml"),
+        );
         let back = parse_map_xml(&text, "vale").unwrap();
         assert_eq!(back.chunks, UVec2::new(4, 9));
         assert_eq!(back.heightmap_file.as_deref(), Some("heights.csv"));
+        assert_eq!(back.density_file.as_deref(), Some("density.bin"));
         assert_eq!(back.version, 3);
+    }
+
+    #[test]
+    fn editor_save_roundtrips_the_density_field() {
+        let root = std::env::temp_dir().join(format!(
+            "mtt-editor-density-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut def = MapDef::builtin("blank");
+        def.chunks = UVec2::ONE;
+        def.chunk_size = 2.0;
+        def.resolution = 2;
+        let grid = HeightGrid {
+            origin: Vec2::splat(-1.0),
+            cell: 1.0,
+            nx: 3,
+            ny: 3,
+            heights: vec![0.0; 9],
+        };
+        let mut volume = DensityVolume::from_height_source(
+            &def.terrain_config(),
+            &FlatHeightSource { height: 0.0 },
+        )
+        .unwrap();
+        volume
+            .apply_spherical_brush(Vec3::ZERO, 1.0, 2.0, 1.0, false)
+            .unwrap();
+        save_as_new(
+            &root,
+            "carved",
+            &def,
+            &grid,
+            &volume,
+            &FlatHeightSource { height: 0.0 },
+        )
+        .unwrap();
+        let (loaded_def, _, loaded_volume) = crate::maps::load_map_with_density(&root, "carved");
+        assert_eq!(loaded_def.density_file.as_deref(), Some("density.bin"));
+        assert_eq!(loaded_volume, Some(volume));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
