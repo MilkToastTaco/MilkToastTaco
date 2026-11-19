@@ -24,6 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
+use avian3d::prelude::{Collider, RigidBody};
 
 use crate::terrain::{
     DensityVolume, HeightSource, NoiseHeightSource, TerrainConfig,
@@ -574,6 +575,8 @@ fn spawn_object_markers(
         commands.spawn((
             obj.clone(),
             Mesh3d(meshes.add(Cuboid::new(size, size, size))),
+            RigidBody::Static,
+            Collider::cuboid(size, size, size),
             MeshMaterial3d(materials.add(StandardMaterial {
                 base_color: kind_color(&obj.kind),
                 ..default()

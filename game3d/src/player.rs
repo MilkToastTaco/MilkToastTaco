@@ -227,7 +227,6 @@ impl Plugin for PlayerPlugin {
                     toggle_camera_mode,
                     look_player,
                     move_player,
-                    crate::vehicle::drive_vehicles,
                     follow_camera,
                 )
                     .chain(),

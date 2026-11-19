@@ -37,6 +37,7 @@ image = "0.24" # Decode embedded logo PNG for egui texture (launcher)
 chrono = { version = "0.4", features = ["alloc"] }
 roxmltree = "0.20"
 bevy = "=0.19.0"
+avian3d = { version = "0.7", default-features = false, features = ["3d", "f32", "parry-f32", "collider-from-mesh"] }
 # egui overlay for the game (support table: 0.40–0.42 ↔ bevy 0.19).
 bevy_egui = "0.42"
 # Real-time 2D lighting + shadows (Firefly tracks Bevy minor versions 1:1).

@@ -15,6 +15,7 @@
 //! [`editor`] opens an in-game sculpt panel over the top of it all.
 
 use bevy::prelude::*;
+use avian3d::prelude::PhysicsPlugins;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::EguiPlugin;
 
@@ -35,6 +36,7 @@ pub mod editor;
 pub mod logging;
 pub mod maps;
 pub mod player;
+pub mod physics;
 pub mod sky;
 pub mod terrain;
 pub mod time_of_day;
@@ -144,6 +146,7 @@ pub fn run() {
     );
     App::new()
         .insert_resource(world_settings)
+        .insert_resource(Time::<Fixed>::from_hz(120.0))
         .insert_resource(ClearColor(Color::BLACK))
         .add_plugins(
             DefaultPlugins
@@ -169,6 +172,7 @@ pub fn run() {
                     ..default()
                 }),
         )
+        .add_plugins(PhysicsPlugins::default())
         // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
         // build(), before terrain/player startup systems run.
         .add_plugins((
@@ -176,6 +180,7 @@ pub fn run() {
             WorldTerrainPlugin,
             TerrainPlugin,
             PlayerPlugin,
+            physics::TerrainPhysicsPlugin,
             VehiclePlugin,
             TimeOfDayPlugin,
             SkyPlugin,

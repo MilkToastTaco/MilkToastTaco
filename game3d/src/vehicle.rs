@@ -1,8 +1,9 @@
-//! A small drivable vehicle with four independently sampled terrain contacts.
+//! A drivable rigid-body vehicle with four raycast suspension contacts.
 
 use std::f32::consts::FRAC_PI_2;
 use std::fs;
 
+use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
 
@@ -15,7 +16,7 @@ use crate::world_terrain::WorldTerrainSettings;
 
 const ENTRY_DISTANCE: f32 = 3.2;
 const REST_HEIGHT: f32 = 0.85;
-const MAX_STEP: f32 = 1.0 / 120.0;
+const SUSPENSION_TRAVEL: f32 = 0.35;
 
 #[derive(Resource, Default)]
 pub struct Driving {
@@ -35,6 +36,8 @@ pub(crate) struct VehicleConfig {
     steering_degrees: f32,
     spring_frequency: f32,
     spring_damping: f32,
+    mass: f32,
+    tyre_grip: f32,
 }
 
 impl Default for VehicleConfig {
@@ -50,6 +53,8 @@ impl Default for VehicleConfig {
             steering_degrees: 32.0,
             spring_frequency: 3.0,
             spring_damping: 0.8,
+            mass: 1200.0,
+            tyre_grip: 1.2,
         }
     }
 }
@@ -109,6 +114,8 @@ impl VehicleConfig {
         field!(steering_degrees, 1.0, 50.0);
         field!(spring_frequency, 0.5, 6.0);
         field!(spring_damping, 0.1, 2.0);
+        field!(mass, 200.0, 10000.0);
+        field!(tyre_grip, 0.1, 3.0);
         config
     }
 }
@@ -120,10 +127,7 @@ pub struct Vehicle;
 pub struct VehicleState {
     pub yaw: f32,
     speed: f32,
-    vertical_speed: f32,
-    pitch: f32,
-    roll: f32,
-    wheel_heights: [f32; 4],
+    wheel_lengths: [f32; 4],
     wheel_spin: f32,
     steering: f32,
 }
@@ -140,7 +144,13 @@ impl Plugin for VehiclePlugin {
         app.init_resource::<Driving>()
             .insert_resource(VehicleConfig::load())
             .add_systems(Startup, spawn_vehicle)
-            .add_systems(Update, animate_wheels.after(drive_vehicles));
+            .add_systems(
+                FixedPostUpdate,
+                drive_vehicles
+                    .after(PhysicsSystems::Prepare)
+                    .before(PhysicsSystems::StepSimulation),
+            )
+            .add_systems(Update, animate_wheels);
     }
 }
 
@@ -172,13 +182,20 @@ fn spawn_vehicle(
     chunks: Option<Res<WorldChunkNeighborhood>>,
 ) {
     let ground = if world.as_ref().is_some_and(|w| w.enabled) {
-        chunks
+        let Some(ground) = chunks
             .as_ref()
             .and_then(|c| c.sample_render_height(0.0, 0.0))
+        else {
+            crate::logging::warning("vehicle", "No loaded terrain at the vehicle spawn point");
+            return;
+        };
+        ground
     } else {
-        density.as_ref().and_then(|d| d.surface_height(0.0, 0.0))
-    }
-    .unwrap_or_else(|| heights.height(0.0, 0.0));
+        density
+            .as_ref()
+            .and_then(|d| d.surface_height(0.0, 0.0))
+            .unwrap_or_else(|| heights.height(0.0, 0.0))
+    };
     let body_material = materials.add(Color::srgb(0.75, 0.12, 0.08));
     let wheel_material = materials.add(Color::srgb(0.035, 0.035, 0.04));
     let body_mesh = meshes.add(Cuboid::new(
@@ -198,13 +215,17 @@ fn spawn_vehicle(
             VehicleState {
                 yaw: 0.0,
                 speed: 0.0,
-                vertical_speed: 0.0,
-                pitch: 0.0,
-                roll: 0.0,
-                wheel_heights: [ground; 4],
+                wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
                 wheel_spin: 0.0,
                 steering: 0.0,
             },
+            RigidBody::Dynamic,
+            Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
+            ColliderDensity(
+                config.mass / ((config.track + 0.25) * 0.65 * (config.wheelbase + 1.0)),
+            ),
+            AngularDamping(0.8),
+            LinearDamping(0.03),
             Transform::from_xyz(0.0, ground + REST_HEIGHT, 0.0),
             Visibility::default(),
         ))
@@ -251,84 +272,27 @@ fn ground_at(
     }
 }
 
-/// Each wheel supplies a unilateral spring force while within suspension travel.
-fn suspension_step(
-    y: &mut f32,
-    velocity: &mut f32,
-    contact_heights: [f32; 4],
-    wheel_offsets_y: [f32; 4],
-    frequency: f32,
-    damping: f32,
-    dt: f32,
-) {
-    const GRAVITY: f32 = 9.81;
-    const DROOP: f32 = 0.35;
-    let omega = frequency * std::f32::consts::TAU;
-    let support = contact_heights
-        .iter()
-        .zip(wheel_offsets_y)
-        .map(|(ground, offset)| {
-            let compression = ground + REST_HEIGHT - (*y + offset);
-            if compression >= -DROOP {
-                (GRAVITY + omega * omega * compression - 2.0 * damping * omega * *velocity).max(0.0)
-            } else {
-                0.0
-            }
-        })
-        .sum::<f32>()
-        * 0.25;
-    let acceleration = support - GRAVITY;
-    *velocity += acceleration * dt;
-    *y += *velocity * dt;
+fn spring_force(compression: f32, velocity: f32, config: &VehicleConfig) -> f32 {
+    let omega = config.spring_frequency * std::f32::consts::TAU;
+    let corner_mass = config.mass * 0.25;
+    (corner_mass * (omega * omega * compression - 2.0 * config.spring_damping * omega * velocity))
+        .max(0.0)
 }
 
-fn speed_step(speed: f32, throttle: f32, config: &VehicleConfig, dt: f32) -> f32 {
-    let opposing = speed.abs() > 0.1 && throttle * speed < 0.0;
-    let force = if opposing {
-        config.braking
-    } else {
-        config.acceleration
-    };
-    let next = if throttle == 0.0 {
-        speed.signum() * (speed.abs() - 1.2 * dt).max(0.0)
-    } else {
-        speed + throttle * force * dt
-    };
-    next.clamp(-config.reverse_speed, config.top_speed)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn drive_vehicles(
-    time: Res<Time>,
+fn drive_vehicles(
+    time: Res<Time<Fixed>>,
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
     config: Res<VehicleConfig>,
-    terrain: Res<TerrainConfig>,
-    heights: Res<TerrainHeights>,
-    density: Option<Res<DensityVolume>>,
-    world: Option<Res<WorldTerrainSettings>>,
-    chunks: Option<Res<WorldChunkNeighborhood>>,
-    mut vehicles: Query<(Entity, &mut Transform, &mut VehicleState), With<Vehicle>>,
+    spatial: SpatialQuery,
+    mut vehicles: Query<(Entity, &mut VehicleState, Forces), With<Vehicle>>,
 ) {
     if editor.open {
         return;
     }
-    let world_mode = world.as_ref().is_some_and(|w| w.enabled);
-    let sample = |p| {
-        ground_at(
-            p,
-            &terrain,
-            &heights,
-            density.as_deref(),
-            world_mode,
-            chunks.as_deref(),
-        )
-    };
-    let dt = time.delta_secs().min(0.1);
-    let steps = (dt / MAX_STEP).ceil().max(1.0) as usize;
-    let step = dt / steps as f32;
-    for (entity, mut transform, mut state) in &mut vehicles {
+    let dt = time.delta_secs().max(0.001);
+    for (entity, mut state, mut forces) in &mut vehicles {
         let active = driving.vehicle == Some(entity);
         let throttle = if active {
             (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32
@@ -343,78 +307,88 @@ pub(crate) fn drive_vehicles(
             0.0
         };
         state.steering = steer * config.steering_degrees.to_radians();
-        for _ in 0..steps {
-            state.speed = speed_step(state.speed, throttle, &config, step);
-            state.yaw += state.speed / config.wheelbase * state.steering.tan() * step;
-            let rotation = Quat::from_rotation_y(state.yaw);
-            let next = transform.translation + rotation * Vec3::NEG_Z * state.speed * step;
-            let mut contacts = [0.0; 4];
-            let mut valid = true;
-            for (index, contact) in contacts.iter_mut().enumerate() {
-                let point = next + rotation * wheel_offset(&config, index);
-                if let Some(height) = sample(point) {
-                    *contact = height;
-                } else {
-                    valid = false;
-                    break;
-                }
+        let position = forces.position().0;
+        let rotation = forces.rotation().0;
+        let up = rotation * Vec3::Y;
+        let forward = rotation * Vec3::NEG_Z;
+        state.yaw = rotation.to_euler(EulerRot::YXZ).0;
+        state.speed = forces.linear_velocity().dot(forward);
+        state.wheel_spin += state.speed * dt / config.wheel_radius;
+        let rest = (REST_HEIGHT - config.wheel_radius).max(0.05);
+        let max_length = rest + SUSPENSION_TRAVEL;
+        let filter = SpatialQueryFilter::from_excluded_entities([entity]);
+        let Ok(down) = Dir3::new(-up) else {
+            continue;
+        };
+        for index in 0..4 {
+            let origin = position + rotation * wheel_offset(&config, index);
+            let Some(hit) = spatial.cast_ray(
+                origin,
+                down,
+                max_length + config.wheel_radius,
+                true,
+                &filter,
+            ) else {
+                state.wheel_lengths[index] = max_length;
+                continue;
+            };
+            if hit.normal.dot(up) < 0.2 {
+                state.wheel_lengths[index] = max_length;
+                continue;
             }
-            if !valid {
-                state.speed = 0.0;
-                break;
+            let length = (hit.distance - config.wheel_radius).clamp(0.0, max_length);
+            state.wheel_lengths[index] = length;
+            let point = origin - up * hit.distance;
+            let velocity = forces.velocity_at_point(point);
+            let load = spring_force(rest - length, velocity.dot(up), &config);
+            if load <= 0.0 {
+                continue;
             }
-            transform.translation.x = next.x;
-            transform.translation.z = next.z;
-            state.wheel_heights = contacts;
-            let mut vertical_speed = state.vertical_speed;
-            let body_rotation = Quat::from_rotation_y(state.yaw)
-                * Quat::from_rotation_x(state.pitch)
-                * Quat::from_rotation_z(state.roll);
-            let wheel_offsets_y =
-                std::array::from_fn(|index| (body_rotation * wheel_offset(&config, index)).y);
-            suspension_step(
-                &mut transform.translation.y,
-                &mut vertical_speed,
-                contacts,
-                wheel_offsets_y,
-                config.spring_frequency,
-                config.spring_damping,
-                step,
-            );
-            state.vertical_speed = vertical_speed;
-            let pitch = ((contacts[0] + contacts[1] - contacts[2] - contacts[3]) * 0.5
-                / config.wheelbase)
-                .atan();
-            let roll = ((contacts[1] + contacts[3] - contacts[0] - contacts[2]) * 0.5
-                / config.track)
-                .atan();
-            let blend = 1.0 - (-8.0 * step).exp();
-            state.pitch += (pitch - state.pitch) * blend;
-            state.roll += (roll - state.roll) * blend;
-            state.wheel_spin += state.speed * step / config.wheel_radius;
+            forces.apply_force_at_point(up * load, origin);
+
+            let steer_rotation = if index < 2 {
+                Quat::from_rotation_y(state.steering)
+            } else {
+                Quat::IDENTITY
+            };
+            let wheel_forward = rotation * steer_rotation * Vec3::NEG_Z;
+            let tangent_forward =
+                (wheel_forward - hit.normal * wheel_forward.dot(hit.normal)).normalize_or_zero();
+            let tangent_right = tangent_forward.cross(hit.normal).normalize_or_zero();
+            let forward_speed = velocity.dot(tangent_forward);
+            let side_speed = velocity.dot(tangent_right);
+            let corner_mass = config.mass * 0.25;
+            let braking = !active || throttle * state.speed < -0.1;
+            let longitudinal = if braking || throttle == 0.0 {
+                let deceleration = if braking { config.braking } else { 1.2 };
+                -forward_speed.signum()
+                    * (deceleration * corner_mass).min(forward_speed.abs() * corner_mass / dt)
+            } else if (throttle > 0.0 && state.speed >= config.top_speed)
+                || (throttle < 0.0 && state.speed <= -config.reverse_speed)
+            {
+                0.0
+            } else {
+                throttle * config.acceleration * corner_mass
+            };
+            let lateral = -side_speed * corner_mass * 6.0;
+            let tyre_force = (tangent_forward * longitudinal + tangent_right * lateral)
+                .clamp_length_max(load * config.tyre_grip);
+            forces.apply_force_at_point(tyre_force, point);
         }
-        transform.rotation = Quat::from_rotation_y(state.yaw)
-            * Quat::from_rotation_x(state.pitch)
-            * Quat::from_rotation_z(state.roll);
     }
 }
 
 fn animate_wheels(
     config: Res<VehicleConfig>,
-    vehicles: Query<(&Transform, &VehicleState), With<Vehicle>>,
+    vehicles: Query<&VehicleState, With<Vehicle>>,
     mut wheels: Query<(&Wheel, &ChildOf, &mut Transform), Without<Vehicle>>,
 ) {
     for (wheel, parent, mut transform) in &mut wheels {
-        let Ok((body, state)) = vehicles.get(parent.parent()) else {
+        let Ok(state) = vehicles.get(parent.parent()) else {
             continue;
         };
         let offset = wheel_offset(&config, wheel.index);
-        let wheel_world_y = state.wheel_heights[wheel.index] + config.wheel_radius;
-        let tilted_offset = body.rotation * offset;
-        let local_y = ((wheel_world_y - body.translation.y - tilted_offset.y)
-            / (body.rotation * Vec3::Y).y.max(0.5))
-        .clamp(-0.75, 0.1);
-        transform.translation = offset + Vec3::Y * local_y;
+        transform.translation = offset - Vec3::Y * state.wheel_lengths[wheel.index];
         let steer = if wheel.index < 2 { state.steering } else { 0.0 };
         transform.rotation = Quat::from_rotation_y(steer)
             * Quat::from_rotation_x(-state.wheel_spin)
@@ -436,7 +410,10 @@ pub(crate) fn interact_vehicle(
     world: Option<Res<WorldTerrainSettings>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
     mut look: ResMut<LookAngles>,
-    vehicles: Query<(Entity, &Transform, &VehicleState), (With<Vehicle>, Without<Player>)>,
+    vehicles: Query<
+        (Entity, &Transform, &VehicleState, &LinearVelocity),
+        (With<Vehicle>, Without<Player>),
+    >,
     mut players: Query<(&mut Transform, &mut PlayerVelocity), (With<Player>, Without<Vehicle>)>,
 ) {
     driving.interaction_handled = false;
@@ -454,11 +431,11 @@ pub(crate) fn interact_vehicle(
     };
     if let Some(entity) = driving.vehicle {
         driving.interaction_handled = true;
-        let Ok((_, vehicle, state)) = vehicles.get(entity) else {
+        let Ok((_, vehicle, state, body_velocity)) = vehicles.get(entity) else {
             driving.vehicle = None;
             return;
         };
-        if state.speed.abs() > 1.0 {
+        if body_velocity.0.length() > 1.0 {
             return;
         }
         let side = Quat::from_rotation_y(state.yaw) * Vec3::X * (config.track * 0.5 + 1.0);
@@ -483,9 +460,9 @@ pub(crate) fn interact_vehicle(
             driving.vehicle = None;
             crate::logging::note("vehicle", "Player exited vehicle");
         }
-    } else if let Some((entity, _, _)) = vehicles
+    } else if let Some((entity, _, _, _)) = vehicles
         .iter()
-        .filter(|(_, transform, _)| {
+        .filter(|(_, transform, _, _)| {
             transform.translation.distance(player.translation) <= ENTRY_DISTANCE
         })
         .min_by(|a, b| {
@@ -505,15 +482,15 @@ pub(crate) fn vehicle_hint(
     mut contexts: EguiContexts,
     editor: Res<EditorState>,
     driving: Res<Driving>,
-    vehicles: Query<(Entity, &Transform, &VehicleState), With<Vehicle>>,
+    vehicles: Query<(Entity, &Transform, &LinearVelocity), With<Vehicle>>,
     players: Query<&Transform, (With<Player>, Without<Vehicle>)>,
 ) {
     if editor.open {
         return;
     }
     let text = if let Some(entity) = driving.vehicle {
-        vehicles.get(entity).ok().map(|(_, _, state)| {
-            if state.speed.abs() > 1.0 {
+        vehicles.get(entity).ok().map(|(_, _, velocity)| {
+            if velocity.0.length() > 1.0 {
                 "W/S: drive and brake  |  A/D: steer  |  Stop to exit (E)"
             } else {
                 "W/S: drive and brake  |  A/D: steer  |  E: exit"
@@ -544,140 +521,192 @@ pub(crate) fn vehicle_hint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::maps::HeightsKind;
-    use crate::terrain::source_for;
+    use crate::terrain::{build_density_chunk_mesh, source_for};
+    use bevy::asset::{AssetApp, AssetPlugin};
+    use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
-    fn driving_app() -> (App, Entity) {
+    fn driving_app(height: f32, ground: bool) -> (App, Entity) {
         let mut app = App::new();
-        let terrain = TerrainConfig::default();
-        app.insert_resource(TerrainHeights {
-            kind: HeightsKind::Noise(source_for(&terrain)),
-        })
-        .insert_resource(terrain)
-        .init_resource::<Time>()
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )))
+        .insert_resource(Time::<Fixed>::from_hz(120.0))
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<EditorState>()
         .init_resource::<VehicleConfig>()
         .init_resource::<Driving>()
-        .add_systems(Update, drive_vehicles);
+        .add_systems(
+            FixedPostUpdate,
+            drive_vehicles
+                .after(PhysicsSystems::Prepare)
+                .before(PhysicsSystems::StepSimulation),
+        );
+        if ground {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(100.0, 1.0, 100.0),
+                Transform::from_xyz(0.0, -0.5, 0.0),
+            ));
+        }
+        let config = VehicleConfig::default();
         let entity = app
             .world_mut()
             .spawn((
                 Vehicle,
-                Transform::from_xyz(0.0, REST_HEIGHT, 0.0),
+                Transform::from_xyz(0.0, height, 0.0),
+                RigidBody::Dynamic,
+                Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
+                ColliderDensity(
+                    config.mass / ((config.track + 0.25) * 0.65 * (config.wheelbase + 1.0)),
+                ),
+                AngularDamping(0.8),
+                LinearDamping(0.03),
                 VehicleState {
                     yaw: 0.0,
                     speed: 0.0,
-                    vertical_speed: 0.0,
-                    pitch: 0.0,
-                    roll: 0.0,
-                    wheel_heights: [0.0; 4],
+                    wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
                     wheel_spin: 0.0,
                     steering: 0.0,
                 },
             ))
             .id();
         app.world_mut().resource_mut::<Driving>().vehicle = Some(entity);
+        app.finish();
+        app.cleanup();
         (app, entity)
     }
 
-    fn frame(app: &mut App) {
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(Duration::from_millis(16));
-        app.update();
+    fn frames(app: &mut App, count: usize) {
+        for _ in 0..count {
+            app.update();
+        }
     }
 
     #[test]
-    fn driving_moves_and_steers_but_editor_pauses_it() {
-        let (mut app, vehicle) = driving_app();
+    fn vehicle_settles_on_raycast_suspension_then_drives_and_steers() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        frames(&mut app, 240);
+        let settled = app.world().get::<Transform>(vehicle).unwrap().translation;
+        assert!(settled.y > 0.6 && settled.y < 1.0, "{settled:?}");
+        assert!(
+            app.world()
+                .get::<LinearVelocity>(vehicle)
+                .unwrap()
+                .0
+                .length()
+                < 0.5
+        );
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyW);
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::KeyA);
-        for _ in 0..60 {
-            frame(&mut app);
-        }
+        frames(&mut app, 90);
         let transform = *app.world().get::<Transform>(vehicle).unwrap();
         let state = app.world().get::<VehicleState>(vehicle).unwrap();
         assert!(transform.translation.z < -1.0);
         assert!(state.yaw > 0.0);
         assert!(state.wheel_spin > 0.0);
-        app.world_mut().resource_mut::<EditorState>().open = true;
-        frame(&mut app);
-        assert_eq!(
-            app.world().get::<Transform>(vehicle).unwrap().translation,
-            transform.translation
+    }
+
+    #[test]
+    fn airborne_wheels_do_not_apply_drive_force() {
+        let (mut app, vehicle) = driving_app(20.0, false);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        frames(&mut app, 60);
+        let transform = app.world().get::<Transform>(vehicle).unwrap();
+        assert!(transform.translation.y < 19.0);
+        assert!(transform.translation.z.abs() < 0.01);
+    }
+
+    #[test]
+    fn chassis_collides_with_a_wall_and_can_reverse() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(20.0, 5.0, 0.5),
+            Transform::from_xyz(0.0, 2.0, -6.0),
+        ));
+        frames(&mut app, 180);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        frames(&mut app, 180);
+        let position = app.world().get::<Transform>(vehicle).unwrap().translation;
+        assert!(position.z > -5.0, "{position:?}");
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyW);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyS);
+        frames(&mut app, 90);
+        let reversed = app.world().get::<Transform>(vehicle).unwrap().translation;
+        assert!(
+            reversed.z > position.z + 0.5,
+            "{position:?} -> {reversed:?}"
         );
     }
 
     #[test]
-    fn vehicle_stops_at_map_boundary_instead_of_leaving_loaded_terrain() {
-        let (mut app, vehicle) = driving_app();
+    fn parked_vehicle_stays_near_spawn_on_the_default_hills() {
+        let (mut app, vehicle) = driving_app(2.0, false);
+        app.world_mut().resource_mut::<Driving>().vehicle = None;
+        let terrain = TerrainConfig::default();
+        let source = source_for(&terrain);
+        let volume = DensityVolume::from_height_source(&terrain, &source).unwrap();
         app.world_mut()
             .get_mut::<Transform>(vehicle)
             .unwrap()
             .translation
-            .z = -48.0;
-        app.world_mut()
-            .resource_mut::<ButtonInput<KeyCode>>()
-            .press(KeyCode::KeyW);
-        for _ in 0..120 {
-            frame(&mut app);
+            .y = source.height(0.0, 0.0) + REST_HEIGHT;
+        for x in 1..=3 {
+            for z in 1..=3 {
+                let mesh = build_density_chunk_mesh(&terrain, &volume, IVec2::new(x, z)).unwrap();
+                if let Some(collider) = Collider::trimesh_from_mesh(&mesh) {
+                    app.world_mut()
+                        .spawn((RigidBody::Static, collider, Transform::default()));
+                }
+            }
         }
-        assert!(app.world().get::<Transform>(vehicle).unwrap().translation.z >= -48.65);
-        assert_eq!(app.world().get::<VehicleState>(vehicle).unwrap().speed, 0.0);
+        frames(&mut app, 600);
+        let pos = app.world().get::<Transform>(vehicle).unwrap().translation;
+        assert!(Vec2::new(pos.x, pos.z).length() < 2.0, "{pos:?}");
+        assert!(pos.y.is_finite() && pos.y > -1.0, "{pos:?}");
     }
 
     #[test]
-    fn throttle_brakes_before_reversing_and_coasts_to_a_stop() {
+    fn maximum_suspension_tuning_remains_stable() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        {
+            let mut config = app.world_mut().resource_mut::<VehicleConfig>();
+            config.spring_frequency = 6.0;
+            config.spring_damping = 2.0;
+        }
+        frames(&mut app, 600);
+        let pos = app.world().get::<Transform>(vehicle).unwrap().translation;
+        let velocity = app.world().get::<LinearVelocity>(vehicle).unwrap().0;
+        assert!(pos.y > 0.5 && pos.y < 1.3, "{pos:?}");
+        assert!(velocity.length() < 1.0, "{velocity:?}");
+    }
+
+    #[test]
+    fn springs_push_but_do_not_pull() {
         let config = VehicleConfig::default();
-        assert!(speed_step(5.0, -1.0, &config, 0.1) < 5.0);
-        assert!(speed_step(5.0, -1.0, &config, 0.1) > 0.0);
-        assert_eq!(speed_step(0.05, 0.0, &config, 0.1), 0.0);
-        assert_eq!(
-            speed_step(-100.0, -1.0, &config, 0.1),
-            -config.reverse_speed
-        );
-    }
-
-    #[test]
-    fn suspension_settles_without_exploding() {
-        let mut y = 1.0;
-        let mut velocity = 0.0;
-        for _ in 0..600 {
-            suspension_step(
-                &mut y,
-                &mut velocity,
-                [0.0; 4],
-                [0.0; 4],
-                3.0,
-                0.8,
-                MAX_STEP,
-            );
-        }
-        assert!((y - 0.85).abs() < 0.001);
-        assert!(velocity.abs() < 0.001);
-    }
-
-    #[test]
-    fn suspension_does_not_pull_an_airborne_car_toward_the_ground() {
-        let mut y = 4.0;
-        let mut velocity = 0.0;
-        suspension_step(
-            &mut y,
-            &mut velocity,
-            [0.0; 4],
-            [0.0; 4],
-            3.0,
-            0.8,
-            MAX_STEP,
-        );
-        assert!((velocity + 9.81 * MAX_STEP).abs() < 0.0001);
-        assert!(y < 4.0);
+        assert!(spring_force(0.1, 0.0, &config) > 0.0);
+        assert_eq!(spring_force(-0.2, 0.0, &config), 0.0);
+        assert!(spring_force(0.1, -1.0, &config) > spring_force(0.1, 0.0, &config));
     }
 
     #[test]

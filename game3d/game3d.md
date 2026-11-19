@@ -141,12 +141,12 @@
   camera damping) is pure + tested.
 - Vehicle (`src/vehicle.rs`): a starter shape-based car spawns near the
   walker. Entering hides the walker and eases the camera behind the car;
-  leaving restores the previous on-foot camera mode. Four independent wheel
-  positions sample the terrain and drive a damped body suspension, tilt,
-  steering and wheel animation. Driving is a kinematic prototype rather than
-  rigid-body physics: it does not yet collide with props, simulate tyre
-  forces or drive through caves. See `docs/vehicle_3d.md` for tuning and
-  limitations.
+  leaving restores the previous on-foot camera mode. Avian simulates the
+  chassis as a rigid body, with four raycast wheel contacts, spring forces
+  and grip-limited acceleration, braking and steering. Terrain and marker
+  props have colliders; map/world edges block leaving loaded terrain.
+  Visible wheels are animated rather than independent rigid bodies. See
+  `docs/vehicle_3d.md` and `docs/physics_3d.md` for tuning and limitations.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Diagnostics from game3d systems and Bevy are timestamped and appended to

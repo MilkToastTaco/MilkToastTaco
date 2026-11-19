@@ -11,17 +11,22 @@ when standing close to one. Exit the car before opening the editor.
 
 `data/vehicles3d/starter.xml` controls wheelbase, track, wheel radius,
 acceleration, braking, speed limits, steering lock, suspension frequency
-and damping. Invalid values warn and fall back individually; a missing or
+and damping, mass and tyre grip. Invalid values warn and fall back individually; a missing or
 malformed file uses defaults. The prototype vehicle is session-only and is
 not yet connected to saves or the 2D vehicle catalogue.
 
-Four wheel locations sample the current terrain surface, animate the wheels
-and set body pitch and roll. Four damped, travel-limited springs support
-the chassis in small substeps, with gravity when the wheels lose contact.
-This is a kinematic approximation, not a rigid-body or raycast vehicle: it
-has no tyre-force simulation, collisions with props, or suspension torque
-simulation. Map mode samples the highest
-density surface, so it cannot drive inside caves or under overhangs.
-Persistent-world mode uses the currently loaded height grids, as the walker
-does; it does not follow volumetric cave surfaces. The car stops at map
-edges and missing world chunks.
+The chassis is an Avian dynamic rigid body. Four downward raycasts hit the
+actual terrain and prop colliders; damped, travel-limited springs apply
+forces at the wheel mounts, and grip-limited driving, braking and lateral
+forces act at each contact. Gravity, collisions, and the resulting body
+pitch, roll and torque are solved by Avian. The visible wheels steer, rotate
+and move with suspension travel, but are not independent rigid bodies.
+The unoccupied car applies a parking brake.
+
+Terrain colliders follow the rendered density meshes, including caves and
+terrain updates. Boundaries block the edge of a map and the exposed edges
+of loaded world chunks. In world mode no car is spawned if there is no
+loaded terrain at the spawn point. The walker still uses height-based ground
+sampling, so exiting inside a cave is not yet supported reliably. Tyre
+forces are simplified rather than a full tyre or drivetrain simulation.
+See `docs/physics_3d.md` for the shared physics integration.
