@@ -1,13 +1,8 @@
-//! Mesher: the "turn heights into a renderable grid" half of terrain.
+//! Compatibility heightfield mesher.
 //!
-//! [`build_terrain_mesh`] samples any [`HeightSource`] on a regular grid
-//! and emits a Bevy mesh with smooth analytic normals (sampled from the
-//! source gradient, not the triangles) and world-scaled planar UVs for the
-//! terrain texture. Smooth normals are what make the grid read as rolling
-//! smooth-voxel land instead of blocky steps.
-//!
-//! The future density / marching-cubes approach will live *beside* this
-//! file as another mesher — this one stays untouched.
+//! The live map and persistent-world terrain now use Surface Nets in
+//! [`super::density`]. These helpers remain for old callers and regression
+//! tests while height data continues to load through compatibility adapters.
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};

@@ -1,0 +1,841 @@
+//! Sampled terrain density fields and Surface Nets mesh extraction.
+//!
+//! Positive values are solid and negative values are empty. Heightmap data
+//! converts to a density field at load time, keeping existing maps editable
+//! while allowing later tools to make fully three-dimensional changes.
+
+use std::ops::Range;
+
+use bevy::prelude::*;
+use bevy::render::mesh::{Indices, PrimitiveTopology};
+
+use super::height_source::HeightSource;
+use super::{chunk_count, TerrainConfig};
+use crate::world_chunks::{WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+
+const MAX_DENSITY_SAMPLES: usize = 16_000_000;
+const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
+
+/// A regular 3D scalar field. Density is stored x-fastest, then z, then y.
+#[derive(Resource, Clone, Debug)]
+pub struct DensityVolume {
+    pub origin: Vec3,
+    pub spacing: Vec3,
+    pub dimensions: [usize; 3],
+    samples: Vec<f32>,
+}
+
+impl Default for DensityVolume {
+    fn default() -> Self {
+        Self {
+            origin: Vec3::splat(-1.0),
+            spacing: Vec3::ONE,
+            dimensions: [2, 4, 2],
+            samples: vec![
+                2.0, 2.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0, -1.0, -1.0,
+            ],
+        }
+    }
+}
+
+impl DensityVolume {
+    /// Validate and create a density field from row-major voxel samples.
+    pub fn new(
+        origin: Vec3,
+        spacing: Vec3,
+        dimensions: [usize; 3],
+        samples: Vec<f32>,
+    ) -> Result<Self, String> {
+        if !origin.is_finite()
+            || !spacing.is_finite()
+            || spacing.min_element() <= 0.0
+            || dimensions.iter().any(|dimension| *dimension < 2)
+        {
+            return Err("density volume has invalid origin, spacing, or dimensions".to_string());
+        }
+        let expected = dimensions
+            .iter()
+            .try_fold(1usize, |total, dimension| total.checked_mul(*dimension))
+            .ok_or_else(|| "density volume dimensions overflow".to_string())?;
+        if expected > MAX_DENSITY_SAMPLES {
+            return Err(format!(
+                "density volume has {expected} samples; limit is {MAX_DENSITY_SAMPLES}"
+            ));
+        }
+        if samples.len() != expected {
+            return Err(format!(
+                "density volume has {} samples; expected {expected}",
+                samples.len()
+            ));
+        }
+        if samples.iter().any(|sample| !sample.is_finite()) {
+            return Err("density volume contains a non-finite sample".to_string());
+        }
+        Ok(Self {
+            origin,
+            spacing,
+            dimensions,
+            samples,
+        })
+    }
+
+    /// Convert a height source to a bounded density field. The vertical
+    /// sample spacing follows the horizontal grid and includes one empty
+    /// and one solid layer beyond the source's surface range.
+    pub fn from_height_source(
+        config: &TerrainConfig,
+        source: &dyn HeightSource,
+    ) -> Result<Self, String> {
+        let chunks = chunk_count(config);
+        let resolution = config.resolution.clamp(1, 256) as usize;
+        let cells_x = (chunks.x as usize)
+            .checked_mul(resolution)
+            .ok_or_else(|| "terrain width overflows density dimensions".to_string())?;
+        let cells_z = (chunks.y as usize)
+            .checked_mul(resolution)
+            .ok_or_else(|| "terrain depth overflows density dimensions".to_string())?;
+        let width = config.size.x;
+        let depth = config.size.y;
+        if !width.is_finite() || !depth.is_finite() || width <= 0.0 || depth <= 0.0 {
+            return Err("terrain footprint must have finite positive dimensions".to_string());
+        }
+        let spacing_x = width / cells_x as f32;
+        let spacing_z = depth / cells_z as f32;
+        let spacing_y = spacing_x.min(spacing_z);
+        if !spacing_x.is_finite() || !spacing_z.is_finite() || spacing_x <= 0.0 || spacing_z <= 0.0
+        {
+            return Err("terrain resolution produces invalid horizontal spacing".to_string());
+        }
+        let origin_x = -width * 0.5;
+        let origin_z = -depth * 0.5;
+        let samples_x = cells_x
+            .checked_add(3)
+            .ok_or_else(|| "terrain width overflows density dimensions".to_string())?;
+        let samples_z = cells_z
+            .checked_add(3)
+            .ok_or_else(|| "terrain depth overflows density dimensions".to_string())?;
+        let horizontal_samples = samples_x
+            .checked_mul(samples_z)
+            .ok_or_else(|| "terrain area overflows density dimensions".to_string())?;
+        if horizontal_samples > MAX_DENSITY_SAMPLES {
+            return Err(format!(
+                "terrain needs {horizontal_samples} horizontal density samples; limit is {MAX_DENSITY_SAMPLES}"
+            ));
+        }
+        let mut heights = Vec::with_capacity(horizontal_samples);
+        let mut min_height = f32::INFINITY;
+        let mut max_height = f32::NEG_INFINITY;
+        for iz in 0..samples_z {
+            let z = origin_z + (iz as f32 - 1.0) * spacing_z;
+            for ix in 0..samples_x {
+                let x = origin_x + (ix as f32 - 1.0) * spacing_x;
+                let height = source.height(x, z);
+                if !height.is_finite() {
+                    return Err("height source returned a non-finite value".to_string());
+                }
+                min_height = min_height.min(height);
+                max_height = max_height.max(height);
+                heights.push(height);
+            }
+        }
+        if !min_height.is_finite() || !max_height.is_finite() {
+            return Err("height source produced an invalid terrain range".to_string());
+        }
+        let min_y = (min_height / spacing_y).floor() * spacing_y - spacing_y;
+        let max_y = (max_height / spacing_y).ceil() * spacing_y + spacing_y;
+        let cells_y_float = ((max_y - min_y) / spacing_y).ceil().max(2.0);
+        if !min_y.is_finite()
+            || !max_y.is_finite()
+            || !cells_y_float.is_finite()
+            || cells_y_float > MAX_DENSITY_SAMPLES as f32
+        {
+            return Err("height range exceeds the supported density volume".to_string());
+        }
+        let cells_y = cells_y_float as usize;
+        let dimensions = [samples_x, cells_y + 1, samples_z];
+        let sample_count = dimensions
+            .iter()
+            .try_fold(1usize, |total, dimension| total.checked_mul(*dimension))
+            .ok_or_else(|| "density volume dimensions overflow".to_string())?;
+        if sample_count > MAX_DENSITY_SAMPLES {
+            return Err(format!(
+                "terrain needs {sample_count} density samples; limit is {MAX_DENSITY_SAMPLES}"
+            ));
+        }
+        let mut samples = Vec::with_capacity(sample_count);
+        for iy in 0..=cells_y {
+            let y = min_y + iy as f32 * spacing_y;
+            for iz in 0..samples_z {
+                let row = iz * samples_x;
+                for ix in 0..samples_x {
+                    samples.push(heights[row + ix] - y);
+                }
+            }
+        }
+        Self::new(
+            Vec3::new(origin_x, min_y, origin_z),
+            Vec3::new(spacing_x, spacing_y, spacing_z),
+            dimensions,
+            samples,
+        )
+    }
+
+    /// Build a padded chunk volume from a height sampler. `origin` and
+    /// `dimensions` describe the actual sampled bounds; callers include
+    /// one horizontal sample beyond the chunk so boundary faces can use
+    /// the same density values as their neighbour.
+    pub fn from_height_sampler(
+        origin: Vec3,
+        spacing: Vec3,
+        dimensions: [usize; 3],
+        mut height_at: impl FnMut(f32, f32) -> Result<f32, String>,
+    ) -> Result<Self, String> {
+        if dimensions.iter().any(|dimension| *dimension < 2)
+            || !origin.is_finite()
+            || !spacing.is_finite()
+            || spacing.min_element() <= 0.0
+        {
+            return Err("density volume has invalid origin, spacing, or dimensions".to_string());
+        }
+        let count = dimensions
+            .iter()
+            .try_fold(1usize, |total, dimension| total.checked_mul(*dimension))
+            .ok_or_else(|| "density volume dimensions overflow".to_string())?;
+        if count > MAX_DENSITY_SAMPLES {
+            return Err(format!(
+                "density volume has {count} samples; limit is {MAX_DENSITY_SAMPLES}"
+            ));
+        }
+        let mut heights = Vec::with_capacity(dimensions[0] * dimensions[2]);
+        for z in 0..dimensions[2] {
+            for x in 0..dimensions[0] {
+                let wx = origin.x + x as f32 * spacing.x;
+                let wz = origin.z + z as f32 * spacing.z;
+                let height = height_at(wx, wz)?;
+                if !height.is_finite() {
+                    return Err("height sampler returned a non-finite value".to_string());
+                }
+                heights.push(height);
+            }
+        }
+        let mut samples = Vec::with_capacity(count);
+        for y in 0..dimensions[1] {
+            let wy = origin.y + y as f32 * spacing.y;
+            for z in 0..dimensions[2] {
+                let row = z * dimensions[0];
+                for x in 0..dimensions[0] {
+                    samples.push(heights[row + x] - wy);
+                }
+            }
+        }
+        Self::new(origin, spacing, dimensions, samples)
+    }
+
+    /// Sample one lattice point.
+    pub fn get(&self, x: usize, y: usize, z: usize) -> f32 {
+        self.samples[self.sample_index(x, y, z)]
+    }
+
+    /// Refresh density columns after a height-source edit. Returns true if
+    /// the new surface has reached the vertical volume boundary.
+    pub fn update_height_region(
+        &mut self,
+        source: &dyn HeightSource,
+        x_cells: Range<usize>,
+        z_cells: Range<usize>,
+    ) -> Result<bool, String> {
+        let [nx, ny, nz] = self.dimensions;
+        let x_end = x_cells.end.min(nx);
+        let z_end = z_cells.end.min(nz);
+        let mut needs_rebuild = false;
+        for z in z_cells.start.min(nz)..z_end {
+            for x in x_cells.start.min(nx)..x_end {
+                let wx = self.origin.x + x as f32 * self.spacing.x;
+                let wz = self.origin.z + z as f32 * self.spacing.z;
+                let height = source.height(wx, wz);
+                if !height.is_finite() {
+                    return Err("height source returned a non-finite value".to_string());
+                }
+                let bottom = self.origin.y;
+                let top = bottom + (ny - 1) as f32 * self.spacing.y;
+                needs_rebuild |=
+                    height <= bottom + self.spacing.y || height >= top - self.spacing.y;
+                for y in 0..ny {
+                    let density = height - (bottom + y as f32 * self.spacing.y);
+                    let index = self.sample_index(x, y, z);
+                    self.samples[index] = density;
+                }
+            }
+        }
+        Ok(needs_rebuild)
+    }
+
+    /// Interpolated density at a world-space position; positions outside
+    /// the volume clamp to the nearest sample.
+    pub fn sample(&self, position: Vec3) -> f32 {
+        let [nx, ny, nz] = self.dimensions;
+        let grid = (position - self.origin) / self.spacing;
+        let gx = grid.x.clamp(0.0, (nx - 1) as f32);
+        let gy = grid.y.clamp(0.0, (ny - 1) as f32);
+        let gz = grid.z.clamp(0.0, (nz - 1) as f32);
+        let x0 = gx.floor() as usize;
+        let y0 = gy.floor() as usize;
+        let z0 = gz.floor() as usize;
+        let x1 = (x0 + 1).min(nx - 1);
+        let y1 = (y0 + 1).min(ny - 1);
+        let z1 = (z0 + 1).min(nz - 1);
+        let tx = gx - x0 as f32;
+        let ty = gy - y0 as f32;
+        let tz = gz - z0 as f32;
+        let lower = lerp(
+            lerp(self.get(x0, y0, z0), self.get(x1, y0, z0), tx),
+            lerp(self.get(x0, y0, z1), self.get(x1, y0, z1), tx),
+            tz,
+        );
+        let upper = lerp(
+            lerp(self.get(x0, y1, z0), self.get(x1, y1, z0), tx),
+            lerp(self.get(x0, y1, z1), self.get(x1, y1, z1), tx),
+            tz,
+        );
+        lerp(lower, upper, ty)
+    }
+
+    /// Height of the highest density surface at world-space x/z.
+    pub fn surface_height(&self, x: f32, z: f32) -> Option<f32> {
+        let [_, ny, _] = self.dimensions;
+        for y in (0..ny - 1).rev() {
+            let lower_y = self.origin.y + y as f32 * self.spacing.y;
+            let lower = self.sample(Vec3::new(x, lower_y, z));
+            let upper = self.sample(Vec3::new(x, lower_y + self.spacing.y, z));
+            if (lower > 0.0) != (upper > 0.0) {
+                let t = (lower / (lower - upper)).clamp(0.0, 1.0);
+                return Some(lower_y + t * self.spacing.y);
+            }
+        }
+        None
+    }
+
+    fn sample_index(&self, x: usize, y: usize, z: usize) -> usize {
+        (y * self.dimensions[2] + z) * self.dimensions[0] + x
+    }
+
+    fn gradient(&self, position: Vec3) -> Vec3 {
+        let half_step = self.spacing * 0.5;
+        Vec3::new(
+            self.sample(position + Vec3::X * half_step.x)
+                - self.sample(position - Vec3::X * half_step.x),
+            self.sample(position + Vec3::Y * half_step.y)
+                - self.sample(position - Vec3::Y * half_step.y),
+            self.sample(position + Vec3::Z * half_step.z)
+                - self.sample(position - Vec3::Z * half_step.z),
+        )
+    }
+}
+
+/// Build one map tile's Surface Nets mesh from the shared density field.
+pub fn build_density_chunk_mesh(
+    config: &TerrainConfig,
+    volume: &DensityVolume,
+    coord: IVec2,
+) -> Result<Mesh, String> {
+    let count = chunk_count(config);
+    if coord.x < 0 || coord.y < 0 || coord.x >= count.x as i32 || coord.y >= count.y as i32 {
+        return Err(format!(
+            "terrain chunk ({}, {}) is outside the configured grid",
+            coord.x, coord.y
+        ));
+    }
+    let resolution = config.resolution.clamp(1, 256) as usize;
+    let expected = [
+        count.x as usize * resolution + 3,
+        volume.dimensions[1],
+        count.y as usize * resolution + 3,
+    ];
+    if volume.dimensions != expected {
+        return Err(format!(
+            "density volume dimensions {:?} do not match terrain grid {:?}",
+            volume.dimensions, expected
+        ));
+    }
+    let x0 = coord.x as usize * resolution + 1;
+    let z0 = coord.y as usize * resolution + 1;
+    build_surface_nets_mesh(
+        volume,
+        x0..x0 + resolution,
+        z0..z0 + resolution,
+        (0.0, config.height_scale),
+    )
+}
+
+/// Convert an existing persistent height chunk to a padded density volume
+/// and extract its owned Surface Nets faces. Legacy `terrain.bin` files
+/// remain the source of truth until the world editor writes voxel data.
+pub fn build_world_chunk_mesh(
+    chunk: &WorldChunk,
+    neighborhood: &WorldChunkNeighborhood,
+    height_range: (f32, f32),
+) -> Result<Mesh, String> {
+    chunk.validate()?;
+    if !height_range.0.is_finite() || !height_range.1.is_finite() || height_range.0 > height_range.1
+    {
+        return Err("persistent terrain height range is invalid".to_string());
+    }
+    let resolution = chunk.resolution.min(128) as usize;
+    let spacing = (CHUNK_SIZE_METRES / resolution as f64) as f32;
+    let vertical_spacing = spacing.max((height_range.1 - height_range.0).abs() / 64.0);
+    let min_y = (height_range.0 / vertical_spacing).floor() * vertical_spacing - vertical_spacing;
+    let max_y = (height_range.1 / vertical_spacing).ceil() * vertical_spacing + vertical_spacing;
+    let vertical_cells_float = ((max_y - min_y) / vertical_spacing).ceil().max(2.0);
+    if !vertical_spacing.is_finite()
+        || !min_y.is_finite()
+        || !max_y.is_finite()
+        || !vertical_cells_float.is_finite()
+        || vertical_cells_float > MAX_DENSITY_SAMPLES as f32
+    {
+        return Err("persistent terrain height range exceeds density limits".to_string());
+    }
+    let vertical_cells = vertical_cells_float as usize;
+    let dimensions = [resolution + 3, vertical_cells + 1, resolution + 3];
+    let chunk_x = (chunk.coord.x as i64 - neighborhood.center.x as i64) as f32 * 1000.0;
+    let chunk_z = (chunk.coord.z as i64 - neighborhood.center.z as i64) as f32 * 1000.0;
+    let origin = Vec3::new(-500.0 - spacing, min_y, -500.0 - spacing);
+    let volume = DensityVolume::from_height_sampler(
+        origin,
+        Vec3::new(spacing, vertical_spacing, spacing),
+        dimensions,
+        |local_x, local_z| {
+            let render_x = chunk_x + local_x;
+            let render_z = chunk_z + local_z;
+            if let Some(height) = neighborhood.sample_render_height(render_x, render_z) {
+                return Ok(height);
+            }
+            chunk.sample_height(
+                (local_x as f64 + 500.0).clamp(0.0, CHUNK_SIZE_METRES),
+                (local_z as f64 + 500.0).clamp(0.0, CHUNK_SIZE_METRES),
+            )
+        },
+    )?;
+    build_surface_nets_mesh(&volume, 1..resolution + 1, 1..resolution + 1, height_range)
+}
+
+/// Extract the Surface Nets mesh for a rectangle of x/z cells. Cell ranges
+/// let adjacent render chunks share the same density samples without
+/// emitting duplicate faces.
+pub fn build_surface_nets_mesh(
+    volume: &DensityVolume,
+    x_cells: Range<usize>,
+    z_cells: Range<usize>,
+    height_range: (f32, f32),
+) -> Result<Mesh, String> {
+    let [nx, ny, nz] = volume.dimensions;
+    if x_cells.start > x_cells.end
+        || z_cells.start > z_cells.end
+        || x_cells.end > nx - 1
+        || z_cells.end > nz - 1
+    {
+        return Err("Surface Nets cell range is outside the density volume".to_string());
+    }
+    let cell_x0 = x_cells.start.saturating_sub(1);
+    let cell_x1 = (x_cells.end + 1).min(nx - 1);
+    let cell_z0 = z_cells.start.saturating_sub(1);
+    let cell_z1 = (z_cells.end + 1).min(nz - 1);
+    let cells_y = ny - 1;
+    let local_x = cell_x1 - cell_x0;
+    let local_z = cell_z1 - cell_z0;
+    let mut cell_vertices = vec![None; local_x * cells_y * local_z];
+    let mut positions = Vec::<[f32; 3]>::new();
+    let mut normals = Vec::<[f32; 3]>::new();
+    let mut uvs = Vec::<[f32; 2]>::new();
+    let mut colors = Vec::<[f32; 4]>::new();
+
+    let cell_slot =
+        |x: usize, y: usize, z: usize| ((y * local_z + (z - cell_z0)) * local_x) + (x - cell_x0);
+    for z in cell_z0..cell_z1 {
+        for y in 0..cells_y {
+            for x in cell_x0..cell_x1 {
+                let corners = [
+                    (x, y, z),
+                    (x + 1, y, z),
+                    (x, y + 1, z),
+                    (x + 1, y + 1, z),
+                    (x, y, z + 1),
+                    (x + 1, y, z + 1),
+                    (x, y + 1, z + 1),
+                    (x + 1, y + 1, z + 1),
+                ];
+                let values = corners.map(|(cx, cy, cz)| volume.get(cx, cy, cz));
+                let edges = [
+                    (0, 1),
+                    (2, 3),
+                    (4, 5),
+                    (6, 7),
+                    (0, 2),
+                    (1, 3),
+                    (4, 6),
+                    (5, 7),
+                    (0, 4),
+                    (1, 5),
+                    (2, 6),
+                    (3, 7),
+                ];
+                let mut sum = Vec3::ZERO;
+                let mut crossings = 0;
+                for (a, b) in edges {
+                    let da = values[a];
+                    let db = values[b];
+                    if (da > 0.0) == (db > 0.0) {
+                        continue;
+                    }
+                    let t = (da / (da - db)).clamp(0.0, 1.0);
+                    let pa = volume.origin
+                        + Vec3::new(
+                            corners[a].0 as f32 * volume.spacing.x,
+                            corners[a].1 as f32 * volume.spacing.y,
+                            corners[a].2 as f32 * volume.spacing.z,
+                        );
+                    let pb = volume.origin
+                        + Vec3::new(
+                            corners[b].0 as f32 * volume.spacing.x,
+                            corners[b].1 as f32 * volume.spacing.y,
+                            corners[b].2 as f32 * volume.spacing.z,
+                        );
+                    sum += pa.lerp(pb, t);
+                    crossings += 1;
+                }
+                if crossings == 0 {
+                    continue;
+                }
+                let position = sum / crossings as f32;
+                let mut normal = -volume.gradient(position).normalize_or_zero();
+                if normal == Vec3::ZERO {
+                    normal = Vec3::Y;
+                }
+                let index = positions.len() as u32;
+                positions.push(position.to_array());
+                normals.push(normal.to_array());
+                uvs.push([
+                    position.x * TERRAIN_TEXTURE_SCALE,
+                    position.z * TERRAIN_TEXTURE_SCALE,
+                ]);
+                let height_span = (height_range.1 - height_range.0).abs().max(f32::EPSILON);
+                let normalized_height = (position.y - height_range.0) / height_span;
+                colors.push(surface_weights(normalized_height));
+                cell_vertices[cell_slot(x, y, z)] = Some(index);
+            }
+        }
+    }
+
+    let mut indices = Vec::new();
+    let mut emit = |start_density: f32, cells: [(usize, usize, usize); 4]| {
+        let Some(vertices) = cells
+            .map(|(x, y, z)| {
+                if x < cell_x0 || x >= cell_x1 || z < cell_z0 || z >= cell_z1 || y >= cells_y {
+                    None
+                } else {
+                    cell_vertices[cell_slot(x, y, z)]
+                }
+            })
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let mut quad = [vertices[0], vertices[1], vertices[2], vertices[3]];
+        if start_density <= 0.0 {
+            quad.reverse();
+        }
+        indices.extend_from_slice(&[quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]]);
+    };
+
+    // Faces around x-directed edges. The minimum adjacent z-cell owns the
+    // face, so neighbouring chunks never emit the same quad.
+    for x in x_cells.clone() {
+        for z in (z_cells.start + 1)..=z_cells.end.min(nz - 1) {
+            for y in 1..ny - 1 {
+                let a = volume.get(x, y, z);
+                let b = volume.get(x + 1, y, z);
+                if (a > 0.0) != (b > 0.0) {
+                    emit(
+                        a,
+                        [(x, y - 1, z - 1), (x, y, z - 1), (x, y, z), (x, y - 1, z)],
+                    );
+                }
+            }
+        }
+    }
+    // Faces around y-directed edges.
+    for x in (x_cells.start + 1)..=x_cells.end.min(nx - 1) {
+        for z in (z_cells.start + 1)..=z_cells.end.min(nz - 1) {
+            for y in 0..ny - 1 {
+                let a = volume.get(x, y, z);
+                let b = volume.get(x, y + 1, z);
+                if (a > 0.0) != (b > 0.0) {
+                    emit(
+                        a,
+                        [(x - 1, y, z - 1), (x - 1, y, z), (x, y, z), (x, y, z - 1)],
+                    );
+                }
+            }
+        }
+    }
+    // Faces around z-directed edges.
+    for x in (x_cells.start + 1)..=x_cells.end.min(nx - 1) {
+        for z in z_cells.clone() {
+            for y in 1..ny - 1 {
+                let a = volume.get(x, y, z);
+                let b = volume.get(x, y, z + 1);
+                if (a > 0.0) != (b > 0.0) {
+                    emit(
+                        a,
+                        [(x - 1, y - 1, z), (x, y - 1, z), (x, y, z), (x - 1, y, z)],
+                    );
+                }
+            }
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+    mesh.insert_indices(Indices::U32(indices));
+    Ok(mesh)
+}
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn surface_weights(height: f32) -> [f32; 4] {
+    let h = height.clamp(0.0, 1.0);
+    if h < 0.08 {
+        [1.0, 0.0, 0.0, 0.0]
+    } else if h < 0.18 {
+        let t = smooth_blend((h - 0.08) / 0.10);
+        [1.0 - t, t, 0.0, 0.0]
+    } else if h < 0.30 {
+        let t = smooth_blend((h - 0.18) / 0.12);
+        [0.0, 1.0 - t, t, 0.0]
+    } else if h < 0.68 {
+        [0.0, 0.0, 1.0, 0.0]
+    } else if h < 0.88 {
+        let t = smooth_blend((h - 0.68) / 0.20);
+        [0.0, 0.0, 1.0 - t, t]
+    } else {
+        [0.0, 0.0, 0.0, 1.0]
+    }
+}
+
+fn smooth_blend(value: f32) -> f32 {
+    let t = value.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::FlatHeightSource;
+
+    fn plane_volume() -> DensityVolume {
+        let dimensions = [5, 5, 5];
+        let mut samples = Vec::new();
+        for y in 0..dimensions[1] {
+            for _z in 0..dimensions[2] {
+                for _x in 0..dimensions[0] {
+                    samples.push(2.0 - y as f32);
+                }
+            }
+        }
+        DensityVolume::new(Vec3::ZERO, Vec3::ONE, dimensions, samples).unwrap()
+    }
+
+    #[test]
+    fn volume_checks_shape_and_finite_values() {
+        assert!(DensityVolume::new(Vec3::ZERO, Vec3::ONE, [2, 2, 2], vec![0.0; 7]).is_err());
+        assert!(DensityVolume::new(Vec3::ZERO, Vec3::ZERO, [2, 2, 2], vec![0.0; 8]).is_err());
+        assert!(DensityVolume::new(Vec3::ZERO, Vec3::ONE, [2, 2, 2], vec![f32::NAN; 8]).is_err());
+    }
+
+    #[test]
+    fn height_source_becomes_a_signed_density_field() {
+        let config = TerrainConfig {
+            size: Vec2::splat(4.0),
+            chunks: UVec2::ONE,
+            resolution: 4,
+            height_scale: 2.0,
+            ..TerrainConfig::default()
+        };
+        let volume =
+            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        let center_x = 2;
+        let center_z = 2;
+        assert!(volume.get(center_x, 0, center_z) > 0.0);
+        assert!(volume.get(center_x, volume.dimensions[1] - 1, center_z) < 0.0);
+        assert!(volume.sample(Vec3::new(0.0, 1.0, 0.0)).abs() < 1e-5);
+        assert_eq!(volume.surface_height(0.0, 0.0), Some(1.0));
+    }
+
+    #[test]
+    fn surface_nets_builds_upward_plane() {
+        let volume = plane_volume();
+        let mesh = build_surface_nets_mesh(&volume, 0..4, 0..4, (0.0, 4.0)).unwrap();
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(!positions.is_empty());
+        assert!(positions
+            .iter()
+            .all(|position| (position[1] - 2.0).abs() < 1e-5));
+        let indices = mesh.indices().unwrap();
+        assert!(!indices.is_empty());
+        let triangle_indices = indices.iter().collect::<Vec<_>>();
+        let (triangles, remainder) = triangle_indices.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for triangle in triangles {
+            let a = Vec3::from_array(positions[triangle[0]]);
+            let b = Vec3::from_array(positions[triangle[1]]);
+            let c = Vec3::from_array(positions[triangle[2]]);
+            assert!((b - a).cross(c - a).y > 0.0, "top face should point up");
+        }
+    }
+
+    #[test]
+    fn adjacent_regions_emit_a_seamless_shared_surface() {
+        let volume = plane_volume();
+        let left = build_surface_nets_mesh(&volume, 0..2, 0..4, (0.0, 4.0)).unwrap();
+        let right = build_surface_nets_mesh(&volume, 2..4, 0..4, (0.0, 4.0)).unwrap();
+        let left_indices = left.indices().unwrap();
+        let right_indices = right.indices().unwrap();
+        assert_eq!(left_indices.len() + right_indices.len(), 3 * 3 * 6);
+        let left_positions = left.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let right_positions = right.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let left_shared = left_positions
+            .as_float3()
+            .unwrap()
+            .iter()
+            .any(|p| p[0] == 2.5);
+        let right_shared = right_positions
+            .as_float3()
+            .unwrap()
+            .iter()
+            .any(|p| p[0] == 2.5);
+        assert!(left_shared && right_shared);
+    }
+
+    #[test]
+    fn map_chunk_meshes_cover_the_same_surface_as_one_mesh() {
+        let config = TerrainConfig {
+            size: Vec2::new(4.0, 2.0),
+            chunks: UVec2::new(2, 1),
+            resolution: 2,
+            height_scale: 2.0,
+            ..TerrainConfig::default()
+        };
+        let volume =
+            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        let whole = build_surface_nets_mesh(&volume, 1..5, 1..3, (0.0, 2.0)).unwrap();
+        let left = build_density_chunk_mesh(&config, &volume, IVec2::new(0, 0)).unwrap();
+        let right = build_density_chunk_mesh(&config, &volume, IVec2::new(1, 0)).unwrap();
+        assert_eq!(
+            left.indices().unwrap().len() + right.indices().unwrap().len(),
+            whole.indices().unwrap().len()
+        );
+    }
+
+    #[test]
+    fn persistent_height_chunk_renders_through_surface_nets() {
+        let coord = crate::world_chunks::ChunkCoord::new(0, 0);
+        let chunk = WorldChunk::blank(coord, 4).unwrap();
+        let neighborhood = WorldChunkNeighborhood {
+            center: coord,
+            radius: 0,
+            chunks: [(coord, chunk.clone())].into_iter().collect(),
+            warnings: Vec::new(),
+        };
+        let mesh = build_world_chunk_mesh(&chunk, &neighborhood, (0.0, 0.0)).unwrap();
+        assert!(!mesh.indices().unwrap().is_empty());
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert!(normals.iter().all(|normal| normal[1] > 0.99));
+    }
+
+    #[test]
+    fn persistent_neighbor_chunks_share_density_surface_vertices() {
+        let west_coord = crate::world_chunks::ChunkCoord::new(0, 0);
+        let east_coord = crate::world_chunks::ChunkCoord::new(1, 0);
+        let west = WorldChunk::blank(west_coord, 4).unwrap();
+        let east = WorldChunk::blank(east_coord, 4).unwrap();
+        let neighborhood = WorldChunkNeighborhood {
+            center: west_coord,
+            radius: 1,
+            chunks: [(west_coord, west.clone()), (east_coord, east.clone())]
+                .into_iter()
+                .collect(),
+            warnings: Vec::new(),
+        };
+        let west_mesh = build_world_chunk_mesh(&west, &neighborhood, (0.0, 0.0)).unwrap();
+        let east_mesh = build_world_chunk_mesh(&east, &neighborhood, (0.0, 0.0)).unwrap();
+        let west_positions = west_mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let east_positions = east_mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let west_normals = west_mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let east_normals = east_mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let west_shared = west_positions
+            .iter()
+            .position(|position| (position[0] - 625.0).abs() < 1e-4);
+        let east_shared = east_positions
+            .iter()
+            .position(|position| (position[0] + 375.0).abs() < 1e-4);
+        let (Some(west_shared), Some(east_shared)) = (west_shared, east_shared) else {
+            panic!("neighbor meshes should include their shared halo cell");
+        };
+        assert_eq!(
+            west_positions[west_shared][1],
+            east_positions[east_shared][1]
+        );
+        assert_eq!(west_normals[west_shared], east_normals[east_shared]);
+    }
+
+    #[test]
+    fn height_region_updates_only_selected_density_columns() {
+        let config = TerrainConfig {
+            size: Vec2::splat(4.0),
+            chunks: UVec2::ONE,
+            resolution: 4,
+            height_scale: 2.0,
+            ..TerrainConfig::default()
+        };
+        let mut volume =
+            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        let old_neighbor = volume.get(3, 0, 2);
+        volume
+            .update_height_region(&FlatHeightSource { height: 2.0 }, 1..2, 1..2)
+            .unwrap();
+        assert_eq!(volume.get(1, 0, 1), old_neighbor + 1.0);
+        assert_eq!(volume.get(3, 0, 2), old_neighbor);
+    }
+}

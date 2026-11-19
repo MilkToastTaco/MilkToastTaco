@@ -18,26 +18,21 @@
 - Spin math is pure + tested (`spin_step`: speed * dt with TAU wrap, so
   long sessions never drift); the system stores the angle in a `SpinAngle`
   component so rendering always goes through that one helper.
-- Terrain (`src/terrain/` — its own system, not inline in the demo): the
-  heightmap approach for now, built to grow into smooth voxels and later a
-  full density approach without rewrites.
-  - `terrain/height_source.rs`: the `HeightSource` trait (anything that can
-    answer "how high is the land here?") + `NoiseHeightSource` (seeded
-    fractal value noise, rolling hills in `0..=height_scale`, same seed =
-    same world) + `FlatHeightSource`. Pure + tested.
-  - `terrain/mesh.rs`: `build_terrain_mesh` samples any source on a grid
-    with smooth gradient normals (the "smooth" in smooth voxels), height-
-    blended sand, dirt, grass, and stone textures, and world-scaled planar
-    UVs. Low ground fades from sand through dirt, ordinary elevations stay
-    grassy, and high ground blends into stone. The textures repeat about
-    every 2.86 world metres (350 repeats per kilometre), preserving detail
-    and alignment across persistent-world chunk seams. Sand uses Dirt_18,
-    soil uses Dirt_01, grass uses Grass_10, and high ground uses Stone_01.
-    Blend bands are normalized by the map height scale: sand/dirt at 8-18%,
-    dirt/grass at 18-30%, grass through 68%, and grass/stone at 68-88%.
-    Persistent world chunks use the loaded neighbourhood's height range.
-    Resolution is clamped (1..=256) so wild configs can't blow up. Pure +
-    tested.
+- Terrain (`src/terrain/`): live map and persistent-world terrain are
+  sampled signed-density volumes (`positive = solid`, `negative = air`)
+  meshed with Surface Nets. `terrain/density.rs` owns the bounded field,
+  heightfield conversion, chunk-region extraction, interpolated normals,
+  UVs, and surface material weights. Map tiles share one padded density
+  volume; persistent 1 km height chunks are converted with neighbour
+  samples so their Surface Nets meshes meet without cracks.
+  - `terrain/height_source.rs` and `maps/heightmap.rs` remain compatibility
+    inputs: seeded noise and existing `heights.csv` maps are converted to a
+    density volume at runtime. Legacy heightfield mesh helpers remain for
+    older callers and tests.
+  - Surface material weights still fade from sand through dirt and grass to
+    stone; textures repeat about every 2.86 world metres. Sand uses
+    Dirt_18, soil uses Dirt_01, grass uses Grass_10, and high ground uses
+    Stone_01.
   - `terrain/mod.rs`: `TerrainConfig` resource (total size, chunk tiling,
     per-chunk resolution, height scale, seed, octaves), `Terrain` component
     (live config copy for future editor brushes), `TerrainChunk` component
@@ -55,11 +50,13 @@
   tiles. `ChunkCoord` addresses a fixed 1 km square in a projected-metre
   grid; negative coordinates use floor semantics. `WorldChunkStore` writes
   each chunk to `world/chunks/<x>_<z>/terrain.bin` (versioned little-endian
-  height grid) and `objects.ron` (chunk-local object list). New chunks start
-  flat with no objects; loads validate dimensions, finite heights, object
-  values, and matching neighbour edges. DEM claiming/downloading and
-  world-editor integration are still future steps; the existing
-  `data/maps3d/` format remains unchanged.
+  height grid) and `objects.ron` (chunk-local object list). The current
+  runtime converts those existing height grids into padded density volumes
+  before Surface Nets extraction; the saved format has not yet migrated to
+  editable voxel data. New chunks start flat with no objects; loads validate
+  dimensions, finite heights, object values, and matching neighbour edges.
+  DEM claiming/downloading and persistent volumetric editing remain future
+  steps.
 - Global coordinates (`src/world_coords.rs`) use GDA2020 latitude/longitude
   projected to GDA2020 / Australian Albers (EPSG:9473), using the GRS 1980
   ellipsoid and the EPSG standard parallels. The CRS false origin `(0, 0)`
@@ -74,20 +71,20 @@
   `--world-dir=PATH` selects the world folder (default `world`) and
   `--world-radius=N` loads a square around the selected chunk (default 1,
   at most 4). Missing chunks are left unbuilt; unreadable chunks are
-  skipped with a warning. Loaded terrain is meshed from its stored height
-  grid (render resolution is capped at 128 quads per side), placed relative
-  to the selected chunk to preserve float precision, and sampled by the
-  walker. Shared border samples are reconciled on load;
-  adjacent chunk meshes also use each other's edge samples for matching
-  normals. World mode leaves the existing map/editor data untouched and
-  disables the map-local sculpt editor; runtime streaming and sculpt/save
-  integration are still future work.
+  skipped with a warning. Loaded height grids are converted to density
+  volumes, placed relative to the selected chunk to preserve float
+  precision, and sampled by the walker. Shared border samples are
+  reconciled on load; padded density samples keep adjacent Surface Nets
+  meshes aligned. World mode leaves the existing map/editor data untouched
+  and disables the map-local sculpt editor; runtime streaming and
+  volumetric editing/save integration are still future work.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
   chunk size, resolution, height scale, noise seed/octaves, optional
-  heightmap + objects file refs). Ships with `default_hills` (5x5 noise
-  hills + 3 demo props).
+  legacy heightmap + objects file refs). Existing maps load unchanged and
+  their height grids are converted to density volumes for rendering. Ships
+  with `default_hills` (5x5 noise hills + 3 demo props).
   - `maps/heightmap.rs`: optional authored heights CSV (one big grid,
     row-major from min-z); bilinear `GridHeightSource` speaks the plain
     `HeightSource` dialect, so authored land plugs in with zero
@@ -111,21 +108,19 @@
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /
   smooth / roughen brushes (radius + strength sliders, clearly selected
-  brush, tool-tinted ring cursor), picking ray-marches the live height math
-  (no GPU picking). Roughen uses a stable spatial noise field, so the same
-  stroke is repeatable. Opening bakes noise maps into an editable grid;
-  dabs re-mesh only overlapped tiles; `Ctrl+Z` undoes whole strokes (25
-  deep). Saving offers both "save as new map" (fresh folder, never
-  clobbers) and two-click "overwrite this map" (atomic writes, version
-  bump, objects carried over with ground-baked y). Brushes, picking,
-  dirty-tile math, and both serializers round-trip through tests.
+  brush, tool-tinted ring cursor), picking ray-marches the live density
+  field (no GPU picking). Roughen uses a stable spatial noise field, so the
+  same stroke is repeatable. Opening bakes noise maps into an editable grid;
+  dabs update matching density columns and re-mesh only overlapped tiles;
+  `Ctrl+Z` undoes whole strokes (25 deep). Saving still writes compatible
+  height grids and objects using "save as new map" or two-click overwrite.
+  Fully volumetric brush operations and saved density data are follow-up work.
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue
   capsule walker with smoothed kinematic arcade movement. Velocity ramps
   toward the wish direction (snappy on the ground, floaty air control),
   `Space` jumps under gravity, and terrain "collision" is
-  ground-clamping — feet sample the exact same `HeightSource` the mesher
-  drew, so you always land on the visible hills (even ones regrown under
-  you with `T`). World-edge clamping keeps you on the land, facing eases
+  ground-clamping — map feet sample the same density surface the mesher
+  drew. World-edge clamping keeps you on the land, facing eases
   toward travel (third person) or the look yaw (first). `V` toggles
   first-person eyes (body hidden) and a smoothed third-person boom, both
   steered by one click-to-capture mouse look; movement is always

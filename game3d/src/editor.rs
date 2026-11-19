@@ -6,12 +6,13 @@
 //! touched tiles re-mesh), capped undo, and a save section offering both
 //! "save as new map" and "overwrite this map" (your call every time).
 //!
-//! How it hangs together: opening the editor bakes noise maps into a
-//! working [`HeightGrid`] (authored grids are already one); every dab
-//! mutates that grid and re-meshes overlapped tiles via the shared
-//! [`rebuild_chunk_mesh`](crate::terrain::rebuild_chunk_mesh); saving
-//! serializes the grid + objects back into a map folder. Picking
-//! ([`march_ray`]) and the dirty-tile math are pure and unit-tested.
+//! Height grids remain the editable-map compatibility format. Opening the
+//! editor bakes noise into a grid; each dab updates the matching columns in
+//! the shared density volume and rebuilds overlapped Surface Nets tiles.
+//! Saving still writes the compatible height grid + objects. Picking uses
+//! the live density field, and the ray/dirty-tile math is unit-tested.
+
+use std::ops::Range;
 
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
@@ -25,8 +26,8 @@ use crate::maps::{
 };
 use crate::player::{FollowCamera, Player};
 use crate::terrain::{
-    HeightSource, TerrainChunk, TerrainConfig, chunk_count, chunk_size,
-    rebuild_chunk_mesh,
+    DensityVolume, HeightSource, TerrainChunk, TerrainConfig, chunk_count, chunk_size,
+    rebuild_density_chunk_mesh,
 };
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -138,6 +139,41 @@ pub fn march_ray(
         }
         prev = p;
         t += step;
+    }
+    None
+}
+
+/// March through the live density field and refine the first surface hit.
+pub fn march_density_ray(
+    origin: Vec3,
+    dir: Vec3,
+    volume: &DensityVolume,
+    max_dist: f32,
+    step: f32,
+) -> Option<Vec3> {
+    let step = step.max(0.01);
+    let mut previous = origin;
+    let mut previous_density = volume.sample(previous);
+    let mut distance = step;
+    while distance <= max_dist {
+        let point = origin + dir * distance;
+        let density = volume.sample(point);
+        if (previous_density > 0.0) != (density > 0.0) {
+            let (mut low, mut high) = (previous, point);
+            for _ in 0..16 {
+                let middle = (low + high) * 0.5;
+                let middle_density = volume.sample(middle);
+                if (middle_density > 0.0) == (previous_density > 0.0) {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            return Some((low + high) * 0.5);
+        }
+        previous = point;
+        previous_density = density;
+        distance += step;
     }
     None
 }
@@ -285,6 +321,7 @@ fn sculpt_system(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     mut heights: ResMut<TerrainHeights>,
+    mut volume: ResMut<DensityVolume>,
     config: Res<TerrainConfig>,
     mut meshes: ResMut<Assets<Mesh>>,
     chunks: Query<(&TerrainChunk, &Mesh3d)>,
@@ -300,7 +337,9 @@ fn sculpt_system(
         None
     } else {
         cursor_ray(&cameras, &windows)
-            .and_then(|(origin, dir)| march_ray(origin, dir, heights.as_source(), MARCH_MAX_DIST, MARCH_STEP))
+            .and_then(|(origin, dir)| {
+                march_density_ray(origin, dir, &volume, MARCH_MAX_DIST, MARCH_STEP)
+            })
     };
     let holding = mouse.pressed(MouseButton::Left);
     if !holding {
@@ -312,33 +351,80 @@ fn sculpt_system(
         return;
     };
     // The land must be a grid to sculpt (toggle ensures this; belt first).
-    let HeightsKind::Grid(grid) = &mut heights.kind else {
-        return;
-    };
-    if !state.sculpting {
-        undo.push(grid);
-        state.sculpting = true;
-        crate::logging::note(
-            "world_editor",
-            &format!(
-                "Started {:?} brush stroke at ({:.1}, {:.1}), radius {:.1}",
-                state.tool, point.x, point.z, state.radius
-            ),
+    {
+        let HeightsKind::Grid(grid) = &mut heights.kind else {
+            return;
+        };
+        if !state.sculpting {
+            undo.push(grid);
+            state.sculpting = true;
+            crate::logging::note(
+                "world_editor",
+                &format!(
+                    "Started {:?} brush stroke at ({:.1}, {:.1}), radius {:.1}",
+                    state.tool, point.x, point.z, state.radius
+                ),
+            );
+        }
+        grid.apply_brush(
+            Vec2::new(point.x, point.z),
+            state.radius,
+            state.strength,
+            time.delta_secs(),
+            state.tool,
         );
     }
-    grid.apply_brush(
-        Vec2::new(point.x, point.z),
-        state.radius,
-        state.strength,
-        time.delta_secs(),
-        state.tool,
-    );
+    let (x_cells, z_cells) = density_cells(&volume, Vec2::new(point.x, point.z), state.radius);
+    match volume.update_height_region(heights.as_source(), x_cells, z_cells) {
+        Ok(true) => match DensityVolume::from_height_source(&config, heights.as_source()) {
+            Ok(updated) => *volume = updated,
+            Err(error) => {
+                crate::logging::error(
+                    "world_editor",
+                    &format!("Could not expand terrain density volume: {error}"),
+                );
+                state.sculpting = false;
+                return;
+            }
+        },
+        Ok(false) => {}
+        Err(error) => {
+            crate::logging::error(
+                "world_editor",
+                &format!("Could not update terrain density: {error}"),
+            );
+            state.sculpting = false;
+            return;
+        }
+    }
     let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius);
     for (chunk, handle) in chunks.iter() {
         if dirty.contains(&chunk.coord) {
-            rebuild_chunk_mesh(&mut meshes, &config, heights.as_source(), chunk.coord, handle);
+            if let Err(error) =
+                rebuild_density_chunk_mesh(&mut meshes, &config, &volume, chunk.coord, handle)
+            {
+                crate::logging::error("world_editor", &error);
+            }
         }
     }
+}
+
+fn density_cells(volume: &DensityVolume, center: Vec2, radius: f32) -> (Range<usize>, Range<usize>) {
+    let cell_range = |position: f32, origin: f32, spacing: f32, count: usize| {
+        let start = ((position - radius - origin) / spacing)
+            .floor()
+            .clamp(0.0, (count - 1) as f32) as usize;
+        let end = (((position + radius - origin) / spacing)
+            .ceil()
+            .clamp(0.0, (count - 1) as f32) as usize)
+            .saturating_add(1)
+            .min(count);
+        start..end
+    };
+    (
+        cell_range(center.x, volume.origin.x, volume.spacing.x, volume.dimensions[0]),
+        cell_range(center.y, volume.origin.z, volume.spacing.z, volume.dimensions[2]),
+    )
 }
 
 // Orbit rig while open: RMB-drag orbits, wheel zooms, WASD/arrows pan the
@@ -437,6 +523,7 @@ fn undo_system(
     mut contexts: EguiContexts,
     state: Res<EditorState>,
     mut heights: ResMut<TerrainHeights>,
+    mut volume: ResMut<DensityVolume>,
     config: Res<TerrainConfig>,
     mut meshes: ResMut<Assets<Mesh>>,
     chunks: Query<(&TerrainChunk, &Mesh3d)>,
@@ -461,8 +548,19 @@ fn undo_system(
     };
     crate::logging::note("world_editor", "Undid the last terrain sculpt stroke");
     heights.kind = HeightsKind::Grid(grid);
+    *volume = match DensityVolume::from_height_source(&config, heights.as_source()) {
+        Ok(volume) => volume,
+        Err(error) => {
+            crate::logging::error("world_editor", &format!("Could not restore terrain density: {error}"));
+            return;
+        }
+    };
     for (chunk, handle) in chunks.iter() {
-        rebuild_chunk_mesh(&mut meshes, &config, heights.as_source(), chunk.coord, handle);
+        if let Err(error) =
+            rebuild_density_chunk_mesh(&mut meshes, &config, &volume, chunk.coord, handle)
+        {
+            crate::logging::error("world_editor", &error);
+        }
     }
 }
 
@@ -760,6 +858,30 @@ mod tests {
         assert!((hit.y - 2.0).abs() < 1e-3);
         assert!(march_ray(Vec3::new(0.0, 10.0, 0.0), Vec3::Y, &flat, 100.0, 0.5).is_none());
         assert!(march_ray(Vec3::new(0.0, 3.0, 0.0), Vec3::X, &flat, 100.0, 0.5).is_none());
+    }
+
+    #[test]
+    fn density_ray_hits_the_live_voxel_surface() {
+        let dimensions = [5, 5, 5];
+        let mut samples = Vec::new();
+        for y in 0..dimensions[1] {
+            for _z in 0..dimensions[2] {
+                for _x in 0..dimensions[0] {
+                    samples.push(-(y as f32 - 2.0));
+                }
+            }
+        }
+        let volume =
+            DensityVolume::new(Vec3::splat(-2.0), Vec3::ONE, dimensions, samples).unwrap();
+        let hit = march_density_ray(
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::NEG_Y,
+            &volume,
+            20.0,
+            0.5,
+        )
+        .unwrap();
+        assert!((hit.y - 0.0).abs() < 1e-3);
     }
 
     fn chunky_config() -> TerrainConfig {

@@ -9,7 +9,9 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 
-use crate::terrain::{mesh::build_world_chunk_mesh, terrain_material, TerrainPbrMaterial};
+use crate::terrain::{
+    density::build_world_chunk_mesh, terrain_material, TerrainPbrMaterial,
+};
 use crate::world_chunks::{
     ChunkCoord, WorldChunkNeighborhood, WorldChunkStore, CHUNK_SIZE_METRES, MAX_NEIGHBORHOOD_RADIUS,
 };
@@ -182,11 +184,7 @@ fn spawn_world_terrain(
     let material = terrain_material(&asset_server, &mut materials);
 
     for (coord, chunk) in &neighborhood.chunks {
-        let mesh = match build_world_chunk_mesh(
-            chunk,
-            &neighborhood.chunks,
-            (height_min, height_max),
-        ) {
+        let mesh = match build_world_chunk_mesh(chunk, &neighborhood, (height_min, height_max)) {
             Ok(mesh) => mesh,
             Err(error) => {
                 crate::logging::error(

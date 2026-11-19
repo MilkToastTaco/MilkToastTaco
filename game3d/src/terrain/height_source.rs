@@ -1,14 +1,9 @@
 //! Height sources: the "what shape is the land?" half of the terrain system.
 //!
 //! Everything here is pure (no Bevy) so height math stays unit-testable
-//! without opening a window. The [`HeightSource`] trait is the seam the
-//! future 3D-density / marching-cubes approach will plug into: a new
-//! source (or a whole new mesher beside `mesh.rs`) can be added without
-//! touching the existing ones.
-//!
-//! Current approach: heightmap (one height per x/z point). Smooth shading
-//! in the mesher makes the grid read as smooth rolling land instead of
-//! blocky steps — the simple stepping stone toward smooth voxels.
+//! without opening a window. [`HeightSource`] remains the compatibility
+//! seam for seeded noise and legacy authored maps; live terrain converts
+//! these sources to sampled 3D density fields before meshing.
 
 /// Anything that can answer "how high is the land at (x, z)?" in world
 /// units. Implement this to add new terrain shapes (noises, islands,
