@@ -67,11 +67,18 @@
 
 
 
+## 3D related:
+- [ ] Add Volumetric editing (Via the world editor) + Volumetric persistance (Save and load actual density fields instead of converting back into height grids.)
+- [ ] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.
+- [ ] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.)
+
+
 ## Misc (Rust):
 - [x] Cleanup `docs/` (Archive old Python related docs) — done: moved legacy Python guides under `archive/docs/python/`, updated active links, and corrected the vehicle authoring guide for Rust.
 - [x] Remove the 10 saves per profile in the launcher. Each profile has one save, no selection needed, profiles are bassically saves. — done: one profile = one save (`saves/profile_<id>/save.xml`); the launcher's 10-slot Career Saves window is gone (Play (Classic) jumps straight into the active profile's save, and each profile row has its own Play/Select/Rename/Delete), the save system lost its slot API, the game's auto-save moved to its own `autosave.xml`, and old slot saves migrate automatically.
 - [x] Universal MTT Log tool. All mildly important errors, or anything detected by MTT that does not seem right should print to a `\AppData\Roaming\MilkToastTaco\log.md`. And report any game crashes or anything. it should also be formatted, with diffrent error categories (eg. Note, Warning, Error, Fatal etc), and timestamps. — done: launcher and game share timestamped, categorized `log.md` entries; panics append Fatal diagnostics and still run the standard panic hook.
 - [ ] Migrate `ai_instructions.md` to `AGENTS.md`. (and move completion log to its own `COMPLETION.md`)
+- [ ] Remove the old python - Rust bridge (The one that errors all the time...) (Its unused anyway)
 
 
 
@@ -84,7 +91,7 @@
 
 
 
-# Long Term Ideas (Very.. very.. long term..)
+# Long Term Ideas (Very.. very.. long term.. DO NOT DO NOW!)
 
 ## Tools
 - [x] A dedicated vehicle creation tool. EGUI UI. You should be able to drag in vehicle artwork, define collision shapes, adjust collision shapes, add moving parts, adjust properties, see visual representations (Torque curve, braking, etc) and more. — done: the launcher’s Vehicle Creator imports top-down artwork, authors collision footprints and articulated parts, tunes engine/driving properties, previews the footprint and performance, and writes game-ready vehicle XML.
