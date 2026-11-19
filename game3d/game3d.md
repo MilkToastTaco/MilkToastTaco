@@ -116,8 +116,12 @@
   field (no GPU picking). Roughen uses a stable spatial noise field, so the
   same stroke is repeatable. Opening bakes noise maps into an editable grid;
   the surface tools shift density columns without discarding caves, while
-  Add/Carve modify samples inside a 3D sphere. Dabs re-mesh only overlapped
-  tiles; `Ctrl+Z` undoes whole strokes (25 deep). "Save as new map" and
+  Add/Carve modify samples inside a 3D sphere. Dabs queue only affected tiles;
+  up to two background tasks extract tile snapshots, and repeat edits are
+  coalesced until the newest terrain has been rendered, including after the
+  editor closes. Repeated samples and tiles are deduplicated in stroke undo.
+  `Ctrl+Z` re-meshes only tiles touched by that stroke (25 deep).
+  "Save as new map" and
   two-click overwrite store the density field and objects, plus a compatible
   height projection. Legacy height-only maps continue to load.
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue

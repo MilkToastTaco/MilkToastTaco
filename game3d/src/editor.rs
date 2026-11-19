@@ -8,15 +8,19 @@
 //!
 //! Density is the editable and saved source of truth; height grids remain a
 //! compatibility projection. Opening the editor bakes noise into a grid for
-//! legacy surface tools, while Add/Carve directly edit 3D samples. Dabs
-//! rebuild overlapped Surface Nets tiles, and map saves include density plus
-//! a projected height grid. Picking uses the live density field.
+//! legacy surface tools, while Add/Carve directly edit 3D samples. Mesh rebuilds
+//! are coalesced during strokes, and map saves include density plus a projected
+//! height grid. Picking uses the live density field.
 
-use std::{collections::HashSet, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
 use bevy::prelude::*;
+use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 use bevy::window::PrimaryWindow;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
@@ -25,9 +29,10 @@ use crate::maps::{
     serialize_objects,
 };
 use crate::player::{FollowCamera, Player};
+use crate::terrain::density::snapshot_density_chunk;
 use crate::terrain::{
     DensityVolume, HeightSource, TerrainChunk, TerrainConfig, chunk_count, chunk_size,
-    rebuild_density_chunk_mesh,
+    build_surface_nets_mesh,
 };
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -43,6 +48,7 @@ const ORBIT_MAX_PITCH: f32 = 1.45;
 // Ray-march stride (world units) and reach for brush picking.
 const MARCH_STEP: f32 = 0.5;
 const MARCH_MAX_DIST: f32 = 500.0;
+const MAX_MESH_TASKS: usize = 2;
 // Maximum retained undo strokes.
 const UNDO_DEPTH: usize = 25;
 
@@ -58,6 +64,7 @@ pub struct EditorState {
     pub brush_point: Option<Vec3>,
     /// True between LMB press and release (one undo entry per stroke).
     pub(crate) sculpting: bool,
+    pending_meshes: Vec<IVec2>,
     /// Orbit rig (live while open).
     orbit_target: Vec3,
     orbit_yaw: f32,
@@ -80,6 +87,7 @@ impl Default for EditorState {
             strength: DEFAULT_STRENGTH,
             brush_point: None,
             sculpting: false,
+            pending_meshes: Vec::new(),
             orbit_target: Vec3::ZERO,
             orbit_yaw: 0.0,
             orbit_pitch: 0.8,
@@ -87,6 +95,27 @@ impl Default for EditorState {
             save_name: String::new(),
             arm_overwrite: false,
             status: String::new(),
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+struct TerrainMeshTasks {
+    active: HashMap<IVec2, MeshTask>,
+}
+
+struct MeshTask {
+    task: Task<Result<Mesh, String>>,
+    handle: Handle<Mesh>,
+    seed: u32,
+}
+
+impl EditorState {
+    fn queue_mesh_chunks(&mut self, chunks: &[IVec2]) {
+        for &chunk in chunks {
+            if !self.pending_meshes.contains(&chunk) {
+                self.pending_meshes.push(chunk);
+            }
         }
     }
 }
@@ -103,6 +132,7 @@ struct UndoStroke {
     grid: Option<crate::maps::HeightGrid>,
     density_samples: Vec<(Vec3, f32)>,
     seen_samples: HashSet<[u32; 3]>,
+    mesh_chunks: Vec<IVec2>,
 }
 
 impl UndoStack {
@@ -125,6 +155,17 @@ impl UndoStack {
             ];
             if active.seen_samples.insert(key) {
                 active.density_samples.push((position, value));
+            }
+        }
+    }
+
+    fn record_mesh_chunks(&mut self, chunks: &[IVec2]) {
+        let Some(active) = &mut self.active else {
+            return;
+        };
+        for &chunk in chunks {
+            if !active.mesh_chunks.contains(&chunk) {
+                active.mesh_chunks.push(chunk);
             }
         }
     }
@@ -244,6 +285,7 @@ impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EditorState>()
             .init_resource::<UndoStack>()
+            .init_resource::<TerrainMeshTasks>()
             .add_systems(
                 EguiPrimaryContextPass,
                 (
@@ -252,6 +294,7 @@ impl Plugin for EditorPlugin {
                     orbit_camera_system,
                     draw_brush_marker,
                     undo_system,
+                    rebuild_pending_density_meshes,
                     editor_panel,
                 )
                     .chain(),
@@ -357,8 +400,6 @@ fn sculpt_system(
     mut heights: ResMut<TerrainHeights>,
     mut volume: ResMut<DensityVolume>,
     config: Res<TerrainConfig>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    chunks: Query<(&TerrainChunk, &Mesh3d)>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut undo: ResMut<UndoStack>,
@@ -465,16 +506,88 @@ fn sculpt_system(
             update_height_projection(grid, &volume, Vec2::new(point.x, point.z), state.radius);
         }
     }
-    let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius);
-    for (chunk, handle) in chunks.iter() {
-        if dirty.contains(&chunk.coord) {
-            if let Err(error) =
-                rebuild_density_chunk_mesh(&mut meshes, &config, &volume, chunk.coord, handle)
-            {
-                crate::logging::error("world_editor", &error);
+    // Surface Nets vertices and their normals sample beyond the brush's
+    // footprint, including across tile edges.
+    let halo = 2.0 * volume.spacing.x.max(volume.spacing.z);
+    let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius + halo);
+    undo.record_mesh_chunks(&dirty);
+    state.queue_mesh_chunks(&dirty);
+}
+
+// Extract meshes on worker threads. A tile edited during a build stays queued
+// for another snapshot, so the final mesh always catches up after release.
+fn rebuild_pending_density_meshes(
+    mut state: ResMut<EditorState>,
+    mut tasks: ResMut<TerrainMeshTasks>,
+    config: Res<TerrainConfig>,
+    volume: Res<DensityVolume>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    chunks: Query<(&TerrainChunk, &Mesh3d)>,
+) {
+    tasks.active.retain(|coord, job| {
+        let Some(result) = future::block_on(future::poll_once(&mut job.task)) else {
+            return true;
+        };
+        match result {
+            Ok(mesh) if job.seed == config.seed => {
+                if (state.sculpting || !state.pending_meshes.contains(coord))
+                    && chunks.iter().any(|(chunk, handle)| {
+                        chunk.coord == *coord && handle.0 == job.handle
+                    })
+                {
+                    if let Some(mut asset) = meshes.get_mut(&job.handle) {
+                        *asset = mesh;
+                    } else {
+                        crate::logging::error(
+                            "world_editor",
+                            "Terrain mesh asset is no longer available",
+                        );
+                    }
+                }
             }
+            Ok(_) => {}
+            Err(error) => crate::logging::error("world_editor", &error),
         }
+        false
+    });
+
+    if tasks.active.len() >= MAX_MESH_TASKS {
+        return;
     }
+    let Some(index) = state
+        .pending_meshes
+        .iter()
+        .position(|coord| !tasks.active.contains_key(coord))
+    else {
+        return;
+    };
+    let coord = state.pending_meshes.remove(index);
+    let Some((_, handle)) = chunks.iter().find(|(chunk, _)| chunk.coord == coord) else {
+        crate::logging::error(
+            "world_editor",
+            &format!("Terrain chunk {coord:?} is no longer available"),
+        );
+        return;
+    };
+    let (snapshot, x_cells, z_cells) = match snapshot_density_chunk(&config, &volume, coord) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            crate::logging::error("world_editor", &error);
+            return;
+        }
+    };
+    let height_scale = config.height_scale;
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        build_surface_nets_mesh(&snapshot, x_cells, z_cells, (0.0, height_scale))
+    });
+    tasks.active.insert(
+        coord,
+        MeshTask {
+            task,
+            handle: handle.0.clone(),
+            seed: config.seed,
+        },
+    );
 }
 
 fn density_cells(volume: &DensityVolume, center: Vec2, radius: f32) -> (Range<usize>, Range<usize>) {
@@ -607,19 +720,14 @@ fn draw_brush_marker(state: Res<EditorState>, mut gizmos: Gizmos) {
     gizmos.line(p + Vec3::new(0.0, 0.0, -r), p + Vec3::new(0.0, 0.0, r), color);
 }
 
-// Ctrl+Z pops one stroke (grid snapshot) and re-meshes everything — full
-// rebuilds are slower than dab rebuilds, but undo is rare and correct
-// beats clever here.
+// Ctrl+Z restores one stroke and queues only the tiles touched by that stroke.
 #[allow(clippy::too_many_arguments)]
 fn undo_system(
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
-    state: Res<EditorState>,
+    mut state: ResMut<EditorState>,
     mut heights: ResMut<TerrainHeights>,
     mut volume: ResMut<DensityVolume>,
-    config: Res<TerrainConfig>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    chunks: Query<(&TerrainChunk, &Mesh3d)>,
     mut undo: ResMut<UndoStack>,
 ) {
     if !state.open {
@@ -644,13 +752,7 @@ fn undo_system(
         heights.kind = HeightsKind::Grid(grid);
     }
     volume.restore_samples(&stroke.density_samples);
-    for (chunk, handle) in chunks.iter() {
-        if let Err(error) =
-            rebuild_density_chunk_mesh(&mut meshes, &config, &volume, chunk.coord, handle)
-        {
-            crate::logging::error("world_editor", &error);
-        }
-    }
+    state.queue_mesh_chunks(&stroke.mesh_chunks);
 }
 
 // Serialize a grid to heights CSV (ny rows, row-major from min-z — the
@@ -1060,6 +1162,102 @@ mod tests {
         assert_eq!(
             dirty,
             vec![IVec2::new(2, 2), IVec2::new(2, 3), IVec2::new(3, 2), IVec2::new(3, 3)]
+        );
+    }
+
+    #[test]
+    fn sculpt_updates_coalesce_and_undo_keeps_first_sample_values() {
+        let mut state = EditorState::default();
+        let chunk = IVec2::new(2, 3);
+        state.queue_mesh_chunks(&[chunk, chunk]);
+        assert_eq!(state.pending_meshes, vec![chunk]);
+
+        let grid = HeightGrid {
+            origin: Vec2::ZERO,
+            cell: 1.0,
+            nx: 2,
+            ny: 2,
+            heights: vec![0.0; 4],
+        };
+        let position = Vec3::new(1.0, 2.0, 3.0);
+        let mut undo = UndoStack::default();
+        undo.begin(&grid);
+        undo.record_density_samples(vec![(position, 1.0), (position, 2.0)]);
+        undo.record_mesh_chunks(&[chunk, chunk]);
+        undo.finish();
+        let stroke = undo.pop().unwrap();
+        assert_eq!(stroke.density_samples, vec![(position, 1.0)]);
+        assert_eq!(stroke.mesh_chunks, vec![chunk]);
+    }
+
+    #[test]
+    fn background_mesh_catches_up_after_edit_and_editor_close() {
+        let config = TerrainConfig {
+            size: Vec2::splat(4.0),
+            chunks: UVec2::ONE,
+            resolution: 8,
+            height_scale: 2.0,
+            ..default()
+        };
+        let volume =
+            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<TerrainMeshTasks>()
+            .insert_resource(EditorState::default())
+            .insert_resource(config.clone())
+            .insert_resource(volume)
+            .add_systems(Update, rebuild_pending_density_meshes);
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::new(
+            bevy::render::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        ));
+        app.world_mut()
+            .spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(handle.clone())));
+        {
+            let mut state = app.world_mut().resource_mut::<EditorState>();
+            state.sculpting = true;
+            state.queue_mesh_chunks(&[IVec2::ZERO]);
+        }
+        app.update();
+        assert_eq!(app.world().resource::<TerrainMeshTasks>().active.len(), 1);
+        app.world_mut()
+            .resource_mut::<DensityVolume>()
+            .apply_spherical_brush(Vec3::new(0.0, 1.0, 0.0), 1.0, 2.0, 1.0, false)
+            .unwrap();
+        {
+            let mut state = app.world_mut().resource_mut::<EditorState>();
+            state.queue_mesh_chunks(&[IVec2::ZERO]);
+            state.sculpting = false;
+            state.open = false;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            app.update();
+            if app.world().resource::<TerrainMeshTasks>().active.is_empty()
+                && app.world().resource::<EditorState>().pending_meshes.is_empty()
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background mesh did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let expected = crate::terrain::build_density_chunk_mesh(
+            &config,
+            app.world().resource::<DensityVolume>(),
+            IVec2::ZERO,
+        )
+        .unwrap();
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let actual = meshes.get(&handle).unwrap();
+        assert_eq!(actual.indices(), expected.indices());
+        assert_eq!(
+            actual.attribute(Mesh::ATTRIBUTE_POSITION),
+            expected.attribute(Mesh::ATTRIBUTE_POSITION)
         );
     }
 

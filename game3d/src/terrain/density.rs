@@ -199,15 +199,23 @@ impl DensityVolume {
         offsets: &[(usize, usize, f32)],
     ) -> Result<Vec<(Vec3, f32)>, String> {
         let [nx, ny, nz] = self.dimensions;
-        let expansion = offsets
-            .iter()
-            .filter(|(x, z, delta)| *x < nx && *z < nz && delta.is_finite())
-            .map(|(_, _, delta)| delta.abs())
-            .fold(0.0_f32, f32::max);
         let top = self.origin.y + (ny - 1) as f32 * self.spacing.y;
-        if expansion > 0.0 {
-            self.ensure_vertical_range(self.origin.y - expansion, top + expansion)?;
+        let mut min_y = self.origin.y;
+        let mut max_y = top;
+        for &(x, z, delta) in offsets {
+            if x >= nx || z >= nz || !delta.is_finite() || delta == 0.0 {
+                continue;
+            }
+            let bottom_density = self.get(x, 0, z) + delta;
+            let top_density = self.get(x, ny - 1, z) + delta;
+            if bottom_density <= 0.0 {
+                min_y = min_y.min(self.origin.y + bottom_density - self.spacing.y);
+            }
+            if top_density > 0.0 {
+                max_y = max_y.max(top + top_density + self.spacing.y);
+            }
         }
+        self.ensure_vertical_range(min_y, max_y)?;
         let [nx, ny, nz] = self.dimensions;
         let mut changed = Vec::new();
         for (x, z, delta) in offsets {
@@ -252,6 +260,7 @@ impl DensityVolume {
         let max_y = (grid_center.y + grid_radius.y).ceil().min((ny - 1) as f32) as usize;
         let min_z = (grid_center.z - grid_radius.z).floor().max(0.0) as usize;
         let max_z = (grid_center.z + grid_radius.z).ceil().min((nz - 1) as f32) as usize;
+        let radius_squared = radius * radius;
         let mut changed = Vec::new();
         for y in min_y..=max_y {
             for z in min_z..=max_z {
@@ -262,11 +271,11 @@ impl DensityVolume {
                             y as f32 * self.spacing.y,
                             z as f32 * self.spacing.z,
                         );
-                    let distance = position.distance(center);
-                    if distance >= radius {
+                    let distance_squared = position.distance_squared(center);
+                    if distance_squared >= radius_squared {
                         continue;
                     }
-                    let falloff = 1.0 - (distance / radius).powi(2);
+                    let falloff = 1.0 - distance_squared / radius_squared;
                     let index = self.sample_index(x, y, z);
                     let previous = self.samples[index];
                     let delta = strength * dt * falloff;
@@ -275,15 +284,7 @@ impl DensityVolume {
                     } else {
                         previous - delta
                     };
-                    changed.push((
-                        self.origin
-                            + Vec3::new(
-                                x as f32 * self.spacing.x,
-                                y as f32 * self.spacing.y,
-                                z as f32 * self.spacing.z,
-                            ),
-                        previous,
-                    ));
+                    changed.push((position, previous));
                 }
             }
         }
@@ -315,17 +316,23 @@ impl DensityVolume {
         }
         let mut samples = vec![0.0; count];
         let old_top_layer = old_dimensions[1] - 1;
+        let layer_size = old_dimensions[0] * old_dimensions[2];
         for y in 0..new_height {
             let old_y = y as isize - prepend as isize;
+            if old_y >= 0 && (old_y as usize) <= old_top_layer {
+                let source = old_y as usize * layer_size;
+                let dest = y * layer_size;
+                samples[dest..dest + layer_size]
+                    .copy_from_slice(&self.samples[source..source + layer_size]);
+                continue;
+            }
             for z in 0..old_dimensions[2] {
                 for x in 0..old_dimensions[0] {
                     let value = if old_y < 0 {
                         self.get(x, 0, z) + (-old_y as f32) * self.spacing.y
-                    } else if old_y as usize > old_top_layer {
+                    } else {
                         self.get(x, old_top_layer, z)
                             - (old_y as usize - old_top_layer) as f32 * self.spacing.y
-                    } else {
-                        self.get(x, old_y as usize, z)
                     };
                     samples[(y * dimensions[2] + z) * dimensions[0] + x] = value;
                 }
@@ -560,15 +567,30 @@ impl DensityVolume {
 
     /// Height of the highest density surface at world-space x/z.
     pub fn surface_height(&self, x: f32, z: f32) -> Option<f32> {
-        let [_, ny, _] = self.dimensions;
+        let [nx, ny, nz] = self.dimensions;
+        let gx = ((x - self.origin.x) / self.spacing.x).clamp(0.0, (nx - 1) as f32);
+        let gz = ((z - self.origin.z) / self.spacing.z).clamp(0.0, (nz - 1) as f32);
+        let x0 = gx.floor() as usize;
+        let z0 = gz.floor() as usize;
+        let x1 = (x0 + 1).min(nx - 1);
+        let z1 = (z0 + 1).min(nz - 1);
+        let tx = gx - x0 as f32;
+        let tz = gz - z0 as f32;
+        let layer = |y| {
+            lerp(
+                lerp(self.get(x0, y, z0), self.get(x1, y, z0), tx),
+                lerp(self.get(x0, y, z1), self.get(x1, y, z1), tx),
+                tz,
+            )
+        };
+        let mut upper = layer(ny - 1);
         for y in (0..ny - 1).rev() {
-            let lower_y = self.origin.y + y as f32 * self.spacing.y;
-            let lower = self.sample(Vec3::new(x, lower_y, z));
-            let upper = self.sample(Vec3::new(x, lower_y + self.spacing.y, z));
+            let lower = layer(y);
             if (lower > 0.0) != (upper > 0.0) {
                 let t = (lower / (lower - upper)).clamp(0.0, 1.0);
-                return Some(lower_y + t * self.spacing.y);
+                return Some(self.origin.y + (y as f32 + t) * self.spacing.y);
             }
+            upper = lower;
         }
         None
     }
@@ -623,6 +645,58 @@ pub fn build_density_chunk_mesh(
         z0..z0 + resolution,
         (0.0, config.height_scale),
     )
+}
+
+/// Copy a tile and its meshing/normal-sampling halo for background extraction without
+/// cloning the entire editable map volume.
+pub fn snapshot_density_chunk(
+    config: &TerrainConfig,
+    volume: &DensityVolume,
+    coord: IVec2,
+) -> Result<(DensityVolume, Range<usize>, Range<usize>), String> {
+    let count = chunk_count(config);
+    if coord.x < 0 || coord.y < 0 || coord.x >= count.x as i32 || coord.y >= count.y as i32 {
+        return Err(format!(
+            "terrain chunk ({}, {}) is outside the configured grid",
+            coord.x, coord.y
+        ));
+    }
+    let resolution = config.resolution.clamp(1, 256) as usize;
+    let [nx, ny, nz] = volume.dimensions;
+    if nx != count.x as usize * resolution + 3 || nz != count.y as usize * resolution + 3 {
+        return Err("density volume dimensions do not match terrain grid".to_string());
+    }
+    let owned_x = coord.x as usize * resolution + 1;
+    let owned_z = coord.y as usize * resolution + 1;
+    let x0 = owned_x.saturating_sub(2);
+    let z0 = owned_z.saturating_sub(2);
+    let width = (owned_x + resolution + 3).min(nx) - x0;
+    let depth = (owned_z + resolution + 3).min(nz) - z0;
+    let mut samples = Vec::with_capacity(width * ny * depth);
+    for y in 0..ny {
+        for z in z0..z0 + depth {
+            let start = volume.sample_index(x0, y, z);
+            samples.extend_from_slice(&volume.samples[start..start + width]);
+        }
+    }
+    let snapshot = DensityVolume {
+        origin: volume.origin
+            + Vec3::new(
+                x0 as f32 * volume.spacing.x,
+                0.0,
+                z0 as f32 * volume.spacing.z,
+            ),
+        spacing: volume.spacing,
+        dimensions: [width, ny, depth],
+        samples,
+    };
+    let local_x = owned_x - x0;
+    let local_z = owned_z - z0;
+    Ok((
+        snapshot,
+        local_x..local_x + resolution,
+        local_z..local_z + resolution,
+    ))
 }
 
 /// Render a stored density volume directly, or convert an existing
@@ -1059,6 +1133,78 @@ mod tests {
             left.indices().unwrap().len() + right.indices().unwrap().len(),
             whole.indices().unwrap().len()
         );
+    }
+
+    #[test]
+    fn tile_snapshot_preserves_mesh_at_shared_edges() {
+        let config = TerrainConfig {
+            size: Vec2::new(8.3, 4.7),
+            chunks: UVec2::new(2, 1),
+            resolution: 8,
+            height_scale: 2.0,
+            ..TerrainConfig::default()
+        };
+        let mut volume =
+            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        volume
+            .apply_spherical_brush(Vec3::new(0.0, 1.0, 0.0), 1.0, 2.0, 1.0, false)
+            .unwrap();
+        for coord in [IVec2::ZERO, IVec2::new(1, 0)] {
+            let original = build_density_chunk_mesh(&config, &volume, coord).unwrap();
+            let (snapshot, x, z) = snapshot_density_chunk(&config, &volume, coord).unwrap();
+            let copied =
+                build_surface_nets_mesh(&snapshot, x, z, (0.0, config.height_scale)).unwrap();
+            assert_eq!(original.indices(), copied.indices());
+            for attribute in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+                let a = original.attribute(attribute).unwrap().as_float3().unwrap();
+                let b = copied.attribute(attribute).unwrap().as_float3().unwrap();
+                assert_eq!(a.len(), b.len());
+                for (a, b) in a.iter().zip(b) {
+                    assert!(
+                        Vec3::from_array(*a).distance(Vec3::from_array(*b)) < 1e-5,
+                        "snapshot differs: {a:?} vs {b:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn column_edits_expand_only_when_surface_reaches_a_boundary() {
+        let mut volume = plane_volume();
+        let original_height = volume.dimensions[1];
+        for _ in 0..10 {
+            volume.offset_columns(&[(2, 2, 0.1)]).unwrap();
+        }
+        assert_eq!(volume.dimensions[1], original_height);
+        assert!((volume.surface_height(2.0, 2.0).unwrap() - 3.0).abs() < 1e-4);
+        volume.offset_columns(&[(2, 2, 3.0)]).unwrap();
+        assert!(volume.dimensions[1] > original_height);
+        assert!((volume.surface_height(2.0, 2.0).unwrap() - 6.0).abs() < 1e-4);
+        volume.offset_columns(&[(2, 2, -10.0)]).unwrap();
+        assert!((volume.surface_height(2.0, 2.0).unwrap() + 4.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn surface_projection_matches_interpolated_samples_with_caves() {
+        let mut volume = plane_volume();
+        volume
+            .apply_spherical_brush(Vec3::new(2.0, 2.0, 2.0), 1.5, 3.0, 1.0, false)
+            .unwrap();
+        for (x, z) in [(0.3, 0.7), (1.3, 2.8), (2.0, 2.0), (5.0, -1.0)] {
+            let expected = (0..volume.dimensions[1] - 1).rev().find_map(|y| {
+                let lower_y = volume.origin.y + y as f32 * volume.spacing.y;
+                let lower = volume.sample(Vec3::new(x, lower_y, z));
+                let upper = volume.sample(Vec3::new(x, lower_y + volume.spacing.y, z));
+                ((lower > 0.0) != (upper > 0.0))
+                    .then(|| lower_y + lower / (lower - upper) * volume.spacing.y)
+            });
+            let actual = volume.surface_height(x, z);
+            assert_eq!(actual.is_some(), expected.is_some());
+            if let (Some(actual), Some(expected)) = (actual, expected) {
+                assert!((actual - expected).abs() < 1e-5);
+            }
+        }
     }
 
     #[test]
