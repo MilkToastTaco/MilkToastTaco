@@ -41,6 +41,9 @@ pub(crate) struct VehicleConfig {
     reverse_speed: f32,
     top_speed: f32,
     steering_degrees: f32,
+    steering_rate: f32,
+    steering_center_rate: f32,
+    steering_center_speed: f32,
     spring_frequency: f32,
     spring_damping: f32,
     mass: f32,
@@ -58,6 +61,9 @@ impl Default for VehicleConfig {
             reverse_speed: 7.0,
             top_speed: 25.0,
             steering_degrees: 32.0,
+            steering_rate: 90.0,
+            steering_center_rate: 90.0,
+            steering_center_speed: 10.0,
             spring_frequency: 3.0,
             spring_damping: 0.8,
             mass: 1200.0,
@@ -119,6 +125,9 @@ impl VehicleConfig {
         field!(reverse_speed, 0.1, 20.0);
         field!(top_speed, 1.0, 70.0);
         field!(steering_degrees, 1.0, 50.0);
+        field!(steering_rate, 1.0, 720.0);
+        field!(steering_center_rate, 1.0, 720.0);
+        field!(steering_center_speed, 0.5, 70.0);
         field!(spring_frequency, 0.5, 6.0);
         field!(spring_damping, 0.1, 2.0);
         field!(mass, 200.0, 10000.0);
@@ -330,6 +339,21 @@ fn spring_force(compression: f32, velocity: f32, config: &VehicleConfig) -> f32 
         .max(0.0)
 }
 
+fn steering_step(angle: f32, input: f32, speed: f32, dt: f32, config: &VehicleConfig) -> f32 {
+    let lock = config.steering_degrees.to_radians();
+    let target = input.clamp(-1.0, 1.0) * lock;
+    let rate = if input == 0.0 {
+        // Ignore small residual physics velocities when the car is parked.
+        let speed_factor =
+            ((speed.abs() - 0.1) / (config.steering_center_speed - 0.1)).clamp(0.0, 1.0);
+        config.steering_center_rate * speed_factor
+    } else {
+        config.steering_rate
+    };
+    let step = rate.to_radians() * dt;
+    (angle + (target - angle).clamp(-step, step)).clamp(-lock, lock)
+}
+
 fn drive_vehicles(
     time: Res<Time<Fixed>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -357,13 +381,13 @@ fn drive_vehicles(
         } else {
             0.0
         };
-        state.steering = steer * config.steering_degrees.to_radians();
         let position = forces.position().0;
         let rotation = forces.rotation().0;
         let up = rotation * Vec3::Y;
         let forward = rotation * Vec3::NEG_Z;
         state.yaw = rotation.to_euler(EulerRot::YXZ).0;
         state.speed = forces.linear_velocity().dot(forward);
+        state.steering = steering_step(state.steering, steer, state.speed, dt, &config);
         state.wheel_spin += state.speed * dt / config.wheel_radius;
         let rest = (REST_HEIGHT - config.wheel_radius).max(0.05);
         let max_length = rest + SUSPENSION_TRAVEL;
@@ -713,6 +737,54 @@ mod tests {
         for _ in 0..count {
             app.update();
         }
+    }
+
+    #[test]
+    fn steering_moves_gradually_and_reverses_without_jumping() {
+        let config = VehicleConfig::default();
+        let lock = config.steering_degrees.to_radians();
+        let first = steering_step(0.0, 1.0, 0.0, 0.1, &config);
+        assert!(first > 0.0 && first < lock);
+        let full = steering_step(first, 1.0, 0.0, 1.0, &config);
+        assert!((full - lock).abs() < 1e-6);
+        let reversed = steering_step(full, -1.0, 0.0, 0.1, &config);
+        assert!(reversed > 0.0 && reversed < full);
+        assert!((steering_step(full, -1.0, 0.0, 2.0, &config) + lock).abs() < 1e-6);
+
+        let small_steps = (0..10).fold(0.0, |angle, _| {
+            steering_step(angle, 1.0, 0.0, 0.01, &config)
+        });
+        assert!((small_steps - first).abs() < 1e-6);
+    }
+
+    #[test]
+    fn steering_holds_at_rest_and_centers_faster_with_speed_in_either_direction() {
+        let config = VehicleConfig::default();
+        let angle = config.steering_degrees.to_radians();
+        assert_eq!(steering_step(angle, 0.0, 0.0, 1.0, &config), angle);
+        assert_eq!(steering_step(angle, 0.0, 0.1, 1.0, &config), angle);
+        let slow = steering_step(angle, 0.0, 2.0, 0.1, &config);
+        let fast = steering_step(angle, 0.0, 10.0, 0.1, &config);
+        assert!(fast > 0.0 && fast < slow && slow < angle);
+        assert_eq!(fast, steering_step(angle, 0.0, -10.0, 0.1, &config));
+        assert_eq!(steering_step(-angle, 0.0, 10.0, 1.0, &config), 0.0);
+    }
+
+    #[test]
+    fn parked_car_keeps_steering_after_releasing_input() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        frames(&mut app, 240);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyA);
+        frames(&mut app, 6);
+        let angle = app.world().get::<VehicleState>(vehicle).unwrap().steering;
+        assert!(angle > 0.0 && angle < VehicleConfig::default().steering_degrees.to_radians());
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyA);
+        frames(&mut app, 60);
+        assert!((app.world().get::<VehicleState>(vehicle).unwrap().steering - angle).abs() < 1e-5);
     }
 
     #[test]

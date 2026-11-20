@@ -2,5 +2,7 @@
 <!-- Prototype vehicle dimensions are metres; speeds and acceleration use seconds. -->
 <vehicle wheelbase="2.7" track="1.6" wheel_radius="0.38"
          acceleration="7.0" braking="12.0" reverse_speed="7.0" top_speed="25.0"
-         steering_degrees="32.0" spring_frequency="3.0" spring_damping="0.8"
+         steering_degrees="32.0" steering_rate="90.0"
+         steering_center_rate="90.0" steering_center_speed="10.0"
+         spring_frequency="3.0" spring_damping="0.8"
          mass="1200.0" tyre_grip="1.2" />

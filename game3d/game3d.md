@@ -146,6 +146,8 @@
   chassis as a rigid body, with four raycast wheel contacts, spring forces
   and grip-limited acceleration, braking and steering. Terrain and marker
   props have colliders; map/world edges block leaving loaded terrain.
+  Steering turns gradually and self-centres with speed, holding its angle
+  when stopped.
   The car starts above the terrain and settles onto its suspension; `R` or
   the on-screen button lifts it upright if it overturns.
   Visible wheels are animated rather than independent rigid bodies. See

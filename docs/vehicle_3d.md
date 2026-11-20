@@ -17,6 +17,14 @@ and damping, mass and tyre grip. Invalid values warn and fall back individually;
 malformed file uses defaults. The prototype vehicle is session-only and is
 not yet connected to saves or the 2D vehicle catalogue.
 
+Steering moves gradually toward the direction held. Releasing the controls
+leaves the wheels where they are when stopped; moving forward or backward
+returns them toward centre faster as speed increases. `steering_rate` and
+`steering_center_rate` set the maximum turn and return rates in degrees per
+second; `steering_center_speed` sets the speed in metres per second at which
+the return reaches its maximum rate. Speeds at or below 0.1 m/s do not
+self-centre, avoiding drift from stationary physics jitter.
+
 The chassis is an Avian dynamic rigid body. Four downward raycasts hit the
 actual terrain and prop colliders; damped, travel-limited springs apply
 forces at the wheel mounts, and grip-limited driving, braking and lateral
