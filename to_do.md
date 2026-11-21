@@ -73,7 +73,7 @@
 - [x] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.) — done: startup logs load, density, meshing, triangle and CPU memory estimates per chunk; GPU upload is asynchronous and not measured.
 - [x] Make the vehicles steering not so instant. Right now it goes from 0% -> 100% turn in an instant. it should be more gradual/realistic. And they shouldent just allways return to center with no input. so if the vehicle is not moving, the wheels should stay at there current location and not return to center, but as the vehicle goes faster they will 'natrually' return to center? — done: steering moves gradually, stays turned at rest, and returns to centre faster with speed in either direction.
 - [x] Add a button for unflipping the vehicle. (Rights it) — done: while driving, press R or click the on-screen button to right the 3D car.
-- [ ] Add collision to the player (So it can collide with other objects/vehicles)
+- [x] Add collision to the player (So it can collide with other objects/vehicles) — done: the on-foot capsule sweeps against props and vehicles, slides along obstacles, and participates in vehicle contacts; vehicle exits require clear space.
 - [ ] Remove placeholder cubes.
 
 

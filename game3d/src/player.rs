@@ -1,10 +1,10 @@
 //! On-foot player: smoothed WASD walker glued to the terrain + switchable
 //! first/third-person camera with mouse look.
 //!
-//! Kinematic arcade movement (no physics engine yet), but with feel:
+//! Kinematic arcade movement with swept collision and acceleration:
 //! velocity ramps toward the wish direction (acceleration on the ground,
 //! weaker air control while jumping), gravity + jumping off the hills, and
-//! terrain "collision" as ground-clamping — feet sample the exact same
+//! terrain collision as ground-clamping — feet sample the exact same
 //! `HeightSource` the mesher drew, so you always land on the visible hills
 //! (even ones regrown under you with `T`). World-edge clamping keeps you on
 //! the land, and facing eases toward travel (third person) or the look yaw
@@ -22,6 +22,7 @@
 
 use std::f32::consts::{PI, TAU};
 
+use avian3d::prelude::*;
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
@@ -31,10 +32,10 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use crate::editor::EditorState;
 use crate::maps::TerrainHeights;
 use crate::sky::atmosphere_camera_components;
-use crate::terrain::{DensityVolume, HeightSource, Terrain};
+use crate::terrain::{DensityVolume, HeightSource, Terrain, TerrainChunk};
 use crate::vehicle::{Driving, Vehicle, VehicleState};
 use crate::world_chunks::WorldChunkNeighborhood;
-use crate::world_terrain::WorldTerrainSettings;
+use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
 // Walk speed in world units per second.
 const WALK_SPEED: f32 = 6.0;
@@ -60,8 +61,8 @@ const THIRD_DIST: f32 = 7.5;
 const LOOK_SENS: f32 = 0.0025;
 const PITCH_LIMIT: f32 = 1.45;
 // Player body: capsule radius 0.4, mid-section 1.0 -> 1.8 tall.
-const BODY_RADIUS: f32 = 0.4;
-const BODY_LENGTH: f32 = 1.0;
+pub(crate) const BODY_RADIUS: f32 = 0.4;
+pub(crate) const BODY_LENGTH: f32 = 1.0;
 // Feet rest on the terrain, so the capsule centre hovers half its height.
 pub(crate) const STAND_OFFSET: f32 = BODY_LENGTH * 0.5 + BODY_RADIUS;
 // Keep this far from the world edge so you can't leave the land.
@@ -271,6 +272,8 @@ fn spawn_player(
         Player,
         PlayerHeading(0.0),
         PlayerVelocity::default(),
+        RigidBody::Kinematic,
+        Collider::capsule(BODY_RADIUS, BODY_LENGTH),
         Mesh3d(meshes.add(Capsule3d::new(BODY_RADIUS, BODY_LENGTH))),
         MeshMaterial3d(materials.add(StandardMaterial {
             base_color: BODY_COLOR,
@@ -364,6 +367,54 @@ fn look_player(
     }
 }
 
+// Sweep the walker's capsule against props, vehicles, and boundary walls.
+// Terrain remains handled by the existing density height sampler.
+type TerrainColliderFilter = Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>;
+
+fn sweep_player(
+    spatial: &SpatialQuery,
+    terrain: &Query<Entity, TerrainColliderFilter>,
+    entity: Entity,
+    start: Vec3,
+    displacement: Vec3,
+) -> Vec3 {
+    let collider = Collider::capsule(BODY_RADIUS, BODY_LENGTH);
+    let filter = SpatialQueryFilter::from_excluded_entities([entity]);
+    let mut position = start;
+    let mut remaining = displacement;
+    for _ in 0..3 {
+        let distance = remaining.length();
+        let Ok(direction) = Dir3::new(remaining) else {
+            break;
+        };
+        let mut config = ShapeCastConfig::from_max_distance(distance);
+        config.ignore_origin_penetration = true;
+        let hit = spatial.cast_shape_predicate(
+            &collider,
+            position,
+            Quat::IDENTITY,
+            direction,
+            &config,
+            &filter,
+            &|other| terrain.get(other).is_err(),
+        );
+        let Some(hit) = hit else {
+            position += remaining;
+            break;
+        };
+        let travelled = (hit.distance - 0.01).clamp(0.0, distance);
+        position += *direction * travelled;
+        remaining -= *direction * travelled;
+        let into_surface = remaining.dot(hit.normal1);
+        if into_surface < 0.0 {
+            remaining -= hit.normal1 * into_surface;
+        } else {
+            break;
+        }
+    }
+    position
+}
+
 // Per-frame walker: camera-relative wish -> smoothed velocity -> clamp to
 // land -> gravity/jump -> glue to the hills when below them -> face
 // travel (third) or the look yaw (first). Frozen while the editor is open.
@@ -380,8 +431,10 @@ fn move_player(
     look: Res<LookAngles>,
     driving: Res<Driving>,
     mode: Res<CameraMode>,
+    spatial: SpatialQuery,
+    terrain_colliders: Query<Entity, TerrainColliderFilter>,
     mut players: Query<
-        (&mut Transform, &mut PlayerHeading, &mut PlayerVelocity),
+        (Entity, &mut Transform, &mut PlayerHeading, &mut PlayerVelocity),
         With<Player>,
     >,
 ) {
@@ -424,10 +477,18 @@ fn move_player(
     let world_wish = camera_relative_wish(wish, look.yaw);
     let speed = move_speed(&keys);
 
-    for (mut transform, mut heading, mut velocity) in players.iter_mut() {
+    for (entity, mut transform, mut heading, mut velocity) in players.iter_mut() {
         let ground_centre =
             ground_height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
-        let grounded = transform.translation.y <= ground_centre + 0.05;
+        let below = sweep_player(
+            &spatial,
+            &terrain_colliders,
+            entity,
+            transform.translation,
+            Vec3::NEG_Y * 0.05,
+        );
+        let grounded = transform.translation.y <= ground_centre + 0.05
+            || below.y > transform.translation.y - 0.049;
 
         // Jump off the ground (Space). Checked before integration so the
         // take-off speed survives this frame's gravity.
@@ -449,6 +510,13 @@ fn move_player(
             transform.translation.y,
             transform.translation.z + velocity.0.z * dt,
         );
+        let stepped = sweep_player(
+            &spatial,
+            &terrain_colliders,
+            entity,
+            transform.translation,
+            stepped - transform.translation,
+        );
         let mut bounded = clamp_bounds(stepped, half_extent);
         if world_mode
             && world_chunks
@@ -469,8 +537,20 @@ fn move_player(
         let ground_now = ground_height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
         let (new_y, new_vy, _) =
             integrate_vertical(transform.translation.y, velocity.0.y, ground_now, dt);
-        transform.translation.y = new_y;
-        velocity.0.y = new_vy;
+        let start = transform.translation;
+        let resolved = sweep_player(
+            &spatial,
+            &terrain_colliders,
+            entity,
+            start,
+            Vec3::Y * (new_y - start.y),
+        );
+        transform.translation.y = resolved.y;
+        velocity.0.y = if (resolved.y - new_y).abs() > 0.001 {
+            0.0
+        } else {
+            new_vy
+        };
 
         // Face travel in third person; ride the look yaw in first.
         let goal = match *mode {
@@ -561,6 +641,176 @@ fn follow_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::{AssetApp, AssetPlugin};
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    #[derive(Resource)]
+    struct SweepProbe {
+        entity: Entity,
+        start: Vec3,
+        displacement: Vec3,
+        result: Vec3,
+    }
+
+    fn run_sweep_probe(
+        spatial: SpatialQuery,
+        terrain: Query<Entity, TerrainColliderFilter>,
+        mut probe: ResMut<SweepProbe>,
+    ) {
+        probe.result = sweep_player(
+            &spatial,
+            &terrain,
+            probe.entity,
+            probe.start,
+            probe.displacement,
+        );
+    }
+
+    #[test]
+    fn capsule_sweep_stops_at_props_and_vehicles_but_slides_along_them() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+            .init_asset::<Mesh>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+        let player = app.world_mut().spawn((
+            RigidBody::Kinematic,
+            Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+            Transform::from_xyz(0.0, 0.9, 0.0),
+        )).id();
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(0.2, 4.0, 20.0),
+            Transform::from_xyz(2.0, 1.0, 0.0),
+        ));
+        app.world_mut().spawn((
+            Vehicle,
+            RigidBody::Dynamic,
+            Collider::cuboid(2.0, 2.0, 2.0),
+            Transform::from_xyz(-4.0, 2.0, 0.0),
+        ));
+        app.world_mut().insert_resource(SweepProbe {
+            entity: player,
+            start: Vec3::new(0.0, 0.9, 0.0),
+            displacement: Vec3::new(8.0, 0.0, 3.0),
+            result: Vec3::ZERO,
+        });
+        app.add_systems(Update, run_sweep_probe);
+        app.finish();
+        app.cleanup();
+        for _ in 0..10 {
+            app.update();
+        }
+        let probe = app.world().resource::<SweepProbe>();
+        assert!(probe.result.x > 1.3 && probe.result.x < 1.51, "{:?}", probe.result);
+        assert!(probe.result.z > 2.8, "{:?}", probe.result);
+        {
+            let mut probe = app.world_mut().resource_mut::<SweepProbe>();
+            probe.displacement = Vec3::new(-8.0, 0.0, 0.0);
+        }
+        app.update();
+        let result = app.world().resource::<SweepProbe>().result;
+        assert!(result.x < -2.0 && result.x > -2.7, "{result:?}");
+    }
+
+    #[test]
+    fn walker_movement_stops_at_a_prop_and_editor_freezes_it() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<EditorState>()
+        .init_resource::<LookAngles>()
+        .init_resource::<Driving>()
+        .init_resource::<CameraMode>()
+        .insert_resource(TerrainHeights {
+            kind: crate::maps::HeightsKind::Noise(crate::terrain::NoiseHeightSource {
+                height_scale: 0.0,
+                seed: 1,
+                octaves: 1,
+            }),
+        })
+        .add_systems(Update, move_player);
+        app.world_mut().spawn(Terrain { config: Default::default() });
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(0.2, 4.0, 20.0),
+            Transform::from_xyz(2.0, 1.0, 0.0),
+        ));
+        let player = app.world_mut().spawn((
+            Player,
+            PlayerHeading(0.0),
+            PlayerVelocity::default(),
+            RigidBody::Kinematic,
+            Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+            Transform::from_xyz(0.0, STAND_OFFSET, 0.0),
+        )).id();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
+        app.finish();
+        app.cleanup();
+        for _ in 0..120 {
+            app.update();
+        }
+        let before = app.world().get::<Transform>(player).unwrap().translation;
+        assert!(before.x > 1.2 && before.x < 1.52, "{before:?}");
+        app.world_mut().resource_mut::<EditorState>().open = true;
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
+    }
+
+    #[test]
+    fn player_collider_blocks_a_vehicle_until_disabled() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(Gravity(Vec3::ZERO))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+        let player = app.world_mut().spawn((
+            Player,
+            RigidBody::Kinematic,
+            Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+            Transform::default(),
+        )).id();
+        let vehicle = app.world_mut().spawn((
+            Vehicle,
+            RigidBody::Dynamic,
+            Collider::cuboid(1.0, 1.0, 1.0),
+            LinearVelocity(Vec3::X * 5.0),
+            Transform::from_xyz(-3.0, 0.0, 0.0),
+        )).id();
+        app.finish();
+        app.cleanup();
+        for _ in 0..90 {
+            app.update();
+        }
+        let stopped = app.world().get::<Transform>(vehicle).unwrap().translation.x;
+        assert!(stopped < -0.75, "vehicle passed through player: {stopped}");
+        app.world_mut().entity_mut(player).insert(ColliderDisabled);
+        app.world_mut().get_mut::<LinearVelocity>(vehicle).unwrap().0 = Vec3::X * 5.0;
+        for _ in 0..60 {
+            app.update();
+        }
+        let passed = app.world().get::<Transform>(vehicle).unwrap().translation.x;
+        assert!(passed > 0.8, "vehicle did not pass disabled collider: {passed}");
+    }
 
     // Helper: fresh input state with exactly these keys held.
     fn held(keys: &[KeyCode]) -> ButtonInput<KeyCode> {

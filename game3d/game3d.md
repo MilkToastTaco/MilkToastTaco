@@ -148,6 +148,8 @@
   props have colliders; map/world edges block leaving loaded terrain.
   Steering turns gradually and self-centres with speed, holding its angle
   when stopped.
+  The on-foot capsule collides with vehicles and props; exiting the car
+  requires a clear space.
   The car starts above the terrain and settles onto its suspension; `R` or
   the on-screen button lifts it upright if it overturns.
   Visible wheels are animated rather than independent rigid bodies. See

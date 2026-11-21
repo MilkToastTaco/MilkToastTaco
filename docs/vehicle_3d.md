@@ -4,6 +4,7 @@ The starter car appears near the player in both map and persistent-world
 mode. Walk close and press **E** to enter; the walker is hidden and the
 camera eases behind the car. **W/S** accelerate and brake/reverse, **A/D**
 steer, and the arrow keys also work. Stop before pressing **E** to exit.
+An exit needs enough clear space beside the vehicle.
 While driving, press **R** or click **Right vehicle (R)** to lift the car
 upright and stop its motion. Press **Esc** first if the mouse is captured.
 The previous first/third-person walking camera mode is retained.

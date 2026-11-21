@@ -9,10 +9,10 @@ use bevy_egui::{egui, EguiContexts};
 
 use crate::editor::EditorState;
 use crate::maps::{find_maps_dir, TerrainHeights};
-use crate::player::{LookAngles, Player, PlayerVelocity, STAND_OFFSET};
-use crate::terrain::{DensityVolume, HeightSource, TerrainConfig};
+use crate::player::{LookAngles, Player, PlayerVelocity, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET};
+use crate::terrain::{DensityVolume, HeightSource, TerrainChunk, TerrainConfig};
 use crate::world_chunks::WorldChunkNeighborhood;
-use crate::world_terrain::WorldTerrainSettings;
+use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
 const ENTRY_DISTANCE: f32 = 3.2;
 const REST_HEIGHT: f32 = 0.85;
@@ -473,6 +473,7 @@ fn animate_wheels(
 /// Enter or exit a nearby vehicle with E.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn interact_vehicle(
+    mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
     editor: Res<EditorState>,
@@ -484,11 +485,13 @@ pub(crate) fn interact_vehicle(
     world: Option<Res<WorldTerrainSettings>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
     mut look: ResMut<LookAngles>,
+    spatial: SpatialQuery,
+    terrain_colliders: Query<Entity, Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
     vehicles: Query<
         (Entity, &Transform, &VehicleState, &LinearVelocity),
         (With<Vehicle>, Without<Player>),
     >,
-    mut players: Query<(&mut Transform, &mut PlayerVelocity), (With<Player>, Without<Vehicle>)>,
+    mut players: Query<(Entity, &mut Transform, &mut PlayerVelocity), (With<Player>, Without<Vehicle>)>,
 ) {
     driving.interaction_handled = false;
     if editor.open
@@ -500,7 +503,7 @@ pub(crate) fn interact_vehicle(
     {
         return;
     }
-    let Ok((mut player, mut velocity)) = players.single_mut() else {
+    let Ok((player_entity, mut player, mut velocity)) = players.single_mut() else {
         return;
     };
     if let Some(entity) = driving.vehicle {
@@ -525,12 +528,24 @@ pub(crate) fn interact_vehicle(
                     world_mode,
                     chunks.as_deref(),
                 )
-                .map(|ground| (candidate, ground))
+                .and_then(|ground| {
+                    let position = Vec3::new(candidate.x, ground + STAND_OFFSET + 0.02, candidate.z);
+                    let filter = SpatialQueryFilter::from_excluded_entities([player_entity]);
+                    let blocked = spatial.shape_intersections(
+                        &Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+                        position,
+                        Quat::IDENTITY,
+                        &filter,
+                    );
+                    blocked.iter().all(|entity| terrain_colliders.get(*entity).is_ok())
+                        .then_some((candidate, ground))
+                })
             });
         if let Some((candidate, ground)) = exit {
             player.translation = Vec3::new(candidate.x, ground + STAND_OFFSET, candidate.z);
             velocity.0 = Vec3::ZERO;
             look.yaw = state.yaw;
+            commands.entity(player_entity).remove::<ColliderDisabled>();
             driving.vehicle = None;
             crate::logging::note("vehicle", "Player exited vehicle");
         }
@@ -548,6 +563,7 @@ pub(crate) fn interact_vehicle(
         driving.vehicle = Some(entity);
         driving.interaction_handled = true;
         velocity.0 = Vec3::ZERO;
+        commands.entity(player_entity).insert(ColliderDisabled);
         crate::logging::note("vehicle", "Player entered vehicle");
     }
 }
