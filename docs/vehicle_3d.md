@@ -31,6 +31,15 @@ second; `steering_center_speed` sets the speed in metres per second at which
 the return reaches its maximum rate. Speeds at or below 0.1 m/s do not
 self-centre, avoiding drift from stationary physics jitter.
 
+Driving leaves dirt-textured tyre tracks on soft natural terrain. Repeated
+passes darken them; roads and rocky ground do not collect tracks. The marks
+follow the rendered surface, do not change terrain or vehicle physics, and
+disappear when the game closes. They also work on loaded world chunks.
+`data/tire_tracks3d.xml` controls the texture, width, accumulation,
+maximum opacity and darkening. Missing or invalid settings warn and use
+defaults. Marks are reprojected after terrain edits where the original
+contacted surface remains nearby; storage is bounded for long sessions.
+
 The chassis is an Avian dynamic rigid body. Four downward raycasts hit the
 actual terrain and prop colliders; damped, travel-limited springs apply
 forces at the wheel mounts, and grip-limited driving, braking and lateral

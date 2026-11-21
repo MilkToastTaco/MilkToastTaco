@@ -43,6 +43,7 @@ pub mod roads;
 pub mod sky;
 pub mod terrain;
 pub mod time_of_day;
+mod tire_tracks;
 pub mod vehicle;
 pub mod world_coords;
 pub mod world_chunks;
@@ -153,6 +154,7 @@ pub fn run() {
             PlayerPlugin,
             physics::TerrainPhysicsPlugin,
             VehiclePlugin,
+            tire_tracks::TireTrackPlugin,
             TimeOfDayPlugin,
             SkyPlugin,
         ))

@@ -146,6 +146,13 @@ pub struct VehicleState {
     wheel_lengths: [f32; 4],
     wheel_spin: f32,
     steering: f32,
+    pub(crate) contacts: [Option<WheelContact>; 4],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WheelContact {
+    pub entity: Entity,
+    pub point: Vec3,
 }
 
 #[derive(Component)]
@@ -271,6 +278,7 @@ fn spawn_vehicle(
                 yaw: 0.0,
                 speed: 0.0,
                 wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
+                contacts: [None; 4],
                 wheel_spin: 0.0,
                 steering: 0.0,
             },
@@ -354,7 +362,7 @@ fn steering_step(angle: f32, input: f32, speed: f32, dt: f32, config: &VehicleCo
     (angle + (target - angle).clamp(-step, step)).clamp(-lock, lock)
 }
 
-fn drive_vehicles(
+pub(crate) fn drive_vehicles(
     time: Res<Time<Fixed>>,
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
@@ -392,6 +400,7 @@ fn drive_vehicles(
         let rest = (REST_HEIGHT - config.wheel_radius).max(0.05);
         let max_length = rest + SUSPENSION_TRAVEL;
         let filter = SpatialQueryFilter::from_excluded_entities([entity]);
+        state.contacts = [None; 4];
         let Ok(down) = Dir3::new(-up) else {
             continue;
         };
@@ -419,6 +428,10 @@ fn drive_vehicles(
             if load <= 0.0 {
                 continue;
             }
+            state.contacts[index] = Some(WheelContact {
+                entity: hit.entity,
+                point,
+            });
             forces.apply_force_at_point(up * load, origin);
 
             let steer_rotation = if index < 2 {
@@ -738,6 +751,7 @@ mod tests {
                     yaw: 0.0,
                     speed: 0.0,
                     wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
+                    contacts: [None; 4],
                     wheel_spin: 0.0,
                     steering: 0.0,
                 },
@@ -753,6 +767,19 @@ mod tests {
         for _ in 0..count {
             app.update();
         }
+    }
+
+    #[test]
+    fn driving_on_terrain_records_loaded_wheel_tracks() {
+        let (mut app, _) = driving_app(2.0, false);
+        crate::tire_tracks::install_driving_test_tracks(&mut app);
+        frames(&mut app, 240);
+        assert_eq!(crate::tire_tracks::driving_test_track_count(&app), 0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        frames(&mut app, 180);
+        assert!(crate::tire_tracks::driving_test_track_count(&app) > 0);
     }
 
     #[test]

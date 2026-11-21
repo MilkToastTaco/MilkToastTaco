@@ -76,9 +76,9 @@ fn sample_road(road: &Road) -> Result<Vec<RoadSample>, String> {
 }
 
 #[derive(Clone, Copy)]
-struct SurfaceVertex {
-    position: Vec3,
-    normal: Vec3,
+pub(crate) struct SurfaceVertex {
+    pub position: Vec3,
+    pub normal: Vec3,
 }
 
 fn cross(a: Vec2, b: Vec2) -> f32 {
@@ -86,7 +86,7 @@ fn cross(a: Vec2, b: Vec2) -> f32 {
 }
 
 // Clip a terrain triangle against one road footprint triangle in the X/Z plane.
-fn clip_triangle(triangle: [SurfaceVertex; 3], clip: [Vec2; 3]) -> Vec<SurfaceVertex> {
+pub(crate) fn clip_triangle(triangle: [SurfaceVertex; 3], clip: [Vec2; 3]) -> Vec<SurfaceVertex> {
     let mut polygon = triangle.to_vec();
     for i in 0..3 {
         let a = clip[i];
@@ -114,6 +114,26 @@ fn clip_triangle(triangle: [SurfaceVertex; 3], clip: [Vec2; 3]) -> Vec<SurfaceVe
         }
     }
     polygon
+}
+
+/// Approximate the road footprint for excluding tyre marks on paved surfaces.
+pub(crate) fn road_track_exclusions(roads: &[Road]) -> Vec<(Vec2, Vec2, f32)> {
+    let mut segments = Vec::new();
+    for road in roads {
+        match sample_road(road) {
+            Ok(samples) => {
+                segments.extend(
+                    samples
+                        .windows(2)
+                        .map(|p| (p[0].point, p[1].point, road.width * 0.5)),
+                );
+            }
+            Err(error) => {
+                crate::logging::warning("roads", &format!("{error} — skipping road exclusion"))
+            }
+        }
+    }
+    segments
 }
 
 fn build_road_mesh(roads: &[Road], terrain: &[&Mesh]) -> Result<Mesh, String> {

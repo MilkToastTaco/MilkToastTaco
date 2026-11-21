@@ -159,6 +159,8 @@
   colliders; map/world edges block leaving loaded terrain.
   Steering turns gradually and self-centres with speed, holding its angle
   when stopped.
+  Driving on soft terrain leaves temporary dirt-textured tyre tracks that
+  become more prominent with repeated passes, without deforming the ground.
   The on-foot capsule collides with vehicles and props; exiting the car
   requires a clear space.
   The car starts above the terrain and settles onto its suspension; `R` or
