@@ -69,14 +69,15 @@
 
 ## 3D related:
 - [x] Add Volumetric editing (Via the world editor) + Volumetric persistance (Save and load actual density fields instead of converting back into height grids.) — done: the map editor has 3D Add/Carve brushes and persists canonical density fields; legacy heightmaps remain loadable, with a projected CSV kept for compatibility.
-- [x] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry. — map tiles share edited density and reject stale mesh builds; persistent-world render fields reconcile borders, corners and halos without changing saved data.
-- [x] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.) — done: startup logs load, density, meshing, triangle and CPU memory estimates per chunk; GPU upload is asynchronous and not measured.
+- [x] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.
+- [x] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.)
 - [x] Make the vehicles steering not so instant. Right now it goes from 0% -> 100% turn in an instant. it should be more gradual/realistic. And they shouldent just allways return to center with no input. so if the vehicle is not moving, the wheels should stay at there current location and not return to center, but as the vehicle goes faster they will 'natrually' return to center? — done: steering moves gradually, stays turned at rest, and returns to centre faster with speed in either direction.
 - [x] Add a button for unflipping the vehicle. (Rights it) — done: while driving, press R or click the on-screen button to right the 3D car.
-- [x] Add collision to the player (So it can collide with other objects/vehicles) — done: the on-foot capsule sweeps against props and vehicles, slides along obstacles, and participates in vehicle contacts; vehicle exits require clear space.
-- [x] Remove placeholder cubes. — removed the floating demo and map-object markers; saved object placements are retained for future assets, and the drivable prototype vehicle remains.
+- [x] Add collision to the player (So it can collide with other objects/vehicles)
+- [x] Remove placeholder cubes.
 - [x] Make the change camera button `c` instead of `v`.
 - [x] Add so the player can change the camera in a vehicle, between 'fixed follow cam' (Currrent camera) and 'free follow cam', which allows you to freely rotate the camera around the vehicle, but it will slowly rotate to follow the vehicle from behind if you start driving.
+
 
 
 ## Misc (Rust):
