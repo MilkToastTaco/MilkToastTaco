@@ -517,7 +517,11 @@ impl Plugin for MapsPlugin {
     fn build(&self, app: &mut App) {
         let args: Vec<String> = std::env::args().collect();
         let id = active_map_id(&args);
+        let started = std::time::Instant::now();
         let (def, heights, density) = load_map_with_density(&find_maps_dir(), &id);
+        crate::logging::note("benchmark", &format!(
+            "Map data load: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0
+        ));
         crate::logging::note(
             "maps",
             &format!(

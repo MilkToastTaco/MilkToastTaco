@@ -17,6 +17,7 @@ use bevy::{
 
 use crate::maps::{HeightsKind, TerrainHeights};
 use crate::world_terrain::WorldTerrainSettings;
+use std::time::Instant;
 
 pub mod height_source;
 pub mod density;
@@ -207,6 +208,7 @@ fn spawn_terrain(
     saved_density: Option<Res<DensityVolume>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
 ) {
+    let density_start = Instant::now();
     let volume = match saved_density.as_deref() {
         Some(volume) => volume.clone(),
         None => match DensityVolume::from_height_source(&config, heights.as_source()) {
@@ -224,6 +226,13 @@ fn spawn_terrain(
     if world_settings.is_some_and(|settings| settings.enabled) {
         return;
     }
+    crate::logging::note("benchmark", &format!(
+        "Map density {}: {:.2} ms, {} samples, {} bytes (shared across tiles)",
+        if saved_density.is_some() { "copy" } else { "generation" },
+        density_start.elapsed().as_secs_f64() * 1000.0,
+        volume.dimensions.iter().product::<usize>(),
+        volume.dimensions.iter().product::<usize>() * std::mem::size_of::<f32>(),
+    ));
     let count = chunk_count(&config);
     crate::logging::note(
         "terrain",
@@ -235,30 +244,35 @@ fn spawn_terrain(
         ),
     );
     let material = terrain_material(&asset_server, &mut materials);
+    let mut benchmark = crate::benchmark::TerrainBenchmark::default();
     for cx in 0..count.x as i32 {
         for cz in 0..count.y as i32 {
             let coord = IVec2::new(cx, cz);
+            let started = Instant::now();
+            let mesh = match build_density_chunk_mesh(&config, &volume, coord) {
+                Ok(mesh) => mesh,
+                Err(error) => {
+                    crate::logging::error(
+                        "terrain",
+                        &format!("Could not mesh terrain chunk ({}, {}): {error}", coord.x, coord.y),
+                    );
+                    continue;
+                }
+            };
+            benchmark.add_mesh(&format!("Map chunk ({cx}, {cz})"), &mesh, started.elapsed());
+            let started = Instant::now();
+            let mesh = Mesh3d(meshes.add(mesh));
+            benchmark.add_asset_time(started);
             commands.spawn((
                 Terrain {
                     config: config.clone(),
                 },
                 TerrainChunk { coord },
-                match build_density_chunk_mesh(&config, &volume, coord) {
-                    Ok(mesh) => Mesh3d(meshes.add(mesh)),
-                    Err(error) => {
-                        crate::logging::error(
-                            "terrain",
-                            &format!(
-                                "Could not mesh terrain chunk ({}, {}): {error}",
-                                coord.x, coord.y
-                            ),
-                        );
-                        continue;
-                    }
-                },
+                mesh,
                 MeshMaterial3d(material.clone()),
             ));
         }
+        benchmark.report("Map terrain");
     }
 }
 

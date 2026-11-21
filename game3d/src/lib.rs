@@ -34,6 +34,7 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 // folders / sculpt panel), not inline here — they are meant to grow
 // (smooth voxels, vehicles, editor tools, ...) without touching this file.
 pub mod editor;
+mod benchmark;
 pub mod logging;
 pub mod maps;
 pub mod player;

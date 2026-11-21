@@ -6,6 +6,7 @@
 //! Bevy's f32 transforms directly.
 
 use std::path::PathBuf;
+use std::time::Instant;
 
 use bevy::prelude::*;
 
@@ -119,9 +120,13 @@ impl Plugin for WorldTerrainPlugin {
             .cloned()
             .unwrap_or_default();
         let neighborhood = if settings.enabled {
-            match WorldChunkStore::new(&settings.world_dir)
-                .load_neighborhood(settings.center, settings.radius)
-            {
+            let started = Instant::now();
+            let result = WorldChunkStore::new(&settings.world_dir)
+                .load_neighborhood(settings.center, settings.radius);
+            crate::logging::note("benchmark", &format!(
+                "World neighborhood load: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0
+            ));
+            match result {
                 Ok(neighborhood) => neighborhood,
                 Err(error) => {
                     crate::logging::error(
@@ -183,7 +188,19 @@ fn spawn_world_terrain(
     }
     let material = terrain_material(&asset_server, &mut materials);
 
+    let mut benchmark = crate::benchmark::TerrainBenchmark::default();
     for (coord, chunk) in &neighborhood.chunks {
+        let density_bytes = chunk.density.as_ref().map_or(0, |density| {
+            density.dimensions.iter().product::<usize>() * std::mem::size_of::<f32>()
+        });
+        crate::logging::debug(
+            "benchmark",
+            &format!(
+                "World chunk ({}, {}): height payload {} bytes, stored density payload {} bytes",
+                coord.x, coord.z, chunk.heights.len() * std::mem::size_of::<f32>(), density_bytes
+            ),
+        );
+        let started = Instant::now();
         let mesh = match build_world_chunk_mesh(chunk, &neighborhood, (height_min, height_max)) {
             Ok(mesh) => mesh,
             Err(error) => {
@@ -194,17 +211,26 @@ fn spawn_world_terrain(
                 continue;
             }
         };
+        benchmark.add_mesh(
+            &format!("World chunk ({}, {})", coord.x, coord.z),
+            &mesh,
+            started.elapsed(),
+        );
+        let started = Instant::now();
+        let mesh = Mesh3d(meshes.add(mesh));
+        benchmark.add_asset_time(started);
         let translation_x =
             (coord.x as i64 - neighborhood.center.x as i64) as f64 * CHUNK_SIZE_METRES;
         let translation_z =
             (coord.z as i64 - neighborhood.center.z as i64) as f64 * CHUNK_SIZE_METRES;
         commands.spawn((
             WorldTerrainChunk { coord: *coord },
-            Mesh3d(meshes.add(mesh)),
+            mesh,
             MeshMaterial3d(material.clone()),
             Transform::from_xyz(translation_x as f32, 0.0, translation_z as f32),
         ));
     }
+    benchmark.report("World terrain (including legacy density conversion)");
 }
 
 #[cfg(test)]
