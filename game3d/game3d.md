@@ -56,7 +56,9 @@
   height-only chunks to density storage. Loads round-trip field bounds,
   spacing, dimensions, and samples. New chunks start
   flat with no objects; loads validate terrain dimensions, finite values,
-  object data, and matching neighbour edges. DEM claiming/downloading and
+  object data, and matching height-grid neighbour edges. Stored density fields
+  are not yet reconciled across persistent chunk borders, so independently
+  modified fields can still produce seams. DEM claiming/downloading and
   editing persistent world chunks remain future steps.
 - Global coordinates (`src/world_coords.rs`) use GDA2020 latitude/longitude
   projected to GDA2020 / Australian Albers (EPSG:9473), using the GRS 1980
@@ -74,9 +76,9 @@
   at most 4). Missing chunks are left unbuilt; unreadable chunks are
   skipped with a warning. Loaded height grids are converted to density
   volumes, placed relative to the selected chunk to preserve float
-  precision, and sampled by the walker. Shared border samples are
-  reconciled on load; padded density samples keep adjacent Surface Nets
-  meshes aligned. World mode leaves the existing map/editor data untouched
+  precision, and sampled by the walker. Shared height-grid border samples are
+  reconciled on load; independently saved density fields are not yet
+  reconciled. World mode leaves the existing map/editor data untouched
   and disables the map-local sculpt editor; runtime streaming and editing
   persistent world chunks remain future work.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is

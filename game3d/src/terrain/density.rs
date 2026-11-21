@@ -1136,6 +1136,56 @@ mod tests {
     }
 
     #[test]
+    fn edited_chunk_edges_and_corners_match_a_single_mesh_after_reload() {
+        use std::collections::BTreeMap;
+
+        fn triangles(mesh: &Mesh) -> BTreeMap<[[i32; 6]; 3], usize> {
+            let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+            let indices = mesh.indices().unwrap().iter().collect::<Vec<_>>();
+            let mut result = BTreeMap::new();
+            let (triangles, remainder) = indices.as_chunks::<3>();
+            assert!(remainder.is_empty());
+            for triangle in triangles {
+                let mut vertices = [[0; 6]; 3];
+                for (vertex, index) in vertices.iter_mut().zip(triangle) {
+                    for axis in 0..3 {
+                        vertex[axis] = (positions[*index][axis] * 10000.0).round() as i32;
+                        vertex[axis + 3] = (normals[*index][axis] * 10000.0).round() as i32;
+                    }
+                }
+                vertices.sort();
+                *result.entry(vertices).or_default() += 1;
+            }
+            result
+        }
+
+        let config = TerrainConfig {
+            size: Vec2::splat(8.0),
+            chunks: UVec2::splat(2),
+            resolution: 8,
+            height_scale: 2.0,
+            ..TerrainConfig::default()
+        };
+        let mut volume =
+            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        volume.apply_spherical_brush(Vec3::new(0.0, 1.0, -2.0), 1.0, 2.0, 1.0, false).unwrap();
+        volume.apply_spherical_brush(Vec3::new(0.0, 1.0, 0.0), 1.2, 1.0, 1.0, true).unwrap();
+        let volume = DensityVolume::from_bytes(&volume.to_bytes()).unwrap();
+        let whole = build_surface_nets_mesh(&volume, 1..17, 1..17, (0.0, 2.0)).unwrap();
+        let mut tiled = BTreeMap::new();
+        for x in 0..2 {
+            for z in 0..2 {
+                let chunk = build_density_chunk_mesh(&config, &volume, IVec2::new(x, z)).unwrap();
+                for (triangle, count) in triangles(&chunk) {
+                    *tiled.entry(triangle).or_default() += count;
+                }
+            }
+        }
+        assert_eq!(tiled, triangles(&whole));
+    }
+
+    #[test]
     fn tile_snapshot_preserves_mesh_at_shared_edges() {
         let config = TerrainConfig {
             size: Vec2::new(8.3, 4.7),

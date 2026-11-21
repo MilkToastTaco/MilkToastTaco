@@ -548,7 +548,7 @@ fn rebuild_pending_density_meshes(
         };
         match result {
             Ok(mesh) if job.seed == config.seed => {
-                if (state.sculpting || !state.pending_meshes.contains(coord))
+                if !state.pending_meshes.contains(coord)
                     && chunks.iter().any(|(chunk, handle)| {
                         chunk.coord == *coord && handle.0 == job.handle
                     })
@@ -1287,6 +1287,57 @@ mod tests {
         assert_eq!(
             actual.attribute(Mesh::ATTRIBUTE_POSITION),
             expected.attribute(Mesh::ATTRIBUTE_POSITION)
+        );
+    }
+
+    #[test]
+    fn stale_mesh_is_not_published_during_an_active_stroke() {
+        let config = TerrainConfig {
+            size: Vec2::splat(4.0),
+            chunks: UVec2::ONE,
+            resolution: 8,
+            height_scale: 2.0,
+            ..default()
+        };
+        let volume =
+            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<TerrainMeshTasks>()
+            .insert_resource(EditorState::default())
+            .insert_resource(config.clone())
+            .insert_resource(volume)
+            .add_systems(Update, rebuild_pending_density_meshes);
+        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::new(
+            bevy::render::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        ));
+        let coord = IVec2::ZERO;
+        app.world_mut().spawn((TerrainChunk { coord }, Mesh3d(handle.clone())));
+        app.update();
+        let task = AsyncComputeTaskPool::get().spawn(async {
+            Ok(Mesh::from(Cuboid::new(1.0, 1.0, 1.0)))
+        });
+        app.world_mut().resource_mut::<TerrainMeshTasks>().active.insert(
+            coord,
+            MeshTask { task, handle: handle.clone(), seed: config.seed },
+        );
+        {
+            let mut state = app.world_mut().resource_mut::<EditorState>();
+            state.sculpting = true;
+            state.queue_mesh_chunks(&[coord]);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !app.world().resource::<EditorState>().pending_meshes.is_empty() {
+            app.update();
+            assert!(std::time::Instant::now() < deadline, "stale mesh did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(
+            app.world().resource::<Assets<Mesh>>().get(&handle).unwrap().count_vertices(),
+            0,
+            "outdated geometry was published before its replacement"
         );
     }
 
