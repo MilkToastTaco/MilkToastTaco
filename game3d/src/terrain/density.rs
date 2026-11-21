@@ -4,16 +4,16 @@
 //! converts to a density field for legacy maps, and versioned field files
 //! preserve volumetric edits across saves.
 
-use std::ops::Range;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
-use super::{TerrainConfig, chunk_count};
-use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk, WorldChunkNeighborhood};
+use super::{chunk_count, TerrainConfig};
+use crate::world_chunks::{ChunkCoord, WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
 
 pub const MAX_DENSITY_SAMPLES: usize = 16_000_000;
 const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
@@ -192,6 +192,18 @@ impl DensityVolume {
             let index = self.sample_index(x as usize, y as usize, z as usize);
             self.samples[index] = *value;
         }
+    }
+
+    pub(crate) fn grid_sample_at(&self, position: Vec3) -> Option<f32> {
+        let grid = (position - self.origin) / self.spacing;
+        let x = grid.x.round();
+        let y = grid.y.round();
+        let z = grid.z.round();
+        let [nx, ny, nz] = self.dimensions;
+        if x < 0.0 || y < 0.0 || z < 0.0 || x >= nx as f32 || y >= ny as f32 || z >= nz as f32 {
+            return None;
+        }
+        Some(self.get(x as usize, y as usize, z as usize))
     }
 
     /// Shift complete vertical columns, preserving any caves or overhangs.
@@ -802,8 +814,12 @@ impl<'a> WorldDensityFields<'a> {
                 let mut halo = Vec::new();
                 for cz in base_z - 2..=base_z + 1 {
                     for cx in base_x - 2..=base_x + 1 {
-                        let (Ok(cx), Ok(cz)) = (i32::try_from(cx), i32::try_from(cz)) else { continue };
-                        let Some(field) = self.sources.get(&ChunkCoord::new(cx, cz)) else { continue };
+                        let (Ok(cx), Ok(cz)) = (i32::try_from(cx), i32::try_from(cz)) else {
+                            continue;
+                        };
+                        let Some(field) = self.sources.get(&ChunkCoord::new(cx, cz)) else {
+                            continue;
+                        };
                         let ix = gx - cx as i64 * resolution + 1;
                         let iz = gz - cz as i64 * resolution + 1;
                         if ix < 0 || iz < 0 || ix >= side as i64 || iz >= side as i64 {
@@ -1527,12 +1543,15 @@ mod tests {
                         }
                     }
                 }
-                chunk.density = Some(DensityVolume::new(
-                    Vec3::new(-750.0, origin_y, -750.0),
-                    Vec3::new(250.0, spacing_y, 250.0),
-                    [7, height_samples, 7],
-                    values,
-                ).unwrap());
+                chunk.density = Some(
+                    DensityVolume::new(
+                        Vec3::new(-750.0, origin_y, -750.0),
+                        Vec3::new(250.0, spacing_y, 250.0),
+                        [7, height_samples, 7],
+                        values,
+                    )
+                    .unwrap(),
+                );
                 chunks.insert(coord, chunk);
             }
         }
@@ -1606,12 +1625,15 @@ mod tests {
         let mut a = WorldChunk::blank(west, 4).unwrap();
         let mut b = WorldChunk::blank(east, 4).unwrap();
         for (chunk, y) in [(&mut a, 0.0), (&mut b, 1_000_000.0)] {
-            chunk.density = Some(DensityVolume::new(
-                Vec3::new(-750.0, y, -750.0),
-                Vec3::new(250.0, 1.0, 250.0),
-                [7, 2, 7],
-                vec![1.0; 98],
-            ).unwrap());
+            chunk.density = Some(
+                DensityVolume::new(
+                    Vec3::new(-750.0, y, -750.0),
+                    Vec3::new(250.0, 1.0, 250.0),
+                    [7, 2, 7],
+                    vec![1.0; 98],
+                )
+                .unwrap(),
+            );
         }
         let neighborhood = WorldChunkNeighborhood {
             center: west,

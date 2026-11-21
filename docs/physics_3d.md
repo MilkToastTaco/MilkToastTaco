@@ -21,8 +21,8 @@ interactive editing.
 
 Outside the editor, physics continues against the last completed collider
 while an updated one is built; collision therefore trails the visible terrain
-briefly. This also applies to future runtime deformation, which must account
-for that delay rather than assuming instantaneous collision updates.
+briefly. Runtime vehicle deformation batches further changes until mesh
+and collider updates have caught up.
 
 Map object placements are retained but are not rendered or collidable yet.
 Invisible walls bound maps and

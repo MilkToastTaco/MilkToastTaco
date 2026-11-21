@@ -33,15 +33,21 @@ self-centre, avoiding drift from stationary physics jitter.
 
 Driving leaves dirt-textured tyre tracks on soft natural terrain. Repeated
 passes darken them; roads and rocky ground do not collect tracks. The marks
-follow the rendered surface, do not change terrain or vehicle physics, and
-disappear when the game closes. They also work on loaded world chunks.
+follow the rendered surface and disappear when the game closes. They also
+work on loaded world chunks.
 `data/tire_tracks3d.xml` controls the texture, width, accumulation,
 maximum opacity and darkening. Missing or invalid settings warn and use
 defaults. Marks are reprojected after terrain edits where the original
 contacted surface remains nearby; storage is bounded for long sessions.
 Track projection uses a cached terrain spatial index so wheel contacts and
 mesh updates only examine nearby triangles. The index is rebuilt when terrain
-meshes change.
+meshes change. Track page meshes rebuild in the background.
+
+On regular maps the wheels also deform soft ground: their load and travel
+create ruts, while wheelspin digs deeper. Soft ground has less grip; roads
+and rock do not deform. These changes are session-only and are not saved
+with maps. Persistent-world chunks do not yet deform. See
+`docs/terrain_deformation_3d.md` for tuning and limitations.
 
 The chassis is an Avian dynamic rigid body. Four downward raycasts hit the
 actual terrain and prop colliders; damped, travel-limited springs apply

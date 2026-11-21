@@ -157,6 +157,8 @@
   chassis as a rigid body, with four raycast wheel contacts, spring forces
   and grip-limited acceleration, braking and steering. Terrain has
   colliders; map/world edges block leaving loaded terrain.
+  Loaded wheels create session-only ruts on soft regular-map terrain, and
+  slipping wheels dig deeper; see `docs/terrain_deformation_3d.md`.
   Steering turns gradually and self-centres with speed, holding its angle
   when stopped.
   Driving on soft terrain leaves temporary dirt-textured tyre tracks that

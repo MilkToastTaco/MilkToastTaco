@@ -19,11 +19,11 @@ use crate::maps::{HeightsKind, TerrainHeights};
 use crate::world_terrain::WorldTerrainSettings;
 use std::time::Instant;
 
-pub mod height_source;
 pub mod density;
+pub mod height_source;
 pub mod mesh;
 
-pub use density::{DensityVolume, build_density_chunk_mesh, build_surface_nets_mesh};
+pub use density::{build_density_chunk_mesh, build_surface_nets_mesh, DensityVolume};
 pub use height_source::{FlatHeightSource, HeightSource, NoiseHeightSource};
 pub use mesh::{
     build_chunk_mesh, build_terrain_mesh, chunk_count, chunk_origin, chunk_size, sample_normal,
@@ -214,7 +214,10 @@ fn spawn_terrain(
         None => match DensityVolume::from_height_source(&config, heights.as_source()) {
             Ok(volume) => volume,
             Err(error) => {
-                crate::logging::error("terrain", &format!("Could not build density volume: {error}"));
+                crate::logging::error(
+                    "terrain",
+                    &format!("Could not build density volume: {error}"),
+                );
                 commands.insert_resource(DensityVolume::default());
                 return;
             }
@@ -226,13 +229,20 @@ fn spawn_terrain(
     if world_settings.is_some_and(|settings| settings.enabled) {
         return;
     }
-    crate::logging::note("benchmark", &format!(
-        "Map density {}: {:.2} ms, {} samples, {} bytes (shared across tiles)",
-        if saved_density.is_some() { "copy" } else { "generation" },
-        density_start.elapsed().as_secs_f64() * 1000.0,
-        volume.dimensions.iter().product::<usize>(),
-        volume.dimensions.iter().product::<usize>() * std::mem::size_of::<f32>(),
-    ));
+    crate::logging::note(
+        "benchmark",
+        &format!(
+            "Map density {}: {:.2} ms, {} samples, {} bytes (shared across tiles)",
+            if saved_density.is_some() {
+                "copy"
+            } else {
+                "generation"
+            },
+            density_start.elapsed().as_secs_f64() * 1000.0,
+            volume.dimensions.iter().product::<usize>(),
+            volume.dimensions.iter().product::<usize>() * std::mem::size_of::<f32>(),
+        ),
+    );
     let count = chunk_count(&config);
     crate::logging::note(
         "terrain",
@@ -280,6 +290,7 @@ fn spawn_terrain(
 // rebuilding the noise source plus every live chunk mesh in place — same
 // call path the future editor brushes will use, just with a different
 // config change. Grid land (authored or mid-sculpt) ignores `T`.
+#[allow(clippy::too_many_arguments)]
 fn regenerate_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut config: ResMut<TerrainConfig>,
@@ -288,6 +299,7 @@ fn regenerate_on_key(
     mut terrain: Query<(&mut Terrain, &TerrainChunk, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
+    deformation: Option<ResMut<crate::terrain_deformation::DeformationState>>,
 ) {
     if world_settings.is_some_and(|settings| settings.enabled) {
         return;
@@ -307,10 +319,16 @@ fn regenerate_on_key(
     *volume = match DensityVolume::from_height_source(&config, heights.as_source()) {
         Ok(volume) => volume,
         Err(error) => {
-            crate::logging::error("terrain", &format!("Could not rebuild density volume: {error}"));
+            crate::logging::error(
+                "terrain",
+                &format!("Could not rebuild density volume: {error}"),
+            );
             return;
         }
     };
+    if let Some(mut deformation) = deformation {
+        deformation.reset(config.seed);
+    }
     for (mut marker, chunk, handle) in terrain.iter_mut() {
         marker.config = config.clone();
         if let Err(error) =

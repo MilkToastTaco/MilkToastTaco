@@ -46,8 +46,10 @@ pub(crate) struct VehicleConfig {
     steering_center_speed: f32,
     spring_frequency: f32,
     spring_damping: f32,
-    mass: f32,
+    pub(crate) mass: f32,
     tyre_grip: f32,
+    wheel_spin_mass_fraction: f32,
+    wheel_spin_decay: f32,
 }
 
 impl Default for VehicleConfig {
@@ -68,6 +70,8 @@ impl Default for VehicleConfig {
             spring_damping: 0.8,
             mass: 1200.0,
             tyre_grip: 1.2,
+            wheel_spin_mass_fraction: 0.1,
+            wheel_spin_decay: 6.0,
         }
     }
 }
@@ -132,6 +136,8 @@ impl VehicleConfig {
         field!(spring_damping, 0.1, 2.0);
         field!(mass, 200.0, 10000.0);
         field!(tyre_grip, 0.1, 3.0);
+        field!(wheel_spin_mass_fraction, 0.01, 2.0);
+        field!(wheel_spin_decay, 0.1, 30.0);
         config
     }
 }
@@ -144,7 +150,9 @@ pub struct VehicleState {
     pub yaw: f32,
     speed: f32,
     wheel_lengths: [f32; 4],
-    wheel_spin: f32,
+    wheel_spin: [f32; 4],
+    wheel_slip: [f32; 4],
+    pub(crate) grip: [f32; 4],
     steering: f32,
     pub(crate) contacts: [Option<WheelContact>; 4],
 }
@@ -153,6 +161,9 @@ pub struct VehicleState {
 pub(crate) struct WheelContact {
     pub entity: Entity,
     pub point: Vec3,
+    pub load: f32,
+    pub ground_speed: f32,
+    pub slip_speed: f32,
 }
 
 #[derive(Component)]
@@ -279,7 +290,9 @@ fn spawn_vehicle(
                 speed: 0.0,
                 wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
                 contacts: [None; 4],
-                wheel_spin: 0.0,
+                wheel_spin: [0.0; 4],
+                wheel_slip: [0.0; 4],
+                grip: [1.0; 4],
                 steering: 0.0,
             },
             RigidBody::Dynamic,
@@ -396,7 +409,6 @@ pub(crate) fn drive_vehicles(
         state.yaw = rotation.to_euler(EulerRot::YXZ).0;
         state.speed = forces.linear_velocity().dot(forward);
         state.steering = steering_step(state.steering, steer, state.speed, dt, &config);
-        state.wheel_spin += state.speed * dt / config.wheel_radius;
         let rest = (REST_HEIGHT - config.wheel_radius).max(0.05);
         let max_length = rest + SUSPENSION_TRAVEL;
         let filter = SpatialQueryFilter::from_excluded_entities([entity]);
@@ -414,6 +426,10 @@ pub(crate) fn drive_vehicles(
                 &filter,
             ) else {
                 state.wheel_lengths[index] = max_length;
+                state.wheel_slip[index] = (state.wheel_slip[index]
+                    + throttle * config.acceleration * dt)
+                    .clamp(-config.top_speed, config.top_speed);
+                state.wheel_spin[index] += state.wheel_slip[index] * dt / config.wheel_radius;
                 continue;
             };
             if hit.normal.dot(up) < 0.2 {
@@ -428,10 +444,6 @@ pub(crate) fn drive_vehicles(
             if load <= 0.0 {
                 continue;
             }
-            state.contacts[index] = Some(WheelContact {
-                entity: hit.entity,
-                point,
-            });
             forces.apply_force_at_point(up * load, origin);
 
             let steer_rotation = if index < 2 {
@@ -460,8 +472,29 @@ pub(crate) fn drive_vehicles(
             };
             let lateral = -side_speed * corner_mass * 6.0;
             let tyre_force = (tangent_forward * longitudinal + tangent_right * lateral)
-                .clamp_length_max(load * config.tyre_grip);
+                .clamp_length_max(load * config.tyre_grip * state.grip[index]);
             forces.apply_force_at_point(tyre_force, point);
+            let excess = if !braking && throttle != 0.0 {
+                longitudinal - tyre_force.dot(tangent_forward)
+            } else {
+                0.0
+            };
+            if excess.abs() > 0.01 {
+                state.wheel_slip[index] = (state.wheel_slip[index]
+                    + excess * dt / (corner_mass * config.wheel_spin_mass_fraction))
+                    .clamp(-config.top_speed, config.top_speed);
+            } else {
+                state.wheel_slip[index] *= (-config.wheel_spin_decay * dt).exp();
+            }
+            let slip_speed = state.wheel_slip[index];
+            state.wheel_spin[index] += (forward_speed + slip_speed) * dt / config.wheel_radius;
+            state.contacts[index] = Some(WheelContact {
+                entity: hit.entity,
+                point,
+                load,
+                ground_speed: forward_speed,
+                slip_speed,
+            });
         }
     }
 }
@@ -479,7 +512,7 @@ fn animate_wheels(
         transform.translation = offset - Vec3::Y * state.wheel_lengths[wheel.index];
         let steer = if wheel.index < 2 { state.steering } else { 0.0 };
         transform.rotation =
-            Quat::from_rotation_y(steer) * Quat::from_rotation_x(-state.wheel_spin);
+            Quat::from_rotation_y(steer) * Quat::from_rotation_x(-state.wheel_spin[wheel.index]);
     }
 }
 
@@ -504,7 +537,10 @@ pub(crate) fn interact_vehicle(
         (Entity, &Transform, &VehicleState, &LinearVelocity),
         (With<Vehicle>, Without<Player>),
     >,
-    mut players: Query<(Entity, &mut Transform, &mut PlayerVelocity), (With<Player>, Without<Vehicle>)>,
+    mut players: Query<
+        (Entity, &mut Transform, &mut PlayerVelocity),
+        (With<Player>, Without<Vehicle>),
+    >,
 ) {
     driving.interaction_handled = false;
     if editor.open
@@ -689,6 +725,8 @@ pub(crate) fn reset_vehicle(
     state.yaw = yaw;
     state.speed = 0.0;
     state.steering = 0.0;
+    state.wheel_slip = [0.0; 4];
+    state.grip = [1.0; 4];
     state.wheel_lengths = [(REST_HEIGHT - config.wheel_radius) + SUSPENSION_TRAVEL; 4];
     commands.entity(entity).remove::<Sleeping>();
     crate::logging::note("vehicle", "Righted the occupied vehicle");
@@ -752,7 +790,9 @@ mod tests {
                     speed: 0.0,
                     wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
                     contacts: [None; 4],
-                    wheel_spin: 0.0,
+                    wheel_spin: [0.0; 4],
+                    wheel_slip: [0.0; 4],
+                    grip: [1.0; 4],
                     steering: 0.0,
                 },
             ))
@@ -798,6 +838,27 @@ mod tests {
             steering_step(angle, 1.0, 0.0, 0.01, &config)
         });
         assert!((small_steps - first).abs() < 1e-6);
+    }
+
+    #[test]
+    fn loaded_wheels_spin_when_drive_force_exceeds_grip() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        frames(&mut app, 240);
+        app.world_mut()
+            .get_mut::<VehicleState>(vehicle)
+            .unwrap()
+            .grip = [0.35; 4];
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        frames(&mut app, 60);
+        let state = app.world().get::<VehicleState>(vehicle).unwrap();
+        assert!(state
+            .contacts
+            .iter()
+            .flatten()
+            .any(|contact| contact.load > 0.0 && contact.slip_speed.abs() > 0.5));
+        assert!(state.wheel_spin.iter().any(|rotation| rotation.abs() > 1.0));
     }
 
     #[test]
@@ -917,7 +978,7 @@ mod tests {
         let state = app.world().get::<VehicleState>(vehicle).unwrap();
         assert!(transform.translation.z < -1.0);
         assert!(state.yaw > 0.0);
-        assert!(state.wheel_spin > 0.0);
+        assert!(state.wheel_spin.iter().any(|spin| *spin > 0.0));
     }
 
     #[test]

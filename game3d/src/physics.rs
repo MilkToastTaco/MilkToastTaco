@@ -15,13 +15,19 @@ use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 const MAX_COLLIDER_TASKS: usize = 2;
 
 #[derive(Resource)]
-struct TerrainColliderTasks {
+pub(crate) struct TerrainColliderTasks {
     tracked: HashMap<Entity, AssetId<Mesh>>,
     pending: VecDeque<Entity>,
     queued: HashSet<Entity>,
     active: HashMap<Entity, ColliderTask>,
     waiting_for_editor: bool,
     idle_frames: u8,
+}
+
+impl TerrainColliderTasks {
+    pub(crate) fn is_busy(&self) -> bool {
+        self.waiting_for_editor || !self.pending.is_empty() || !self.active.is_empty()
+    }
 }
 
 impl Default for TerrainColliderTasks {

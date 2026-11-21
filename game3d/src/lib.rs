@@ -14,8 +14,8 @@
 //! [`sky`] (atmosphere and sunlight), and [`maps`] (authored worlds).
 //! [`editor`] opens an in-game sculpt panel over the top of it all.
 
-use bevy::prelude::*;
 use avian3d::prelude::PhysicsPlugins;
+use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::EguiPlugin;
 use std::path::{Path, PathBuf};
@@ -33,20 +33,21 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 // (config + height sources + mesher / walker + follow cam / authored map
 // folders / sculpt panel), not inline here — they are meant to grow
 // (smooth voxels, vehicles, editor tools, ...) without touching this file.
-pub mod editor;
 mod benchmark;
+pub mod editor;
 pub mod logging;
 pub mod maps;
-pub mod player;
 pub mod physics;
+pub mod player;
 pub mod roads;
 pub mod sky;
 pub mod terrain;
+mod terrain_deformation;
 pub mod time_of_day;
 mod tire_tracks;
 pub mod vehicle;
-pub mod world_coords;
 pub mod world_chunks;
+pub mod world_coords;
 pub mod world_terrain;
 
 // `Esc` walks a stack: captured mouse first, then the open editor, then
@@ -100,7 +101,10 @@ pub fn run() {
     let world_settings = match WorldTerrainSettings::from_args(&args) {
         Ok(settings) => settings,
         Err(error) => {
-            logging::error("world", &format!("Invalid world terrain arguments: {error}"));
+            logging::error(
+                "world",
+                &format!("Invalid world terrain arguments: {error}"),
+            );
             WorldTerrainSettings::default()
         }
     };
@@ -155,6 +159,7 @@ pub fn run() {
             physics::TerrainPhysicsPlugin,
             VehiclePlugin,
             tire_tracks::TireTrackPlugin,
+            terrain_deformation::TerrainDeformationPlugin,
             TimeOfDayPlugin,
             SkyPlugin,
         ))

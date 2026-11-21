@@ -22,17 +22,17 @@ use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
 use bevy::prelude::*;
 use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 use bevy::window::PrimaryWindow;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::maps::{
-    BrushOp, HeightsKind, MapDef, TerrainHeights, bake_grid, find_maps_dir, sanitise_id,
-    serialize_objects,
+    bake_grid, find_maps_dir, sanitise_id, serialize_objects, BrushOp, HeightsKind, MapDef,
+    TerrainHeights,
 };
 use crate::player::{FollowCamera, Player};
 use crate::terrain::density::snapshot_density_chunk;
 use crate::terrain::{
-    DensityVolume, HeightSource, TerrainChunk, TerrainConfig, chunk_count, chunk_size,
-    build_surface_nets_mesh,
+    build_surface_nets_mesh, chunk_count, chunk_size, DensityVolume, HeightSource, TerrainChunk,
+    TerrainConfig,
 };
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -121,7 +121,7 @@ struct MeshTask {
 }
 
 impl EditorState {
-    fn queue_mesh_chunks(&mut self, chunks: &[IVec2]) {
+    pub(crate) fn queue_mesh_chunks(&mut self, chunks: &[IVec2]) {
         for &chunk in chunks {
             if !self.pending_meshes.contains(&chunk) {
                 self.pending_meshes.push(chunk);
@@ -142,6 +142,7 @@ struct UndoStroke {
     grid: Option<crate::maps::HeightGrid>,
     roads: Option<Vec<crate::maps::Road>>,
     density_samples: Vec<(Vec3, f32)>,
+    deformation_deltas: Vec<(Vec3, f32)>,
     seen_samples: HashSet<[u32; 3]>,
     mesh_chunks: Vec<IVec2>,
 }
@@ -154,7 +155,11 @@ impl UndoStack {
         });
     }
 
-    fn record_density_samples(&mut self, samples: Vec<(Vec3, f32)>) {
+    fn record_density_samples(
+        &mut self,
+        samples: Vec<(Vec3, f32)>,
+        deformation: Option<&crate::terrain_deformation::DeformationState>,
+    ) {
         let Some(active) = &mut self.active else {
             return;
         };
@@ -166,6 +171,10 @@ impl UndoStack {
             ];
             if active.seen_samples.insert(key) {
                 active.density_samples.push((position, value));
+                active.deformation_deltas.push((
+                    position,
+                    deformation.map_or(0.0, |state| state.delta_at(position)),
+                ));
             }
         }
     }
@@ -435,6 +444,7 @@ fn sculpt_system(
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut undo: ResMut<UndoStack>,
+    deformation: Option<Res<crate::terrain_deformation::DeformationState>>,
 ) {
     if !state.open {
         return;
@@ -539,7 +549,7 @@ fn sculpt_system(
             }
         }
     };
-    undo.record_density_samples(changed);
+    undo.record_density_samples(changed, deformation.as_deref());
     if matches!(state.tool, BrushOp::Add | BrushOp::Carve) {
         if let HeightsKind::Grid(grid) = &mut heights.kind {
             update_height_projection(grid, &volume, Vec2::new(point.x, point.z), state.radius);
@@ -563,7 +573,9 @@ fn road_point_system(
     if !state.open || !state.road_tool || !mouse.just_pressed(MouseButton::Left) {
         return;
     }
-    let Some(point) = state.brush_point else { return };
+    let Some(point) = state.brush_point else {
+        return;
+    };
     let road_index = state.active_road.filter(|&index| index < def.roads.len());
     if let Some(index) = road_index {
         let road = &def.roads[index];
@@ -610,9 +622,9 @@ fn rebuild_pending_density_meshes(
         match result {
             Ok(mesh) if job.seed == config.seed => {
                 if !state.pending_meshes.contains(coord)
-                    && chunks.iter().any(|(chunk, handle)| {
-                        chunk.coord == *coord && handle.0 == job.handle
-                    })
+                    && chunks
+                        .iter()
+                        .any(|(chunk, handle)| chunk.coord == *coord && handle.0 == job.handle)
                 {
                     if let Some(mut asset) = meshes.get_mut(&job.handle) {
                         *asset = mesh;
@@ -669,7 +681,11 @@ fn rebuild_pending_density_meshes(
     );
 }
 
-fn density_cells(volume: &DensityVolume, center: Vec2, radius: f32) -> (Range<usize>, Range<usize>) {
+fn density_cells(
+    volume: &DensityVolume,
+    center: Vec2,
+    radius: f32,
+) -> (Range<usize>, Range<usize>) {
     let cell_range = |position: f32, origin: f32, spacing: f32, count: usize| {
         let start = ((position - radius - origin) / spacing)
             .floor()
@@ -682,8 +698,18 @@ fn density_cells(volume: &DensityVolume, center: Vec2, radius: f32) -> (Range<us
         start..end
     };
     (
-        cell_range(center.x, volume.origin.x, volume.spacing.x, volume.dimensions[0]),
-        cell_range(center.y, volume.origin.z, volume.spacing.z, volume.dimensions[2]),
+        cell_range(
+            center.x,
+            volume.origin.x,
+            volume.spacing.x,
+            volume.dimensions[0],
+        ),
+        cell_range(
+            center.y,
+            volume.origin.z,
+            volume.spacing.z,
+            volume.dimensions[2],
+        ),
     )
 }
 
@@ -817,8 +843,16 @@ fn draw_brush_marker(
     };
     let r = state.radius;
     let p = point + Vec3::Y * 0.15;
-    gizmos.line(p + Vec3::new(-r, 0.0, 0.0), p + Vec3::new(r, 0.0, 0.0), color);
-    gizmos.line(p + Vec3::new(0.0, 0.0, -r), p + Vec3::new(0.0, 0.0, r), color);
+    gizmos.line(
+        p + Vec3::new(-r, 0.0, 0.0),
+        p + Vec3::new(r, 0.0, 0.0),
+        color,
+    );
+    gizmos.line(
+        p + Vec3::new(0.0, 0.0, -r),
+        p + Vec3::new(0.0, 0.0, r),
+        color,
+    );
 }
 
 // Ctrl+Z restores one stroke and queues only the tiles touched by that stroke.
@@ -831,6 +865,7 @@ fn undo_system(
     mut volume: ResMut<DensityVolume>,
     mut undo: ResMut<UndoStack>,
     mut def: ResMut<MapDef>,
+    mut deformation: Option<ResMut<crate::terrain_deformation::DeformationState>>,
 ) {
     if !state.open {
         return;
@@ -862,6 +897,9 @@ fn undo_system(
         heights.kind = HeightsKind::Grid(grid);
     }
     volume.restore_samples(&stroke.density_samples);
+    if let Some(deformation) = deformation.as_deref_mut() {
+        deformation.restore_deltas(&stroke.deformation_deltas);
+    }
     state.queue_mesh_chunks(&stroke.mesh_chunks);
 }
 
@@ -956,8 +994,11 @@ fn save_as_new(
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
     let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
     if !def.roads.is_empty() {
-        atomic_write(&dir.join("roads.xml"), &crate::maps::serialize_roads(&def.roads))
-            .map_err(|e| format!("roads.xml failed: {}", e))?;
+        atomic_write(
+            &dir.join("roads.xml"),
+            &crate::maps::serialize_roads(&def.roads),
+        )
+        .map_err(|e| format!("roads.xml failed: {}", e))?;
     }
     atomic_write(
         &dir.join("map.xml"),
@@ -1006,8 +1047,11 @@ fn overwrite_map(
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
     let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
     if !def.roads.is_empty() {
-        atomic_write(&dir.join("roads.xml"), &crate::maps::serialize_roads(&def.roads))
-            .map_err(|e| format!("roads.xml failed: {}", e))?;
+        atomic_write(
+            &dir.join("roads.xml"),
+            &crate::maps::serialize_roads(&def.roads),
+        )
+        .map_err(|e| format!("roads.xml failed: {}", e))?;
     }
     atomic_write(
         &dir.join("map.xml"),
@@ -1057,6 +1101,7 @@ fn editor_panel(
     heights: Res<TerrainHeights>,
     volume: Res<DensityVolume>,
     mut undo: ResMut<UndoStack>,
+    deformation: Option<Res<crate::terrain_deformation::DeformationState>>,
 ) {
     if !state.open {
         return;
@@ -1157,13 +1202,18 @@ fn editor_panel(
                 if name.is_empty() {
                     state.status = "Give the new map a name first!".to_string();
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
+                    let (clean_volume, clean_grid) = deformation.as_ref().map_or_else(
+                        || (volume.clone(), grid.clone()),
+                        |deformation| deformation.authored_copy(&volume, grid),
+                    );
+                    let clean_heights = crate::maps::heightmap::GridHeightSource { grid: clean_grid.clone() };
                     match save_as_new(
                         &find_maps_dir(),
                         &name,
                         &def,
-                        grid,
-                        &volume,
-                        heights.as_source(),
+                        &clean_grid,
+                        &clean_volume,
+                        &clean_heights,
                     ) {
                         Ok(note) => {
                             crate::logging::note("world_editor", &note);
@@ -1198,12 +1248,17 @@ fn editor_panel(
                     state.arm_overwrite = true;
                     state.status = "Overwrite armed — click again to write!".to_string();
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
+                    let (clean_volume, clean_grid) = deformation.as_ref().map_or_else(
+                        || (volume.clone(), grid.clone()),
+                        |deformation| deformation.authored_copy(&volume, grid),
+                    );
+                    let clean_heights = crate::maps::heightmap::GridHeightSource { grid: clean_grid.clone() };
                     match overwrite_map(
                         &find_maps_dir(),
                         &mut def,
-                        grid,
-                        &volume,
-                        heights.as_source(),
+                        &clean_grid,
+                        &clean_volume,
+                        &clean_heights,
                     ) {
                         Ok(note) => {
                             crate::logging::note("world_editor", &note);
@@ -1314,16 +1369,9 @@ mod tests {
                 }
             }
         }
-        let volume =
-            DensityVolume::new(Vec3::splat(-2.0), Vec3::ONE, dimensions, samples).unwrap();
-        let hit = march_density_ray(
-            Vec3::new(0.0, 5.0, 0.0),
-            Vec3::NEG_Y,
-            &volume,
-            20.0,
-            0.5,
-        )
-        .unwrap();
+        let volume = DensityVolume::new(Vec3::splat(-2.0), Vec3::ONE, dimensions, samples).unwrap();
+        let hit =
+            march_density_ray(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y, &volume, 20.0, 0.5).unwrap();
         assert!((hit.y - 0.0).abs() < 1e-3);
     }
 
@@ -1378,7 +1426,7 @@ mod tests {
         let position = Vec3::new(1.0, 2.0, 3.0);
         let mut undo = UndoStack::default();
         undo.begin(&grid);
-        undo.record_density_samples(vec![(position, 1.0), (position, 2.0)]);
+        undo.record_density_samples(vec![(position, 1.0), (position, 2.0)], None);
         undo.record_mesh_chunks(&[chunk, chunk]);
         undo.finish();
         let stroke = undo.pop().unwrap();
@@ -1483,13 +1531,19 @@ mod tests {
         let coord = IVec2::ZERO;
         app.world_mut().spawn((TerrainChunk { coord }, Mesh3d(handle.clone())));
         app.update();
-        let task = AsyncComputeTaskPool::get().spawn(async {
-            Ok(Mesh::from(Cuboid::new(1.0, 1.0, 1.0)))
-        });
-        app.world_mut().resource_mut::<TerrainMeshTasks>().active.insert(
-            coord,
-            MeshTask { task, handle: handle.clone(), seed: config.seed },
-        );
+        let task =
+            AsyncComputeTaskPool::get().spawn(async { Ok(Mesh::from(Cuboid::new(1.0, 1.0, 1.0))) });
+        app.world_mut()
+            .resource_mut::<TerrainMeshTasks>()
+            .active
+            .insert(
+                coord,
+                MeshTask {
+                    task,
+                    handle: handle.clone(),
+                    seed: config.seed,
+                },
+            );
         {
             let mut state = app.world_mut().resource_mut::<EditorState>();
             state.sculpting = true;

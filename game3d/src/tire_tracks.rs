@@ -7,6 +7,7 @@ use bevy::asset::{AssetEvent, AssetEventSystems, AssetId, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::mesh::{PrimitiveTopology, VertexAttributeValues};
+use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::editor::EditorState;
 use crate::maps::{find_maps_dir, MapDef};
@@ -43,7 +44,7 @@ struct TerrainSurface {
 }
 
 #[derive(Resource, Default)]
-struct SurfaceCache(HashMap<Entity, TerrainSurface>);
+pub(crate) struct SurfaceCache(HashMap<Entity, TerrainSurface>);
 
 impl TerrainSurface {
     fn new(id: AssetId<Mesh>, mesh: &Mesh, transform: &Transform) -> Result<Self, String> {
@@ -267,21 +268,28 @@ struct TrackCell {
     height: f32,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct TrackPage {
     cells: HashMap<IVec2, Vec<TrackCell>>,
     dirty: bool,
     mesh: Option<Handle<Mesh>>,
     last_build: f64,
+    revision: u64,
+}
+
+struct TrackJob {
+    task: Task<Result<Mesh, String>>,
+    revision: u64,
 }
 
 #[derive(Resource, Default)]
-struct TrackState {
+pub(crate) struct TrackState {
     pages: HashMap<IVec2, TrackPage>,
     previous: HashMap<(Entity, usize), Vec3>,
     road_segments: Vec<(Vec2, Vec2, f32)>,
     material: Option<Handle<StandardMaterial>>,
     capacity_warned: bool,
+    jobs: HashMap<IVec2, TrackJob>,
 }
 
 pub struct TireTrackPlugin;
@@ -335,6 +343,35 @@ fn on_road(point: Vec2, segments: &[(Vec2, Vec2, f32)]) -> bool {
     })
 }
 
+pub(crate) fn road_covers(tracks: &TrackState, point: Vec2) -> bool {
+    on_road(point, &tracks.road_segments)
+}
+
+pub(crate) fn road_overlaps_disc(tracks: &TrackState, point: Vec2, radius: f32) -> bool {
+    tracks.road_segments.iter().any(|&(a, b, half)| {
+        let delta = b - a;
+        let t = if delta.length_squared() > 1e-8 {
+            ((point - a).dot(delta) / delta.length_squared()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        point.distance_squared(a + delta * t) <= (half + radius).powi(2)
+    })
+}
+
+pub(crate) fn terrain_softness(
+    cache: &mut SurfaceCache,
+    entity: Entity,
+    mesh: &Mesh,
+    handle: &Mesh3d,
+    transform: &Transform,
+    point: Vec3,
+) -> Result<Option<f32>, String> {
+    let surface = cache.ensure(entity, handle.0.id(), mesh, transform)?;
+    surface.build_index(mesh)?;
+    Ok(surface_softness_at(surface, point))
+}
+
 fn page_for(cell: IVec2) -> IVec2 {
     IVec2::new(cell.x.div_euclid(PAGE_CELLS), cell.y.div_euclid(PAGE_CELLS))
 }
@@ -384,7 +421,10 @@ fn stamp(tracks: &mut TrackState, config: &TrackConfig, position: Vec3, distance
             entry.strength = (entry.strength
                 + config.strength_per_metre * distance / config.width * coverage)
                 .min(1.0);
-            page.dirty |= entry.strength > old || (entry.height - position.y).abs() > 0.05;
+            if entry.strength > old || (entry.height - position.y).abs() > 0.05 {
+                page.dirty = true;
+                page.revision = page.revision.wrapping_add(1);
+            }
             entry.height = position.y;
         }
     }
@@ -467,8 +507,12 @@ fn cross(a: Vec2, b: Vec2) -> f32 {
 
 // Terrain colours hold the same surface blend weights used by its shader.
 fn soft_surface_at(surface: &TerrainSurface, point: Vec3) -> bool {
+    surface_softness_at(surface, point).is_some_and(|softness| softness > 0.0)
+}
+
+fn surface_softness_at(surface: &TerrainSurface, point: Vec3) -> Option<f32> {
     let Some(triangles) = &surface.triangles else {
-        return false;
+        return None;
     };
     let indices = surface
         .bins
@@ -502,9 +546,9 @@ fn soft_surface_at(surface: &TerrainSurface, point: Vec3) -> bool {
         let rock = weights[0] * surface_triangle.rock[0]
             + weights[1] * surface_triangle.rock[1]
             + weights[2] * surface_triangle.rock[2];
-        return rock < 0.55;
+        return Some((1.0 - rock / 0.55).clamp(0.0, 1.0));
     }
-    false
+    None
 }
 
 fn barycentric(point: Vec2, triangle: [Vec3; 3]) -> Option<[f32; 3]> {
@@ -525,7 +569,7 @@ fn build_track_mesh(
     page_coord: IVec2,
     page: &TrackPage,
     config: &TrackConfig,
-    terrain: &[&TerrainSurface],
+    terrain: &[Vec<SurfaceTriangle>],
 ) -> Result<Mesh, String> {
     let mut positions = Vec::<[f32; 3]>::new();
     let mut normals = Vec::<[f32; 3]>::new();
@@ -533,24 +577,10 @@ fn build_track_mesh(
     let mut colors = Vec::<[f32; 4]>::new();
     let page_min = page_coord * PAGE_CELLS;
     let page_max = page_min + IVec2::splat(PAGE_CELLS - 1);
-    for surface in terrain {
-        let triangles = surface
-            .triangles
-            .as_ref()
-            .ok_or("terrain index unavailable")?;
-        let bin_min = index_cell(page_min.as_vec2() * CELL, surface.bin_size);
-        let bin_max = index_cell((page_max.as_vec2() + Vec2::ONE) * CELL, surface.bin_size);
-        let mut candidates: HashSet<usize> = surface.large.iter().copied().collect();
-        for z in bin_min.y..=bin_max.y {
-            for x in bin_min.x..=bin_max.x {
-                if let Some(indices) = surface.bins.get(&IVec2::new(x, z)) {
-                    candidates.extend(indices);
-                }
-            }
-        }
-        for index in candidates {
-            let triangle = triangles[index].vertices;
-            let rock = triangles[index].rock;
+    for source in terrain {
+        for surface_triangle in source {
+            let triangle = surface_triangle.vertices;
+            let rock = surface_triangle.rock;
             let p = triangle.map(|v| v.position);
             if (p[1] - p[0]).cross(p[2] - p[0]).y <= 1e-8 {
                 continue;
@@ -641,6 +671,49 @@ fn build_track_mesh(
     Ok(mesh)
 }
 
+fn triangles_for_page(
+    surface: &TerrainSurface,
+    coord: IVec2,
+) -> Result<Vec<SurfaceTriangle>, String> {
+    let triangles = surface
+        .triangles
+        .as_ref()
+        .ok_or("terrain index unavailable")?;
+    let page_min = coord * PAGE_CELLS;
+    let bin_min = index_cell(page_min.as_vec2() * CELL, surface.bin_size);
+    let bin_max = index_cell(
+        (page_min + IVec2::splat(PAGE_CELLS)).as_vec2() * CELL,
+        surface.bin_size,
+    );
+    let mut candidates: HashSet<usize> = surface.large.iter().copied().collect();
+    for z in bin_min.y..=bin_max.y {
+        for x in bin_min.x..=bin_max.x {
+            if let Some(indices) = surface.bins.get(&IVec2::new(x, z)) {
+                candidates.extend(indices);
+            }
+        }
+    }
+    Ok(candidates
+        .into_iter()
+        .map(|index| triangles[index])
+        .collect())
+}
+
+fn dirty_pages_overlapping(tracks: &mut TrackState, bounds: &[(Vec2, Vec2)]) {
+    let page_size = PAGE_CELLS as f32 * CELL;
+    for (coord, page) in &mut tracks.pages {
+        let min = coord.as_vec2() * page_size;
+        let max = min + Vec2::splat(page_size);
+        if bounds
+            .iter()
+            .any(|(lo, hi)| hi.x >= min.x && lo.x <= max.x && hi.y >= min.y && lo.y <= max.y)
+        {
+            page.dirty = true;
+            page.revision = page.revision.wrapping_add(1);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn render_tracks(
     mut commands: Commands,
@@ -666,22 +739,55 @@ fn render_tracks(
         }
     }
     let live: HashSet<_> = terrain.iter().map(|(entity, _, _)| entity).collect();
-    let mut terrain_changed = surfaces.invalidate(&changed_assets, &live);
+    let mut changed_bounds: Vec<_> = surfaces
+        .0
+        .iter()
+        .filter_map(|(entity, surface)| {
+            (!live.contains(entity) || changed_assets.contains(&surface.mesh))
+                .then_some(surface.bounds)
+                .flatten()
+        })
+        .collect();
+    surfaces.invalidate(&changed_assets, &live);
+    let mut unknown_bounds = false;
     for (entity, handle, transform) in &terrain {
         let changed_transform = surfaces
             .0
             .get(&entity)
             .is_some_and(|entry| entry.transform != *transform || entry.mesh != handle.0.id());
         if changed_assets.contains(&handle.0.id()) || changed_transform {
-            terrain_changed = true;
-            surfaces.0.remove(&entity);
+            if let Some(old) = surfaces
+                .0
+                .remove(&entity)
+                .and_then(|surface| surface.bounds)
+            {
+                changed_bounds.push(old);
+            }
+            if tracks.pages.is_empty() {
+                continue;
+            }
+            match meshes
+                .get(&handle.0)
+                .and_then(|mesh| TerrainSurface::new(handle.0.id(), mesh, transform).ok())
+            {
+                Some(surface) => {
+                    if let Some(bounds) = surface.bounds {
+                        changed_bounds.push(bounds);
+                    }
+                    surfaces.0.insert(entity, surface);
+                }
+                None => unknown_bounds = true,
+            }
         }
     }
 
-    if terrain_changed {
+    if unknown_bounds {
         for page in tracks.pages.values_mut() {
             page.dirty = true;
+            page.revision = page.revision.wrapping_add(1);
         }
+    } else {
+        dirty_pages_overlapping(&mut tracks, &changed_bounds);
     }
     if tracks.pages.is_empty() {
         return;
@@ -706,16 +812,59 @@ fn render_tracks(
         }));
     }
     let now = time.elapsed_secs_f64();
+    let completed: Vec<_> = tracks
+        .jobs
+        .iter_mut()
+        .filter_map(|(coord, job)| {
+            future::block_on(future::poll_once(&mut job.task))
+                .map(|result| (*coord, job.revision, result))
+        })
+        .collect();
+    for (coord, revision, result) in completed {
+        tracks.jobs.remove(&coord);
+        let mesh = match result {
+            Ok(mesh) => mesh,
+            Err(error) => {
+                crate::logging::error("tire_tracks", &error);
+                continue;
+            }
+        };
+        let Some(page) = tracks.pages.get(&coord) else {
+            continue;
+        };
+        let handle = if let Some(handle) = &page.mesh {
+            let Some(mut target) = meshes.get_mut(handle) else {
+                crate::logging::error("tire_tracks", "Track mesh asset is unavailable");
+                continue;
+            };
+            *target = mesh;
+            handle.clone()
+        } else {
+            let handle = meshes.add(mesh);
+            commands.spawn((
+                Mesh3d(handle.clone()),
+                MeshMaterial3d(tracks.material.as_ref().unwrap().clone()),
+            ));
+            handle
+        };
+        let page = tracks.pages.get_mut(&coord).unwrap();
+        page.mesh = Some(handle);
+        page.last_build = now;
+        page.dirty = page.revision != revision;
+    }
+    let slots = MAX_REBUILDS_PER_FRAME.saturating_sub(tracks.jobs.len());
     let mut selected: Vec<_> = tracks
         .pages
         .iter()
-        .filter(|(_, page)| {
-            page.dirty && (page.mesh.is_none() || now - page.last_build >= REBUILD_INTERVAL)
+        .filter(|(coord, page)| {
+            !tracks.jobs.contains_key(coord)
+                && page.dirty
+                && (page.mesh.is_none() || now - page.last_build >= REBUILD_INTERVAL)
         })
         .map(|(coord, page)| (*coord, page.last_build))
         .collect();
     selected.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
-    for (coord, _) in selected.into_iter().take(MAX_REBUILDS_PER_FRAME) {
+    for (coord, _) in selected.into_iter().take(slots) {
         let min = (coord * PAGE_CELLS).as_vec2() * CELL;
         let max = min + Vec2::splat(PAGE_CELLS as f32 * CELL);
         let mut source_ids = Vec::new();
@@ -749,35 +898,23 @@ fn render_tracks(
         if unavailable {
             continue;
         }
-        let sources: Vec<_> = source_ids.iter().map(|id| &surfaces.0[id]).collect();
-        let result = build_track_mesh(coord, &tracks.pages[&coord], &config, &sources);
-        let mesh = match result {
-            Ok(mesh) => mesh,
+        let sources: Result<Vec<_>, _> = source_ids
+            .iter()
+            .map(|id| triangles_for_page(&surfaces.0[id], coord))
+            .collect();
+        let sources = match sources {
+            Ok(sources) => sources,
             Err(error) => {
                 crate::logging::error("tire_tracks", &error);
                 continue;
             }
         };
-        let existing = tracks.pages[&coord].mesh.clone();
-        let handle = if let Some(handle) = existing {
-            let Some(mut target) = meshes.get_mut(&handle) else {
-                crate::logging::error("tire_tracks", "Track mesh asset is unavailable");
-                continue;
-            };
-            *target = mesh;
-            handle
-        } else {
-            let handle = meshes.add(mesh);
-            commands.spawn((
-                Mesh3d(handle.clone()),
-                MeshMaterial3d(tracks.material.as_ref().unwrap().clone()),
-            ));
-            handle
-        };
-        let page = tracks.pages.get_mut(&coord).unwrap();
-        page.mesh = Some(handle);
-        page.last_build = now;
-        page.dirty = false;
+        let page = tracks.pages[&coord].clone();
+        let revision = page.revision;
+        let config = (*config).clone();
+        let task = AsyncComputeTaskPool::get()
+            .spawn(async move { build_track_mesh(coord, &page, &config, &sources) });
+        tracks.jobs.insert(coord, TrackJob { task, revision });
     }
 }
 
@@ -884,6 +1021,20 @@ mod tests {
     }
 
     #[test]
+    fn new_marks_and_terrain_updates_invalidate_in_flight_page_snapshots() {
+        let mut tracks = TrackState::default();
+        let config = TrackConfig::default();
+        let point = Vec3::new(0.125, 0.0, 0.125);
+        stamp(&mut tracks, &config, point, 0.1);
+        let first = tracks.pages[&IVec2::ZERO].revision;
+        stamp(&mut tracks, &config, point, 0.1);
+        let second = tracks.pages[&IVec2::ZERO].revision;
+        assert_ne!(first, second);
+        dirty_pages_overlapping(&mut tracks, &[(Vec2::ZERO, Vec2::ONE)]);
+        assert_ne!(second, tracks.pages[&IVec2::ZERO].revision);
+    }
+
+    #[test]
     fn distance_drives_accumulation_not_tick_count() {
         let config = TrackConfig::default();
         let key = (Entity::from_raw_u32(1).unwrap(), 0);
@@ -960,7 +1111,16 @@ mod tests {
         let upper = Transform::from_xyz(10.0, 9.0, -2.0);
         let lower = indexed(&source, &lower);
         let upper = indexed(&source, &upper);
-        let mesh = build_track_mesh(coord, page, &config, &[&lower, &upper]).unwrap();
+        let mesh = build_track_mesh(
+            coord,
+            page,
+            &config,
+            &[
+                triangles_for_page(&lower, coord).unwrap(),
+                triangles_for_page(&upper, coord).unwrap(),
+            ],
+        )
+        .unwrap();
         let positions = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .unwrap()
@@ -986,7 +1146,7 @@ mod tests {
             IVec2::ZERO,
             &tracks.pages[&IVec2::ZERO],
             &config,
-            &[&source],
+            &[triangles_for_page(&source, IVec2::ZERO).unwrap()],
         )
         .unwrap();
         let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)

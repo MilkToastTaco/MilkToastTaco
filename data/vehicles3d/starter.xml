@@ -5,4 +5,5 @@
          steering_degrees="32.0" steering_rate="90.0"
          steering_center_rate="90.0" steering_center_speed="10.0"
          spring_frequency="3.0" spring_damping="0.8"
-         mass="1200.0" tyre_grip="1.2" />
+         mass="1200.0" tyre_grip="1.2"
+         wheel_spin_mass_fraction="0.1" wheel_spin_decay="6.0" />
