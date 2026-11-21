@@ -5,13 +5,15 @@
 //!   size in chunks (`<chunks x="4" y="9" />` = 36 tiles), chunk size,
 //!   resolution, height scale, noise seed/octaves (procedural base),
 //!   optional `<heightmap file="..." />`, optional canonical
-//!   `<density file="..." />`, optional `<objects file="..." />`.
+//!   `<density file="..." />`, optional `<objects file="..." />` and
+//!   optional `<roads file="..." />`.
 //! - heights CSV — the authored land (one big grid, row-major from min-z,
 //!   matching mesher order). Missing or corrupt = seeded-noise fallback
 //!   with a warning, never a crash. No fully-procedural maps: noise is the
 //!   fallback and the future editor's starting clay, not the destination.
 //! - objects XML — retained static prop placements, ready for future assets.
 //!   Placements are loaded and saved but are not rendered or collidable yet.
+//! - roads XML — spline points and widths, projected onto the terrain.
 //!
 //! Loading is total: [`load_map`] never fails — a missing folder or a bad
 //! file warns in the game log and falls back to the built-in default hills,
@@ -30,9 +32,11 @@ use crate::terrain::{
 
 pub mod heightmap;
 pub mod objects;
+pub mod roads;
 
 pub use heightmap::{BrushOp, GridHeightSource, HeightGrid, bake_grid, parse_heights_csv};
 pub use objects::{MapObject, kind_color, parse_objects_xml, serialize_objects};
+pub use roads::{Road, parse_roads_xml, serialize_roads};
 
 /// Active map when nothing (or nothing valid) is requested.
 pub const DEFAULT_MAP_ID: &str = "default_hills";
@@ -117,9 +121,12 @@ pub struct MapDef {
     pub density_file: Option<String>,
     /// Objects file referenced by the map.
     pub objects_file: Option<String>,
+    /// Optional road spline data, stored separately from terrain.
+    pub roads_file: Option<String>,
     /// True when an authored grid is actually driving the land.
     pub grid_active: bool,
     pub objects: Vec<MapObject>,
+    pub roads: Vec<Road>,
 }
 
 impl MapDef {
@@ -141,8 +148,10 @@ impl MapDef {
             heightmap_file: None,
             density_file: None,
             objects_file: None,
+            roads_file: None,
             grid_active: false,
             objects: Vec::new(),
+            roads: Vec::new(),
         }
     }
 
@@ -294,8 +303,10 @@ pub fn parse_map_xml(text: &str, id: &str) -> Result<MapDef, String> {
         heightmap_file: file_ref("heightmap"),
         density_file: file_ref("density"),
         objects_file: file_ref("objects"),
+        roads_file: file_ref("roads"),
         grid_active: false, // resolved by the loader below, not the XML
         objects: Vec::new(), // loaded from the objects file below
+        roads: Vec::new(),
     })
 }
 
@@ -354,8 +365,27 @@ pub fn load_map_with_density(
         },
     };
     load_objects(maps_dir, id, &mut def);
+    load_roads(maps_dir, id, &mut def);
     let density = load_density_volume(maps_dir, id, &def);
     (def, heights, density)
+}
+
+fn load_roads(maps_dir: &Path, id: &str, def: &mut MapDef) {
+    let Some(file) = &def.roads_file else { return };
+    let path = maps_dir.join(id).join(file);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let (roads, warnings) = parse_roads_xml(&text);
+            for warning in warnings {
+                crate::logging::warning("maps", &format!("{}: {warning}", path.display()));
+            }
+            def.roads = roads;
+        }
+        Err(error) => crate::logging::warning(
+            "maps",
+            &format!("{}: {error} — no roads loaded", path.display()),
+        ),
+    }
 }
 
 fn load_density_volume(maps_dir: &Path, id: &str, def: &MapDef) -> Option<DensityVolume> {

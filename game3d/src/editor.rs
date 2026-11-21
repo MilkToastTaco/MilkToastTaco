@@ -58,6 +58,8 @@ const UNDO_DEPTH: usize = 25;
 pub struct EditorState {
     pub open: bool,
     pub tool: BrushOp,
+    road_tool: bool,
+    active_road: Option<usize>,
     pub radius: f32,
     pub strength: f32,
     /// Brush target the mouse currently points at (ring cursor + dab spot).
@@ -83,6 +85,8 @@ impl Default for EditorState {
         Self {
             open: false,
             tool: BrushOp::Add,
+            road_tool: false,
+            active_road: None,
             radius: DEFAULT_RADIUS,
             strength: DEFAULT_STRENGTH,
             brush_point: None,
@@ -136,6 +140,7 @@ pub struct UndoStack {
 #[derive(Default)]
 struct UndoStroke {
     grid: Option<crate::maps::HeightGrid>,
+    roads: Option<Vec<crate::maps::Road>>,
     density_samples: Vec<(Vec3, f32)>,
     seen_samples: HashSet<[u32; 3]>,
     mesh_chunks: Vec<IVec2>,
@@ -187,6 +192,14 @@ impl UndoStack {
 
     fn pop(&mut self) -> Option<UndoStroke> {
         self.strokes.pop()
+    }
+
+    fn record_roads(&mut self, roads: &[crate::maps::Road]) {
+        self.finish();
+        if self.strokes.len() >= UNDO_DEPTH {
+            self.strokes.remove(0);
+        }
+        self.strokes.push(UndoStroke { roads: Some(roads.to_vec()), ..default() });
     }
 }
 
@@ -296,6 +309,7 @@ impl Plugin for EditorPlugin {
                     crate::vehicle::interact_vehicle,
                     toggle_editor,
                     sculpt_system,
+                    road_point_system,
                     orbit_camera_system,
                     draw_brush_marker,
                     undo_system,
@@ -435,6 +449,13 @@ fn sculpt_system(
             })
     };
     let holding = mouse.pressed(MouseButton::Left);
+    if state.road_tool {
+        if state.sculpting {
+            undo.finish();
+            state.sculpting = false;
+        }
+        return;
+    }
     if !holding {
         if state.sculpting {
             undo.finish();
@@ -530,6 +551,46 @@ fn sculpt_system(
     let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius + halo);
     undo.record_mesh_chunks(&dirty);
     state.queue_mesh_chunks(&dirty);
+}
+
+// Each click appends a control point; finishing starts a separate spline.
+fn road_point_system(
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut state: ResMut<EditorState>,
+    mut def: ResMut<MapDef>,
+    mut undo: ResMut<UndoStack>,
+) {
+    if !state.open || !state.road_tool || !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let Some(point) = state.brush_point else { return };
+    let road_index = state.active_road.filter(|&index| index < def.roads.len());
+    if let Some(index) = road_index {
+        let road = &def.roads[index];
+        if road.points.len() >= crate::maps::roads::MAX_ROAD_POINTS {
+            state.status = "This road has reached its point limit.".to_string();
+            return;
+        }
+        if road.points.last().is_some_and(|last| last.distance_squared(point.xz()) < 0.01) {
+            state.status = "Place the next point farther away.".to_string();
+            return;
+        }
+    } else if def.roads.len() >= crate::maps::roads::MAX_ROADS {
+        state.status = "This map has reached its road limit.".to_string();
+        return;
+    }
+    undo.record_roads(&def.roads);
+    let index = match road_index {
+        Some(index) => index,
+        None => {
+            def.roads.push(crate::maps::Road::default());
+            let index = def.roads.len() - 1;
+            state.active_road = Some(index);
+            index
+        }
+    };
+    def.roads[index].points.push(point.xz());
+    state.status = format!("Road: {} point(s). Click to add more.", def.roads[index].points.len());
 }
 
 // Extract meshes on worker threads. A tile edited during a build stays queued
@@ -716,8 +777,30 @@ fn orbit_camera_system(
 // Brush ring cursor: a ground-plane cross at the brush point, sized to the
 // brush radius and tinted per tool (gizmo lines — zero API risk, always
 // visible against the paint).
-fn draw_brush_marker(state: Res<EditorState>, mut gizmos: Gizmos) {
+fn draw_brush_marker(
+    state: Res<EditorState>,
+    def: Res<MapDef>,
+    volume: Res<DensityVolume>,
+    mut gizmos: Gizmos,
+) {
     if !state.open {
+        return;
+    }
+    if state.road_tool {
+        if let Some(road) = state.active_road.and_then(|index| def.roads.get(index)) {
+            for point in &road.points {
+                if let Some(height) = volume.surface_height(point.x, point.y) {
+                    let p = Vec3::new(point.x, height + 0.2, point.y);
+                    gizmos.line(p - Vec3::X * 0.35, p + Vec3::X * 0.35, Color::WHITE);
+                    gizmos.line(p - Vec3::Z * 0.35, p + Vec3::Z * 0.35, Color::WHITE);
+                }
+            }
+        }
+        if let Some(point) = state.brush_point {
+            let p = point + Vec3::Y * 0.15;
+            gizmos.line(p - Vec3::X * 0.5, p + Vec3::X * 0.5, Color::WHITE);
+            gizmos.line(p - Vec3::Z * 0.5, p + Vec3::Z * 0.5, Color::WHITE);
+        }
         return;
     }
     let Some(point) = state.brush_point else {
@@ -747,6 +830,7 @@ fn undo_system(
     mut heights: ResMut<TerrainHeights>,
     mut volume: ResMut<DensityVolume>,
     mut undo: ResMut<UndoStack>,
+    mut def: ResMut<MapDef>,
 ) {
     if !state.open {
         return;
@@ -765,6 +849,14 @@ fn undo_system(
     let Some(stroke) = undo.pop() else {
         return;
     };
+    if let Some(roads) = stroke.roads {
+        def.roads = roads;
+        if state.active_road.is_some_and(|index| index >= def.roads.len()) {
+            state.active_road = None;
+        }
+        state.status = "Undid the last road point.".to_string();
+        return;
+    }
     crate::logging::note("world_editor", "Undid the last terrain sculpt stroke");
     if let Some(grid) = stroke.grid {
         heights.kind = HeightsKind::Grid(grid);
@@ -826,6 +918,9 @@ fn serialize_map_xml(
     if let Some(file) = objects {
         out.push_str(&format!("    <objects file=\"{}\" />\n", file));
     }
+    if !def.roads.is_empty() {
+        out.push_str("    <roads file=\"roads.xml\" />\n");
+    }
     out.push_str("</map>\n");
     out
 }
@@ -860,6 +955,10 @@ fn save_as_new(
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
     let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
+    if !def.roads.is_empty() {
+        atomic_write(&dir.join("roads.xml"), &crate::maps::serialize_roads(&def.roads))
+            .map_err(|e| format!("roads.xml failed: {}", e))?;
+    }
     atomic_write(
         &dir.join("map.xml"),
         &serialize_map_xml(
@@ -906,6 +1005,10 @@ fn overwrite_map(
     let dir = maps_dir.join(&def.id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
     let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
+    if !def.roads.is_empty() {
+        atomic_write(&dir.join("roads.xml"), &crate::maps::serialize_roads(&def.roads))
+            .map_err(|e| format!("roads.xml failed: {}", e))?;
+    }
     atomic_write(
         &dir.join("map.xml"),
         &serialize_map_xml(
@@ -939,6 +1042,7 @@ fn overwrite_map(
     def.heightmap_file = Some("heights.csv".to_string());
     def.density_file = Some("density.bin".to_string());
     def.objects_file = objects_file.map(|s| s.to_string());
+    def.roads_file = (!def.roads.is_empty()).then(|| "roads.xml".to_string());
     def.grid_active = true;
     Ok(format!("Overwrote '{}' (now v{})!", def.id, def.version))
 }
@@ -971,41 +1075,72 @@ fn editor_panel(
             if heights.is_noise() { "noise land" } else { "authored land" },
         ));
         ui.separator();
-        ui.label("Brush:");
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut state.tool, BrushOp::Add, "Add")
-                .on_hover_text("Add solid terrain in a 3D sphere.");
-            ui.selectable_value(&mut state.tool, BrushOp::Carve, "Carve")
-                .on_hover_text("Remove solid terrain in a 3D sphere, including caves.");
-            ui.selectable_value(&mut state.tool, BrushOp::Raise, "Raise")
-                .on_hover_text("Push terrain upward.");
-            ui.selectable_value(&mut state.tool, BrushOp::Lower, "Lower")
-                .on_hover_text("Push terrain downward.");
-            ui.selectable_value(&mut state.tool, BrushOp::Flatten, "Flatten")
-                .on_hover_text("Ease terrain toward the height under the brush centre.");
-            ui.selectable_value(&mut state.tool, BrushOp::Smooth, "Smooth")
-                .on_hover_text("Blend terrain toward its local neighbourhood average.");
-            ui.selectable_value(&mut state.tool, BrushOp::Roughen, "Roughen")
-                .on_hover_text("Add repeatable, noisy terrain detail.");
-        });
-        let (brush_name, brush_help) = match state.tool {
-            BrushOp::Add => ("Add", "Adds solid terrain in a 3D sphere."),
-            BrushOp::Carve => ("Carve", "Removes solid terrain in a 3D sphere."),
-            BrushOp::Raise => ("Raise", "Pushes terrain upward."),
-            BrushOp::Lower => ("Lower", "Pushes terrain downward."),
-            BrushOp::Flatten => ("Flatten", "Eases terrain toward the brush-centre height."),
-            BrushOp::Smooth => ("Smooth", "Blends terrain toward its local average."),
-            BrushOp::Roughen => ("Roughen", "Adds deterministic noise; the same stroke is repeatable."),
-        };
-        ui.label(
-            egui::RichText::new(format!("Active brush: {brush_name} — {brush_help}"))
-                .strong()
-                .small(),
-        );
         ui.horizontal(|ui| {
-            ui.add(egui::Slider::new(&mut state.radius, 1.0..=15.0).text("Radius"));
-            ui.add(egui::Slider::new(&mut state.strength, 0.2..=8.0).text("Strength"));
+            ui.selectable_value(&mut state.road_tool, false, "Terrain");
+            ui.selectable_value(&mut state.road_tool, true, "Roads");
         });
+        if state.road_tool {
+            ui.label("Click on the terrain to add road points.");
+            ui.label(format!("{} road(s)", def.roads.len()));
+            egui::ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
+                for (index, road) in def.roads.iter().enumerate() {
+                    if ui.selectable_label(
+                        state.active_road == Some(index),
+                        format!("Road {} ({} points)", index + 1, road.points.len()),
+                    ).clicked() {
+                        state.active_road = Some(index);
+                    }
+                }
+            });
+            if ui.button("Finish road / start another").clicked() {
+                state.active_road = None;
+                state.status = "Click to start a new road.".to_string();
+            }
+            if let Some(index) = state.active_road.filter(|&index| index < def.roads.len()) {
+                if ui.button("Delete selected road").clicked() {
+                    undo.record_roads(&def.roads);
+                    def.roads.remove(index);
+                    state.active_road = None;
+                    state.status = "Road deleted.".to_string();
+                }
+            }
+        } else {
+            ui.label("Brush:");
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut state.tool, BrushOp::Add, "Add")
+                    .on_hover_text("Add solid terrain in a 3D sphere.");
+                ui.selectable_value(&mut state.tool, BrushOp::Carve, "Carve")
+                    .on_hover_text("Remove solid terrain in a 3D sphere, including caves.");
+                ui.selectable_value(&mut state.tool, BrushOp::Raise, "Raise")
+                    .on_hover_text("Push terrain upward.");
+                ui.selectable_value(&mut state.tool, BrushOp::Lower, "Lower")
+                    .on_hover_text("Push terrain downward.");
+                ui.selectable_value(&mut state.tool, BrushOp::Flatten, "Flatten")
+                    .on_hover_text("Ease terrain toward the height under the brush centre.");
+                ui.selectable_value(&mut state.tool, BrushOp::Smooth, "Smooth")
+                    .on_hover_text("Blend terrain toward its local neighbourhood average.");
+                ui.selectable_value(&mut state.tool, BrushOp::Roughen, "Roughen")
+                    .on_hover_text("Add repeatable, noisy terrain detail.");
+            });
+            let (brush_name, brush_help) = match state.tool {
+                BrushOp::Add => ("Add", "Adds solid terrain in a 3D sphere."),
+                BrushOp::Carve => ("Carve", "Removes solid terrain in a 3D sphere."),
+                BrushOp::Raise => ("Raise", "Pushes terrain upward."),
+                BrushOp::Lower => ("Lower", "Pushes terrain downward."),
+                BrushOp::Flatten => ("Flatten", "Eases terrain toward the brush-centre height."),
+                BrushOp::Smooth => ("Smooth", "Blends terrain toward its local average."),
+                BrushOp::Roughen => ("Roughen", "Adds deterministic noise; the same stroke is repeatable."),
+            };
+            ui.label(
+                egui::RichText::new(format!("Active brush: {brush_name} — {brush_help}"))
+                    .strong()
+                    .small(),
+            );
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut state.radius, 1.0..=15.0).text("Radius"));
+                ui.add(egui::Slider::new(&mut state.strength, 0.2..=8.0).text("Strength"));
+            });
+        }
         ui.horizontal(|ui| {
             // Undo pops through the panel too (same stack as Ctrl+Z).
             ui.label(format!("Undo: {} stroke{}", undo.strokes.len(), if undo.strokes.len() == 1 { "" } else { "s" }));
@@ -1037,6 +1172,7 @@ fn editor_panel(
                             def.version = 1;
                             def.heightmap_file = Some("heights.csv".to_string());
                             def.density_file = Some("density.bin".to_string());
+                            def.roads_file = (!def.roads.is_empty()).then(|| "roads.xml".to_string());
                             if !def.objects.is_empty() {
                                 def.objects_file = Some("objects.xml".to_string());
                             }
@@ -1089,7 +1225,7 @@ fn editor_panel(
         ui.separator();
         ui.label(
             egui::RichText::new(
-                "LMB sculpt · Add/Carve edit a 3D volume · RMB orbit · wheel zoom · WASD pan · Ctrl+Z undo · E/Esc close",
+                "LMB sculpt or add road points · RMB orbit · wheel zoom · WASD pan · Ctrl+Z undo · F2/Esc close",
             )
             .small()
             .weak(),
@@ -1123,6 +1259,37 @@ mod tests {
         assert!(!editor_toggle_requested(&keys, true, false, false));
         assert!(!editor_toggle_requested(&keys, false, true, false));
         assert!(!editor_toggle_requested(&keys, false, false, true));
+    }
+
+    #[test]
+    fn road_clicks_create_separate_splines_and_undo_snapshots() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<UndoStack>()
+            .insert_resource(EditorState {
+                open: true,
+                road_tool: true,
+                brush_point: Some(Vec3::new(1.0, 2.0, 3.0)),
+                ..default()
+            })
+            .insert_resource(MapDef::builtin("test"))
+            .add_systems(Update, road_point_system);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        assert_eq!(app.world().resource::<MapDef>().roads[0].points, vec![Vec2::new(1.0, 3.0)]);
+        assert!(app.world_mut().resource_mut::<UndoStack>().pop().unwrap().roads.unwrap().is_empty());
+
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        {
+            let mut state = app.world_mut().resource_mut::<EditorState>();
+            state.brush_point = Some(Vec3::new(5.0, 2.0, 3.0));
+            state.active_road = None;
+        }
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.update();
+        assert_eq!(app.world().resource::<MapDef>().roads.len(), 2);
+        assert_eq!(app.world_mut().resource_mut::<UndoStack>().pop().unwrap().roads.unwrap().len(), 1);
     }
     // Down rays hit flat land exactly; sky rays miss.
     #[test]
@@ -1397,6 +1564,10 @@ mod tests {
                 .as_nanos()
         ));
         let mut def = MapDef::builtin("blank");
+        def.roads.push(crate::maps::Road {
+            width: 6.0,
+            points: vec![Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0)],
+        });
         def.chunks = UVec2::ONE;
         def.chunk_size = 2.0;
         def.resolution = 2;
@@ -1424,9 +1595,31 @@ mod tests {
             &FlatHeightSource { height: 0.0 },
         )
         .unwrap();
-        let (loaded_def, _, loaded_volume) = crate::maps::load_map_with_density(&root, "carved");
+        let (mut loaded_def, _, loaded_volume) = crate::maps::load_map_with_density(&root, "carved");
         assert_eq!(loaded_def.density_file.as_deref(), Some("density.bin"));
-        assert_eq!(loaded_volume, Some(volume));
+        assert_eq!(loaded_def.roads_file.as_deref(), Some("roads.xml"));
+        assert_eq!(loaded_def.roads, def.roads);
+        assert_eq!(loaded_volume.as_ref(), Some(&volume));
+        loaded_def.roads[0].points.push(Vec2::new(1.0, 1.0));
+        overwrite_map(
+            &root,
+            &mut loaded_def,
+            &grid,
+            &volume,
+            &FlatHeightSource { height: 0.0 },
+        ).unwrap();
+        let (reloaded, _, _) = crate::maps::load_map_with_density(&root, "carved");
+        assert_eq!(reloaded.roads, loaded_def.roads);
+        loaded_def.roads.clear();
+        overwrite_map(
+            &root,
+            &mut loaded_def,
+            &grid,
+            &volume,
+            &FlatHeightSource { height: 0.0 },
+        ).unwrap();
+        let (reloaded, _, _) = crate::maps::load_map_with_density(&root, "carved");
+        assert!(reloaded.roads.is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -39,6 +39,7 @@ pub mod logging;
 pub mod maps;
 pub mod player;
 pub mod physics;
+pub mod roads;
 pub mod sky;
 pub mod terrain;
 pub mod time_of_day;
@@ -148,6 +149,7 @@ pub fn run() {
             MapsPlugin,
             WorldTerrainPlugin,
             TerrainPlugin,
+            roads::RoadPlugin,
             PlayerPlugin,
             physics::TerrainPhysicsPlugin,
             VehiclePlugin,

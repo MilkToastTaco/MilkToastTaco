@@ -127,6 +127,10 @@
   up to two background tasks extract tile snapshots, and repeat edits are
   coalesced until the newest terrain has been rendered, including after the
   editor closes. Repeated samples and tiles are deduplicated in stroke undo.
+  The Roads tool places spline points with left-click, projects a temporary
+  road texture onto the terrain, and saves roads with the map without
+  modifying the terrain. Select a road to continue it, start another, or
+  delete it; Ctrl+Z also undoes road edits. See `docs/roads_3d.md`.
   Terrain collision is also rebuilt in the background; physics stays paused
   after closing until the outstanding editor changes have caught up.
   `Ctrl+Z` re-meshes only tiles touched by that stroke (25 deep).
