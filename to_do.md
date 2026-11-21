@@ -77,6 +77,9 @@
 - [x] Remove placeholder cubes.
 - [x] Make the change camera button `c` instead of `v`.
 - [x] Add so the player can change the camera in a vehicle, between 'fixed follow cam' (Currrent camera) and 'free follow cam', which allows you to freely rotate the camera around the vehicle, but it will slowly rotate to follow the vehicle from behind if you start driving.
+- [ ] Remove the 'Right Vehicle' button from the vehicle HUD box. Should just have a tip for the keybind itself, not a clickable button.
+- [ ] Add Km/h readout to the vehicle HUD
+
 
 
 
