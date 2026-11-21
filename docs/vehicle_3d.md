@@ -39,6 +39,9 @@ disappear when the game closes. They also work on loaded world chunks.
 maximum opacity and darkening. Missing or invalid settings warn and use
 defaults. Marks are reprojected after terrain edits where the original
 contacted surface remains nearby; storage is bounded for long sessions.
+Track projection uses a cached terrain spatial index so wheel contacts and
+mesh updates only examine nearby triangles. The index is rebuilt when terrain
+meshes change.
 
 The chassis is an Avian dynamic rigid body. Four downward raycasts hit the
 actual terrain and prop colliders; damped, travel-limited springs apply

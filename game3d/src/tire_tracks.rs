@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use avian3d::prelude::{LinearVelocity, PhysicsSystems};
-use bevy::asset::{AssetEvent, AssetEventSystems, RenderAssetUsages};
+use bevy::asset::{AssetEvent, AssetEventSystems, AssetId, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::mesh::{PrimitiveTopology, VertexAttributeValues};
@@ -23,6 +23,159 @@ const MAX_PAGES: usize = 4096;
 const REBUILD_INTERVAL: f64 = 0.15;
 const MAX_REBUILDS_PER_FRAME: usize = 2;
 const SURFACE_OFFSET: f32 = 0.01;
+const INDEX_CELL: f32 = 2.0;
+const MAX_INDEX_CELLS_PER_TRIANGLE: i64 = 64;
+
+#[derive(Clone, Copy)]
+struct SurfaceTriangle {
+    vertices: [SurfaceVertex; 3],
+    rock: [f32; 3],
+}
+
+struct TerrainSurface {
+    mesh: AssetId<Mesh>,
+    transform: Transform,
+    bounds: Option<(Vec2, Vec2)>,
+    bin_size: f32,
+    triangles: Option<Vec<SurfaceTriangle>>,
+    bins: HashMap<IVec2, Vec<usize>>,
+    large: Vec<usize>,
+}
+
+#[derive(Resource, Default)]
+struct SurfaceCache(HashMap<Entity, TerrainSurface>);
+
+impl TerrainSurface {
+    fn new(id: AssetId<Mesh>, mesh: &Mesh, transform: &Transform) -> Result<Self, String> {
+        let points = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|v| v.as_float3())
+            .ok_or("terrain mesh has no positions")?;
+        let bounds = points.iter().fold(None, |bounds: Option<(Vec2, Vec2)>, p| {
+            let p = transform.transform_point(Vec3::from_array(*p)).xz();
+            Some(bounds.map_or((p, p), |(min, max)| (min.min(p), max.max(p))))
+        });
+        Ok(Self {
+            mesh: id,
+            transform: *transform,
+            bounds,
+            bin_size: INDEX_CELL,
+            triangles: None,
+            bins: HashMap::new(),
+            large: Vec::new(),
+        })
+    }
+
+    fn build_index(&mut self, mesh: &Mesh) -> Result<(), String> {
+        if self.triangles.is_some() {
+            return Ok(());
+        }
+        let points = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .and_then(|v| v.as_float3())
+            .ok_or("terrain mesh has no positions")?;
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .and_then(|v| v.as_float3())
+            .ok_or("terrain mesh has no normals")?;
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            return Err("terrain mesh has no surface weights".to_string());
+        };
+        let indices = mesh.indices().ok_or("terrain mesh has no indices")?;
+        if let Some((min, max)) = self.bounds {
+            let size = max - min;
+            let average_area = size.x * size.y / (indices.len() / 3).max(1) as f32;
+            self.bin_size = (average_area.sqrt() * 2.0).max(INDEX_CELL);
+        }
+        let mut indices = indices.iter();
+        let mut triangles = Vec::new();
+        let mut bins: HashMap<IVec2, Vec<usize>> = HashMap::new();
+        let mut large = Vec::new();
+        while let (Some(a), Some(b), Some(c)) = (indices.next(), indices.next(), indices.next()) {
+            let mut vertices = [SurfaceVertex {
+                position: Vec3::ZERO,
+                normal: Vec3::Y,
+            }; 3];
+            let mut rock = [0.0; 3];
+            for (slot, index) in [a, b, c].into_iter().enumerate() {
+                let (Some(point), Some(normal), Some(color)) =
+                    (points.get(index), normals.get(index), colors.get(index))
+                else {
+                    return Err("terrain mesh has an invalid vertex index".to_string());
+                };
+                vertices[slot] = SurfaceVertex {
+                    position: self.transform.transform_point(Vec3::from_array(*point)),
+                    normal: self.transform.rotation * Vec3::from_array(*normal),
+                };
+                rock[slot] = color[3];
+            }
+            let p = vertices.map(|v| v.position);
+            let min = index_cell(
+                p[0].xz().min(p[1].xz()).min(p[2].xz()) - Vec2::splat(0.001),
+                self.bin_size,
+            );
+            let max = index_cell(
+                p[0].xz().max(p[1].xz()).max(p[2].xz()) + Vec2::splat(0.001),
+                self.bin_size,
+            );
+            let width = i64::from(max.x) - i64::from(min.x) + 1;
+            let height = i64::from(max.y) - i64::from(min.y) + 1;
+            let index = triangles.len();
+            triangles.push(SurfaceTriangle { vertices, rock });
+            if width.saturating_mul(height) > MAX_INDEX_CELLS_PER_TRIANGLE {
+                large.push(index);
+            } else {
+                for z in min.y..=max.y {
+                    for x in min.x..=max.x {
+                        bins.entry(IVec2::new(x, z)).or_default().push(index);
+                    }
+                }
+            }
+        }
+        self.triangles = Some(triangles);
+        self.bins = bins;
+        self.large = large;
+        Ok(())
+    }
+
+    fn overlaps(&self, min: Vec2, max: Vec2) -> bool {
+        self.bounds.is_some_and(|(lo, hi)| {
+            hi.x >= min.x && lo.x <= max.x && hi.y >= min.y && lo.y <= max.y
+        })
+    }
+}
+
+fn index_cell(point: Vec2, size: f32) -> IVec2 {
+    (point / size).floor().as_ivec2()
+}
+
+impl SurfaceCache {
+    fn invalidate(&mut self, changed: &HashSet<AssetId<Mesh>>, live: &HashSet<Entity>) -> bool {
+        let before = self.0.len();
+        self.0
+            .retain(|entity, surface| live.contains(entity) && !changed.contains(&surface.mesh));
+        self.0.len() != before
+    }
+
+    fn ensure(
+        &mut self,
+        entity: Entity,
+        id: AssetId<Mesh>,
+        mesh: &Mesh,
+        transform: &Transform,
+    ) -> Result<&mut TerrainSurface, String> {
+        if self
+            .0
+            .get(&entity)
+            .is_none_or(|entry| entry.mesh != id || entry.transform != *transform)
+        {
+            self.0
+                .insert(entity, TerrainSurface::new(id, mesh, transform)?);
+        }
+        Ok(self.0.get_mut(&entity).unwrap())
+    }
+}
 
 #[derive(Resource, Clone)]
 struct TrackConfig {
@@ -137,6 +290,7 @@ impl Plugin for TireTrackPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(TrackConfig::load())
             .init_resource::<TrackState>()
+            .init_resource::<SurfaceCache>()
             .add_systems(Startup, initialise_road_exclusions)
             .add_systems(Update, refresh_road_exclusions)
             .add_systems(
@@ -257,6 +411,7 @@ fn record_contacts(
     editor: Res<EditorState>,
     config: Res<TrackConfig>,
     mut tracks: ResMut<TrackState>,
+    mut surfaces: ResMut<SurfaceCache>,
     vehicles: Query<(Entity, &VehicleState, &LinearVelocity), With<Vehicle>>,
     terrain: Query<(&Mesh3d, &Transform), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
     meshes: Res<Assets<Mesh>>,
@@ -274,9 +429,19 @@ fn record_contacts(
                 Some(contact) if velocity.0.xz().length_squared() > 0.01 => {
                     if let Ok((handle, transform)) = terrain.get(contact.entity) {
                         if let Some(mesh) = meshes.get(&handle.0) {
-                            if soft_surface_at(mesh, transform, contact.point) {
-                                advance_track(&mut tracks, &config, key, contact.point);
-                                continue;
+                            let surface = surfaces
+                                .ensure(contact.entity, handle.0.id(), mesh, transform)
+                                .and_then(|surface| {
+                                    surface.build_index(mesh)?;
+                                    Ok(soft_surface_at(surface, contact.point))
+                                });
+                            match surface {
+                                Ok(true) => {
+                                    advance_track(&mut tracks, &config, key, contact.point);
+                                    continue;
+                                }
+                                Ok(false) => {}
+                                Err(error) => crate::logging::warning("tire_tracks", &error),
                             }
                         } else {
                             crate::logging::warning(
@@ -301,35 +466,19 @@ fn cross(a: Vec2, b: Vec2) -> f32 {
 }
 
 // Terrain colours hold the same surface blend weights used by its shader.
-fn soft_surface_at(mesh: &Mesh, transform: &Transform, point: Vec3) -> bool {
-    let Some(points) = mesh
-        .attribute(Mesh::ATTRIBUTE_POSITION)
-        .and_then(|v| v.as_float3())
-    else {
-        crate::logging::warning("tire_tracks", "Contact terrain has no positions");
+fn soft_surface_at(surface: &TerrainSurface, point: Vec3) -> bool {
+    let Some(triangles) = &surface.triangles else {
         return false;
     };
-    let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-    else {
-        crate::logging::warning("tire_tracks", "Contact terrain has no surface weights");
-        return false;
-    };
-    let Some(indices) = mesh.indices() else {
-        crate::logging::warning("tire_tracks", "Contact terrain has no indices");
-        return false;
-    };
-    let mut indices = indices.iter();
-    while let (Some(a), Some(b), Some(c)) = (indices.next(), indices.next(), indices.next()) {
-        let indices = [a, b, c];
-        let Some((&a, &b, &c)) = points
-            .get(indices[0])
-            .zip(points.get(indices[1]))
-            .zip(points.get(indices[2]))
-            .map(|((a, b), c)| (a, b, c))
-        else {
-            continue;
-        };
-        let triangle = [a, b, c].map(|p| transform.transform_point(Vec3::from_array(p)));
+    let indices = surface
+        .bins
+        .get(&index_cell(point.xz(), surface.bin_size))
+        .into_iter()
+        .flatten()
+        .chain(&surface.large);
+    for &index in indices {
+        let surface_triangle = triangles[index];
+        let triangle = surface_triangle.vertices.map(|v| v.position);
         let min = triangle[0].xz().min(triangle[1].xz()).min(triangle[2].xz());
         let max = triangle[0].xz().max(triangle[1].xz()).max(triangle[2].xz());
         if point.x < min.x - 0.001
@@ -350,15 +499,9 @@ fn soft_surface_at(mesh: &Mesh, transform: &Transform, point: Vec3) -> bool {
         if (height - point.y).abs() > 0.05 {
             continue;
         }
-        let Some((&ca, &cb, &cc)) = colors
-            .get(indices[0])
-            .zip(colors.get(indices[1]))
-            .zip(colors.get(indices[2]))
-            .map(|((a, b), c)| (a, b, c))
-        else {
-            continue;
-        };
-        let rock = weights[0] * ca[3] + weights[1] * cb[3] + weights[2] * cc[3];
+        let rock = weights[0] * surface_triangle.rock[0]
+            + weights[1] * surface_triangle.rock[1]
+            + weights[2] * surface_triangle.rock[2];
         return rock < 0.55;
     }
     false
@@ -382,7 +525,7 @@ fn build_track_mesh(
     page_coord: IVec2,
     page: &TrackPage,
     config: &TrackConfig,
-    terrain: &[(&Mesh, &Transform)],
+    terrain: &[&TerrainSurface],
 ) -> Result<Mesh, String> {
     let mut positions = Vec::<[f32; 3]>::new();
     let mut normals = Vec::<[f32; 3]>::new();
@@ -390,58 +533,24 @@ fn build_track_mesh(
     let mut colors = Vec::<[f32; 4]>::new();
     let page_min = page_coord * PAGE_CELLS;
     let page_max = page_min + IVec2::splat(PAGE_CELLS - 1);
-    for (mesh, transform) in terrain {
-        let points = mesh
-            .attribute(Mesh::ATTRIBUTE_POSITION)
-            .and_then(|v| v.as_float3())
-            .ok_or("terrain mesh has no positions")?;
-        let mesh_normals = mesh
-            .attribute(Mesh::ATTRIBUTE_NORMAL)
-            .and_then(|v| v.as_float3())
-            .ok_or("terrain mesh has no normals")?;
-        let Some(VertexAttributeValues::Float32x4(mesh_colors)) =
-            mesh.attribute(Mesh::ATTRIBUTE_COLOR)
-        else {
-            return Err("terrain mesh has no surface weights".to_string());
-        };
-        let mut indices = mesh.indices().ok_or("terrain mesh has no indices")?.iter();
-        let page_world_min = page_min.as_vec2() * CELL;
-        let page_world_max = (page_max.as_vec2() + Vec2::ONE) * CELL;
-        // Terrain tiles may use local coordinates (persistent world mode).
-        let bounds = points.iter().fold(None, |bounds: Option<(Vec2, Vec2)>, p| {
-            let p = transform.transform_point(Vec3::from_array(*p)).xz();
-            Some(bounds.map_or((p, p), |(min, max)| (min.min(p), max.max(p))))
-        });
-        if let Some((min, max)) = bounds {
-            if max.x < page_world_min.x
-                || min.x > page_world_max.x
-                || max.y < page_world_min.y
-                || min.y > page_world_max.y
-            {
-                continue;
+    for surface in terrain {
+        let triangles = surface
+            .triangles
+            .as_ref()
+            .ok_or("terrain index unavailable")?;
+        let bin_min = index_cell(page_min.as_vec2() * CELL, surface.bin_size);
+        let bin_max = index_cell((page_max.as_vec2() + Vec2::ONE) * CELL, surface.bin_size);
+        let mut candidates: HashSet<usize> = surface.large.iter().copied().collect();
+        for z in bin_min.y..=bin_max.y {
+            for x in bin_min.x..=bin_max.x {
+                if let Some(indices) = surface.bins.get(&IVec2::new(x, z)) {
+                    candidates.extend(indices);
+                }
             }
         }
-        while let (Some(a), Some(b), Some(c)) = (indices.next(), indices.next(), indices.next()) {
-            let indices = [a, b, c];
-            let mut triangle = [SurfaceVertex {
-                position: Vec3::ZERO,
-                normal: Vec3::Y,
-            }; 3];
-            let mut rock = [0.0; 3];
-            for (slot, &index) in indices.iter().enumerate() {
-                let (Some(point), Some(normal), Some(color)) = (
-                    points.get(index),
-                    mesh_normals.get(index),
-                    mesh_colors.get(index),
-                ) else {
-                    return Err("terrain mesh has an invalid vertex index".to_string());
-                };
-                triangle[slot] = SurfaceVertex {
-                    position: transform.transform_point(Vec3::from_array(*point)),
-                    normal: transform.rotation * Vec3::from_array(*normal),
-                };
-                rock[slot] = color[3];
-            }
+        for index in candidates {
+            let triangle = triangles[index].vertices;
+            let rock = triangles[index].rock;
             let p = triangle.map(|v| v.position);
             if (p[1] - p[0]).cross(p[2] - p[0]).y <= 1e-8 {
                 continue;
@@ -538,18 +647,34 @@ fn render_tracks(
     time: Res<Time>,
     config: Res<TrackConfig>,
     mut tracks: ResMut<TrackState>,
-    terrain: Query<(&Mesh3d, &Transform), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
+    mut surfaces: ResMut<SurfaceCache>,
+    terrain: Query<
+        (Entity, &Mesh3d, &Transform),
+        Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>,
+    >,
     mut events: MessageReader<AssetEvent<Mesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     assets: Res<AssetServer>,
 ) {
-    let mut terrain_changed = false;
+    let mut changed_assets = HashSet::new();
     for event in events.read() {
         if let AssetEvent::Added { id } | AssetEvent::Modified { id } | AssetEvent::Removed { id } =
             event
         {
-            terrain_changed |= terrain.iter().any(|(handle, _)| handle.0.id() == *id);
+            changed_assets.insert(*id);
+        }
+    }
+    let live: HashSet<_> = terrain.iter().map(|(entity, _, _)| entity).collect();
+    let mut terrain_changed = surfaces.invalidate(&changed_assets, &live);
+    for (entity, handle, transform) in &terrain {
+        let changed_transform = surfaces
+            .0
+            .get(&entity)
+            .is_some_and(|entry| entry.transform != *transform || entry.mesh != handle.0.id());
+        if changed_assets.contains(&handle.0.id()) || changed_transform {
+            terrain_changed = true;
+            surfaces.0.remove(&entity);
         }
     }
 
@@ -591,17 +716,40 @@ fn render_tracks(
         .collect();
     selected.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
     for (coord, _) in selected.into_iter().take(MAX_REBUILDS_PER_FRAME) {
-        let sources: Vec<_> = terrain
-            .iter()
-            .filter_map(|(handle, transform)| meshes.get(&handle.0).map(|mesh| (mesh, transform)))
-            .collect();
-        if sources.len() != terrain.iter().count() {
-            crate::logging::warning(
-                "tire_tracks",
-                "Terrain mesh unavailable; track rebuild deferred",
-            );
+        let min = (coord * PAGE_CELLS).as_vec2() * CELL;
+        let max = min + Vec2::splat(PAGE_CELLS as f32 * CELL);
+        let mut source_ids = Vec::new();
+        let mut unavailable = false;
+        for (entity, handle, transform) in &terrain {
+            let Some(mesh) = meshes.get(&handle.0) else {
+                crate::logging::warning(
+                    "tire_tracks",
+                    "Terrain mesh unavailable; track rebuild deferred",
+                );
+                unavailable = true;
+                break;
+            };
+            match surfaces.ensure(entity, handle.0.id(), mesh, transform) {
+                Ok(surface) if surface.overlaps(min, max) => {
+                    if let Err(error) = surface.build_index(mesh) {
+                        crate::logging::error("tire_tracks", &error);
+                        unavailable = true;
+                        break;
+                    }
+                    source_ids.push(entity);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    crate::logging::error("tire_tracks", &error);
+                    unavailable = true;
+                    break;
+                }
+            }
+        }
+        if unavailable {
             continue;
         }
+        let sources: Vec<_> = source_ids.iter().map(|id| &surfaces.0[id]).collect();
         let result = build_track_mesh(coord, &tracks.pages[&coord], &config, &sources);
         let mesh = match result {
             Ok(mesh) => mesh,
@@ -651,6 +799,7 @@ pub(crate) fn install_driving_test_tracks(app: &mut App) {
         ],
     );
     ground.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0, 1.0, 0.0, 0.0]; 4]);
+    ground.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4]);
     ground.insert_indices(Indices::U32(vec![0, 2, 1, 1, 2, 3]));
     let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(ground);
     app.world_mut().spawn((
@@ -661,6 +810,7 @@ pub(crate) fn install_driving_test_tracks(app: &mut App) {
         Transform::from_xyz(0.0, -0.5, 0.0),
     ));
     app.init_resource::<TrackState>()
+        .init_resource::<SurfaceCache>()
         .insert_resource(TrackConfig::default())
         .add_systems(
             FixedPostUpdate,
@@ -707,6 +857,12 @@ mod tests {
 
     fn track_strength(tracks: &TrackState, cell: IVec2) -> f32 {
         tracks.pages[&page_for(cell)].cells[&cell][0].strength
+    }
+
+    fn indexed(mesh: &Mesh, transform: &Transform) -> TerrainSurface {
+        let mut surface = TerrainSurface::new(AssetId::default(), mesh, transform).unwrap();
+        surface.build_index(mesh).unwrap();
+        surface
     }
 
     #[test]
@@ -783,9 +939,11 @@ mod tests {
         let soft = terrain(0.0, [0.0, 1.0, 0.0, 1.0]);
         let rock = terrain(1.0, [0.0, 1.0, 0.0, 1.0]);
         let point = Vec3::new(10.25, 4.25, -1.75);
-        assert!(soft_surface_at(&soft, &transform, point));
-        assert!(!soft_surface_at(&rock, &transform, point));
-        assert!(!soft_surface_at(&soft, &transform, point + Vec3::Y * 2.0));
+        let soft = indexed(&soft, &transform);
+        let rock = indexed(&rock, &transform);
+        assert!(soft_surface_at(&soft, point));
+        assert!(!soft_surface_at(&rock, point));
+        assert!(!soft_surface_at(&soft, point + Vec3::Y * 2.0));
     }
 
     #[test]
@@ -800,13 +958,9 @@ mod tests {
         let source = terrain(0.0, [0.0, 1.0, 0.0, 1.0]);
         let lower = Transform::from_xyz(10.0, 4.0, -2.0);
         let upper = Transform::from_xyz(10.0, 9.0, -2.0);
-        let mesh = build_track_mesh(
-            coord,
-            page,
-            &config,
-            &[(&source, &lower), (&source, &upper)],
-        )
-        .unwrap();
+        let lower = indexed(&source, &lower);
+        let upper = indexed(&source, &upper);
+        let mesh = build_track_mesh(coord, page, &config, &[&lower, &upper]).unwrap();
         let positions = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
             .unwrap()
@@ -827,11 +981,12 @@ mod tests {
         let mut tracks = TrackState::default();
         stamp(&mut tracks, &config, Vec3::new(0.125, 0.0, 0.125), 0.5);
         let source = terrain(1.0, [0.0; 4]);
+        let source = indexed(&source, &Transform::IDENTITY);
         let mesh = build_track_mesh(
             IVec2::ZERO,
             &tracks.pages[&IVec2::ZERO],
             &config,
-            &[(&source, &Transform::IDENTITY)],
+            &[&source],
         )
         .unwrap();
         let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
@@ -840,5 +995,100 @@ mod tests {
         };
         assert!(!colors.is_empty());
         assert!(colors.iter().all(|color| color[3] == 0.0));
+    }
+
+    #[test]
+    fn dense_terrain_indexes_only_nearby_triangles() {
+        use crate::terrain::{
+            height_source::FlatHeightSource, mesh::build_chunk_mesh, TerrainConfig,
+        };
+        let config = TerrainConfig::default();
+        let mesh = build_chunk_mesh(&config, &FlatHeightSource { height: 1.0 }, IVec2::new(2, 2));
+        let surface = indexed(&mesh, &Transform::IDENTITY);
+        let total = surface.triangles.as_ref().unwrap().len();
+        let point = Vec3::new(0.1, 1.0, 0.1);
+        let candidates = surface
+            .bins
+            .get(&index_cell(point.xz(), surface.bin_size))
+            .map_or(0, Vec::len)
+            + surface.large.len();
+        assert!(soft_surface_at(&surface, point));
+        assert!(
+            candidates < total / 10,
+            "{candidates} candidates for {total} triangles"
+        );
+    }
+
+    #[test]
+    fn cache_replaces_index_for_new_mesh_or_transform() {
+        let mesh = terrain(0.0, [0.0; 4]);
+        let entity = Entity::from_raw_u32(1).unwrap();
+        let mut cache = SurfaceCache::default();
+        let id = AssetId::default();
+        cache
+            .ensure(entity, id, &mesh, &Transform::IDENTITY)
+            .unwrap()
+            .build_index(&mesh)
+            .unwrap();
+        assert!(soft_surface_at(
+            &cache.0[&entity],
+            Vec3::new(0.25, 0.0, 0.25)
+        ));
+        let moved = Transform::from_xyz(-10.0, 5.0, 4.0);
+        let entry = cache.ensure(entity, id, &mesh, &moved).unwrap();
+        assert!(entry.triangles.is_none());
+        entry.build_index(&mesh).unwrap();
+        assert!(soft_surface_at(entry, Vec3::new(-9.75, 5.0, 4.25)));
+        assert!(!soft_surface_at(entry, Vec3::new(0.25, 0.0, 0.25)));
+    }
+
+    #[test]
+    fn changed_and_removed_terrain_invalidates_cached_index() {
+        let soft = terrain(0.0, [0.0; 4]);
+        let rock = terrain(1.0, [0.0; 4]);
+        let entity = Entity::from_raw_u32(1).unwrap();
+        let id = AssetId::default();
+        let mut cache = SurfaceCache::default();
+        cache
+            .ensure(entity, id, &soft, &Transform::IDENTITY)
+            .unwrap()
+            .build_index(&soft)
+            .unwrap();
+        let live = HashSet::from([entity]);
+        assert!(cache.invalidate(&HashSet::from([id]), &live));
+        let entry = cache
+            .ensure(entity, id, &rock, &Transform::IDENTITY)
+            .unwrap();
+        entry.build_index(&rock).unwrap();
+        assert!(!soft_surface_at(entry, Vec3::new(0.25, 0.0, 0.25)));
+        assert!(cache.invalidate(&HashSet::new(), &HashSet::new()));
+        assert!(cache.0.is_empty());
+    }
+
+    #[test]
+    fn oversized_triangles_and_bin_boundaries_remain_queryable() {
+        let mut points = vec![[0.0, 0.0, 0.0], [100.1, 0.0, 100.0], [100.0, 0.0, 100.0]];
+        let mut indices = vec![0, 1, 2];
+        for _ in 0..2000 {
+            let first = points.len() as u32;
+            points.extend([[2.0, 0.0, 0.0], [2.0, 0.0, 1.0], [3.0, 0.0, 0.0]]);
+            indices.extend([first, first + 1, first + 2]);
+        }
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; points.len()]);
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_COLOR,
+            vec![[0.0, 1.0, 0.0, 0.0]; points.len()],
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, points);
+        mesh.insert_indices(Indices::U32(indices));
+        let surface = indexed(&mesh, &Transform::IDENTITY);
+        assert_eq!(surface.large.len(), 1);
+        assert!(soft_surface_at(&surface, Vec3::new(50.025, 0.0, 50.0)));
+        let boundary = indexed(&terrain(0.0, [0.0; 4]), &Transform::from_xyz(2.0, 0.0, 0.0));
+        assert!(soft_surface_at(&boundary, Vec3::new(1.9999, 0.0, 0.25)));
     }
 }
