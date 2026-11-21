@@ -4,7 +4,7 @@
   button spawns `target/{debug,release}/mtt_game3d(.exe)` with no args
   (it takes none yet; shows a friendly status if the binary isn't built).
 - Or run directly: `cargo run -p mtt_game3d`
-- Current state is an experimental 3D game: a warm spinning cube and walker
+- Current state is an experimental 3D game: a walker
   over rolling hills, with Bevy's physically based Earth atmosphere, a moving
   shadow-casting sun, and ambient light that changes from day through twilight
   to night. Press `L` for the Lighting panel to set the time, pause or resume

@@ -67,7 +67,7 @@ pub(crate) const BODY_LENGTH: f32 = 1.0;
 pub(crate) const STAND_OFFSET: f32 = BODY_LENGTH * 0.5 + BODY_RADIUS;
 // Keep this far from the world edge so you can't leave the land.
 const EDGE_MARGIN: f32 = 1.0;
-// Player paint: bright blue (reads against green hills + orange cube).
+// Player paint: bright blue against the green hills.
 const BODY_COLOR: Color = Color::srgb(0.2, 0.5, 1.0);
 
 /// Marker on the walker body.

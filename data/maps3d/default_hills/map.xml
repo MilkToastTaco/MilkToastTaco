@@ -4,7 +4,7 @@
 <!-- No <heightmap> here on purpose: this map grows from seeded noise. -->
 <!-- Add <heightmap file="heights.csv" /> + the CSV to hand-author it. -->
 <map id="default_hills" name="Default Hills" author="MTT Team" version="1">
-    <description>Rolling starter hills around the old demo cube. Press T to regrow them!</description>
+    <description>Rolling starter hills. Press T to regrow them!</description>
     <chunks x="5" y="5" />
     <chunk_size>20.0</chunk_size>
     <resolution>64</resolution>
