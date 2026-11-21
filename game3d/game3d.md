@@ -9,6 +9,7 @@
   shadow-casting sun, and ambient light that changes from day through twilight
   to night. Press `L` for the Lighting panel to set the time, pause or resume
   the cycle, and choose how long an in-game day lasts.
+- A live, smoothed frames-per-second counter appears in the top-right corner.
 - `src/time_of_day.rs` owns the independent `TimeOfDay` resource and clock
   plugin. Sky and future systems can read the clock without depending on the
   atmosphere or lighting implementation.

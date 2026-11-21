@@ -15,9 +15,10 @@
 //! [`editor`] opens an in-game sculpt panel over the top of it all.
 
 use avian3d::prelude::PhysicsPlugins;
+use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::EguiPlugin;
+use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use std::path::{Path, PathBuf};
 
 use editor::{EditorPlugin, EditorState};
@@ -75,6 +76,39 @@ fn quit_on_esc(
             exit.write(AppExit::Success);
         }
     }
+}
+
+fn fps_label(fps: Option<f64>) -> String {
+    match fps {
+        Some(value) if value.is_finite() && value > 0.0 => format!("FPS: {value:.0}"),
+        _ => "FPS: --".to_string(),
+    }
+}
+
+fn fps_overlay(mut contexts: EguiContexts, diagnostics: Res<DiagnosticsStore>) {
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    let fps = diagnostics
+        .get(&FrameTimeDiagnosticsPlugin::FPS)
+        .and_then(|diagnostic| diagnostic.smoothed());
+    egui::Area::new("mtt_game3d_fps".into())
+        .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_black_alpha(170))
+                .corner_radius(4)
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(fps_label(fps)).color(egui::Color32::WHITE),
+                        )
+                        .extend(),
+                    );
+                });
+        });
 }
 
 // Bevy resolves relative asset directories from the executable, not the CWD.
@@ -163,7 +197,12 @@ pub fn run() {
             TimeOfDayPlugin,
             SkyPlugin,
         ))
-        .add_plugins((EguiPlugin::default(), EditorPlugin))
+        .add_plugins((
+            EguiPlugin::default(),
+            EditorPlugin,
+            FrameTimeDiagnosticsPlugin::default(),
+        ))
+        .add_systems(EguiPrimaryContextPass, fps_overlay)
         .add_systems(Update, quit_on_esc)
         .add_systems(Startup, log_game_ready)
         .run();
@@ -176,6 +215,14 @@ fn log_game_ready() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fps_readout_handles_missing_and_invalid_measurements() {
+        assert_eq!(fps_label(None), "FPS: --");
+        assert_eq!(fps_label(Some(f64::NAN)), "FPS: --");
+        assert_eq!(fps_label(Some(0.0)), "FPS: --");
+        assert_eq!(fps_label(Some(59.6)), "FPS: 60");
+    }
 
     #[test]
     fn asset_resolver_finds_repo_from_external_executable() {
