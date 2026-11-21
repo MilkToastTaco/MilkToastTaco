@@ -10,6 +10,10 @@
   to night. Press `L` for the Lighting panel to set the time, pause or resume
   the cycle, and choose how long an in-game day lasts.
 - A live, smoothed frames-per-second counter appears in the top-right corner.
+  Press `P` to open the Performance menu for session-average, lowest and
+  highest FPS, plus a one-minute graph. Its green line shows each second's
+  average and its red line shows that second's slowest frame, so short
+  stutters remain visible. Statistics include startup and reset on exit.
 - `src/time_of_day.rs` owns the independent `TimeOfDay` resource and clock
   plugin. Sky and future systems can read the clock without depending on the
   atmosphere or lighting implementation.
@@ -112,7 +116,7 @@
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
   The free vehicle view uses captured mouse look and slowly turns behind the
   moving car. `Esc` frees the
-  mouse first, then closes the editor, then quits, `T` regrows
+  mouse first, then closes the editor or Performance menu, then quits, `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,

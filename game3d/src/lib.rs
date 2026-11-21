@@ -38,6 +38,7 @@ mod benchmark;
 pub mod editor;
 pub mod logging;
 pub mod maps;
+mod performance;
 pub mod physics;
 pub mod player;
 pub mod roads;
@@ -58,6 +59,7 @@ fn quit_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
     mut editor: ResMut<EditorState>,
+    mut performance: ResMut<performance::PerformancePanel>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -71,6 +73,8 @@ fn quit_on_esc(
         if editor.open {
             editor.open = false;
             editor.sculpting = false;
+        } else if performance.open {
+            performance.open = false;
         } else {
             logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);
@@ -194,6 +198,7 @@ pub fn run() {
             VehiclePlugin,
             tire_tracks::TireTrackPlugin,
             terrain_deformation::TerrainDeformationPlugin,
+            performance::PerformancePlugin,
             TimeOfDayPlugin,
             SkyPlugin,
         ))
