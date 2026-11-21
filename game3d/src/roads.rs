@@ -1,9 +1,12 @@
 //! Textured road ribbons clipped to the actual rendered map terrain.
 
-use bevy::asset::{AssetEvent, AssetEventSystems, RenderAssetUsages};
+use std::collections::{HashMap, HashSet};
+
+use bevy::asset::{AssetEvent, AssetEventSystems, AssetId, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::mesh::PrimitiveTopology;
+use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::maps::{MapDef, Road};
 use crate::terrain::TerrainChunk;
@@ -19,6 +22,53 @@ const SURFACE_OFFSET: f32 = 0.02;
 #[derive(Resource, Default)]
 struct RoadRender {
     mesh: Option<Handle<Mesh>>,
+    task: Option<RoadJob>,
+    dirty: bool,
+    roads_revision: u64,
+    road_bounds: Vec<(Vec2, Vec2)>,
+    terrain_bounds: HashMap<AssetId<Mesh>, Option<(Vec2, Vec2)>>,
+}
+
+struct RoadJob {
+    task: Task<Result<Mesh, String>>,
+    roads_revision: u64,
+}
+
+fn road_bounds(roads: &[Road]) -> Vec<(Vec2, Vec2)> {
+    roads
+        .iter()
+        .filter_map(|road| {
+            let samples = sample_road(road).ok()?;
+            if samples.len() < 2 {
+                return None;
+            }
+            let (min, max) = samples.iter().fold(
+                (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
+                |(min, max), sample| (min.min(sample.point), max.max(sample.point)),
+            );
+            let margin = Vec2::splat(road.width);
+            Some((min - margin, max + margin))
+        })
+        .collect()
+}
+
+fn mesh_bounds(mesh: &Mesh) -> Option<(Vec2, Vec2)> {
+    let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?;
+    points
+        .iter()
+        .fold(None, |bounds: Option<(Vec2, Vec2)>, point| {
+            let point = Vec2::new(point[0], point[2]);
+            Some(bounds.map_or((point, point), |(min, max)| (min.min(point), max.max(point))))
+        })
+}
+
+fn overlaps_roads(bounds: Option<(Vec2, Vec2)>, roads: &[(Vec2, Vec2)]) -> bool {
+    let Some((min, max)) = bounds else {
+        return true;
+    };
+    roads
+        .iter()
+        .any(|(lo, hi)| hi.x >= min.x && lo.x <= max.x && hi.y >= min.y && lo.y <= max.y)
 }
 
 pub struct RoadPlugin;
@@ -319,63 +369,117 @@ fn rebuild_roads(
     assets: Res<AssetServer>,
     mut render: ResMut<RoadRender>,
 ) {
-    let mut terrain_changed = false;
+    let mut changed = HashSet::new();
     for event in events.read() {
         if let AssetEvent::Added { id } | AssetEvent::Modified { id } | AssetEvent::Removed { id } =
             event
         {
-            terrain_changed |= terrain.iter().any(|handle| handle.0.id() == *id);
+            changed.insert(*id);
         }
     }
-    if settings.is_some_and(|settings| settings.enabled) || (!def.is_changed() && !terrain_changed)
-    {
+    if settings.is_some_and(|settings| settings.enabled) {
+        return;
+    }
+    if def.is_changed() {
+        render.roads_revision = render.roads_revision.wrapping_add(1);
+        render.dirty = true;
+        render.road_bounds = road_bounds(&def.roads);
+    }
+    if !def.roads.is_empty() || render.mesh.is_some() || render.task.is_some() {
+        let mut live = HashSet::new();
+        for handle in &terrain {
+            let id = handle.0.id();
+            live.insert(id);
+            if changed.contains(&id) || !render.terrain_bounds.contains_key(&id) {
+                let old = render.terrain_bounds.get(&id).copied();
+                let bounds = meshes.get(id).and_then(mesh_bounds);
+                let affected = old.is_none()
+                    || old.is_some_and(|bounds| overlaps_roads(bounds, &render.road_bounds))
+                    || overlaps_roads(bounds, &render.road_bounds);
+                render.terrain_bounds.insert(id, bounds);
+                render.dirty |= affected;
+            }
+        }
+        if render.terrain_bounds.keys().any(|id| !live.contains(id)) {
+            render.dirty = true;
+            render.terrain_bounds.retain(|id, _| live.contains(id));
+        }
+    }
+    let completed = render.task.as_mut().and_then(|job| {
+        future::block_on(future::poll_once(&mut job.task))
+            .map(|result| (job.roads_revision, result))
+    });
+    if let Some((revision, result)) = completed {
+        render.task = None;
+        // Terrain may keep changing while a build runs; publish its snapshot
+        // and rebuild again, but never restore an outdated road edit.
+        if revision == render.roads_revision {
+            match result {
+                Ok(mesh) => {
+                    if let Some(handle) = &render.mesh {
+                        if let Some(mut existing) = meshes.get_mut(handle) {
+                            *existing = mesh;
+                        } else {
+                            crate::logging::error("roads", "Road mesh is no longer available");
+                        }
+                    } else {
+                        let texture = assets
+                            .load_builder()
+                            .with_settings(|settings: &mut ImageLoaderSettings| {
+                                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                                    address_mode_u: ImageAddressMode::Repeat,
+                                    address_mode_v: ImageAddressMode::Repeat,
+                                    ..ImageSamplerDescriptor::linear()
+                                });
+                            })
+                            .load(ROAD_TEXTURE);
+                        let handle = meshes.add(mesh);
+                        commands.spawn((
+                            Mesh3d(handle.clone()),
+                            MeshMaterial3d(materials.add(StandardMaterial {
+                                base_color_texture: Some(texture),
+                                perceptual_roughness: 1.0,
+                                ..default()
+                            })),
+                        ));
+                        render.mesh = Some(handle);
+                    }
+                }
+                Err(error) => crate::logging::warning("roads", &error),
+            }
+        }
+    }
+    if !render.dirty || render.task.is_some() {
         return;
     }
     if render.mesh.is_none() && def.roads.is_empty() {
+        render.dirty = false;
         return;
     }
-    let sources: Vec<&Mesh> = terrain
+    let sources: Vec<Mesh> = terrain
         .iter()
-        .filter_map(|handle| meshes.get(&handle.0))
+        .filter_map(|handle| {
+            let bounds = render.terrain_bounds.get(&handle.0.id()).copied().flatten();
+            if !overlaps_roads(bounds, &render.road_bounds) {
+                return None;
+            }
+            match meshes.get(&handle.0) {
+                Some(mesh) => Some(mesh.clone()),
+                None => {
+                    crate::logging::warning("roads", "Some terrain meshes are not available yet");
+                    None
+                }
+            }
+        })
         .collect();
-    if sources.len() != terrain.iter().count() {
-        crate::logging::warning("roads", "Some terrain meshes are not available yet");
-    }
-    let mesh = match build_road_mesh(&def.roads, &sources) {
-        Ok(mesh) => mesh,
-        Err(error) => {
-            crate::logging::warning("roads", &error);
-            return;
-        }
-    };
-    if let Some(handle) = &render.mesh {
-        if let Some(mut existing) = meshes.get_mut(handle) {
-            *existing = mesh;
-        } else {
-            crate::logging::error("roads", "Road mesh is no longer available");
-        }
-    } else {
-        let texture = assets
-            .load_builder()
-            .with_settings(|settings: &mut ImageLoaderSettings| {
-                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                    address_mode_u: ImageAddressMode::Repeat,
-                    address_mode_v: ImageAddressMode::Repeat,
-                    ..ImageSamplerDescriptor::linear()
-                });
-            })
-            .load(ROAD_TEXTURE);
-        let handle = meshes.add(mesh);
-        commands.spawn((
-            Mesh3d(handle.clone()),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color_texture: Some(texture),
-                perceptual_roughness: 1.0,
-                ..default()
-            })),
-        ));
-        render.mesh = Some(handle);
-    }
+    let roads = def.roads.clone();
+    let roads_revision = render.roads_revision;
+    let task = AsyncComputeTaskPool::get().spawn(async move {
+        let sources: Vec<&Mesh> = sources.iter().collect();
+        build_road_mesh(&roads, &sources)
+    });
+    render.task = Some(RoadJob { task, roads_revision });
+    render.dirty = false;
 }
 
 #[cfg(test)]
@@ -529,7 +633,7 @@ mod tests {
             .add(sloped_terrain(0.0));
         app.world_mut()
             .spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(terrain.clone())));
-        app.update();
+        wait_for_road(&mut app);
         let road_mesh = app.world().resource::<RoadRender>().mesh.clone().unwrap();
         let before = app
             .world()
@@ -546,7 +650,7 @@ mod tests {
             .unwrap() = sloped_terrain(5.0);
         app.world_mut()
             .write_message(AssetEvent::<Mesh>::Modified { id: terrain.id() });
-        app.update();
+        wait_for_road(&mut app);
         let after = app
             .world()
             .resource::<Assets<Mesh>>()
@@ -557,5 +661,77 @@ mod tests {
             .as_float3()
             .unwrap()[0][1];
         assert!((after - before - 5.0).abs() < 1e-4);
+    }
+
+    fn wait_for_road(app: &mut App) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            app.update();
+            let render = app.world().resource::<RoadRender>();
+            if render.task.is_none() && !render.dirty {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "road build timed out");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn changed_roads_discard_outdated_background_results() {
+        let mut app = App::new();
+        let mut def = MapDef::builtin("test");
+        def.roads.push(Road {
+            width: 4.0,
+            points: vec![Vec2::new(-8.0, 0.0), Vec2::new(8.0, 0.0)],
+        });
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<RoadRender>()
+            .insert_resource(def)
+            .add_systems(Update, rebuild_roads);
+        let terrain = app.world_mut().resource_mut::<Assets<Mesh>>().add(sloped_terrain(0.0));
+        app.world_mut().spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(terrain)));
+        app.update();
+        assert!(app.world().resource::<RoadRender>().task.is_some());
+        app.world_mut().resource_mut::<MapDef>().roads.clear();
+        wait_for_road(&mut app);
+        assert!(app.world().resource::<RoadRender>().mesh.is_none());
+    }
+
+    #[test]
+    fn distant_terrain_changes_do_not_rebuild_roads() {
+        let mut app = App::new();
+        let mut def = MapDef::builtin("test");
+        def.roads.push(Road {
+            width: 4.0,
+            points: vec![Vec2::new(-8.0, 0.0), Vec2::new(8.0, 0.0)],
+        });
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<RoadRender>()
+            .insert_resource(def)
+            .add_systems(Update, rebuild_roads);
+        let near = app.world_mut().resource_mut::<Assets<Mesh>>().add(sloped_terrain(0.0));
+        let mut distant = sloped_terrain(0.0);
+        let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(points)) =
+            distant.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("missing terrain positions");
+        };
+        for point in points {
+            point[0] += 100.0;
+        }
+        let distant = app.world_mut().resource_mut::<Assets<Mesh>>().add(distant);
+        app.world_mut().spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(near)));
+        app.world_mut().spawn((TerrainChunk { coord: IVec2::X }, Mesh3d(distant.clone())));
+        wait_for_road(&mut app);
+        app.world_mut().write_message(AssetEvent::<Mesh>::Modified { id: distant.id() });
+        app.update();
+        let render = app.world().resource::<RoadRender>();
+        assert!(render.task.is_none() && !render.dirty);
     }
 }

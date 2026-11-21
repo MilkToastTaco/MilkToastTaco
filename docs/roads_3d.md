@@ -14,6 +14,10 @@ surfaces below the spline, so overlapping terrain layers such as caves can
 also receive the texture. Editing remains unavailable in persistent-world
 mode, as with the other World Editor tools.
 
+Road projection rebuilds in the background. Terrain changes away from roads
+do not trigger a rebuild, and a newer road edit supersedes any older
+in-progress result.
+
 Maps may reference `<roads file="roads.xml" />` in `map.xml`. The separate
 road file stores a `width` and ordered `point` elements with `x` and `z`
 coordinates for each road. Heights come from the terrain, not the saved

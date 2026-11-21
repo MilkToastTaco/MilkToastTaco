@@ -41,7 +41,8 @@ defaults. Marks are reprojected after terrain edits where the original
 contacted surface remains nearby; storage is bounded for long sessions.
 Track projection uses a cached terrain spatial index so wheel contacts and
 mesh updates only examine nearby triangles. The index is rebuilt when terrain
-meshes change. Track page meshes rebuild in the background.
+meshes change. Index and track-page rebuilds run in the background; the last
+available index remains in use until its replacement is ready.
 
 On regular maps the wheels also deform soft ground: their load and travel
 create ruts, while wheelspin digs deeper. Soft ground has less grip; roads

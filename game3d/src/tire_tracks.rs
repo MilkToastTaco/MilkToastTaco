@@ -23,6 +23,8 @@ const MAX_JUMP: f32 = 2.0;
 const MAX_PAGES: usize = 4096;
 const REBUILD_INTERVAL: f64 = 0.15;
 const MAX_REBUILDS_PER_FRAME: usize = 2;
+const MAX_INDEX_TASKS: usize = 2;
+const MAX_NEW_SURFACES_PER_FRAME: usize = 2;
 const SURFACE_OFFSET: f32 = 0.01;
 const INDEX_CELL: f32 = 2.0;
 const MAX_INDEX_CELLS_PER_TRIANGLE: i64 = 64;
@@ -41,10 +43,21 @@ struct TerrainSurface {
     triangles: Option<Vec<SurfaceTriangle>>,
     bins: HashMap<IVec2, Vec<usize>>,
     large: Vec<usize>,
+    revision: u64,
+    stale: bool,
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct SurfaceCache(HashMap<Entity, TerrainSurface>);
+pub(crate) struct SurfaceCache {
+    entries: HashMap<Entity, TerrainSurface>,
+    jobs: HashMap<Entity, SurfaceIndexJob>,
+    next_revision: u64,
+}
+
+struct SurfaceIndexJob {
+    revision: u64,
+    task: Task<Result<TerrainSurface, String>>,
+}
 
 impl TerrainSurface {
     fn new(id: AssetId<Mesh>, mesh: &Mesh, transform: &Transform) -> Result<Self, String> {
@@ -64,6 +77,8 @@ impl TerrainSurface {
             triangles: None,
             bins: HashMap::new(),
             large: Vec::new(),
+            revision: 0,
+            stale: true,
         })
     }
 
@@ -152,11 +167,17 @@ fn index_cell(point: Vec2, size: f32) -> IVec2 {
 }
 
 impl SurfaceCache {
-    fn invalidate(&mut self, changed: &HashSet<AssetId<Mesh>>, live: &HashSet<Entity>) -> bool {
-        let before = self.0.len();
-        self.0
-            .retain(|entity, surface| live.contains(entity) && !changed.contains(&surface.mesh));
-        self.0.len() != before
+    fn new_revision(&mut self) -> u64 {
+        self.next_revision = self.next_revision.wrapping_add(1);
+        self.next_revision
+    }
+
+    fn mark_changed(&mut self, entity: Entity) {
+        let revision = self.new_revision();
+        if let Some(surface) = self.entries.get_mut(&entity) {
+            surface.revision = revision;
+            surface.stale = true;
+        }
     }
 
     fn ensure(
@@ -167,14 +188,75 @@ impl SurfaceCache {
         transform: &Transform,
     ) -> Result<&mut TerrainSurface, String> {
         if self
-            .0
+            .entries
             .get(&entity)
             .is_none_or(|entry| entry.mesh != id || entry.transform != *transform)
         {
-            self.0
-                .insert(entity, TerrainSurface::new(id, mesh, transform)?);
+            let mut surface = TerrainSurface::new(id, mesh, transform)?;
+            surface.revision = self.new_revision();
+            self.entries.insert(entity, surface);
         }
-        Ok(self.0.get_mut(&entity).unwrap())
+        Ok(self.entries.get_mut(&entity).unwrap())
+    }
+
+    fn request_index(&mut self, entity: Entity, mesh: &Mesh) {
+        let Some(surface) = self.entries.get(&entity) else {
+            return;
+        };
+        if !surface.stale || self.jobs.contains_key(&entity) || self.jobs.len() >= MAX_INDEX_TASKS {
+            return;
+        }
+        let id = surface.mesh;
+        let transform = surface.transform;
+        let revision = surface.revision;
+        let mesh = mesh.clone();
+        // Keep the previous index usable while its replacement is built.
+        let task = AsyncComputeTaskPool::get().spawn(async move {
+            let mut result = TerrainSurface::new(id, &mesh, &transform)?;
+            result.build_index(&mesh)?;
+            Ok(result)
+        });
+        self.jobs.insert(entity, SurfaceIndexJob { revision, task });
+    }
+
+    fn poll_indexes(&mut self) -> Vec<(Vec2, Vec2)> {
+        let completed: Vec<_> = self
+            .jobs
+            .iter_mut()
+            .filter_map(|(entity, job)| {
+                future::block_on(future::poll_once(&mut job.task))
+                    .map(|result| (*entity, job.revision, result))
+            })
+            .collect();
+        let mut changed_bounds = Vec::new();
+        for (entity, revision, result) in completed {
+            self.jobs.remove(&entity);
+            let Some(current) = self.entries.get_mut(&entity) else {
+                continue;
+            };
+            // A newer mesh or transform must not be overwritten by this snapshot.
+            if current.revision != revision {
+                continue;
+            }
+            match result {
+                Ok(mut surface) => {
+                    if let Some(bounds) = current.bounds {
+                        changed_bounds.push(bounds);
+                    }
+                    if let Some(bounds) = surface.bounds {
+                        changed_bounds.push(bounds);
+                    }
+                    surface.revision = revision;
+                    surface.stale = false;
+                    *current = surface;
+                }
+                Err(error) => {
+                    current.stale = false;
+                    crate::logging::error("tire_tracks", &error);
+                }
+            }
+        }
+        changed_bounds
     }
 }
 
@@ -367,9 +449,9 @@ pub(crate) fn terrain_softness(
     transform: &Transform,
     point: Vec3,
 ) -> Result<Option<f32>, String> {
-    let surface = cache.ensure(entity, handle.0.id(), mesh, transform)?;
-    surface.build_index(mesh)?;
-    Ok(surface_softness_at(surface, point))
+    cache.ensure(entity, handle.0.id(), mesh, transform)?;
+    cache.request_index(entity, mesh);
+    Ok(surface_softness_at(&cache.entries[&entity], point))
 }
 
 fn page_for(cell: IVec2) -> IVec2 {
@@ -469,12 +551,15 @@ fn record_contacts(
                 Some(contact) if velocity.0.xz().length_squared() > 0.01 => {
                     if let Ok((handle, transform)) = terrain.get(contact.entity) {
                         if let Some(mesh) = meshes.get(&handle.0) {
-                            let surface = surfaces
-                                .ensure(contact.entity, handle.0.id(), mesh, transform)
-                                .and_then(|surface| {
-                                    surface.build_index(mesh)?;
-                                    Ok(soft_surface_at(surface, contact.point))
-                                });
+                            let surface = terrain_softness(
+                                &mut surfaces,
+                                contact.entity,
+                                mesh,
+                                handle,
+                                transform,
+                                contact.point,
+                            )
+                            .map(|softness| softness.is_some_and(|value| value > 0.0));
                             match surface {
                                 Ok(true) => {
                                     advance_track(&mut tracks, &config, key, contact.point);
@@ -506,6 +591,7 @@ fn cross(a: Vec2, b: Vec2) -> f32 {
 }
 
 // Terrain colours hold the same surface blend weights used by its shader.
+#[cfg(test)]
 fn soft_surface_at(surface: &TerrainSurface, point: Vec3) -> bool {
     surface_softness_at(surface, point).is_some_and(|softness| softness > 0.0)
 }
@@ -740,46 +826,67 @@ fn render_tracks(
     }
     let live: HashSet<_> = terrain.iter().map(|(entity, _, _)| entity).collect();
     let mut changed_bounds: Vec<_> = surfaces
-        .0
+        .entries
         .iter()
         .filter_map(|(entity, surface)| {
-            (!live.contains(entity) || changed_assets.contains(&surface.mesh))
-                .then_some(surface.bounds)
-                .flatten()
+            (!live.contains(entity)).then_some(surface.bounds).flatten()
         })
         .collect();
-    surfaces.invalidate(&changed_assets, &live);
+    surfaces.entries.retain(|entity, _| live.contains(entity));
+    surfaces.jobs.retain(|entity, _| live.contains(entity));
     let mut unknown_bounds = false;
     for (entity, handle, transform) in &terrain {
         let changed_transform = surfaces
-            .0
+            .entries
             .get(&entity)
             .is_some_and(|entry| entry.transform != *transform || entry.mesh != handle.0.id());
         if changed_assets.contains(&handle.0.id()) || changed_transform {
             if let Some(old) = surfaces
-                .0
-                .remove(&entity)
+                .entries
+                .get(&entity)
                 .and_then(|surface| surface.bounds)
             {
                 changed_bounds.push(old);
             }
-            if tracks.pages.is_empty() {
+            if !surfaces.entries.contains_key(&entity) {
+                unknown_bounds |= !tracks.pages.is_empty();
                 continue;
             }
-            match meshes
-                .get(&handle.0)
-                .and_then(|mesh| TerrainSurface::new(handle.0.id(), mesh, transform).ok())
-            {
-                Some(surface) => {
-                    if let Some(bounds) = surface.bounds {
-                        changed_bounds.push(bounds);
+            match meshes.get(&handle.0) {
+                Some(mesh) => {
+                    match surfaces.ensure(entity, handle.0.id(), mesh, transform) {
+                        Ok(surface) => {
+                            if let Some(bounds) = surface.bounds {
+                                changed_bounds.push(bounds);
+                            }
+                        }
+                        Err(error) => {
+                            crate::logging::error("tire_tracks", &error);
+                            unknown_bounds = true;
+                            continue;
+                        }
                     }
-                    surfaces.0.insert(entity, surface);
+                    surfaces.mark_changed(entity);
+                    surfaces.request_index(entity, mesh);
                 }
-                None => unknown_bounds = true,
+                None => {
+                    surfaces.entries.remove(&entity);
+                    surfaces.jobs.remove(&entity);
+                    unknown_bounds = true;
+                }
+            }
+        }
+        if let Some(mesh) = meshes.get(&handle.0) {
+            if surfaces
+                .entries
+                .get(&entity)
+                .is_some_and(|surface| surface.triangles.is_some())
+            {
+                surfaces.request_index(entity, mesh);
             }
         }
     }
+    changed_bounds.extend(surfaces.poll_indexes());
 
     if unknown_bounds {
         for page in tracks.pages.values_mut() {
@@ -864,6 +971,7 @@ fn render_tracks(
         .map(|(coord, page)| (*coord, page.last_build))
         .collect();
     selected.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+    let mut surface_budget = MAX_NEW_SURFACES_PER_FRAME;
     for (coord, _) in selected.into_iter().take(slots) {
         let min = (coord * PAGE_CELLS).as_vec2() * CELL;
         let max = min + Vec2::splat(PAGE_CELLS as f32 * CELL);
@@ -878,14 +986,23 @@ fn render_tracks(
                 unavailable = true;
                 break;
             };
+            if !surfaces.entries.contains_key(&entity) {
+                if surface_budget == 0 {
+                    unavailable = true;
+                    break;
+                }
+                surface_budget -= 1;
+            }
             match surfaces.ensure(entity, handle.0.id(), mesh, transform) {
                 Ok(surface) if surface.overlaps(min, max) => {
-                    if let Err(error) = surface.build_index(mesh) {
-                        crate::logging::error("tire_tracks", &error);
+                    let ready = surface.triangles.is_some();
+                    surfaces.request_index(entity, mesh);
+                    if ready {
+                        source_ids.push(entity);
+                    } else {
                         unavailable = true;
                         break;
                     }
-                    source_ids.push(entity);
                 }
                 Ok(_) => {}
                 Err(error) => {
@@ -900,7 +1017,7 @@ fn render_tracks(
         }
         let sources: Result<Vec<_>, _> = source_ids
             .iter()
-            .map(|id| triangles_for_page(&surfaces.0[id], coord))
+            .map(|id| triangles_for_page(&surfaces.entries[id], coord))
             .collect();
         let sources = match sources {
             Ok(sources) => sources,
@@ -938,14 +1055,14 @@ pub(crate) fn install_driving_test_tracks(app: &mut App) {
     ground.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0, 1.0, 0.0, 0.0]; 4]);
     ground.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4]);
     ground.insert_indices(Indices::U32(vec![0, 2, 1, 1, 2, 3]));
-    let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(ground);
-    app.world_mut().spawn((
+    let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(ground.clone());
+    let entity = app.world_mut().spawn((
         TerrainChunk { coord: IVec2::ZERO },
-        Mesh3d(handle),
+        Mesh3d(handle.clone()),
         RigidBody::Static,
         Collider::cuboid(100.0, 1.0, 100.0),
         Transform::from_xyz(0.0, -0.5, 0.0),
-    ));
+    )).id();
     app.init_resource::<TrackState>()
         .init_resource::<SurfaceCache>()
         .insert_resource(TrackConfig::default())
@@ -955,6 +1072,10 @@ pub(crate) fn install_driving_test_tracks(app: &mut App) {
                 .after(drive_vehicles)
                 .before(PhysicsSystems::StepSimulation),
         );
+    let mut cache = app.world_mut().resource_mut::<SurfaceCache>();
+    let surface = cache.ensure(entity, handle.id(), &ground, &Transform::from_xyz(0.0, -0.5, 0.0)).unwrap();
+    surface.build_index(&ground).unwrap();
+    surface.stale = false;
 }
 
 #[cfg(test)]
@@ -1191,7 +1312,7 @@ mod tests {
             .build_index(&mesh)
             .unwrap();
         assert!(soft_surface_at(
-            &cache.0[&entity],
+            &cache.entries[&entity],
             Vec3::new(0.25, 0.0, 0.25)
         ));
         let moved = Transform::from_xyz(-10.0, 5.0, 4.0);
@@ -1203,7 +1324,8 @@ mod tests {
     }
 
     #[test]
-    fn changed_and_removed_terrain_invalidates_cached_index() {
+    fn stale_background_index_cannot_replace_newer_terrain() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let soft = terrain(0.0, [0.0; 4]);
         let rock = terrain(1.0, [0.0; 4]);
         let entity = Entity::from_raw_u32(1).unwrap();
@@ -1214,15 +1336,48 @@ mod tests {
             .unwrap()
             .build_index(&soft)
             .unwrap();
-        let live = HashSet::from([entity]);
-        assert!(cache.invalidate(&HashSet::from([id]), &live));
-        let entry = cache
-            .ensure(entity, id, &rock, &Transform::IDENTITY)
-            .unwrap();
-        entry.build_index(&rock).unwrap();
-        assert!(!soft_surface_at(entry, Vec3::new(0.25, 0.0, 0.25)));
-        assert!(cache.invalidate(&HashSet::new(), &HashSet::new()));
-        assert!(cache.0.is_empty());
+        cache.mark_changed(entity);
+        cache.request_index(entity, &rock);
+        cache.mark_changed(entity);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !cache.jobs.is_empty() && std::time::Instant::now() < deadline {
+            cache.poll_indexes();
+            std::thread::yield_now();
+        }
+        assert!(cache.jobs.is_empty());
+        assert!(soft_surface_at(&cache.entries[&entity], Vec3::new(0.25, 0.0, 0.25)));
+        cache.request_index(entity, &rock);
+        while !cache.jobs.is_empty() && std::time::Instant::now() < deadline {
+            cache.poll_indexes();
+            std::thread::yield_now();
+        }
+        assert!(cache.jobs.is_empty());
+        assert!(!soft_surface_at(&cache.entries[&entity], Vec3::new(0.25, 0.0, 0.25)));
+        assert!(!cache.entries[&entity].stale);
+    }
+
+    #[test]
+    fn new_surface_becomes_available_after_background_indexing() {
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let mesh = terrain(0.0, [0.0; 4]);
+        let handle = Mesh3d(Handle::default());
+        let entity = Entity::from_raw_u32(2).unwrap();
+        let mut cache = SurfaceCache::default();
+        let point = Vec3::new(0.25, 0.0, 0.25);
+        assert_eq!(
+            terrain_softness(&mut cache, entity, &mesh, &handle, &Transform::IDENTITY, point).unwrap(),
+            None
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !cache.jobs.is_empty() && std::time::Instant::now() < deadline {
+            cache.poll_indexes();
+            std::thread::yield_now();
+        }
+        assert!(cache.jobs.is_empty());
+        assert_eq!(
+            terrain_softness(&mut cache, entity, &mesh, &handle, &Transform::IDENTITY, point).unwrap(),
+            Some(1.0)
+        );
     }
 
     #[test]
