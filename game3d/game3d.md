@@ -89,14 +89,14 @@
   unchanged: a valid density file is preferred, while old height grids/noise
   are converted as a compatibility fallback. Saves also keep a projected
   heights CSV for older map tooling. Ships with `default_hills` (5x5 noise
-  hills + 3 demo props).
+  hills + 3 retained object placements).
   - `maps/heightmap.rs`: optional authored heights CSV (one big grid,
     row-major from min-z); bilinear `GridHeightSource` speaks the plain
     `HeightSource` dialect, so authored land plugs in with zero
     special-casing. Missing/corrupt grids warn and fall back to noise.
-  - `maps/objects.rs`: static props with x/y/z (y optional → ground-clamped)
-    plus yaw/scale; `kind` is the future asset hook, drawn as colour-coded
-    marker cubes for now. Warn-and-skip rows, never a dead map.
+  - `maps/objects.rs`: static prop data with x/y/z, yaw and scale; `kind`
+    is the future asset hook. Placements load and save but are not currently
+    rendered or collidable. Warn-and-skip rows, never a dead map.
   - `maps/mod.rs`: total `load_map` (always boots — builtin hills on any
     failure), `--map=<id>` picking, one shared `TerrainHeights` resource
     sampled by terrain + player alike. `T` only regrows procedural maps;
@@ -146,8 +146,8 @@
   walker. Entering hides the walker and eases the camera behind the car;
   leaving restores the previous on-foot camera mode. Avian simulates the
   chassis as a rigid body, with four raycast wheel contacts, spring forces
-  and grip-limited acceleration, braking and steering. Terrain and marker
-  props have colliders; map/world edges block leaving loaded terrain.
+  and grip-limited acceleration, braking and steering. Terrain has
+  colliders; map/world edges block leaving loaded terrain.
   Steering turns gradually and self-centres with speed, holding its angle
   when stopped.
   The on-foot capsule collides with vehicles and props; exiting the car

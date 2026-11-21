@@ -24,7 +24,8 @@ while an updated one is built; collision therefore trails the visible terrain
 briefly. This also applies to future runtime deformation, which must account
 for that delay rather than assuming instantaneous collision updates.
 
-Map marker cubes have static box colliders. Invisible walls bound maps and
+Map object placements are retained but are not rendered or collidable yet.
+Invisible walls bound maps and
 the exposed edges of loaded persistent chunks, while shared edges stay
 open. A missing or malformed mesh is reported and does not create a
 success-shaped fallback collider.

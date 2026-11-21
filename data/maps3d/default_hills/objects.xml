@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Milk Toast Taco 3D map objects: static props for Default Hills. -->
 <!-- y is optional: left-out rows sit on the terrain wherever they land. -->
-<!-- kind is the future asset hook (tree/rock/house meshes); for now each -->
-<!-- kind draws a colour-coded marker cube so placements stay visible. -->
+<!-- kind is the future asset hook (tree/rock/house meshes). These saved -->
+<!-- placements are not rendered or collidable until assets are available. -->
 <objects>
     <object id="old-rock" kind="rock" x="6.0" z="9.0" yaw="0.5" scale="1.5" />
     <object id="lone-pine" kind="tree" x="-7.0" z="-5.0" scale="2.0" />

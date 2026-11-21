@@ -3,15 +3,13 @@
 //! Parsed leniently from the map's objects XML (repo style: warn-and-skip
 //! bad rows, never fail the whole map). Each object keeps its author-given
 //! `y`, or `None` to sit on the terrain wherever it lands. `kind` is the
-//! future asset hook (tree/rock/house meshes); until those exist the game
-//! draws small colour-coded marker cubes so authors can see their
-//! placements work.
+//! future asset hook (tree/rock/house meshes). Placements are retained in
+//! map data but are not currently rendered or collidable.
 
 use bevy::prelude::*;
 
 /// One static thing in the world. `y` is `None` when the author left it out
-/// (spawn code ground-clamps those onto the terrain). Doubles as the ECS
-/// component on its marker entity, so the future editor can pick objects.
+/// (save code can ground-clamp those onto the terrain).
 #[derive(Component, Clone, Debug)]
 pub struct MapObject {
     pub id: String,

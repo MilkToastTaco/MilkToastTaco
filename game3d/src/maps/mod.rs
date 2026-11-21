@@ -10,9 +10,8 @@
 //!   matching mesher order). Missing or corrupt = seeded-noise fallback
 //!   with a warning, never a crash. No fully-procedural maps: noise is the
 //!   fallback and the future editor's starting clay, not the destination.
-//! - objects XML — static props with x/y/z (y optional: those ground-clamp
-//!   onto the terrain). Rendered as colour-coded marker cubes until real
-//!   assets land; `kind` is the future asset hook.
+//! - objects XML — retained static prop placements, ready for future assets.
+//!   Placements are loaded and saved but are not rendered or collidable yet.
 //!
 //! Loading is total: [`load_map`] never fails — a missing folder or a bad
 //! file warns in the game log and falls back to the built-in default hills,
@@ -24,7 +23,6 @@
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use avian3d::prelude::{Collider, RigidBody};
 
 use crate::terrain::{
     DensityVolume, HeightSource, NoiseHeightSource, TerrainConfig,
@@ -510,7 +508,7 @@ fn load_objects(maps_dir: &Path, id: &str, def: &mut MapDef) {
 /// Bevy glue: loads the active map in `build()` (pure file IO, no ECS
 /// needed) and inserts [`MapDef`] + [`TerrainConfig`] + [`TerrainHeights`]
 /// up front, so terrain/player startup systems never race the map. Object
-/// markers spawn in `Startup` from the same resources.
+/// object placements remain available for loading and saving.
 pub struct MapsPlugin;
 
 impl Plugin for MapsPlugin {
@@ -548,46 +546,6 @@ impl Plugin for MapsPlugin {
             app.insert_resource(density);
         }
         app.insert_resource(def);
-        app.add_systems(Startup, spawn_object_markers);
-    }
-}
-
-// Marker cubes for every map object (kind-coloured, yawed, scaled; y-less
-// rows sit on the terrain). Placeholders until real assets land — but they
-// prove the objects pipeline end to end, and carry their MapObject along
-// for the future editor to pick.
-fn spawn_object_markers(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    def: Res<MapDef>,
-    heights: Res<TerrainHeights>,
-    density: Option<Res<DensityVolume>>,
-) {
-    if !def.objects.is_empty() {
-        crate::logging::note(
-            "maps",
-            &format!("Spawning {} object marker(s)", def.objects.len()),
-        );
-    }
-    for obj in def.objects.iter() {
-        let ground = density
-            .as_ref()
-            .and_then(|volume| volume.surface_height(obj.x, obj.z))
-            .unwrap_or_else(|| heights.height(obj.x, obj.z));
-        let size = 0.8 * obj.scale;
-        commands.spawn((
-            obj.clone(),
-            Mesh3d(meshes.add(Cuboid::new(size, size, size))),
-            RigidBody::Static,
-            Collider::cuboid(size, size, size),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: kind_color(&obj.kind),
-                ..default()
-            })),
-            Transform::from_xyz(obj.x, obj.y.unwrap_or(ground) + size * 0.5, obj.z)
-                .with_rotation(Quat::from_rotation_y(obj.yaw)),
-        ));
     }
 }
 
@@ -684,6 +642,16 @@ mod tests {
         assert_eq!(def.objects.len(), 3);
         assert_eq!(def.terrain_config().size, Vec2::new(100.0, 100.0));
         assert!(heights.height(0.0, 6.0) >= 0.0);
+    }
+
+    #[test]
+    fn map_object_placements_are_retained_without_placeholder_entities() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_plugins(MapsPlugin);
+        app.update();
+        assert_eq!(app.world().resource::<MapDef>().objects.len(), 3);
+        let mut objects = app.world_mut().query_filtered::<Entity, With<MapObject>>();
+        assert_eq!(objects.iter(app.world()).count(), 0);
     }
 
     #[test]
