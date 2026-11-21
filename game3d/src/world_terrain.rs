@@ -11,7 +11,8 @@ use std::time::Instant;
 use bevy::prelude::*;
 
 use crate::terrain::{
-    density::build_world_chunk_mesh, terrain_material, TerrainPbrMaterial,
+    density::{build_surface_nets_mesh, build_world_chunk_mesh, WorldDensityFields},
+    terrain_material, TerrainPbrMaterial,
 };
 use crate::world_chunks::{
     ChunkCoord, WorldChunkNeighborhood, WorldChunkStore, CHUNK_SIZE_METRES, MAX_NEIGHBORHOOD_RADIUS,
@@ -188,6 +189,21 @@ fn spawn_world_terrain(
     }
     let material = terrain_material(&asset_server, &mut materials);
 
+    let started = Instant::now();
+    let fields = match WorldDensityFields::new(&neighborhood, (height_min, height_max)) {
+        Ok(fields) => Some(fields),
+        Err(error) => {
+            crate::logging::warning(
+                "world",
+                &format!("Could not prepare shared density fields: {error}; rendering original fields with possible seams"),
+            );
+            None
+        }
+    };
+    crate::logging::note(
+        "benchmark",
+        &format!("World density preparation: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0),
+    );
     let mut benchmark = crate::benchmark::TerrainBenchmark::default();
     for (coord, chunk) in &neighborhood.chunks {
         let density_bytes = chunk.density.as_ref().map_or(0, |density| {
@@ -201,7 +217,17 @@ fn spawn_world_terrain(
             ),
         );
         let started = Instant::now();
-        let mesh = match build_world_chunk_mesh(chunk, &neighborhood, (height_min, height_max)) {
+        let resolution = chunk.resolution.min(128) as usize;
+        let result = if let Some(fields) = &fields {
+            fields.chunk(*coord).and_then(|volume| {
+                build_surface_nets_mesh(
+                    &volume, 1..resolution + 1, 1..resolution + 1, (height_min, height_max),
+                )
+            })
+        } else {
+            build_world_chunk_mesh(chunk, &neighborhood, (height_min, height_max))
+        };
+        let mesh = match result {
             Ok(mesh) => mesh,
             Err(error) => {
                 crate::logging::error(
@@ -230,16 +256,48 @@ fn spawn_world_terrain(
             Transform::from_xyz(translation_x as f32, 0.0, translation_z as f32),
         ));
     }
-    benchmark.report("World terrain (including legacy density conversion)");
+    benchmark.report("World terrain (including shared density preparation per chunk)");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::{AssetApp, AssetPlugin};
+    use crate::world_chunks::WorldChunk;
     use crate::world_coords::WorldCoordinate;
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn world_spawn_meshes_a_loaded_neighborhood() {
+        let west = ChunkCoord::new(0, 0);
+        let east = ChunkCoord::new(1, 0);
+        let neighborhood = WorldChunkNeighborhood {
+            center: west,
+            radius: 1,
+            chunks: [
+                (west, WorldChunk::blank(west, 4).unwrap()),
+                (east, WorldChunk::blank(east, 4).unwrap()),
+            ].into_iter().collect(),
+            warnings: Vec::new(),
+        };
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<TerrainPbrMaterial>()
+            .insert_resource(neighborhood)
+            .add_systems(Startup, spawn_world_terrain);
+        app.update();
+        let mut query = app.world_mut().query::<(&WorldTerrainChunk, &Mesh3d, &Transform)>();
+        let entities: Vec<_> = query.iter(app.world()).collect();
+        assert_eq!(entities.len(), 2);
+        for (chunk, mesh, transform) in entities {
+            assert!(!app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap().indices().unwrap().is_empty());
+            assert_eq!(transform.translation.x, chunk.coord.x as f32 * 1000.0);
+        }
     }
 
     #[test]

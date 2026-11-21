@@ -13,5 +13,5 @@ These are elapsed wall-clock measurements, not controlled benchmark runs.
 Mesh payload estimates cover the terrain vertex attributes and indices, not
 allocator overhead, temporary meshing buffers, textures, or GPU memory.
 Asset registration is not GPU upload time; actual GPU upload is asynchronous
-and is not measured. World meshing time includes legacy density conversion
-when necessary.
+and is not measured. World density preparation includes legacy conversion
+when necessary; world chunk meshing includes render-only border reconciliation.

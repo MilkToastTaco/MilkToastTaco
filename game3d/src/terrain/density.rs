@@ -5,13 +5,15 @@
 //! preserve volumetric edits across saves.
 
 use std::ops::Range;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
 use super::{TerrainConfig, chunk_count};
-use crate::world_chunks::{CHUNK_SIZE_METRES, WorldChunk, WorldChunkNeighborhood};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk, WorldChunkNeighborhood};
 
 pub const MAX_DENSITY_SAMPLES: usize = 16_000_000;
 const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
@@ -729,6 +731,142 @@ pub fn build_world_chunk_mesh(
     build_surface_nets_mesh(&volume, 1..resolution + 1, 1..resolution + 1, height_range)
 }
 
+/// A common vertical grid and source fields for a loaded world neighborhood.
+/// Persisted fields are never changed; shared samples are reconciled for rendering.
+pub(crate) struct WorldDensityFields<'a> {
+    sources: BTreeMap<ChunkCoord, Cow<'a, DensityVolume>>,
+    resolution: usize,
+    origin_y: f32,
+    spacing_y: f32,
+    height_samples: usize,
+}
+
+impl<'a> WorldDensityFields<'a> {
+    pub(crate) fn new(
+        neighborhood: &'a WorldChunkNeighborhood,
+        height_range: (f32, f32),
+    ) -> Result<Self, String> {
+        let resolution = neighborhood.chunks.values().next()
+            .ok_or_else(|| "cannot prepare an empty neighborhood".to_string())?
+            .resolution.min(128) as usize;
+        let mut sources = BTreeMap::new();
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        let mut spacing_y = f32::INFINITY;
+        for (coord, chunk) in &neighborhood.chunks {
+            chunk.validate()?;
+            if chunk.resolution.min(128) as usize != resolution {
+                return Err("world density chunks have incompatible horizontal resolutions".into());
+            }
+            let volume = match &chunk.density {
+                Some(volume) => Cow::Borrowed(volume),
+                None => Cow::Owned(bake_world_chunk_density(chunk, neighborhood, height_range)?),
+            };
+            min_y = min_y.min(volume.origin.y);
+            max_y = max_y.max(volume.origin.y + volume.spacing.y * (volume.dimensions[1] - 1) as f32);
+            spacing_y = spacing_y.min(volume.spacing.y);
+            sources.insert(*coord, volume);
+        }
+        let origin_y = (min_y / spacing_y).floor() * spacing_y;
+        let height_intervals = ((max_y - origin_y) / spacing_y).ceil();
+        let side = resolution + 3;
+        let max_height = MAX_DENSITY_SAMPLES / (side * side);
+        if !origin_y.is_finite() || !height_intervals.is_finite()
+            || height_intervals < 1.0 || height_intervals >= max_height as f32
+        {
+            return Err("world density vertical grids require too many shared samples".into());
+        }
+        Ok(Self {
+            sources,
+            resolution,
+            origin_y,
+            spacing_y,
+            height_samples: height_intervals as usize + 1,
+        })
+    }
+
+    /// Build a render-only field with matching border and halo samples.
+    pub(crate) fn chunk(&self, coord: ChunkCoord) -> Result<DensityVolume, String> {
+        let source = self.sources.get(&coord)
+            .ok_or_else(|| format!("missing world density chunk ({}, {})", coord.x, coord.z))?;
+        let resolution = self.resolution as i64;
+        let side = self.resolution + 3;
+        let mut columns = Vec::with_capacity(side * side);
+        for z in 0..side {
+            for x in 0..side {
+                let gx = coord.x as i64 * resolution + x as i64 - 1;
+                let gz = coord.z as i64 * resolution + z as i64 - 1;
+                let base_x = gx.div_euclid(resolution);
+                let base_z = gz.div_euclid(resolution);
+                let mut interior = Vec::new();
+                let mut halo = Vec::new();
+                for cz in base_z - 2..=base_z + 1 {
+                    for cx in base_x - 2..=base_x + 1 {
+                        let (Ok(cx), Ok(cz)) = (i32::try_from(cx), i32::try_from(cz)) else { continue };
+                        let Some(field) = self.sources.get(&ChunkCoord::new(cx, cz)) else { continue };
+                        let ix = gx - cx as i64 * resolution + 1;
+                        let iz = gz - cz as i64 * resolution + 1;
+                        if ix < 0 || iz < 0 || ix >= side as i64 || iz >= side as i64 {
+                            continue;
+                        }
+                        let entry = (field.as_ref(), ix as usize, iz as usize);
+                        if (1..=resolution + 1).contains(&ix) && (1..=resolution + 1).contains(&iz) {
+                            interior.push(entry);
+                        } else {
+                            halo.push(entry);
+                        }
+                    }
+                }
+                if interior.is_empty() {
+                    // Use the same deterministic halo owner when only padding exists.
+                    interior.extend(halo.into_iter().take(1));
+                }
+                if interior.is_empty() {
+                    return Err(format!("missing density samples for world chunk ({}, {})", coord.x, coord.z));
+                }
+                columns.push(interior);
+            }
+        }
+        let mut samples = Vec::with_capacity(side * side * self.height_samples);
+        let mut conflicts = 0usize;
+        for y in 0..self.height_samples {
+            let world_y = self.origin_y + y as f32 * self.spacing_y;
+            for candidates in &columns {
+                let mut sum = 0.0f64;
+                let mut minimum = f32::INFINITY;
+                let mut maximum = f32::NEG_INFINITY;
+                for (field, x, z) in candidates {
+                    let position = Vec3::new(
+                        field.origin.x + *x as f32 * field.spacing.x,
+                        world_y,
+                        field.origin.z + *z as f32 * field.spacing.z,
+                    );
+                    let value = field.sample(position);
+                    sum += value as f64;
+                    minimum = minimum.min(value);
+                    maximum = maximum.max(value);
+                }
+                if maximum - minimum > 0.0001 {
+                    conflicts += 1;
+                }
+                samples.push((sum / candidates.len() as f64) as f32);
+            }
+        }
+        if conflicts > 0 {
+            crate::logging::warning(
+                "world",
+                &format!("Averaged {conflicts} differing shared density samples for rendering chunk ({}, {}); saved fields are unchanged", coord.x, coord.z),
+            );
+        }
+        DensityVolume::new(
+            Vec3::new(source.origin.x, self.origin_y, source.origin.z),
+            Vec3::new(source.spacing.x, self.spacing_y, source.spacing.z),
+            [side, self.height_samples, side],
+            samples,
+        )
+    }
+}
+
 /// Convert legacy height storage into a reusable, padded density field.
 /// Neighbour samples are used at the edge so migrated chunks align exactly.
 pub fn bake_world_chunk_density(
@@ -1367,6 +1505,121 @@ mod tests {
             east_positions[east_shared][1]
         );
         assert_eq!(west_normals[west_shared], east_normals[east_shared]);
+    }
+
+    #[test]
+    fn persistent_density_fields_share_edges_and_corners_without_changing_saved_data() {
+        let mut chunks = BTreeMap::new();
+        for z in 0..2 {
+            for x in 0..2 {
+                let coord = ChunkCoord::new(x, z);
+                let mut chunk = WorldChunk::blank(coord, 4).unwrap();
+                let spacing_y = if (x + z) % 2 == 0 { 1.0 } else { 2.0 };
+                let origin_y = if spacing_y == 1.0 { -2.0 } else { -1.0 };
+                let height_samples = if spacing_y == 1.0 { 7 } else { 4 };
+                let mut values = Vec::new();
+                for y in 0..height_samples {
+                    for iz in 0..7 {
+                        for ix in 0..7 {
+                            let height = 0.3 * x as f32 + 0.4 * z as f32
+                                + ix as f32 * 0.02 + iz as f32 * 0.03;
+                            values.push(height - (origin_y + y as f32 * spacing_y));
+                        }
+                    }
+                }
+                chunk.density = Some(DensityVolume::new(
+                    Vec3::new(-750.0, origin_y, -750.0),
+                    Vec3::new(250.0, spacing_y, 250.0),
+                    [7, height_samples, 7],
+                    values,
+                ).unwrap());
+                chunks.insert(coord, chunk);
+            }
+        }
+        chunks.get_mut(&ChunkCoord::new(0, 0)).unwrap()
+            .density.as_mut().unwrap().offset_columns(&[(5, 3, 0.6)]).unwrap();
+        let neighborhood = WorldChunkNeighborhood {
+            center: ChunkCoord::new(0, 0),
+            radius: 1,
+            chunks,
+            warnings: Vec::new(),
+        };
+        let saved = neighborhood.chunks.clone();
+        let fields = WorldDensityFields::new(&neighborhood, (0.0, 1.0)).unwrap();
+        let sw = fields.chunk(ChunkCoord::new(0, 0)).unwrap();
+        let se = fields.chunk(ChunkCoord::new(1, 0)).unwrap();
+        let nw = fields.chunk(ChunkCoord::new(0, 1)).unwrap();
+        let ne = fields.chunk(ChunkCoord::new(1, 1)).unwrap();
+        for y in 0..sw.dimensions[1] {
+            for i in 0..7 {
+                for offset in 0..3 {
+                    assert_eq!(sw.get(4 + offset, y, i), se.get(offset, y, i));
+                    assert_eq!(sw.get(i, y, 4 + offset), nw.get(i, y, offset));
+                    assert_eq!(nw.get(4 + offset, y, i), ne.get(offset, y, i));
+                    assert_eq!(se.get(i, y, 4 + offset), ne.get(i, y, offset));
+                }
+            }
+        }
+        let west_mesh = build_surface_nets_mesh(&sw, 1..5, 1..5, (0.0, 1.0)).unwrap();
+        let east_mesh = build_surface_nets_mesh(&se, 1..5, 1..5, (0.0, 1.0)).unwrap();
+        fn positions(mesh: &Mesh) -> &[[f32; 3]] {
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()
+        }
+        fn normals(mesh: &Mesh) -> &[[f32; 3]] {
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap()
+        }
+        let mut matched = 0;
+        for (index, position) in positions(&west_mesh).iter().enumerate() {
+            if !(375.0..=625.0).contains(&position[0]) || !(-375.0..=375.0).contains(&position[2]) {
+                continue;
+            }
+            let match_index = positions(&east_mesh).iter().position(|other| {
+                (Vec3::from_array(*other) + Vec3::X * 1000.0 - Vec3::from_array(*position)).length() < 0.001
+            }).expect("shared mesh vertex must match");
+            assert!((Vec3::from_array(normals(&west_mesh)[index]) - Vec3::from_array(normals(&east_mesh)[match_index])).length() < 0.001);
+            matched += 1;
+        }
+        assert!(matched > 0);
+        assert_eq!(neighborhood.chunks, saved);
+
+        let mut sparse = neighborhood.clone();
+        sparse.chunks.remove(&ChunkCoord::new(1, 1));
+        sparse.chunks.get_mut(&ChunkCoord::new(1, 0)).unwrap().density = None;
+        let fields = WorldDensityFields::new(&sparse, (0.0, 1.0)).unwrap();
+        let sw = fields.chunk(ChunkCoord::new(0, 0)).unwrap();
+        let se = fields.chunk(ChunkCoord::new(1, 0)).unwrap();
+        let nw = fields.chunk(ChunkCoord::new(0, 1)).unwrap();
+        for y in 0..sw.dimensions[1] {
+            for i in 0..7 {
+                for offset in 0..3 {
+                    assert_eq!(sw.get(4 + offset, y, i), se.get(offset, y, i));
+                    assert_eq!(sw.get(i, y, 4 + offset), nw.get(i, y, offset));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn persistent_density_rejects_an_oversized_common_vertical_grid() {
+        let west = ChunkCoord::new(0, 0);
+        let east = ChunkCoord::new(1, 0);
+        let mut a = WorldChunk::blank(west, 4).unwrap();
+        let mut b = WorldChunk::blank(east, 4).unwrap();
+        for (chunk, y) in [(&mut a, 0.0), (&mut b, 1_000_000.0)] {
+            chunk.density = Some(DensityVolume::new(
+                Vec3::new(-750.0, y, -750.0),
+                Vec3::new(250.0, 1.0, 250.0),
+                [7, 2, 7],
+                vec![1.0; 98],
+            ).unwrap());
+        }
+        let neighborhood = WorldChunkNeighborhood {
+            center: west,
+            radius: 1,
+            chunks: [(west, a), (east, b)].into_iter().collect(),
+            warnings: Vec::new(),
+        };
+        assert!(WorldDensityFields::new(&neighborhood, (0.0, 1.0)).is_err());
     }
 
     #[test]
