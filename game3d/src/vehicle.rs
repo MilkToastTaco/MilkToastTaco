@@ -583,9 +583,9 @@ pub(crate) fn vehicle_hint(
     let text = if let Some(entity) = driving.vehicle {
         vehicles.get(entity).ok().map(|(_, _, velocity)| {
             if velocity.0.length() > 1.0 {
-                "W/S: drive and brake  |  A/D: steer  |  Stop to exit (E)"
+                "W/S: drive and brake  |  A/D: steer  |  C: camera  |  Stop to exit (E)"
             } else {
-                "W/S: drive and brake  |  A/D: steer  |  E: exit"
+                "W/S: drive and brake  |  A/D: steer  |  C: camera  |  E: exit"
             }
         })
     } else {

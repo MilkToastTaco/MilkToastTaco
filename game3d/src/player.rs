@@ -10,7 +10,7 @@
 //! the land, and facing eases toward travel (third person) or the look yaw
 //! (first person).
 //!
-//! Cameras: `V` toggles first-person eyes (`EYE_HEIGHT` over the feet,
+//! Cameras: `C` toggles first-person eyes (`EYE_HEIGHT` over the feet,
 //! body hidden) and a smoothed third-person boom behind the head. Both are
 //! steered by the same mouse-look yaw/pitch, and movement is always
 //! camera-relative, so `W` means "away from me". Click captures the mouse
@@ -60,6 +60,7 @@ const THIRD_DIST: f32 = 7.5;
 // Mouse-look sensitivity (radians per pixel) + pitch clamp.
 const LOOK_SENS: f32 = 0.0025;
 const PITCH_LIMIT: f32 = 1.45;
+const VEHICLE_ORBIT_PITCH: f32 = -0.36;
 // Player body: capsule radius 0.4, mid-section 1.0 -> 1.8 tall.
 pub(crate) const BODY_RADIUS: f32 = 0.4;
 pub(crate) const BODY_LENGTH: f32 = 1.0;
@@ -88,13 +89,43 @@ pub(crate) struct PlayerVelocity(pub(crate) Vec3);
 #[derive(Component)]
 pub struct FollowCamera;
 
-/// Which camera rides the walker. `V` toggles; first person is the
+/// Which camera rides the walker. `C` toggles; first person is the
 /// default because that is the fun new toy.
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraMode {
     #[default]
     First,
     Third,
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+enum VehicleCameraMode {
+    #[default]
+    Fixed,
+    Free,
+}
+
+#[derive(Resource, Default)]
+struct CameraKeyboardBlocked(bool);
+
+/// Vehicle view is independent of the on-foot first/third-person choice.
+#[derive(Resource)]
+struct VehicleCamera {
+    mode: VehicleCameraMode,
+    yaw: f32,
+    pitch: f32,
+    vehicle: Option<Entity>,
+}
+
+impl Default for VehicleCamera {
+    fn default() -> Self {
+        Self {
+            mode: VehicleCameraMode::Fixed,
+            yaw: 0.0,
+            pitch: VEHICLE_ORBIT_PITCH,
+            vehicle: None,
+        }
+    }
 }
 
 /// Shared mouse-look angles (radians). Yaw 0 faces -z, pitch 0 is level,
@@ -213,26 +244,30 @@ fn damp_factor(rate: f32, dt: f32) -> f32 {
     1.0 - (-rate * dt).exp()
 }
 
-/// Bevy glue: spawn walker + camera, then toggle/look/move/follow each
-/// frame (move before camera so every view rides the fresh position).
+/// Bevy glue: spawn walker + camera, then look/move/follow each frame
+/// (move before camera so every view rides the fresh position).
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CameraMode>()
+            .init_resource::<VehicleCamera>()
+            .init_resource::<CameraKeyboardBlocked>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
                 Update,
                 (
-                    toggle_camera_mode,
                     look_player,
                     move_player,
                     follow_camera,
                 )
                     .chain(),
             );
-        app.add_systems(EguiPrimaryContextPass, lock_cursor);
+        app.add_systems(
+            EguiPrimaryContextPass,
+            ((update_camera_keyboard, toggle_camera_mode).chain(), lock_cursor),
+        );
     }
 }
 
@@ -293,15 +328,41 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-// `V` flips first/third person (ignored while the editor owns the camera
-// and while typing — same manners as the `E` toggle).
+fn update_camera_keyboard(mut contexts: EguiContexts, mut blocked: ResMut<CameraKeyboardBlocked>) {
+    blocked.0 = contexts
+        .ctx_mut()
+        .map(|ctx| ctx.egui_wants_keyboard_input())
+        .unwrap_or(true);
+}
+
+// `C` changes the view for the current context without changing the other.
 fn toggle_camera_mode(
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
+    blocked: Res<CameraKeyboardBlocked>,
     mut mode: ResMut<CameraMode>,
+    mut vehicle_camera: ResMut<VehicleCamera>,
+    vehicles: Query<&Transform, With<Vehicle>>,
 ) {
-    if editor.open || driving.vehicle.is_some() || !keys.just_pressed(KeyCode::KeyV) {
+    if editor.open || blocked.0 || !keys.just_pressed(KeyCode::KeyC) {
+        return;
+    }
+    if let Some(vehicle) = driving.vehicle {
+        vehicle_camera.mode = match vehicle_camera.mode {
+            VehicleCameraMode::Fixed => {
+                if let Ok(transform) = vehicles.get(vehicle) {
+                    vehicle_camera.yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+                    vehicle_camera.pitch = VEHICLE_ORBIT_PITCH;
+                }
+                VehicleCameraMode::Free
+            }
+            VehicleCameraMode::Free => VehicleCameraMode::Fixed,
+        };
+        crate::logging::note(
+            "player",
+            &format!("Vehicle camera changed to {:?}", vehicle_camera.mode),
+        );
         return;
     }
     *mode = match *mode {
@@ -341,29 +402,66 @@ fn lock_cursor(
     }
 }
 
-// Per-frame mouse look: fold motion deltas into the shared yaw/pitch.
-// Only while locked (click first) and while the editor isn't orbiting.
+// Mouse look requires capture; vehicle recentering also works without it.
+#[allow(clippy::too_many_arguments)]
 fn look_player(
+    time: Res<Time>,
     mut motion: MessageReader<MouseMotion>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<LookAngles>,
+    mut vehicle_camera: ResMut<VehicleCamera>,
+    vehicles: Query<(&Transform, &LinearVelocity), With<Vehicle>>,
 ) {
-    if editor.open || driving.vehicle.is_some() {
+    if editor.open {
         for _ in motion.read() {}
         return;
+    }
+    if vehicle_camera.vehicle != driving.vehicle {
+        vehicle_camera.vehicle = driving.vehicle;
+        if let Some(entity) = driving.vehicle {
+            if let Ok((transform, _)) = vehicles.get(entity) {
+                vehicle_camera.yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+                vehicle_camera.pitch = VEHICLE_ORBIT_PITCH;
+            }
+        }
     }
     let locked = cursors
         .single()
         .is_ok_and(|c| c.grab_mode == CursorGrabMode::Locked);
-    if !locked {
-        // Still drain so reopening capture never jumps.
-        for _ in motion.read() {}
-        return;
-    }
+    let mut moved = false;
     for event in motion.read() {
-        (look.yaw, look.pitch) = apply_look(look.yaw, look.pitch, event.delta.x, event.delta.y);
+        if !locked {
+            continue;
+        }
+        if driving.vehicle.is_some() {
+            if vehicle_camera.mode == VehicleCameraMode::Free {
+                (vehicle_camera.yaw, vehicle_camera.pitch) = apply_look(
+                    vehicle_camera.yaw,
+                    vehicle_camera.pitch,
+                    event.delta.x,
+                    event.delta.y,
+                );
+                moved |= event.delta != Vec2::ZERO;
+            }
+        } else {
+            (look.yaw, look.pitch) = apply_look(look.yaw, look.pitch, event.delta.x, event.delta.y);
+        }
+    }
+    if let Some(vehicle) = driving.vehicle {
+        if vehicle_camera.mode == VehicleCameraMode::Free && !moved {
+            if let Ok((transform, velocity)) = vehicles.get(vehicle) {
+                let speed = Vec2::new(velocity.x, velocity.z).length();
+                if speed > 0.5 {
+                    let heading = transform.rotation.to_euler(EulerRot::YXZ).0;
+                    let difference = (heading - vehicle_camera.yaw + PI).rem_euclid(TAU) - PI;
+                    vehicle_camera.yaw =
+                        (vehicle_camera.yaw + difference * damp_factor(0.8, time.delta_secs()))
+                            .rem_euclid(TAU);
+                }
+            }
+        }
     }
 }
 
@@ -575,6 +673,7 @@ fn follow_camera(
     mode: Res<CameraMode>,
     look: Res<LookAngles>,
     driving: Res<Driving>,
+    vehicle_camera: Res<VehicleCamera>,
     vehicles: Query<
         (&Transform, &VehicleState),
         (With<Vehicle>, Without<Player>, Without<FollowCamera>),
@@ -592,8 +691,17 @@ fn follow_camera(
         }
         if let Ok((body, state)) = vehicles.get(vehicle) {
             let forward = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z;
-            let goal = body.translation - forward * 8.0 + Vec3::Y * 4.0;
-            let target = body.translation + forward * 2.0 + Vec3::Y;
+            let (goal, target) = match vehicle_camera.mode {
+                VehicleCameraMode::Fixed => (
+                    body.translation - forward * 8.0 + Vec3::Y * 4.0,
+                    body.translation + forward * 2.0 + Vec3::Y,
+                ),
+                VehicleCameraMode::Free => {
+                    let target = body.translation + Vec3::Y;
+                    let direction = look_dir(vehicle_camera.yaw, vehicle_camera.pitch);
+                    (target - direction * 8.55, target)
+                }
+            };
             let weight = damp_factor(5.0, time.delta_secs());
             for mut cam in cameras.iter_mut() {
                 cam.translation = cam.translation.lerp(goal, weight);
@@ -644,6 +752,133 @@ mod tests {
     use bevy::asset::{AssetApp, AssetPlugin};
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
+
+    fn camera_input_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(0.1)))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<EditorState>()
+            .init_resource::<Driving>()
+            .init_resource::<CameraMode>()
+            .init_resource::<VehicleCamera>()
+            .init_resource::<CameraKeyboardBlocked>()
+            .init_resource::<LookAngles>()
+            .add_message::<MouseMotion>()
+            .add_systems(Update, (toggle_camera_mode, look_player).chain());
+        app.world_mut().spawn((
+            PrimaryWindow,
+            CursorOptions { grab_mode: CursorGrabMode::Locked, ..default() },
+        ));
+        app
+    }
+
+    fn press_camera_key(app: &mut App, key: KeyCode) {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.reset_all();
+        keys.press(key);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    }
+
+    #[test]
+    fn camera_key_switches_only_the_current_context() {
+        let mut app = camera_input_app();
+        press_camera_key(&mut app, KeyCode::KeyV);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
+        app.world_mut().resource_mut::<CameraKeyboardBlocked>().0 = true;
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
+        app.world_mut().resource_mut::<CameraKeyboardBlocked>().0 = false;
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+
+        app.world_mut().resource_mut::<EditorState>().open = true;
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+        app.world_mut().resource_mut::<EditorState>().open = false;
+
+        let vehicle = app.world_mut().spawn((
+            Vehicle,
+            Transform::from_rotation(Quat::from_rotation_y(1.0)),
+            LinearVelocity::default(),
+        )).id();
+        app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
+        press_camera_key(&mut app, KeyCode::KeyC);
+        let camera = app.world().resource::<VehicleCamera>();
+        assert_eq!(camera.mode, VehicleCameraMode::Free);
+        assert!((camera.yaw - 1.0).abs() < 1e-5);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(app.world().resource::<VehicleCamera>().mode, VehicleCameraMode::Fixed);
+        app.world_mut().resource_mut::<Driving>().vehicle = None;
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+    }
+
+    #[test]
+    fn free_vehicle_look_holds_when_stopped_and_preserves_walking_look() {
+        let mut app = camera_input_app();
+        let vehicle = app.world_mut().spawn((
+            Vehicle,
+            Transform::default(),
+            LinearVelocity::default(),
+        )).id();
+        app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
+        press_camera_key(&mut app, KeyCode::KeyC);
+        app.world_mut().write_message(MouseMotion { delta: Vec2::new(-200.0, 100.0) });
+        app.update();
+        let camera = app.world().resource::<VehicleCamera>();
+        assert!((camera.yaw - 0.5).abs() < 1e-5);
+        assert!((camera.pitch + 0.61).abs() < 1e-5);
+        assert_eq!(app.world().resource::<LookAngles>().yaw, 0.0);
+        for _ in 0..20 {
+            app.update();
+        }
+        assert!((app.world().resource::<VehicleCamera>().yaw - 0.5).abs() < 1e-5);
+
+        let cursor = app.world_mut().query_filtered::<&mut CursorOptions, With<PrimaryWindow>>()
+            .single_mut(app.world_mut()).unwrap();
+        cursor.into_inner().grab_mode = CursorGrabMode::None;
+        app.world_mut().write_message(MouseMotion { delta: Vec2::new(100.0, 0.0) });
+        app.update();
+        assert!((app.world().resource::<VehicleCamera>().yaw - 0.5).abs() < 1e-5);
+
+        let cursor = app.world_mut().query_filtered::<&mut CursorOptions, With<PrimaryWindow>>()
+            .single_mut(app.world_mut()).unwrap();
+        cursor.into_inner().grab_mode = CursorGrabMode::Locked;
+        app.world_mut().resource_mut::<EditorState>().open = true;
+        app.world_mut().write_message(MouseMotion { delta: Vec2::new(100.0, 0.0) });
+        app.update();
+        assert!((app.world().resource::<VehicleCamera>().yaw - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn free_vehicle_look_recentres_for_both_directions_across_yaw_wrap() {
+        for speed in [-5.0, 5.0] {
+            let mut app = camera_input_app();
+            let vehicle = app.world_mut().spawn((
+                Vehicle,
+                Transform::from_rotation(Quat::from_rotation_y(0.1)),
+                LinearVelocity(Vec3::new(0.0, 0.0, speed)),
+            )).id();
+            app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
+            press_camera_key(&mut app, KeyCode::KeyC);
+            app.world_mut().resource_mut::<VehicleCamera>().yaw = TAU - 0.1;
+            app.world_mut().write_message(MouseMotion { delta: Vec2::new(-40.0, 0.0) });
+            app.update();
+            assert!(app.world().resource::<VehicleCamera>().yaw.abs() < 1e-5);
+            app.world_mut().resource_mut::<VehicleCamera>().yaw = TAU - 0.1;
+            app.update();
+            let yaw = app.world().resource::<VehicleCamera>().yaw;
+            assert!(yaw > TAU - 0.1 || yaw < 0.1, "wrong direction: {yaw}");
+            for _ in 0..100 {
+                app.update();
+            }
+            let yaw = app.world().resource::<VehicleCamera>().yaw;
+            let error = (yaw - 0.1 + PI).rem_euclid(TAU) - PI;
+            assert!(error.abs() < 0.001, "speed {speed}, yaw {yaw}");
+        }
+    }
 
     #[derive(Resource)]
     struct SweepProbe {

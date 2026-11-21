@@ -104,11 +104,13 @@
     hand-made land stays put.
 - Controls: `--map=<id>` picks the world, `WASD`/arrows walk
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
-  jumps, click captures the mouse for looking, `V` flips first/third
+  jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `E` enters
   a nearby vehicle; `F2` opens the World Editor. In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
-  vehicle, and `E` exits after stopping. `Esc` frees the
+  vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
+  The free vehicle view uses captured mouse look and slowly turns behind the
+  moving car. `Esc` frees the
   mouse first, then closes the editor, then quits, `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
@@ -137,7 +139,7 @@
   `Space` jumps under gravity, and terrain "collision" is
   ground-clamping — map feet sample the same density surface the mesher
   drew. World-edge clamping keeps you on the land, facing eases
-  toward travel (third person) or the look yaw (first). `V` toggles
+  toward travel (third person) or the look yaw (first). `C` toggles
   first-person eyes (body hidden) and a smoothed third-person boom, both
   steered by one click-to-capture mouse look; movement is always
   camera-relative. All the math (wish dir, camera-relative steering,
@@ -145,7 +147,9 @@
   camera damping) is pure + tested.
 - Vehicle (`src/vehicle.rs`): a starter shape-based car spawns near the
   walker. Entering hides the walker and eases the camera behind the car;
-  leaving restores the previous on-foot camera mode. Avian simulates the
+  `C` switches between fixed and free follow; free orbit holds at rest and
+  eases behind the car in forward or reverse. Leaving restores the previous
+  on-foot camera mode. Avian simulates the
   chassis as a rigid body, with four raycast wheel contacts, spring forces
   and grip-limited acceleration, braking and steering. Terrain has
   colliders; map/world edges block leaving loaded terrain.

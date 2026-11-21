@@ -75,6 +75,8 @@
 - [x] Add a button for unflipping the vehicle. (Rights it) — done: while driving, press R or click the on-screen button to right the 3D car.
 - [x] Add collision to the player (So it can collide with other objects/vehicles) — done: the on-foot capsule sweeps against props and vehicles, slides along obstacles, and participates in vehicle contacts; vehicle exits require clear space.
 - [x] Remove placeholder cubes. — removed the floating demo and map-object markers; saved object placements are retained for future assets, and the drivable prototype vehicle remains.
+- [x] Make the change camera button `c` instead of `v`.
+- [x] Add so the player can change the camera in a vehicle, between 'fixed follow cam' (Currrent camera) and 'free follow cam', which allows you to freely rotate the camera around the vehicle, but it will slowly rotate to follow the vehicle from behind if you start driving.
 
 
 ## Misc (Rust):

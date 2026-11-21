@@ -8,6 +8,11 @@ An exit needs enough clear space beside the vehicle.
 While driving, press **R** or click **Right vehicle (R)** to lift the car
 upright and stop its motion. Press **Esc** first if the mouse is captured.
 The previous first/third-person walking camera mode is retained.
+Press **C** while driving to switch between the fixed follow camera and a
+free follow camera. Click to capture the mouse and look around the car;
+the free view stays where you leave it when stopped and slowly returns
+behind the car while travelling forwards or backwards. Press **C** again
+to return to the fixed follow view.
 
 **F2** is the only World Editor shortcut. Exit the car before opening it;
 **E** is reserved for entering and exiting vehicles.
