@@ -19,7 +19,9 @@ are configured in `data/vehicles3d/starter.xml`.
 
 Wheel contacts are sampled at the fixed physics rate. Small nearby changes
 are accumulated and applied in arrival order in bounded batches to the map
-density volume. The default minimum batch interval is 0.1 seconds; mesh and
+height grid. Brush radii are widened when needed to reach at least one grid
+vertex; very coarse heightmaps therefore produce wider, less detailed ruts.
+The default minimum batch interval is 0.1 seconds; mesh and
 collision rebuilds can make the actual interval longer under load.
 Only affected terrain chunks are remeshed, and new batches wait for terrain
 mesh and collision updates to catch up. Collision uses the last completed

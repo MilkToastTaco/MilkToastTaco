@@ -1,8 +1,4 @@
-//! Compatibility heightfield mesher.
-//!
-//! The live map and persistent-world terrain now use Surface Nets in
-//! [`super::density`]. These helpers remain for old callers and regression
-//! tests while height data continues to load through compatibility adapters.
+//! Heightfield meshes for map tiles and persistent world chunks.
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
@@ -13,7 +9,7 @@ use crate::world_chunks::{
     ChunkCoord, WorldChunk, CHUNK_SIZE_METRES,
 };
 
-const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
+pub(crate) const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
 
 // One texture tile covers about 2.86 world metres, roughly 29% smaller than
 // the previous 4 m scale. 350 tiles fit each 1 km world chunk exactly.

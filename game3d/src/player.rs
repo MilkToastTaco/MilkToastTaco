@@ -32,7 +32,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use crate::editor::EditorState;
 use crate::maps::TerrainHeights;
 use crate::sky::atmosphere_camera_components;
-use crate::terrain::{DensityVolume, HeightSource, Terrain, TerrainChunk};
+use crate::terrain::{HeightSource, Terrain, TerrainChunk};
 use crate::vehicle::{Driving, Vehicle, VehicleState};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
@@ -278,7 +278,6 @@ fn spawn_player(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     heights: Res<TerrainHeights>,
-    density: Option<Res<DensityVolume>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
 ) {
@@ -289,10 +288,7 @@ fn spawn_player(
             .and_then(|chunks| chunks.sample_render_height(0.0, 6.0))
             .unwrap_or_else(|| heights.height(0.0, 6.0))
     } else {
-        density
-            .as_ref()
-            .and_then(|volume| volume.surface_height(0.0, 6.0))
-            .unwrap_or_else(|| heights.height(0.0, 6.0))
+        heights.height(0.0, 6.0)
     };
     let y = ground + STAND_OFFSET;
     crate::logging::note(
@@ -466,7 +462,7 @@ fn look_player(
 }
 
 // Sweep the walker's capsule against props, vehicles, and boundary walls.
-// Terrain remains handled by the existing density height sampler.
+// Terrain remains handled by the heightfield sampler.
 type TerrainColliderFilter = Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>;
 
 fn sweep_player(
@@ -522,7 +518,6 @@ fn move_player(
     keys: Res<ButtonInput<KeyCode>>,
     terrain: Query<&Terrain>,
     heights: Res<TerrainHeights>,
-    density: Option<Res<DensityVolume>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
     editor: Res<EditorState>,
@@ -564,10 +559,7 @@ fn move_player(
                 .and_then(|chunks| chunks.sample_render_height(x, z))
                 .unwrap_or_else(|| heights.height(x, z))
         } else {
-            density
-                .as_ref()
-                .and_then(|volume| volume.surface_height(x, z))
-                .unwrap_or_else(|| heights.height(x, z))
+            heights.height(x, z)
         }
     };
     let dt = time.delta_secs();

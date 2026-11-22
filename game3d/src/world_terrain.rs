@@ -10,10 +10,7 @@ use std::time::Instant;
 
 use bevy::prelude::*;
 
-use crate::terrain::{
-    density::{build_surface_nets_mesh, build_world_chunk_mesh, WorldDensityFields},
-    terrain_material, TerrainPbrMaterial,
-};
+use crate::terrain::{mesh::build_world_chunk_mesh, terrain_material, TerrainPbrMaterial};
 use crate::world_chunks::{
     ChunkCoord, WorldChunkNeighborhood, WorldChunkStore, CHUNK_SIZE_METRES, MAX_NEIGHBORHOOD_RADIUS,
 };
@@ -189,44 +186,17 @@ fn spawn_world_terrain(
     }
     let material = terrain_material(&asset_server, &mut materials);
 
-    let started = Instant::now();
-    let fields = match WorldDensityFields::new(&neighborhood, (height_min, height_max)) {
-        Ok(fields) => Some(fields),
-        Err(error) => {
-            crate::logging::warning(
-                "world",
-                &format!("Could not prepare shared density fields: {error}; rendering original fields with possible seams"),
-            );
-            None
-        }
-    };
-    crate::logging::note(
-        "benchmark",
-        &format!("World density preparation: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0),
-    );
     let mut benchmark = crate::benchmark::TerrainBenchmark::default();
     for (coord, chunk) in &neighborhood.chunks {
-        let density_bytes = chunk.density.as_ref().map_or(0, |density| {
-            density.dimensions.iter().product::<usize>() * std::mem::size_of::<f32>()
-        });
         crate::logging::debug(
             "benchmark",
             &format!(
-                "World chunk ({}, {}): height payload {} bytes, stored density payload {} bytes",
-                coord.x, coord.z, chunk.heights.len() * std::mem::size_of::<f32>(), density_bytes
+                "World chunk ({}, {}): height payload {} bytes",
+                coord.x, coord.z, chunk.heights.len() * std::mem::size_of::<f32>()
             ),
         );
         let started = Instant::now();
-        let resolution = chunk.resolution.min(128) as usize;
-        let result = if let Some(fields) = &fields {
-            fields.chunk(*coord).and_then(|volume| {
-                build_surface_nets_mesh(
-                    &volume, 1..resolution + 1, 1..resolution + 1, (height_min, height_max),
-                )
-            })
-        } else {
-            build_world_chunk_mesh(chunk, &neighborhood, (height_min, height_max))
-        };
+        let result = build_world_chunk_mesh(chunk, &neighborhood.chunks, (height_min, height_max));
         let mesh = match result {
             Ok(mesh) => mesh,
             Err(error) => {
@@ -256,7 +226,7 @@ fn spawn_world_terrain(
             Transform::from_xyz(translation_x as f32, 0.0, translation_z as f32),
         ));
     }
-    benchmark.report("World terrain (including shared density preparation per chunk)");
+    benchmark.report("World terrain");
 }
 
 #[cfg(test)]

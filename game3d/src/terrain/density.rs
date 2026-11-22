@@ -1,10 +1,11 @@
-//! Sampled terrain density fields and Surface Nets mesh extraction.
+//! Legacy sampled density fields and Surface Nets mesh extraction.
 //!
-//! Positive values are solid and negative values are empty. Heightmap data
-//! converts to a density field for legacy maps, and versioned field files
-//! preserve volumetric edits across saves.
+//! Kept for legacy callers and tests; live terrain and map saves use heights.
+//! Positive values are solid and negative values are empty.
 
+#[cfg(test)]
 use std::borrow::Cow;
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -13,7 +14,9 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
 use super::{chunk_count, TerrainConfig};
-use crate::world_chunks::{ChunkCoord, WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+use crate::world_chunks::{WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+#[cfg(test)]
+use crate::world_chunks::ChunkCoord;
 
 pub const MAX_DENSITY_SAMPLES: usize = 16_000_000;
 const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
@@ -192,18 +195,6 @@ impl DensityVolume {
             let index = self.sample_index(x as usize, y as usize, z as usize);
             self.samples[index] = *value;
         }
-    }
-
-    pub(crate) fn grid_sample_at(&self, position: Vec3) -> Option<f32> {
-        let grid = (position - self.origin) / self.spacing;
-        let x = grid.x.round();
-        let y = grid.y.round();
-        let z = grid.z.round();
-        let [nx, ny, nz] = self.dimensions;
-        if x < 0.0 || y < 0.0 || z < 0.0 || x >= nx as f32 || y >= ny as f32 || z >= nz as f32 {
-            return None;
-        }
-        Some(self.get(x as usize, y as usize, z as usize))
     }
 
     /// Shift complete vertical columns, preserving any caves or overhangs.
@@ -745,6 +736,7 @@ pub fn build_world_chunk_mesh(
 
 /// A common vertical grid and source fields for a loaded world neighborhood.
 /// Persisted fields are never changed; shared samples are reconciled for rendering.
+#[cfg(test)]
 pub(crate) struct WorldDensityFields<'a> {
     sources: BTreeMap<ChunkCoord, Cow<'a, DensityVolume>>,
     resolution: usize,
@@ -753,6 +745,7 @@ pub(crate) struct WorldDensityFields<'a> {
     height_samples: usize,
 }
 
+#[cfg(test)]
 impl<'a> WorldDensityFields<'a> {
     pub(crate) fn new(
         neighborhood: &'a WorldChunkNeighborhood,

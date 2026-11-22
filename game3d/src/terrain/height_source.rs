@@ -3,7 +3,7 @@
 //! Everything here is pure (no Bevy) so height math stays unit-testable
 //! without opening a window. [`HeightSource`] remains the compatibility
 //! seam for seeded noise and legacy authored maps; live terrain converts
-//! these sources to sampled 3D density fields before meshing.
+//! these sources to editable height grids before meshing.
 
 /// Anything that can answer "how high is the land at (x, z)?" in world
 /// units. Implement this to add new terrain shapes (noises, islands,

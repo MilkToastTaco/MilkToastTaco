@@ -10,7 +10,7 @@ use bevy_egui::{egui, EguiContexts};
 use crate::editor::EditorState;
 use crate::maps::{find_maps_dir, TerrainHeights};
 use crate::player::{LookAngles, Player, PlayerVelocity, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET};
-use crate::terrain::{DensityVolume, HeightSource, TerrainChunk, TerrainConfig};
+use crate::terrain::{HeightSource, TerrainChunk, TerrainConfig};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
@@ -235,7 +235,6 @@ fn spawn_vehicle(
     config: Res<VehicleConfig>,
     terrain: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
-    density: Option<Res<DensityVolume>>,
     world: Option<Res<WorldTerrainSettings>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
 ) {
@@ -258,7 +257,6 @@ fn spawn_vehicle(
             position,
             &terrain,
             &heights,
-            density.as_deref(),
             world_mode,
             chunks.as_deref(),
         )
@@ -338,7 +336,6 @@ fn ground_at(
     position: Vec3,
     config: &TerrainConfig,
     heights: &TerrainHeights,
-    density: Option<&DensityVolume>,
     world_mode: bool,
     chunks: Option<&WorldChunkNeighborhood>,
 ) -> Option<f32> {
@@ -346,8 +343,6 @@ fn ground_at(
         chunks.and_then(|c| c.sample_render_height(position.x, position.z))
     } else if position.x.abs() > config.size.x * 0.5 || position.z.abs() > config.size.y * 0.5 {
         None
-    } else if let Some(density) = density {
-        density.surface_height(position.x, position.z)
     } else {
         Some(heights.height(position.x, position.z))
     }
@@ -527,7 +522,6 @@ pub(crate) fn interact_vehicle(
     config: Res<VehicleConfig>,
     terrain: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
-    density: Option<Res<DensityVolume>>,
     world: Option<Res<WorldTerrainSettings>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
     mut look: ResMut<LookAngles>,
@@ -573,7 +567,6 @@ pub(crate) fn interact_vehicle(
                     candidate,
                     &terrain,
                     &heights,
-                    density.as_deref(),
                     world_mode,
                     chunks.as_deref(),
                 )
@@ -735,7 +728,7 @@ pub(crate) fn reset_vehicle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::{build_density_chunk_mesh, source_for};
+    use crate::terrain::{build_chunk_mesh, source_for};
     use bevy::asset::{AssetApp, AssetPlugin};
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
@@ -1043,18 +1036,17 @@ mod tests {
         app.world_mut().resource_mut::<Driving>().vehicle = None;
         let terrain = TerrainConfig::default();
         let source = source_for(&terrain);
-        let volume = DensityVolume::from_height_source(&terrain, &source).unwrap();
         app.world_mut()
             .get_mut::<Transform>(vehicle)
             .unwrap()
             .translation
             .y = vehicle_spawn_height(&VehicleConfig::default(), |position| {
-            volume.surface_height(position.x, position.z)
+            Some(source.height(position.x, position.z))
         })
         .unwrap();
         for x in 1..=3 {
             for z in 1..=3 {
-                let mesh = build_density_chunk_mesh(&terrain, &volume, IVec2::new(x, z)).unwrap();
+                let mesh = build_chunk_mesh(&terrain, &source, IVec2::new(x, z));
                 if let Some(collider) = Collider::trimesh_from_mesh(&mesh) {
                     app.world_mut()
                         .spawn((RigidBody::Static, collider, Transform::default()));

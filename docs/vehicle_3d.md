@@ -62,8 +62,8 @@ footprint and settles onto its suspension. Righting it uses nearby collision
 surfaces and preserves its horizontal heading; space is still required above
 and around the vehicle.
 
-Terrain colliders follow the rendered density meshes, including caves and
-terrain updates. Boundaries block the edge of a map and the exposed edges
+Terrain colliders follow the rendered heightfield meshes and terrain updates.
+Boundaries block the edge of a map and the exposed edges
 of loaded world chunks. In world mode no car is spawned if there is no
 loaded terrain at the spawn point. The walker still uses height-based ground
 sampling, so exiting inside a cave is not yet supported reliably. Tyre

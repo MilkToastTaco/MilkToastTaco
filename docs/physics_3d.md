@@ -6,11 +6,11 @@ and spatial queries. The on-foot player is a kinematic capsule: swept
 movement stops at props, vehicles, and boundary walls and slides along
 them, while the capsule also participates in vehicle contacts. It is
 disabled while driving and restored only at an unobstructed exit. Terrain
-walking still uses height sampling rather than full cave collision. This
+walking uses height sampling. This
 does not add physics to the 2D game.
 
 Map and persistent-world terrain colliders are generated from the same
-Surface Nets meshes used for rendering. When an editor job or terrain
+heightfield meshes used for rendering. When an editor job or terrain
 regeneration replaces a mesh, collider construction runs on up to two
 background tasks. Updates for the same chunk are coalesced, and an older
 result cannot replace a newer mesh. Empty or removed meshes lose their

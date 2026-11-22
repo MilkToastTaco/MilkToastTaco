@@ -9,9 +9,8 @@ editor's save controls to keep the roads with the map.
 Roads currently use the temporary `Tile_05-512x512.png` texture and a
 six-metre width. Their textured surfaces are projected onto the rendered
 terrain triangles and refresh after sculpting; roads do not change the
-terrain, create colliders, or level slopes. Projection affects upward-facing
-surfaces below the spline, so overlapping terrain layers such as caves can
-also receive the texture. Editing remains unavailable in persistent-world
+terrain, create colliders, or level slopes. Projection follows the heightmap
+surface. Editing remains unavailable in persistent-world
 mode, as with the other World Editor tools.
 
 Road projection rebuilds in the background. Terrain changes away from roads

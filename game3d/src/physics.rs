@@ -185,7 +185,7 @@ fn sync_terrain_colliders(
     }
 }
 
-// Surface Nets already shares its vertices; duplicate welding hashes every
+// Heightfield meshes already share their vertices; duplicate welding hashes every
 // vertex without changing the triangles used for terrain collision.
 fn terrain_collider_from_mesh(mesh: &Mesh) -> Option<Collider> {
     Collider::trimesh_from_mesh_with_config(mesh, TrimeshFlags::empty())
@@ -278,16 +278,16 @@ mod tests {
             height_scale: 3.0,
             ..default()
         };
-        let mut volume = crate::terrain::DensityVolume::from_height_source(
-            &config,
+        let mut grid = crate::maps::bake_grid(
+            Vec2::splat(-4.0), config.size, 33, 33,
             &crate::terrain::FlatHeightSource { height: 1.0 },
-        )
-        .unwrap();
-        volume
-            .apply_spherical_brush(Vec3::new(0.0, 0.8, 0.0), 0.9, 1.0, 1.0, false)
-            .unwrap();
-        let terrain =
-            crate::terrain::build_density_chunk_mesh(&config, &volume, IVec2::ZERO).unwrap();
+        );
+        grid.apply_brush(Vec2::ZERO, 0.9, 1.0, 1.0, crate::maps::BrushOp::Lower);
+        let terrain = crate::terrain::build_chunk_mesh(
+            &config,
+            &crate::maps::GridHeightSource { grid },
+            IVec2::ZERO,
+        );
 
         for mesh in [terrain, Mesh::from(Cuboid::new(4.0, 1.0, 4.0))] {
             let mut app = App::new();

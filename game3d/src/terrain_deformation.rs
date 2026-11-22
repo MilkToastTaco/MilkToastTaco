@@ -1,4 +1,4 @@
-//! Session-only wheel compaction and digging on map density terrain.
+//! Session-only wheel compaction and digging on map heightfields.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -7,9 +7,9 @@ use bevy::prelude::*;
 
 use crate::configuration::GameConfiguration;
 use crate::editor::{EditorState, TerrainMeshTasks, dirty_chunks};
-use crate::maps::{HeightGrid, find_maps_dir};
+use crate::maps::{HeightGrid, HeightsKind, TerrainHeights, find_maps_dir};
 use crate::physics::TerrainColliderTasks;
-use crate::terrain::{DensityVolume, TerrainChunk, TerrainConfig};
+use crate::terrain::{TerrainChunk, TerrainConfig};
 use crate::tire_tracks::{SurfaceCache, TrackState, road_covers, road_overlaps_disc, terrain_softness};
 use crate::vehicle::{Vehicle, VehicleConfig, VehicleState, drive_vehicles};
 use crate::world_terrain::WorldTerrainSettings;
@@ -112,8 +112,7 @@ struct PendingDab {
 pub(crate) struct DeformationState {
     pending: HashMap<IVec3, PendingDab>,
     pending_order: VecDeque<IVec3>,
-    // Positions, not lattice indices, remain valid when the field grows vertically.
-    deltas: HashMap<[u32; 3], (Vec3, f32)>,
+    deltas: HashMap<usize, f32>,
     seed: Option<u32>,
     last_batch: f64,
     capacity_warned: bool,
@@ -252,7 +251,7 @@ fn collect_wheel_deformation(
     }
 }
 
-// Density edits and remeshes are coalesced, and do not outrun collider updates.
+// Height edits and remeshes are coalesced, and do not outrun collider updates.
 #[allow(clippy::too_many_arguments)]
 fn apply_pending_deformation(
     time: Res<Time>,
@@ -264,7 +263,7 @@ fn apply_pending_deformation(
     mesh_tasks: Res<TerrainMeshTasks>,
     collider_tasks: Res<TerrainColliderTasks>,
     tracks: Res<TrackState>,
-    mut volume: ResMut<DensityVolume>,
+    mut heights: ResMut<TerrainHeights>,
 ) {
     if !game_config.terrain_deformation_enabled {
         deformation.clear_pending();
@@ -278,29 +277,30 @@ fn apply_pending_deformation(
     {
         return;
     }
+    let HeightsKind::Grid(grid) = &mut heights.kind else {
+        crate::logging::error("terrain_deformation", "Cannot deform terrain without a height grid");
+        deformation.clear_pending();
+        return;
+    };
     let mut dirty = HashSet::new();
     for _ in 0..MAX_BATCH {
         let Some(dab) = deformation.pop_pending() else {
             break;
         };
         for (depth, radius) in [(dab.rut, config.rut_radius), (dab.dig, config.dig_radius)] {
+            let radius = radius.max(grid.cell * 0.72);
             if depth <= 0.0 || road_overlaps_disc(&tracks, dab.point.xz(), radius) {
                 continue;
             }
-            match apply_dab(
-                &mut volume,
+            if apply_dab(
+                grid,
                 &mut deformation.deltas,
-                dab.point,
+                dab.point.xz(),
                 radius,
                 depth,
                 config.max_depth,
             ) {
-                Ok(true) => {
-                    let halo = 2.0 * volume.spacing.x.max(volume.spacing.z);
-                    dirty.extend(dirty_chunks(&terrain_config, dab.point.xz(), radius + halo));
-                }
-                Ok(false) => {}
-                Err(error) => crate::logging::error("terrain_deformation", &error),
+                dirty.extend(dirty_chunks(&terrain_config, dab.point.xz(), radius + grid.cell));
             }
         }
     }
@@ -309,34 +309,37 @@ fn apply_pending_deformation(
 }
 
 fn apply_dab(
-    volume: &mut DensityVolume,
-    deltas: &mut HashMap<[u32; 3], (Vec3, f32)>,
-    point: Vec3,
+    grid: &mut HeightGrid,
+    deltas: &mut HashMap<usize, f32>,
+    point: Vec2,
     radius: f32,
     depth: f32,
     max_depth: f32,
-) -> Result<bool, String> {
-    let changed = volume.apply_spherical_brush(point, radius, depth, 1.0, false)?;
-    let mut corrected = Vec::new();
+) -> bool {
+    let min_x = (((point.x - radius - grid.origin.x) / grid.cell).floor() as isize).max(0);
+    let max_x = (((point.x + radius - grid.origin.x) / grid.cell).ceil() as isize)
+        .min(grid.nx as isize - 1);
+    let min_z = (((point.y - radius - grid.origin.y) / grid.cell).floor() as isize).max(0);
+    let max_z = (((point.y + radius - grid.origin.y) / grid.cell).ceil() as isize)
+        .min(grid.ny as isize - 1);
     let mut any = false;
-    for (position, previous) in changed {
-        let Some(current) = volume.grid_sample_at(position) else {
-            continue;
-        };
-        let key = position.to_array().map(f32::to_bits);
-        let entry = deltas.entry(key).or_insert((position, 0.0));
-        let total = (entry.1 + current - previous).max(-max_depth);
-        let applied = total - entry.1;
-        if applied.abs() > f32::EPSILON {
-            any = true;
+    for z in min_z..=max_z {
+        for x in min_x..=max_x {
+            let offset = grid.origin + Vec2::new(x as f32, z as f32) * grid.cell - point;
+            let falloff = 1.0 - offset.length_squared() / (radius * radius);
+            if falloff <= 0.0 {
+                continue;
+            }
+            let index = z as usize * grid.nx + x as usize;
+            let delta = deltas.entry(index).or_insert(0.0);
+            let next = (*delta - depth * falloff).max(-max_depth);
+            let applied = next - *delta;
+            grid.heights[index] += applied;
+            *delta = next;
+            any |= applied.abs() > f32::EPSILON;
         }
-        if (previous + applied - current).abs() > f32::EPSILON {
-            corrected.push((position, previous + applied));
-        }
-        entry.1 = total;
     }
-    volume.restore_samples(&corrected);
-    Ok(any)
+    any
 }
 
 impl DeformationState {
@@ -361,19 +364,16 @@ impl DeformationState {
         self.pending.remove(&key)
     }
 
-    pub(crate) fn delta_at(&self, position: Vec3) -> f32 {
-        self.deltas
-            .get(&position.to_array().map(f32::to_bits))
-            .map_or(0.0, |(_, delta)| *delta)
+    pub(crate) fn snapshot_deltas(&self) -> HashMap<usize, f32> {
+        self.deltas.clone()
     }
 
-    pub(crate) fn restore_deltas(&mut self, values: &[(Vec3, f32)]) {
-        for &(position, delta) in values {
-            let key = position.to_array().map(f32::to_bits);
-            if delta == 0.0 {
-                self.deltas.remove(&key);
+    pub(crate) fn restore_deltas(&mut self, touched: &HashSet<usize>, values: &HashMap<usize, f32>) {
+        for index in touched {
+            if let Some(&delta) = values.get(index) {
+                self.deltas.insert(*index, delta);
             } else {
-                self.deltas.insert(key, (position, delta));
+                self.deltas.remove(index);
             }
         }
     }
@@ -385,72 +385,27 @@ impl DeformationState {
     }
 
     /// Remove session-only changes from a copy, preserving edits made over them.
-    pub(crate) fn authored_copy(
-        &self,
-        volume: &DensityVolume,
-        grid: &HeightGrid,
-    ) -> (DensityVolume, HeightGrid) {
-        let mut clean = volume.clone();
-        let mut restore = Vec::new();
-        let mut columns = HashSet::new();
-        for &(position, delta) in self.deltas.values() {
-            if let Some(current) = clean.grid_sample_at(position) {
-                restore.push((position, current - delta));
-                let min_x = (((position.x - clean.spacing.x - grid.origin.x) / grid.cell).ceil()
-                    as isize)
-                    .max(0);
-                let max_x = (((position.x + clean.spacing.x - grid.origin.x) / grid.cell).floor()
-                    as isize)
-                    .min(grid.nx as isize - 1);
-                let min_z = (((position.z - clean.spacing.z - grid.origin.y) / grid.cell).ceil()
-                    as isize)
-                    .max(0);
-                let max_z = (((position.z + clean.spacing.z - grid.origin.y) / grid.cell).floor()
-                    as isize)
-                    .min(grid.ny as isize - 1);
-                for z in min_z..=max_z {
-                    for x in min_x..=max_x {
-                        columns.insert((x as usize, z as usize));
-                    }
-                }
-            }
-        }
-        clean.restore_samples(&restore);
+    pub(crate) fn authored_copy(&self, grid: &HeightGrid) -> HeightGrid {
         let mut clean_grid = grid.clone();
-        for (x, z) in columns {
-            let wx = clean_grid.origin.x + x as f32 * clean_grid.cell;
-            let wz = clean_grid.origin.y + z as f32 * clean_grid.cell;
-            if let Some(height) = clean.surface_height(wx, wz) {
-                clean_grid.heights[z * clean_grid.nx + x] = height;
-            }
+        for (&index, &delta) in &self.deltas {
+            clean_grid.heights[index] -= delta;
         }
-        (clean, clean_grid)
+        clean_grid
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terrain::FlatHeightSource;
 
-    fn flat_terrain() -> (TerrainConfig, DensityVolume, HeightGrid) {
-        let config = TerrainConfig {
-            size: Vec2::splat(8.0),
-            chunks: UVec2::ONE,
-            resolution: 32,
-            height_scale: 3.0,
-            ..default()
-        };
-        let volume =
-            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
-        let grid = HeightGrid {
+    fn flat_terrain() -> HeightGrid {
+        HeightGrid {
             origin: Vec2::splat(-4.0),
             cell: 0.25,
             nx: 33,
             ny: 33,
             heights: vec![1.0; 33 * 33],
-        };
-        (config, volume, grid)
+        }
     }
 
     #[test]
@@ -503,119 +458,62 @@ mod tests {
 
     #[test]
     fn repeated_dabs_lower_real_terrain_and_respect_depth_limit() {
-        let (_, mut volume, _) = flat_terrain();
+        let mut grid = flat_terrain();
         let mut deltas = HashMap::new();
-        let point = Vec3::new(0.0, 1.0, 0.0);
-        let original = volume.surface_height(0.0, 0.0).unwrap();
-        assert!(apply_dab(&mut volume, &mut deltas, point, 0.6, 0.15, 0.3).unwrap());
-        let first = volume.surface_height(0.0, 0.0).unwrap();
+        let point = Vec2::ZERO;
+        let original = grid.sample(0.0, 0.0);
+        assert!(apply_dab(&mut grid, &mut deltas, point, 0.6, 0.15, 0.3));
+        let first = grid.sample(0.0, 0.0);
         assert!(first < original - 0.05, "{first} vs {original}");
         for _ in 0..10 {
-            apply_dab(&mut volume, &mut deltas, point, 0.6, 0.15, 0.3).unwrap();
+            apply_dab(&mut grid, &mut deltas, point, 0.6, 0.15, 0.3);
         }
-        let repeated = volume.surface_height(0.0, 0.0).unwrap();
+        let repeated = grid.sample(0.0, 0.0);
         assert!(repeated < first);
-        assert!(deltas.values().all(|(_, amount)| *amount >= -0.30001));
-        assert_eq!(volume.surface_height(3.0, 3.0).unwrap(), original);
+        assert!(deltas.values().all(|amount| *amount >= -0.30001));
+        assert_eq!(grid.sample(3.0, 3.0), original);
     }
 
     #[test]
-    fn saved_density_excludes_ruts_but_retains_later_editor_edits() {
-        let (_, mut volume, grid) = flat_terrain();
-        let original = volume.clone();
+    fn saved_heights_exclude_ruts_but_retain_later_editor_edits() {
+        let mut grid = flat_terrain();
+        let mut expected = grid.clone();
         let mut state = DeformationState::default();
-        let point = Vec3::new(0.0, 1.0, 0.0);
-        apply_dab(&mut volume, &mut state.deltas, point, 0.6, 0.2, 0.4).unwrap();
-        volume
-            .apply_spherical_brush(point, 0.6, 0.1, 1.0, true)
-            .unwrap();
-        let mut expected = original.clone();
-        expected
-            .apply_spherical_brush(point, 0.6, 0.1, 1.0, true)
-            .unwrap();
-        let (clean, clean_grid) = state.authored_copy(&volume, &grid);
-        for (position, _) in state.deltas.values() {
-            let actual = clean.grid_sample_at(*position).unwrap();
-            let wanted = expected.grid_sample_at(*position).unwrap();
+        let point = Vec2::ZERO;
+        apply_dab(&mut grid, &mut state.deltas, point, 0.6, 0.2, 0.4);
+        grid.apply_brush(point, 0.6, 0.1, 1.0, crate::maps::BrushOp::Raise);
+        expected.apply_brush(point, 0.6, 0.1, 1.0, crate::maps::BrushOp::Raise);
+        let clean = state.authored_copy(&grid);
+        for (&actual, &wanted) in clean.heights.iter().zip(&expected.heights) {
             assert!((actual - wanted).abs() < 1e-5, "{actual} vs {wanted}");
         }
-        assert!(
-            (clean_grid.sample(0.0, 0.0) - clean.surface_height(0.0, 0.0).unwrap()).abs() < 1e-5
-        );
-        assert_ne!(volume.sample(point), clean.sample(point));
+        assert_ne!(grid.sample(0.0, 0.0), clean.sample(0.0, 0.0));
     }
 
     #[test]
     fn undo_restores_the_overlay_that_existed_at_the_stroke() {
-        let (_, mut volume, grid) = flat_terrain();
+        let mut grid = flat_terrain();
         let mut state = DeformationState::default();
-        let point = Vec3::new(0.0, 1.0, 0.0);
-        let previous = volume
-            .apply_spherical_brush(point, 0.6, 0.1, 1.0, true)
-            .unwrap();
-        apply_dab(&mut volume, &mut state.deltas, point, 0.6, 0.2, 0.4).unwrap();
-        volume.restore_samples(&previous);
-        state.restore_deltas(&previous.iter().map(|(p, _)| (*p, 0.0)).collect::<Vec<_>>());
-        let (clean, _) = state.authored_copy(&volume, &grid);
-        for (position, value) in previous {
-            assert!((clean.grid_sample_at(position).unwrap() - value).abs() < 1e-5);
-        }
-    }
-
-    #[test]
-    fn clean_height_projection_covers_finer_compatibility_grids() {
-        let (_, mut volume, _) = flat_terrain();
-        let mut grid = HeightGrid {
-            origin: Vec2::splat(-4.0),
-            cell: 0.125,
-            nx: 65,
-            ny: 65,
-            heights: vec![1.0; 65 * 65],
-        };
-        let mut state = DeformationState::default();
-        apply_dab(
-            &mut volume,
-            &mut state.deltas,
-            Vec3::new(0.0, 1.0, 0.0),
-            0.6,
-            0.2,
-            0.4,
-        )
-        .unwrap();
-        for z in 0..grid.ny {
-            for x in 0..grid.nx {
-                let wx = grid.origin.x + x as f32 * grid.cell;
-                let wz = grid.origin.y + z as f32 * grid.cell;
-                grid.heights[z * grid.nx + x] = volume.surface_height(wx, wz).unwrap();
-            }
-        }
-        let (clean, clean_grid) = state.authored_copy(&volume, &grid);
-        for z in 0..grid.ny {
-            for x in 0..grid.nx {
-                let wx = grid.origin.x + x as f32 * grid.cell;
-                let wz = grid.origin.y + z as f32 * grid.cell;
-                assert!(
-                    (clean_grid.heights[z * grid.nx + x] - clean.surface_height(wx, wz).unwrap())
-                        .abs()
-                        < 1e-5
-                );
-            }
-        }
+        apply_dab(&mut grid, &mut state.deltas, Vec2::ZERO, 0.6, 0.2, 0.4);
+        let before = state.snapshot_deltas();
+        let center = 16 * grid.nx + 16;
+        apply_dab(&mut grid, &mut state.deltas, Vec2::ZERO, 0.6, 0.1, 0.4);
+        state.restore_deltas(&HashSet::from([center]), &before);
+        assert_eq!(state.deltas[&center], before[&center]);
     }
 
     #[test]
     fn terrain_regeneration_discards_session_overlay() {
-        let (_, mut volume, _) = flat_terrain();
+        let mut grid = flat_terrain();
         let mut state = DeformationState::default();
         apply_dab(
-            &mut volume,
+            &mut grid,
             &mut state.deltas,
-            Vec3::new(0.0, 1.0, 0.0),
+            Vec2::ZERO,
             0.6,
             0.2,
             0.4,
-        )
-        .unwrap();
+        );
         state.pending.insert(IVec3::ZERO, PendingDab::default());
         state.reset(42);
         assert!(state.deltas.is_empty() && state.pending.is_empty());

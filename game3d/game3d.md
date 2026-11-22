@@ -24,16 +24,10 @@
   long sessions never drift); the system stores the angle in a `SpinAngle`
   component so rendering always goes through that one helper.
 - Terrain (`src/terrain/`): live map and persistent-world terrain are
-  sampled signed-density volumes (`positive = solid`, `negative = air`)
-  meshed with Surface Nets. `terrain/density.rs` owns the bounded field,
-  heightfield conversion, chunk-region extraction, interpolated normals,
-  UVs, and surface material weights. Map tiles share one padded density
-  volume; persistent 1 km height chunks are converted with neighbour
-  samples so their Surface Nets meshes meet without cracks.
-  - `terrain/height_source.rs` and `maps/heightmap.rs` remain compatibility
-    inputs: seeded noise and existing `heights.csv` maps are converted to a
-    density volume at runtime. Legacy heightfield mesh helpers remain for
-    older callers and tests.
+  heightfields, with one surface height per horizontal position; caves and
+  overhangs are not supported. Map tiles share an editable height grid,
+  generated from seeded noise or loaded from `heights.csv`. Meshes and
+  colliders are rebuilt for affected tiles when that grid changes.
   - Surface material weights still fade from sand through dirt and grass to
     stone; textures repeat about every 2.86 world metres. Sand uses
     Dirt_18, soil uses Dirt_01, grass uses Grass_10, and high ground uses
@@ -55,11 +49,8 @@
   tiles. `ChunkCoord` addresses a fixed 1 km square in a projected-metre
   grid; negative coordinates use floor semantics. `WorldChunkStore` writes
   each chunk to `world/chunks/<x>_<z>/terrain.bin` (versioned little-endian
-  height grid), canonical `density.bin` (the exact sampled field), and
-  `objects.ron` (chunk-local object list). Legacy height-only chunks are
-  converted to padded density volumes at runtime, and save operations promote
-  height-only chunks to density storage. Loads round-trip field bounds,
-  spacing, dimensions, and samples. New chunks start
+  height grid) and `objects.ron` (chunk-local object list). Legacy
+  `density.bin` files are ignored and left untouched. New chunks start
   flat with no objects; loads validate terrain dimensions, finite values,
   object data, and matching height-grid neighbour edges. DEM
   claiming/downloading and editing persistent world chunks remain future steps.
@@ -77,27 +68,24 @@
   `--world-dir=PATH` selects the world folder (default `world`) and
   `--world-radius=N` loads a square around the selected chunk (default 1,
   at most 4). Missing chunks are left unbuilt; unreadable chunks are
-  skipped with a warning. Loaded height grids are converted to density
-  volumes, placed relative to the selected chunk to preserve float
+  skipped with a warning. Loaded height grids are meshed and placed
+  relative to the selected chunk to preserve float
   precision, and sampled by the walker. Shared height-grid border samples are
-  reconciled on load. For rendering, density fields use a shared vertical
-  grid and shared border/halo samples; conflicting authored border samples
-  are averaged with a warning, without modifying saved fields. If the common
-  grid exceeds the density sample limit, the original fields render with a
-  warning and may have seams. World mode leaves the existing map/editor data untouched
+  reconciled on load; conflicting authored border samples are averaged with
+  a warning, without modifying saved fields. Neighbour samples provide
+  continuous edge normals. World mode leaves the existing map/editor data untouched
   and disables the map-local sculpt editor; runtime streaming and editing
   persistent world chunks remain future work.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
-  chunk size, resolution, height scale, noise seed/octaves, optional legacy
-  heightmap, canonical density, and objects file refs). Existing maps load
-  unchanged: a valid density file is preferred, while old height grids/noise
-  are converted as a compatibility fallback. Saves also keep a projected
-  heights CSV for older map tooling. Ships with `default_hills` (5x5 noise
+  chunk size, resolution, height scale, noise seed/octaves, and optional
+  heightmap and objects file refs). Legacy density references are ignored:
+  the heightmap is used, or noise if the heightmap is missing or invalid.
+  Volumetric-only shapes are not preserved. Ships with `default_hills` (5x5 noise
   hills + 3 retained object placements).
   - `maps/heightmap.rs`: optional authored heights CSV (one big grid,
-    row-major from min-z); bilinear `GridHeightSource` speaks the plain
+    row-major from min-z); triangle-interpolated `GridHeightSource` speaks the plain
     `HeightSource` dialect, so authored land plugs in with zero
     special-casing. Missing/corrupt grids warn and fall back to noise.
   - `maps/objects.rs`: static prop data with x/y/z, yaw and scale; `kind`
@@ -143,14 +131,12 @@
   time. Company loans and property finance are not available yet.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
-  wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere
-  brushes, plus raise / lower / flatten / smooth / roughen surface tools
+  wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /
+  smooth / roughen surface tools
   (radius + strength sliders, clearly selected brush, tool-tinted ring
-  cursor), picking ray-marches the live density
-  field (no GPU picking). Roughen uses a stable spatial noise field, so the
-  same stroke is repeatable. Opening bakes noise maps into an editable grid;
-  the surface tools shift density columns without discarding caves, while
-  Add/Carve modify samples inside a 3D sphere. Dabs queue only affected tiles;
+  cursor), picking ray-marches the live height grid (no GPU picking).
+  Roughen uses a stable spatial noise field, so the same stroke is repeatable.
+  Dabs queue only affected tiles;
   up to two background tasks extract tile snapshots, and repeat edits are
   coalesced until the newest terrain has been rendered, including after the
   editor closes. Repeated samples and tiles are deduplicated in stroke undo.
@@ -162,13 +148,13 @@
   after closing until the outstanding editor changes have caught up.
   `Ctrl+Z` re-meshes only tiles touched by that stroke (25 deep).
   "Save as new map" and
-  two-click overwrite store the density field and objects, plus a compatible
-  height projection. Legacy height-only maps continue to load.
+  two-click overwrite store the height grid and objects, excluding temporary
+  wheel ruts. Legacy density files are left untouched but ignored.
 - Player (`src/player.rs` — its own module, not inline in the demo): a blue
   capsule walker with smoothed kinematic arcade movement. Velocity ramps
   toward the wish direction (snappy on the ground, floaty air control),
   `Space` jumps under gravity, and terrain "collision" is
-  ground-clamping — map feet sample the same density surface the mesher
+  ground-clamping — map feet sample the same heightfield the mesher
   drew. World-edge clamping keeps you on the land, facing eases
   toward travel (third person) or the look yaw (first). `C` toggles
   first-person eyes (body hidden) and a smoothed third-person boom, both

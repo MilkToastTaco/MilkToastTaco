@@ -1,11 +1,4 @@
-//! Terrain system: sampled-density land meshed with Surface Nets.
-//!
-//! Height sources and authored height grids are compatibility inputs. They
-//! convert to [`DensityVolume`] at load time, and Surface Nets builds the
-//! live map and persistent-world terrain from that shared representation.
-//! The World Editor updates affected density samples and rebuilds only
-//! overlapping meshes. Legacy heightfield mesh helpers remain available for
-//! compatibility and tests.
+//! Heightmap terrain, tiled into independently rebuilt mesh chunks.
 
 use bevy::{
     image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor},
@@ -15,7 +8,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::maps::{HeightsKind, TerrainHeights};
+use crate::maps::{bake_grid, HeightsKind, MapDef, TerrainHeights};
 use crate::world_terrain::WorldTerrainSettings;
 use std::time::Instant;
 
@@ -205,44 +198,11 @@ fn spawn_terrain(
     asset_server: Res<AssetServer>,
     config: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
-    saved_density: Option<Res<DensityVolume>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
 ) {
-    let density_start = Instant::now();
-    let volume = match saved_density.as_deref() {
-        Some(volume) => volume.clone(),
-        None => match DensityVolume::from_height_source(&config, heights.as_source()) {
-            Ok(volume) => volume,
-            Err(error) => {
-                crate::logging::error(
-                    "terrain",
-                    &format!("Could not build density volume: {error}"),
-                );
-                commands.insert_resource(DensityVolume::default());
-                return;
-            }
-        },
-    };
-    if saved_density.is_none() {
-        commands.insert_resource(volume.clone());
-    }
     if world_settings.is_some_and(|settings| settings.enabled) {
         return;
     }
-    crate::logging::note(
-        "benchmark",
-        &format!(
-            "Map density {}: {:.2} ms, {} samples, {} bytes (shared across tiles)",
-            if saved_density.is_some() {
-                "copy"
-            } else {
-                "generation"
-            },
-            density_start.elapsed().as_secs_f64() * 1000.0,
-            volume.dimensions.iter().product::<usize>(),
-            volume.dimensions.iter().product::<usize>() * std::mem::size_of::<f32>(),
-        ),
-    );
     let count = chunk_count(&config);
     crate::logging::note(
         "terrain",
@@ -259,16 +219,7 @@ fn spawn_terrain(
         for cz in 0..count.y as i32 {
             let coord = IVec2::new(cx, cz);
             let started = Instant::now();
-            let mesh = match build_density_chunk_mesh(&config, &volume, coord) {
-                Ok(mesh) => mesh,
-                Err(error) => {
-                    crate::logging::error(
-                        "terrain",
-                        &format!("Could not mesh terrain chunk ({}, {}): {error}", coord.x, coord.y),
-                    );
-                    continue;
-                }
-            };
+            let mesh = build_chunk_mesh(&config, heights.as_source(), coord);
             benchmark.add_mesh(&format!("Map chunk ({cx}, {cz})"), &mesh, started.elapsed());
             let started = Instant::now();
             let mesh = Mesh3d(meshes.add(mesh));
@@ -295,7 +246,8 @@ fn regenerate_on_key(
     keys: Res<ButtonInput<KeyCode>>,
     mut config: ResMut<TerrainConfig>,
     mut heights: ResMut<TerrainHeights>,
-    mut volume: ResMut<DensityVolume>,
+    def: Res<MapDef>,
+    editor: Res<crate::editor::EditorState>,
     mut terrain: Query<(&mut Terrain, &TerrainChunk, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
@@ -307,7 +259,7 @@ fn regenerate_on_key(
     if !keys.just_pressed(KeyCode::KeyT) {
         return;
     }
-    if !heights.is_noise() {
+    if !def.procedural() || editor.open {
         return;
     }
     config.seed = config.seed.wrapping_add(1);
@@ -315,27 +267,21 @@ fn regenerate_on_key(
         "terrain",
         &format!("Regenerating procedural terrain with seed {}", config.seed),
     );
-    heights.kind = HeightsKind::Noise(source_for(&config));
-    *volume = match DensityVolume::from_height_source(&config, heights.as_source()) {
-        Ok(volume) => volume,
-        Err(error) => {
-            crate::logging::error(
-                "terrain",
-                &format!("Could not rebuild density volume: {error}"),
-            );
-            return;
-        }
-    };
+    let count = chunk_count(&config);
+    let resolution = config.resolution.clamp(MIN_RESOLUTION, MAX_RESOLUTION) as usize;
+    heights.kind = HeightsKind::Grid(bake_grid(
+        -config.size * 0.5,
+        config.size,
+        count.x as usize * resolution + 1,
+        count.y as usize * resolution + 1,
+        &source_for(&config),
+    ));
     if let Some(mut deformation) = deformation {
         deformation.reset(config.seed);
     }
     for (mut marker, chunk, handle) in terrain.iter_mut() {
         marker.config = config.clone();
-        if let Err(error) =
-            rebuild_density_chunk_mesh(&mut meshes, &config, &volume, chunk.coord, handle)
-        {
-            crate::logging::error("terrain", &error);
-        }
+        rebuild_chunk_mesh(&mut meshes, &config, heights.as_source(), chunk.coord, handle);
     }
 }
 

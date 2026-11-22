@@ -4,8 +4,7 @@
 //! footprint, row-major from the min-z row — the same order the mesher
 //! walks). When present and well-formed it is authoritative; when missing
 //! or corrupt the map falls back to seeded noise with a warning, never a
-//! crash. [`GridHeightSource`] samples the grid with bilinear interpolation
-//! so authored land shades exactly as smoothly as noise land.
+//! crash. [`GridHeightSource`] samples the same triangles used by the mesh.
 
 use bevy::prelude::*;
 
@@ -42,6 +41,29 @@ impl HeightGrid {
         (at(x0, z0) * (1.0 - fx) + at(x1, z0) * fx) * (1.0 - fz)
             + (at(x0, z1) * (1.0 - fx) + at(x1, z1) * fx) * fz
     }
+
+    /// Sample the same pair of triangles used by the terrain mesh.
+    pub fn sample_surface(&self, x: f32, z: f32) -> f32 {
+        if self.nx == 0 || self.ny == 0 || self.heights.is_empty() {
+            return 0.0;
+        }
+        let gx = ((x - self.origin.x) / self.cell).clamp(0.0, (self.nx - 1) as f32);
+        let gz = ((z - self.origin.y) / self.cell).clamp(0.0, (self.ny - 1) as f32);
+        let x0 = gx.floor() as usize;
+        let z0 = gz.floor() as usize;
+        let x1 = (x0 + 1).min(self.nx - 1);
+        let z1 = (z0 + 1).min(self.ny - 1);
+        let fx = gx - x0 as f32;
+        let fz = gz - z0 as f32;
+        let at = |ix: usize, iz: usize| self.heights[iz * self.nx + ix];
+        if fx + fz <= 1.0 {
+            at(x0, z0) * (1.0 - fx - fz) + at(x1, z0) * fx + at(x0, z1) * fz
+        } else {
+            at(x1, z1) * (fx + fz - 1.0)
+                + at(x1, z0) * (1.0 - fz)
+                + at(x0, z1) * (1.0 - fx)
+        }
+    }
 }
 
 /// A [`HeightGrid`] speaking the [`HeightSource`] dialect, so authored land
@@ -54,17 +76,13 @@ pub struct GridHeightSource {
 
 impl HeightSource for GridHeightSource {
     fn height(&self, x: f32, z: f32) -> f32 {
-        self.grid.sample(x, z)
+        self.grid.sample_surface(x, z)
     }
 }
 
 /// World-editor terrain sculpt operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BrushOp {
-    /// Add a spherical solid volume.
-    Add,
-    /// Remove density inside a spherical volume.
-    Carve,
     /// Push land up.
     #[default]
     Raise,
@@ -109,7 +127,7 @@ impl HeightGrid {
         } else {
             None
         };
-        let target = self.sample(center.x, center.y);
+        let target = self.sample_surface(center.x, center.y);
         let at = |heights: &[f32], ix: usize, iz: usize| heights[iz * self.nx + ix];
         for iz in min_iz..=max_iz {
             for ix in min_ix..=max_ix {
@@ -123,7 +141,6 @@ impl HeightGrid {
                 let t = 1.0 - (dist / radius).powi(2);
                 let idx = iz * self.nx + ix;
                 match op {
-                    BrushOp::Add | BrushOp::Carve => {}
                     BrushOp::Raise => self.heights[idx] += rate * dt * t,
                     BrushOp::Lower => self.heights[idx] -= rate * dt * t,
                     BrushOp::Flatten => {
@@ -247,6 +264,20 @@ pub fn parse_heights_csv(text: &str) -> Result<Vec<Vec<f32>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_sampling_matches_both_mesh_triangles() {
+        let grid = HeightGrid {
+            origin: Vec2::ZERO,
+            cell: 1.0,
+            nx: 2,
+            ny: 2,
+            heights: vec![0.0, 0.0, 0.0, 4.0],
+        };
+        assert_eq!(grid.sample_surface(0.25, 0.25), 0.0);
+        assert_eq!(grid.sample_surface(0.75, 0.75), 2.0);
+        assert_eq!(grid.sample(0.25, 0.25), 0.25);
+    }
 
     // Clean CSV parses to rows.
     #[test]

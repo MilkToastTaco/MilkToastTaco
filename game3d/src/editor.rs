@@ -6,16 +6,10 @@
 //! touched tiles re-mesh), capped undo, and a save section offering both
 //! "save as new map" and "overwrite this map" (your call every time).
 //!
-//! Density is the editable and saved source of truth; height grids remain a
-//! compatibility projection. Opening the editor bakes noise into a grid for
-//! legacy surface tools, while Add/Carve directly edit 3D samples. Mesh rebuilds
-//! are coalesced during strokes, and map saves include density plus a projected
-//! height grid. Picking uses the live density field.
+//! Height grids are the editable and saved source of truth. Mesh rebuilds
+//! are coalesced during strokes; tyre deformation is excluded from saves.
 
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-};
+use std::collections::{HashMap, HashSet};
 
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
@@ -29,9 +23,8 @@ use crate::maps::{
     TerrainHeights,
 };
 use crate::player::{FollowCamera, Player};
-use crate::terrain::density::snapshot_density_chunk;
 use crate::terrain::{
-    build_surface_nets_mesh, chunk_count, chunk_size, DensityVolume, HeightSource, TerrainChunk,
+    build_chunk_mesh, chunk_count, chunk_size, HeightSource, TerrainChunk,
     TerrainConfig,
 };
 use crate::world_terrain::WorldTerrainSettings;
@@ -84,7 +77,7 @@ impl Default for EditorState {
     fn default() -> Self {
         Self {
             open: false,
-            tool: BrushOp::Add,
+            tool: BrushOp::Raise,
             road_tool: false,
             active_road: None,
             radius: DEFAULT_RADIUS,
@@ -130,7 +123,7 @@ impl EditorState {
     }
 }
 
-/// One height-grid compatibility snapshot plus sparse density changes per stroke.
+/// One height-grid snapshot per stroke.
 #[derive(Resource, Default)]
 pub struct UndoStack {
     strokes: Vec<UndoStroke>,
@@ -141,40 +134,54 @@ pub struct UndoStack {
 struct UndoStroke {
     grid: Option<crate::maps::HeightGrid>,
     roads: Option<Vec<crate::maps::Road>>,
-    density_samples: Vec<(Vec3, f32)>,
-    deformation_deltas: Vec<(Vec3, f32)>,
-    seen_samples: HashSet<[u32; 3]>,
+    deformation_deltas: HashMap<usize, f32>,
+    touched: HashSet<usize>,
     mesh_chunks: Vec<IVec2>,
 }
 
+impl UndoStroke {
+    fn restore_terrain(
+        &self,
+        grid: &mut crate::maps::HeightGrid,
+        deformation: Option<&mut crate::terrain_deformation::DeformationState>,
+    ) {
+        let Some(before) = &self.grid else { return };
+        for &index in &self.touched {
+            grid.heights[index] = before.heights[index];
+        }
+        if let Some(deformation) = deformation {
+            deformation.restore_deltas(&self.touched, &self.deformation_deltas);
+        }
+    }
+}
+
 impl UndoStack {
-    fn begin(&mut self, grid: &crate::maps::HeightGrid) {
+    fn begin(
+        &mut self,
+        grid: &crate::maps::HeightGrid,
+        deformation: Option<&crate::terrain_deformation::DeformationState>,
+    ) {
         self.active = Some(UndoStroke {
             grid: Some(grid.clone()),
+            deformation_deltas: deformation.map_or_else(HashMap::new, |state| state.snapshot_deltas()),
             ..default()
         });
     }
 
-    fn record_density_samples(
-        &mut self,
-        samples: Vec<(Vec3, f32)>,
-        deformation: Option<&crate::terrain_deformation::DeformationState>,
-    ) {
-        let Some(active) = &mut self.active else {
-            return;
-        };
-        for (position, value) in samples {
-            let key = [
-                position.x.to_bits(),
-                position.y.to_bits(),
-                position.z.to_bits(),
-            ];
-            if active.seen_samples.insert(key) {
-                active.density_samples.push((position, value));
-                active.deformation_deltas.push((
-                    position,
-                    deformation.map_or(0.0, |state| state.delta_at(position)),
-                ));
+    fn record_affected(&mut self, grid: &crate::maps::HeightGrid, center: Vec2, radius: f32) {
+        let Some(active) = &mut self.active else { return };
+        let min_x = (((center.x - radius - grid.origin.x) / grid.cell).floor() as isize).max(0);
+        let max_x = (((center.x + radius - grid.origin.x) / grid.cell).ceil() as isize)
+            .min(grid.nx as isize - 1);
+        let min_z = (((center.y - radius - grid.origin.y) / grid.cell).floor() as isize).max(0);
+        let max_z = (((center.y + radius - grid.origin.y) / grid.cell).ceil() as isize)
+            .min(grid.ny as isize - 1);
+        for z in min_z..=max_z {
+            for x in min_x..=max_x {
+                let position = grid.origin + Vec2::new(x as f32, z as f32) * grid.cell;
+                if position.distance_squared(center) <= radius * radius {
+                    active.touched.insert(z as usize * grid.nx + x as usize);
+                }
             }
         }
     }
@@ -245,41 +252,6 @@ pub fn march_ray(
     None
 }
 
-/// March through the live density field and refine the first surface hit.
-pub fn march_density_ray(
-    origin: Vec3,
-    dir: Vec3,
-    volume: &DensityVolume,
-    max_dist: f32,
-    step: f32,
-) -> Option<Vec3> {
-    let step = step.max(0.01);
-    let mut previous = origin;
-    let mut previous_density = volume.sample(previous);
-    let mut distance = step;
-    while distance <= max_dist {
-        let point = origin + dir * distance;
-        let density = volume.sample(point);
-        if (previous_density > 0.0) != (density > 0.0) {
-            let (mut low, mut high) = (previous, point);
-            for _ in 0..16 {
-                let middle = (low + high) * 0.5;
-                let middle_density = volume.sample(middle);
-                if (middle_density > 0.0) == (previous_density > 0.0) {
-                    low = middle;
-                } else {
-                    high = middle;
-                }
-            }
-            return Some((low + high) * 0.5);
-        }
-        previous = point;
-        previous_density = density;
-        distance += step;
-    }
-    None
-}
-
 /// Chunk tiles overlapped by a brush disc (world centre + radius): only
 /// these re-mesh per dab. Pure — pinned by tests below.
 pub fn dirty_chunks(config: &TerrainConfig, center: Vec2, radius: f32) -> Vec<IVec2> {
@@ -311,7 +283,7 @@ impl Plugin for EditorPlugin {
         app.init_resource::<EditorState>()
             .init_resource::<UndoStack>()
             .init_resource::<TerrainMeshTasks>()
-            .add_systems(Update, rebuild_pending_density_meshes)
+            .add_systems(Update, rebuild_pending_height_meshes)
             .add_systems(
                 EguiPrimaryContextPass,
                 (
@@ -351,7 +323,7 @@ fn toggle_editor(
     mut undo: ResMut<UndoStack>,
     mut heights: ResMut<TerrainHeights>,
     config: Res<TerrainConfig>,
-    def: Res<MapDef>,
+    mut def: ResMut<MapDef>,
     world_settings: Option<Res<WorldTerrainSettings>>,
     driving: Res<crate::vehicle::Driving>,
     players: Query<&Transform, With<Player>>,
@@ -377,8 +349,7 @@ fn toggle_editor(
             "world_editor",
             &format!("Opened editor for map '{}'", def.id),
         );
-        // Sculpt needs a grid: bake live noise into one (authored grids
-        // are already sculptable, so this is a no-op for them).
+        // Opening the editor makes procedural terrain editable and disables regrowth.
         if heights.is_noise() {
             if let HeightsKind::Noise(noise) = &heights.kind {
                 let total = Vec2::new(config.size.x, config.size.y);
@@ -392,9 +363,12 @@ fn toggle_editor(
                 ));
                 state.status = "Noise baked to an editable grid — sculpt away!".to_string();
             }
+        } else if def.procedural() {
+            state.status = "Noise baked to an editable grid — sculpt away!".to_string();
         } else {
             state.status.clear();
         }
+        def.grid_active = true;
         state.save_name = format!("{}_edit", def.id);
         state.orbit_target = players
             .iter()
@@ -430,8 +404,7 @@ fn pointer_busy(contexts: &mut EguiContexts) -> bool {
         .unwrap_or(false)
 }
 
-// Per-frame sculpt: track the brush point under the cursor; density brushes
-// edit a 3D sphere while legacy surface tools shift whole density columns.
+// Per-frame sculpt: track the brush point and update nearby height samples.
 #[allow(clippy::too_many_arguments)]
 fn sculpt_system(
     time: Res<Time>,
@@ -439,7 +412,6 @@ fn sculpt_system(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     mut heights: ResMut<TerrainHeights>,
-    mut volume: ResMut<DensityVolume>,
     config: Res<TerrainConfig>,
     cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -455,7 +427,7 @@ fn sculpt_system(
     } else {
         cursor_ray(&cameras, &windows)
             .and_then(|(origin, dir)| {
-                march_density_ray(origin, dir, &volume, MARCH_MAX_DIST, MARCH_STEP)
+                march_ray(origin, dir, heights.as_source(), MARCH_MAX_DIST, MARCH_STEP)
             })
     };
     let holding = mouse.pressed(MouseButton::Left);
@@ -484,7 +456,7 @@ fn sculpt_system(
         let HeightsKind::Grid(grid) = &mut heights.kind else {
             return;
         };
-        undo.begin(grid);
+        undo.begin(grid, deformation.as_deref());
         state.sculpting = true;
         crate::logging::note(
             "world_editor",
@@ -494,70 +466,13 @@ fn sculpt_system(
             ),
         );
     }
-    let dt = time.delta_secs();
-    let changed = if matches!(state.tool, BrushOp::Add | BrushOp::Carve) {
-        match volume.apply_spherical_brush(
-            point,
-            state.radius,
-            state.strength,
-            dt,
-            state.tool == BrushOp::Add,
-        ) {
-            Ok(changed) => changed,
-            Err(error) => {
-                crate::logging::error("world_editor", &error);
-                undo.finish();
-                state.sculpting = false;
-                return;
-            }
-        }
-    } else {
-        let (x_cells, z_cells) = density_cells(&volume, Vec2::new(point.x, point.z), state.radius);
-        let (offsets, grid_before) = {
-            let HeightsKind::Grid(grid) = &mut heights.kind else {
-                return;
-            };
-            let before = grid.clone();
-            grid.apply_brush(
-                Vec2::new(point.x, point.z),
-                state.radius,
-                state.strength,
-                dt,
-                state.tool,
-            );
-            let mut offsets = Vec::new();
-            for z in z_cells.clone() {
-                for x in x_cells.clone() {
-                    let world_x = volume.origin.x + x as f32 * volume.spacing.x;
-                    let world_z = volume.origin.z + z as f32 * volume.spacing.z;
-                    let delta = grid.sample(world_x, world_z) - before.sample(world_x, world_z);
-                    if delta.abs() > f32::EPSILON {
-                        offsets.push((x, z, delta));
-                    }
-                }
-            }
-            (offsets, before)
-        };
-        match volume.offset_columns(&offsets) {
-            Ok(changed) => changed,
-            Err(error) => {
-                crate::logging::error("world_editor", &error);
-                heights.kind = HeightsKind::Grid(grid_before);
-                undo.finish();
-                state.sculpting = false;
-                return;
-            }
-        }
+    let HeightsKind::Grid(grid) = &mut heights.kind else {
+        return;
     };
-    undo.record_density_samples(changed, deformation.as_deref());
-    if matches!(state.tool, BrushOp::Add | BrushOp::Carve) {
-        if let HeightsKind::Grid(grid) = &mut heights.kind {
-            update_height_projection(grid, &volume, Vec2::new(point.x, point.z), state.radius);
-        }
-    }
-    // Surface Nets vertices and their normals sample beyond the brush's
-    // footprint, including across tile edges.
-    let halo = 2.0 * volume.spacing.x.max(volume.spacing.z);
+    undo.record_affected(grid, point.xz(), state.radius);
+    grid.apply_brush(point.xz(), state.radius, state.strength, time.delta_secs(), state.tool);
+    // Normals sample one grid cell beyond the affected vertices.
+    let halo = grid.cell;
     let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius + halo);
     undo.record_mesh_chunks(&dirty);
     state.queue_mesh_chunks(&dirty);
@@ -607,11 +522,11 @@ fn road_point_system(
 
 // Extract meshes on worker threads. A tile edited during a build stays queued
 // for another snapshot, so the final mesh always catches up after release.
-fn rebuild_pending_density_meshes(
+fn rebuild_pending_height_meshes(
     mut state: ResMut<EditorState>,
     mut tasks: ResMut<TerrainMeshTasks>,
     config: Res<TerrainConfig>,
-    volume: Res<DensityVolume>,
+    heights: Res<TerrainHeights>,
     mut meshes: ResMut<Assets<Mesh>>,
     chunks: Query<(&TerrainChunk, &Mesh3d)>,
 ) {
@@ -660,79 +575,53 @@ fn rebuild_pending_density_meshes(
         );
         return;
     };
-    let (snapshot, x_cells, z_cells) = match snapshot_density_chunk(&config, &volume, coord) {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
-            crate::logging::error("world_editor", &error);
-            return;
-        }
+    let HeightsKind::Grid(grid) = &heights.kind else {
+        crate::logging::error("world_editor", "Cannot rebuild terrain without a height grid");
+        return;
     };
-    let height_scale = config.height_scale;
+    let snapshot = snapshot_height_chunk(&config, grid, coord);
+    let seed = config.seed;
+    let config = config.clone();
     let task = AsyncComputeTaskPool::get().spawn(async move {
-        build_surface_nets_mesh(&snapshot, x_cells, z_cells, (0.0, height_scale))
+        let source = crate::maps::GridHeightSource { grid: snapshot };
+        Ok(build_chunk_mesh(&config, &source, coord))
     });
     tasks.active.insert(
         coord,
         MeshTask {
             task,
             handle: handle.0.clone(),
-            seed: config.seed,
+            seed,
         },
     );
 }
 
-fn density_cells(
-    volume: &DensityVolume,
-    center: Vec2,
-    radius: f32,
-) -> (Range<usize>, Range<usize>) {
-    let cell_range = |position: f32, origin: f32, spacing: f32, count: usize| {
-        let start = ((position - radius - origin) / spacing)
-            .floor()
-            .clamp(0.0, (count - 1) as f32) as usize;
-        let end = (((position + radius - origin) / spacing)
-            .ceil()
-            .clamp(0.0, (count - 1) as f32) as usize)
-            .saturating_add(1)
-            .min(count);
-        start..end
-    };
-    (
-        cell_range(
-            center.x,
-            volume.origin.x,
-            volume.spacing.x,
-            volume.dimensions[0],
-        ),
-        cell_range(
-            center.y,
-            volume.origin.z,
-            volume.spacing.z,
-            volume.dimensions[2],
-        ),
-    )
-}
-
-fn update_height_projection(
-    grid: &mut crate::maps::HeightGrid,
-    volume: &DensityVolume,
-    center: Vec2,
-    radius: f32,
-) {
-    let min_x = (((center.x - radius - grid.origin.x) / grid.cell).floor()).max(0.0) as usize;
-    let max_x = (((center.x + radius - grid.origin.x) / grid.cell).ceil())
-        .min((grid.nx - 1) as f32) as usize;
-    let min_z = (((center.y - radius - grid.origin.y) / grid.cell).floor()).max(0.0) as usize;
-    let max_z = (((center.y + radius - grid.origin.y) / grid.cell).ceil())
-        .min((grid.ny - 1) as f32) as usize;
-    for z in min_z..=max_z {
-        for x in min_x..=max_x {
-            let world_x = grid.origin.x + x as f32 * grid.cell;
-            let world_z = grid.origin.y + z as f32 * grid.cell;
-            if let Some(height) = volume.surface_height(world_x, world_z) {
-                grid.heights[z * grid.nx + x] = height;
-            }
-        }
+// Include a one-cell halo so edge normals match adjacent tiles.
+fn snapshot_height_chunk(
+    config: &TerrainConfig,
+    grid: &crate::maps::HeightGrid,
+    coord: IVec2,
+) -> crate::maps::HeightGrid {
+    let resolution = config.resolution.clamp(
+        crate::terrain::MIN_RESOLUTION,
+        crate::terrain::MAX_RESOLUTION,
+    ) as usize;
+    let start_x = (coord.x as usize * resolution).saturating_sub(1);
+    let start_z = (coord.y as usize * resolution).saturating_sub(1);
+    let end_x = ((coord.x as usize + 1) * resolution + 1).min(grid.nx - 1);
+    let end_z = ((coord.y as usize + 1) * resolution + 1).min(grid.ny - 1);
+    let nx = end_x - start_x + 1;
+    let ny = end_z - start_z + 1;
+    let mut heights = Vec::with_capacity(nx * ny);
+    for z in start_z..=end_z {
+        heights.extend_from_slice(&grid.heights[z * grid.nx + start_x..=z * grid.nx + end_x]);
+    }
+    crate::maps::HeightGrid {
+        origin: grid.origin + Vec2::new(start_x as f32, start_z as f32) * grid.cell,
+        cell: grid.cell,
+        nx,
+        ny,
+        heights,
     }
 }
 
@@ -806,7 +695,7 @@ fn orbit_camera_system(
 fn draw_brush_marker(
     state: Res<EditorState>,
     def: Res<MapDef>,
-    volume: Res<DensityVolume>,
+    heights: Res<TerrainHeights>,
     mut gizmos: Gizmos,
 ) {
     if !state.open {
@@ -815,11 +704,9 @@ fn draw_brush_marker(
     if state.road_tool {
         if let Some(road) = state.active_road.and_then(|index| def.roads.get(index)) {
             for point in &road.points {
-                if let Some(height) = volume.surface_height(point.x, point.y) {
-                    let p = Vec3::new(point.x, height + 0.2, point.y);
-                    gizmos.line(p - Vec3::X * 0.35, p + Vec3::X * 0.35, Color::WHITE);
-                    gizmos.line(p - Vec3::Z * 0.35, p + Vec3::Z * 0.35, Color::WHITE);
-                }
+                let p = Vec3::new(point.x, heights.height(point.x, point.y) + 0.2, point.y);
+                gizmos.line(p - Vec3::X * 0.35, p + Vec3::X * 0.35, Color::WHITE);
+                gizmos.line(p - Vec3::Z * 0.35, p + Vec3::Z * 0.35, Color::WHITE);
             }
         }
         if let Some(point) = state.brush_point {
@@ -833,8 +720,6 @@ fn draw_brush_marker(
         return;
     };
     let color = match state.tool {
-        BrushOp::Add => Color::srgb(0.3, 1.0, 0.3),
-        BrushOp::Carve => Color::srgb(1.0, 0.35, 0.3),
         BrushOp::Raise => Color::srgb(0.3, 1.0, 0.3),
         BrushOp::Lower => Color::srgb(1.0, 0.35, 0.3),
         BrushOp::Flatten => Color::srgb(0.35, 0.6, 1.0),
@@ -862,7 +747,6 @@ fn undo_system(
     mut contexts: EguiContexts,
     mut state: ResMut<EditorState>,
     mut heights: ResMut<TerrainHeights>,
-    mut volume: ResMut<DensityVolume>,
     mut undo: ResMut<UndoStack>,
     mut def: ResMut<MapDef>,
     mut deformation: Option<ResMut<crate::terrain_deformation::DeformationState>>,
@@ -893,12 +777,8 @@ fn undo_system(
         return;
     }
     crate::logging::note("world_editor", "Undid the last terrain sculpt stroke");
-    if let Some(grid) = stroke.grid {
-        heights.kind = HeightsKind::Grid(grid);
-    }
-    volume.restore_samples(&stroke.density_samples);
-    if let Some(deformation) = deformation.as_deref_mut() {
-        deformation.restore_deltas(&stroke.deformation_deltas);
+    if let HeightsKind::Grid(grid) = &mut heights.kind {
+        stroke.restore_terrain(grid, deformation.as_deref_mut());
     }
     state.queue_mesh_chunks(&stroke.mesh_chunks);
 }
@@ -926,7 +806,6 @@ fn serialize_map_xml(
     def: &MapDef,
     version: u32,
     heightmap: Option<&str>,
-    density: Option<&str>,
     objects: Option<&str>,
 ) -> String {
     let total = def.total_size();
@@ -950,9 +829,6 @@ fn serialize_map_xml(
     if let Some(file) = heightmap {
         out.push_str(&format!("    <heightmap file=\"{}\" />\n", file));
     }
-    if let Some(file) = density {
-        out.push_str(&format!("    <density file=\"{}\" />\n", file));
-    }
     if let Some(file) = objects {
         out.push_str(&format!("    <objects file=\"{}\" />\n", file));
     }
@@ -970,21 +846,13 @@ fn atomic_write(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-fn atomic_write_bytes(path: &std::path::Path, contents: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, contents)?;
-    std::fs::rename(&tmp, path)
-}
-
-// "Save as new map": fresh folder under data/maps3d/ with map.xml +
-// density.bin, a compatibility heights.csv, and optional objects.xml. Refuses to clobber
+// "Save as new map": fresh folder with heights and optional objects. Refuses to clobber
 // an existing folder — pick another name or overwrite instead.
 fn save_as_new(
     maps_dir: &std::path::Path,
     name: &str,
     def: &MapDef,
     grid: &crate::maps::HeightGrid,
-    volume: &DensityVolume,
     heights: &dyn HeightSource,
 ) -> Result<String, String> {
     let dir = maps_dir.join(name);
@@ -1008,15 +876,12 @@ fn save_as_new(
             def,
             1,
             Some("heights.csv"),
-            Some("density.bin"),
             objects_file,
         ),
     )
     .map_err(|e| format!("map.xml failed: {}", e))?;
     atomic_write(&dir.join("heights.csv"), &serialize_heights_csv(grid))
         .map_err(|e| format!("heights.csv failed: {}", e))?;
-    atomic_write_bytes(&dir.join("density.bin"), &volume.to_bytes())
-        .map_err(|e| format!("density.bin failed: {}", e))?;
     if !def.objects.is_empty() {
         let baked: Vec<crate::maps::MapObject> = def
             .objects
@@ -1032,15 +897,13 @@ fn save_as_new(
     Ok(format!("Saved as new map '{}' — now editing it!", name))
 }
 
-// "Overwrite this map": density.bin, compatibility heights.csv, and objects
-// back
+// "Overwrite this map": heights and objects
 // into the open map's folder. Creates the folder when the map was a
 // builtin fallback (first save christens it).
 fn overwrite_map(
     maps_dir: &std::path::Path,
     def: &mut MapDef,
     grid: &crate::maps::HeightGrid,
-    volume: &DensityVolume,
     heights: &dyn HeightSource,
 ) -> Result<String, String> {
     let dir = maps_dir.join(&def.id);
@@ -1061,15 +924,12 @@ fn overwrite_map(
             def,
             def.version + 1,
             Some("heights.csv"),
-            Some("density.bin"),
             objects_file,
         ),
     )
     .map_err(|e| format!("map.xml failed: {}", e))?;
     atomic_write(&dir.join("heights.csv"), &serialize_heights_csv(grid))
         .map_err(|e| format!("heights.csv failed: {}", e))?;
-    atomic_write_bytes(&dir.join("density.bin"), &volume.to_bytes())
-        .map_err(|e| format!("density.bin failed: {}", e))?;
     if !def.objects.is_empty() {
         let baked: Vec<crate::maps::MapObject> = def
             .objects
@@ -1084,7 +944,7 @@ fn overwrite_map(
     }
     def.version += 1;
     def.heightmap_file = Some("heights.csv".to_string());
-    def.density_file = Some("density.bin".to_string());
+    def.density_file = None;
     def.objects_file = objects_file.map(|s| s.to_string());
     def.roads_file = (!def.roads.is_empty()).then(|| "roads.xml".to_string());
     def.grid_active = true;
@@ -1099,7 +959,6 @@ fn editor_panel(
     mut state: ResMut<EditorState>,
     mut def: ResMut<MapDef>,
     heights: Res<TerrainHeights>,
-    volume: Res<DensityVolume>,
     mut undo: ResMut<UndoStack>,
     deformation: Option<Res<crate::terrain_deformation::DeformationState>>,
 ) {
@@ -1117,7 +976,7 @@ fn editor_panel(
             def.chunks.y.max(1),
             def.objects.len(),
             if def.objects.len() == 1 { "" } else { "s" },
-            if heights.is_noise() { "noise land" } else { "authored land" },
+            if def.procedural() { "noise land" } else { "authored land" },
         ));
         ui.separator();
         ui.horizontal(|ui| {
@@ -1152,10 +1011,6 @@ fn editor_panel(
         } else {
             ui.label("Brush:");
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut state.tool, BrushOp::Add, "Add")
-                    .on_hover_text("Add solid terrain in a 3D sphere.");
-                ui.selectable_value(&mut state.tool, BrushOp::Carve, "Carve")
-                    .on_hover_text("Remove solid terrain in a 3D sphere, including caves.");
                 ui.selectable_value(&mut state.tool, BrushOp::Raise, "Raise")
                     .on_hover_text("Push terrain upward.");
                 ui.selectable_value(&mut state.tool, BrushOp::Lower, "Lower")
@@ -1168,8 +1023,6 @@ fn editor_panel(
                     .on_hover_text("Add repeatable, noisy terrain detail.");
             });
             let (brush_name, brush_help) = match state.tool {
-                BrushOp::Add => ("Add", "Adds solid terrain in a 3D sphere."),
-                BrushOp::Carve => ("Carve", "Removes solid terrain in a 3D sphere."),
                 BrushOp::Raise => ("Raise", "Pushes terrain upward."),
                 BrushOp::Lower => ("Lower", "Pushes terrain downward."),
                 BrushOp::Flatten => ("Flatten", "Eases terrain toward the brush-centre height."),
@@ -1202,9 +1055,9 @@ fn editor_panel(
                 if name.is_empty() {
                     state.status = "Give the new map a name first!".to_string();
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
-                    let (clean_volume, clean_grid) = deformation.as_ref().map_or_else(
-                        || (volume.clone(), grid.clone()),
-                        |deformation| deformation.authored_copy(&volume, grid),
+                    let clean_grid = deformation.as_ref().map_or_else(
+                        || grid.clone(),
+                        |deformation| deformation.authored_copy(grid),
                     );
                     let clean_heights = crate::maps::heightmap::GridHeightSource { grid: clean_grid.clone() };
                     match save_as_new(
@@ -1212,7 +1065,6 @@ fn editor_panel(
                         &name,
                         &def,
                         &clean_grid,
-                        &clean_volume,
                         &clean_heights,
                     ) {
                         Ok(note) => {
@@ -1221,7 +1073,7 @@ fn editor_panel(
                             def.name = name;
                             def.version = 1;
                             def.heightmap_file = Some("heights.csv".to_string());
-                            def.density_file = Some("density.bin".to_string());
+                            def.density_file = None;
                             def.roads_file = (!def.roads.is_empty()).then(|| "roads.xml".to_string());
                             if !def.objects.is_empty() {
                                 def.objects_file = Some("objects.xml".to_string());
@@ -1248,16 +1100,15 @@ fn editor_panel(
                     state.arm_overwrite = true;
                     state.status = "Overwrite armed — click again to write!".to_string();
                 } else if let HeightsKind::Grid(grid) = &heights.kind {
-                    let (clean_volume, clean_grid) = deformation.as_ref().map_or_else(
-                        || (volume.clone(), grid.clone()),
-                        |deformation| deformation.authored_copy(&volume, grid),
+                    let clean_grid = deformation.as_ref().map_or_else(
+                        || grid.clone(),
+                        |deformation| deformation.authored_copy(grid),
                     );
                     let clean_heights = crate::maps::heightmap::GridHeightSource { grid: clean_grid.clone() };
                     match overwrite_map(
                         &find_maps_dir(),
                         &mut def,
                         &clean_grid,
-                        &clean_volume,
                         &clean_heights,
                     ) {
                         Ok(note) => {
@@ -1358,23 +1209,6 @@ mod tests {
         assert!(march_ray(Vec3::new(0.0, 3.0, 0.0), Vec3::X, &flat, 100.0, 0.5).is_none());
     }
 
-    #[test]
-    fn density_ray_hits_the_live_voxel_surface() {
-        let dimensions = [5, 5, 5];
-        let mut samples = Vec::new();
-        for y in 0..dimensions[1] {
-            for _z in 0..dimensions[2] {
-                for _x in 0..dimensions[0] {
-                    samples.push(-(y as f32 - 2.0));
-                }
-            }
-        }
-        let volume = DensityVolume::new(Vec3::splat(-2.0), Vec3::ONE, dimensions, samples).unwrap();
-        let hit =
-            march_density_ray(Vec3::new(0.0, 5.0, 0.0), Vec3::NEG_Y, &volume, 20.0, 0.5).unwrap();
-        assert!((hit.y - 0.0).abs() < 1e-3);
-    }
-
     fn chunky_config() -> TerrainConfig {
         TerrainConfig {
             size: Vec2::new(100.0, 100.0),
@@ -1410,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn sculpt_updates_coalesce_and_undo_keeps_first_sample_values() {
+    fn sculpt_updates_coalesce_and_undo_tracks_affected_samples() {
         let mut state = EditorState::default();
         let chunk = IVec2::new(2, 3);
         state.queue_mesh_chunks(&[chunk, chunk]);
@@ -1423,15 +1257,75 @@ mod tests {
             ny: 2,
             heights: vec![0.0; 4],
         };
-        let position = Vec3::new(1.0, 2.0, 3.0);
         let mut undo = UndoStack::default();
-        undo.begin(&grid);
-        undo.record_density_samples(vec![(position, 1.0), (position, 2.0)], None);
+        undo.begin(&grid, None);
+        undo.record_affected(&grid, Vec2::ZERO, 0.5);
+        undo.record_affected(&grid, Vec2::ZERO, 0.5);
         undo.record_mesh_chunks(&[chunk, chunk]);
         undo.finish();
         let stroke = undo.pop().unwrap();
-        assert_eq!(stroke.density_samples, vec![(position, 1.0)]);
+        assert_eq!(stroke.touched, HashSet::from([0]));
         assert_eq!(stroke.mesh_chunks, vec![chunk]);
+    }
+
+    #[test]
+    fn undo_restores_only_sculpted_vertices_and_their_deformation() {
+        let mut grid = HeightGrid {
+            origin: Vec2::ZERO,
+            cell: 1.0,
+            nx: 3,
+            ny: 3,
+            heights: vec![1.0; 9],
+        };
+        let mut deformation = crate::terrain_deformation::DeformationState::default();
+        let first = HashMap::from([(0, -0.2)]);
+        deformation.restore_deltas(&HashSet::from([0]), &first);
+        grid.heights[0] = 0.8;
+        let mut undo = UndoStack::default();
+        undo.begin(&grid, Some(&deformation));
+        undo.record_affected(&grid, Vec2::ZERO, 0.5);
+        grid.heights[0] = 1.2;
+        undo.finish();
+
+        deformation.restore_deltas(
+            &HashSet::from([0, 8]),
+            &HashMap::from([(0, -0.3), (8, -0.1)]),
+        );
+        grid.heights[0] -= 0.1;
+        grid.heights[8] -= 0.1;
+        undo.pop().unwrap().restore_terrain(&mut grid, Some(&mut deformation));
+        let clean = deformation.authored_copy(&grid);
+        assert!((grid.heights[0] - 0.8).abs() < 1e-6);
+        assert!((grid.heights[8] - 0.9).abs() < 1e-6);
+        assert!((clean.heights[0] - 1.0).abs() < 1e-6);
+        assert!((clean.heights[8] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn chunk_snapshots_preserve_height_and_normal_seams() {
+        let config = TerrainConfig {
+            size: Vec2::splat(20.0),
+            chunks: UVec2::new(3, 3),
+            resolution: 7,
+            ..default()
+        };
+        let source = crate::terrain::source_for(&config);
+        let grid = bake_grid(-config.size * 0.5, config.size, 22, 22, &source);
+        let full = crate::maps::GridHeightSource { grid: grid.clone() };
+        for coord in [IVec2::ZERO, IVec2::new(1, 1), IVec2::new(2, 2)] {
+            let snapshot = crate::maps::GridHeightSource {
+                grid: snapshot_height_chunk(&config, &grid, coord),
+            };
+            let expected = build_chunk_mesh(&config, &full, coord);
+            let actual = build_chunk_mesh(&config, &snapshot, coord);
+            for attribute in [Mesh::ATTRIBUTE_POSITION, Mesh::ATTRIBUTE_NORMAL] {
+                let expected = expected.attribute(attribute).unwrap().as_float3().unwrap();
+                let actual = actual.attribute(attribute).unwrap().as_float3().unwrap();
+                for (a, b) in actual.iter().zip(expected) {
+                    assert!(Vec3::from_array(*a).distance(Vec3::from_array(*b)) < 1e-5);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1443,16 +1337,15 @@ mod tests {
             height_scale: 2.0,
             ..default()
         };
-        let volume =
-            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        let grid = bake_grid(Vec2::splat(-2.0), config.size, 9, 9, &FlatHeightSource { height: 1.0 });
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Mesh>>()
             .init_resource::<TerrainMeshTasks>()
             .insert_resource(EditorState::default())
             .insert_resource(config.clone())
-            .insert_resource(volume)
-            .add_systems(Update, rebuild_pending_density_meshes);
+            .insert_resource(TerrainHeights { kind: HeightsKind::Grid(grid) })
+            .add_systems(Update, rebuild_pending_height_meshes);
         let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::new(
             bevy::render::mesh::PrimitiveTopology::TriangleList,
             bevy::asset::RenderAssetUsages::default(),
@@ -1466,10 +1359,9 @@ mod tests {
         }
         app.update();
         assert_eq!(app.world().resource::<TerrainMeshTasks>().active.len(), 1);
-        app.world_mut()
-            .resource_mut::<DensityVolume>()
-            .apply_spherical_brush(Vec3::new(0.0, 1.0, 0.0), 1.0, 2.0, 1.0, false)
-            .unwrap();
+        if let HeightsKind::Grid(grid) = &mut app.world_mut().resource_mut::<TerrainHeights>().kind {
+            grid.apply_brush(Vec2::ZERO, 1.0, 2.0, 1.0, BrushOp::Lower);
+        }
         {
             let mut state = app.world_mut().resource_mut::<EditorState>();
             state.queue_mesh_chunks(&[IVec2::ZERO]);
@@ -1490,12 +1382,11 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        let expected = crate::terrain::build_density_chunk_mesh(
+        let expected = crate::terrain::build_chunk_mesh(
             &config,
-            app.world().resource::<DensityVolume>(),
+            app.world().resource::<TerrainHeights>(),
             IVec2::ZERO,
-        )
-        .unwrap();
+        );
         let meshes = app.world().resource::<Assets<Mesh>>();
         let actual = meshes.get(&handle).unwrap();
         assert_eq!(actual.indices(), expected.indices());
@@ -1514,16 +1405,15 @@ mod tests {
             height_scale: 2.0,
             ..default()
         };
-        let volume =
-            DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
+        let grid = bake_grid(Vec2::splat(-2.0), config.size, 9, 9, &FlatHeightSource { height: 1.0 });
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Mesh>>()
             .init_resource::<TerrainMeshTasks>()
             .insert_resource(EditorState::default())
             .insert_resource(config.clone())
-            .insert_resource(volume)
-            .add_systems(Update, rebuild_pending_density_meshes);
+            .insert_resource(TerrainHeights { kind: HeightsKind::Grid(grid) })
+            .add_systems(Update, rebuild_pending_height_meshes);
         let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::new(
             bevy::render::mesh::PrimitiveTopology::TriangleList,
             bevy::asset::RenderAssetUsages::default(),
@@ -1597,20 +1487,19 @@ mod tests {
             &def,
             3,
             Some("heights.csv"),
-            Some("density.bin"),
             Some("objects.xml"),
         );
         let back = parse_map_xml(&text, "vale").unwrap();
         assert_eq!(back.chunks, UVec2::new(4, 9));
         assert_eq!(back.heightmap_file.as_deref(), Some("heights.csv"));
-        assert_eq!(back.density_file.as_deref(), Some("density.bin"));
+        assert_eq!(back.density_file, None);
         assert_eq!(back.version, 3);
     }
 
     #[test]
-    fn editor_save_roundtrips_the_density_field() {
+    fn editor_save_roundtrips_the_heightfield() {
         let root = std::env::temp_dir().join(format!(
-            "mtt-editor-density-{}-{}",
+            "mtt-editor-height-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1625,54 +1514,45 @@ mod tests {
         def.chunks = UVec2::ONE;
         def.chunk_size = 2.0;
         def.resolution = 2;
-        let grid = HeightGrid {
+        let mut grid = HeightGrid {
             origin: Vec2::splat(-1.0),
             cell: 1.0,
             nx: 3,
             ny: 3,
             heights: vec![0.0; 9],
         };
-        let mut volume = DensityVolume::from_height_source(
-            &def.terrain_config(),
-            &FlatHeightSource { height: 0.0 },
-        )
-        .unwrap();
-        volume
-            .apply_spherical_brush(Vec3::ZERO, 1.0, 2.0, 1.0, false)
-            .unwrap();
+        grid.apply_brush(Vec2::ZERO, 1.0, 2.0, 1.0, BrushOp::Lower);
         save_as_new(
             &root,
             "carved",
             &def,
             &grid,
-            &volume,
             &FlatHeightSource { height: 0.0 },
         )
         .unwrap();
-        let (mut loaded_def, _, loaded_volume) = crate::maps::load_map_with_density(&root, "carved");
-        assert_eq!(loaded_def.density_file.as_deref(), Some("density.bin"));
+        let (mut loaded_def, loaded_heights) = crate::maps::load_map(&root, "carved");
+        assert_eq!(loaded_def.density_file, None);
         assert_eq!(loaded_def.roads_file.as_deref(), Some("roads.xml"));
         assert_eq!(loaded_def.roads, def.roads);
-        assert_eq!(loaded_volume.as_ref(), Some(&volume));
+        assert!((loaded_heights.height(0.0, 0.0) - grid.sample(0.0, 0.0)).abs() < 1e-4);
+        assert!(!root.join("carved").join("density.bin").exists());
         loaded_def.roads[0].points.push(Vec2::new(1.0, 1.0));
         overwrite_map(
             &root,
             &mut loaded_def,
             &grid,
-            &volume,
             &FlatHeightSource { height: 0.0 },
         ).unwrap();
-        let (reloaded, _, _) = crate::maps::load_map_with_density(&root, "carved");
+        let (reloaded, _) = crate::maps::load_map(&root, "carved");
         assert_eq!(reloaded.roads, loaded_def.roads);
         loaded_def.roads.clear();
         overwrite_map(
             &root,
             &mut loaded_def,
             &grid,
-            &volume,
             &FlatHeightSource { height: 0.0 },
         ).unwrap();
-        let (reloaded, _, _) = crate::maps::load_map_with_density(&root, "carved");
+        let (reloaded, _) = crate::maps::load_map(&root, "carved");
         assert!(reloaded.roads.is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -545,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn road_draws_on_the_actual_density_terrain_mesh() {
+    fn road_draws_on_the_actual_heightfield_terrain_mesh() {
         let config = crate::terrain::TerrainConfig {
             size: Vec2::splat(20.0),
             chunks: UVec2::ONE,
@@ -553,13 +553,11 @@ mod tests {
             ..default()
         };
 
-        let volume = crate::terrain::DensityVolume::from_height_source(
+        let terrain = crate::terrain::build_chunk_mesh(
             &config,
             &crate::terrain::height_source::FlatHeightSource { height: 1.0 },
-        )
-        .unwrap();
-        let terrain =
-            crate::terrain::build_density_chunk_mesh(&config, &volume, IVec2::ZERO).unwrap();
+            IVec2::ZERO,
+        );
         let road = Road {
             width: 4.0,
             points: vec![Vec2::new(-8.0, 0.0), Vec2::new(8.0, 0.0)],
