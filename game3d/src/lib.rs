@@ -50,6 +50,7 @@ mod terrain_deformation;
 pub mod time_of_day;
 mod tire_tracks;
 pub mod vehicle;
+pub mod wallet;
 pub mod world_chunks;
 pub mod world_coords;
 pub mod world_terrain;
@@ -207,6 +208,7 @@ pub fn run() {
             performance::PerformancePlugin,
             TimeOfDayPlugin,
             SkyPlugin,
+            wallet::WalletPlugin,
         ))
         .add_plugins((
             EguiPlugin::default(),

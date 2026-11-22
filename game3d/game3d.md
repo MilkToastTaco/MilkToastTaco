@@ -125,6 +125,10 @@
   enabled by default; turning one off stops new ruts or tracks from being
   created, while existing terrain changes and track marks remain for the
   session.
+- The wallet foundation reads bank offers from `data/banks.xml`. Gameplay
+  systems can give and spend player cash, check affordability, and open
+  separate debit or credit accounts with bank-defined limits. Wallet balances
+  are currently session-only; the 3D game does not yet have profile saves.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere

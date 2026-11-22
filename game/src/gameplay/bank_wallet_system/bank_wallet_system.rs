@@ -330,6 +330,72 @@ impl BankWalletSystem {
         Ok(made)
     }
 
+    /// Open one debit or credit account at a bank. Repeating the request for
+    /// an active account returns that account without issuing a duplicate.
+    pub fn open_account(
+        &mut self,
+        owner: &str,
+        bank_id: &str,
+        kind: CardKind,
+    ) -> Result<BankCard, String> {
+        let canon = self
+            .defs
+            .canonical_id(bank_id)
+            .ok_or_else(|| format!("unknown bank '{bank_id}'"))?;
+        let def = self.defs.get(&canon).expect("canonical id exists").clone();
+        self.ensure_owner(owner);
+
+        let accounts = self.cards.get(owner).expect("owner ensured");
+        if let Some(account) = accounts
+            .iter()
+            .find(|card| card.bank_id == canon && card.kind == kind && card.active)
+        {
+            return Ok(account.clone());
+        }
+        let already_member = accounts
+            .iter()
+            .any(|card| card.bank_id == canon && card.active);
+
+        self.card_seq += 1;
+        let seq = self.card_seq;
+        let account = BankCard {
+            card_id: format!(
+                "card_{}_{}_{}_{:06}",
+                owner.replace(':', "_"),
+                canon.to_lowercase().replace(' ', "_"),
+                kind.label(),
+                seq
+            ),
+            bank_id: canon.clone(),
+            kind,
+            number: masked_number(seq),
+            expiry: expiry_for(seq),
+            debit_limit: def.debit_limit,
+            credit_limit: def.credit_limit,
+            debt: 0.0,
+            balance: 0.0,
+            active: true,
+            created_day: self.last_day.unwrap_or(0),
+        };
+        self.cards
+            .get_mut(owner)
+            .expect("owner ensured")
+            .push(account.clone());
+        self.emit(
+            "bank.card_issued",
+            json!({"owner": owner, "card_id": account.card_id,
+                   "bank": canon, "kind": kind.label()}),
+        );
+        if !already_member {
+            self.emit(
+                "bank.membership_changed",
+                json!({"owner": owner, "bank": canon, "is_member": true}),
+            );
+        }
+        self.emit_balance(owner);
+        Ok(account)
+    }
+
     /// Leave a bank. Credit debt must be zero first; any debit balance is
     /// refunded to the wallet automatically. Unpaid fee arrears block leaving.
     pub fn leave_bank(&mut self, owner: &str, bank_id: &str) -> Result<f64, String> {
@@ -1652,6 +1718,24 @@ mod tests {
         assert!((s.find_card(&o, &credit_id).unwrap().debt - 2_000.0).abs() < 1e-9);
         s.pay_credit(&o, &credit_id, 500.0, PaySource::Wallet).unwrap();
         assert!((s.find_card(&o, &credit_id).unwrap().debt - 1_500.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn individual_debit_and_credit_accounts_are_idempotent() {
+        let mut s = sys();
+        let o = owner();
+        let credit = s.open_account(&o, "Westbank", CardKind::Credit).unwrap();
+        let repeated = s.open_account(&o, "westbank", CardKind::Credit).unwrap();
+
+        assert_eq!(credit, repeated);
+        assert_eq!(credit.kind, CardKind::Credit);
+        assert_eq!(credit.credit_limit, 35_000.0);
+        assert_eq!(s.list_cards(&o), vec![credit]);
+
+        let debit = s.open_account(&o, "Westbank", CardKind::Debit).unwrap();
+        assert_eq!(debit.kind, CardKind::Debit);
+        assert_eq!(debit.debit_limit, 15_000.0);
+        assert_eq!(s.list_cards(&o).len(), 2);
     }
 
     #[test]

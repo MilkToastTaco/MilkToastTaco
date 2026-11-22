@@ -5091,6 +5091,7 @@ dependencies = [
  "avian3d",
  "bevy",
  "bevy_egui",
+ "mtt_game",
  "mtt_logging",
  "ron",
  "roxmltree",

@@ -82,7 +82,7 @@
 - [ ] Add a log print out if game performance drops below a set threshold (eg. 15fps)
 - [x] Add a Configuration Menu (`F3`; `C` remains the camera key) with a Terrain category and toggles for terrain deformation while driving and tyre tracks. More categories can be added later.
 - [ ] Make the Configuration Menu options save.
-- [ ] Add Wallet system. Players can have multible 'Accounts'. Each account is tied to a bank. You can have Debit OR Credit accounts. Cirtain accounts may have Limits (Max account value, Max single transaction ammount, etc). The Wallet system will be the backbone of all money related systems in future. Banks and there offered accounts should all be configurable `.xml` `data/`.
+- [x] Add Wallet system for game3d: multiple debit or credit accounts per player, issued by banks from `data/banks.xml`, with bank-defined debit transaction and credit-line limits. Provides the shared cash/account API for future money systems; 3D wallet state is currently session-only.
 
 
 

@@ -94,3 +94,136 @@ Then for stage 2, we work on the physics side (Which we currently have none of. 
 
 Then for stage 3 (which is kind of MTT general, not really specific to *this* system but this system kind of relies on it anyway), we work on implementing vehicles.
 First cars i think, and we make it so that cars tires and weights will affect and deform terrain depending on mass/weight distrebution etc.
+
+
+---
+
+## Money + Companies n' stuff...
+
+### Personal Finances
+
+In MTT, every player has their own personal financial accounts, managed through the Wallet system.
+Players can hold money in different bank accounts, transfer money between accounts, receive payments, take personal loans (where supported), and manage their personal finances.
+Personal finances are kept separate from company finances.
+
+### Companies
+
+Players can establish their own companies in MTT.
+Companies can consist of a single player or multiple players (particularly in eventual multiplayer).
+Every company has its own independent **Company Balance**, which is separate from the personal finances of its owners and employees.
+Creating a company requires an upfront **$500 registration fee**.
+
+During registration, the player can also specify an initial company investment. This investment is transferred directly from one of the player's personal bank accounts into the newly created company's balance.
+
+For example:
+- Company registration fee: $500
+- Initial investment: $10,000
+- Total deducted from player's personal finances: $10,500
+- Starting company balance: $10,000
+
+The registration fee is non-refundable.
+
+Companies can use their balance to purchase vehicles, machinery, equipment, property, hire employees, pay wages, purchase materials, and cover other business expenses.
+
+### Company Ownership & Management
+
+Companies can have one or multiple owners.
+
+Depending on the company's ownership structure, owners may be able to:
+- Invest additional personal money into the company.
+- Withdraw available company profits.
+- Purchase or sell ownership shares.
+- Hire and dismiss employees.
+- Appoint company directors and managers.
+- Apply for company loans.
+- Sell company-owned assets.
+- Close down the company.
+
+Company money belongs to the company itself, not directly to its owners.
+Owners cannot simply withdraw money whenever they want if doing so would violate company financial obligations or leave the company unable to cover its expenses.
+
+### Company Loans
+
+Companies can apply for loans from banks.
+These loans are generally tied to the company itself, **NOT** the personal finances of its owners.
+Depending on the bank and loan agreement, loans can be either **Secured** or **Unsecured**.
+
+**Unsecured Loans**
+
+Unsecured loans do not require collateral.
+If a company defaults on an unsecured loan, the bank cannot automatically repossess specific pledged assets, because no collateral was provided.
+However, the company will still owe the outstanding debt, and the bank may pursue other permitted debt-recovery measures.
+Unsecured loans have a maximum borrowing limit of $15,000, regardless of the bank. Individual banks may offer considerably lower limits.
+
+**Secured Loans**
+
+Secured loans require the company to pledge assets or property as collateral.
+These assets act as security for the loan and can be repossessed and sold by the bank if the company defaults.
+For example:
+A company wants to purchase a $150,000 excavator.
+The company applies for a $150,000 secured loan and pledges the excavator itself as collateral.
+If the company subsequently defaults on the loan, the bank can repossess the excavator and sell it to recover the outstanding debt.
+Different banks may have different loan limits, interest rates, repayment periods, and collateral requirements.
+
+### Credit Ratings
+
+Companies have their own independent credit ratings.
+A company's credit rating represents its financial reliability and history of repaying debts.
+
+Credit ratings can be affected by:
+- Successfully repaying loans.
+- Missing loan repayments.
+- Defaulting on loans.
+- Having collateral repossessed.
+- Repeatedly accumulating unpaid debts.
+- Maintaining a healthy financial position over time.
+
+Banks use these ratings when evaluating loan applications.
+Different banks have different **Credit Expectations**, meaning some banks are more willing to lend to companies with poor credit histories than others.
+A company with a poor credit rating might still qualify for smaller loans, but banks will generally be hesitant to approve large loans.
+
+### Company Bankruptcy & Insolvency
+
+Companies in MTT can become financially insolvent and eventually go bankrupt.
+A company is considered insolvent when it can no longer meet its financial obligations as they become due.
+
+This can happen when a company:
+- Runs out of available money.
+- Cannot afford employee wages.
+- Cannot make scheduled loan repayments.
+- Accumulates more debt than it can realistically repay.
+- Has insufficient income to cover its operating expenses.
+
+**Financial Warnings**
+
+Before a company reaches bankruptcy, it may receive financial warnings.
+Banks may restrict further borrowing, suppliers may demand upfront payments, and employees may leave if wages cannot be paid.
+Owners can attempt to save a struggling company by investing additional personal money, selling company assets, reducing expenses, or negotiating with creditors.
+
+**Bankruptcy**
+
+If a company cannot recover financially, bankruptcy proceedings may begin.
+
+During bankruptcy:
+- The company's operations may be suspended.
+- Company-owned assets may be seized and liquidated.
+- Secured creditors can claim their pledged collateral.
+- Remaining available funds are distributed to creditors according to applicable debt priorities.
+- Outstanding debts are handled according to the bankruptcy process.
+
+Once the bankruptcy process is completed, the company is closed permanently.
+Its company balance is cleared, its assets are liquidated, and its business registration is revoked.
+
+**Personal Liability**
+
+Company bankruptcy does not automatically make its owners personally responsible for company debts.
+However, personal guarantees, fraudulent activity, or other exceptional circumstances may result in personal liability.
+For example, if a player personally guarantees a company's $50,000 loan, they may become responsible for repaying that debt if the company defaults.
+Company bankruptcy also damages the company's credit history, making future borrowing considerably more difficult.
+
+### Company Closure
+
+Companies can also be voluntarily closed by their owners.
+Before closure, outstanding debts and financial obligations must be addressed.
+Remaining company assets can be sold, and any remaining funds can be distributed to the owners according to their ownership shares.
+A voluntarily closed company is different from a bankrupt company, as it does not necessarily indicate financial failure.

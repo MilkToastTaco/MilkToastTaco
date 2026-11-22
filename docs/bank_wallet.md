@@ -72,9 +72,11 @@ path), `set_cash` (admin), `can_afford` (check).
 
 ## Cards
 
-`join_bank(owner, bank)` issues a **debit + credit** pair (idempotent —
-repeat joins return the existing cards). Card limits snapshot the bank
-catalog at issue time, so catalog rebalancing never rewrites live cards.
+`open_account(owner, bank, kind)` issues a **single debit or credit** account
+and is idempotent for that owner, bank and kind. `join_bank(owner, bank)`
+retains the existing convenience behavior of issuing a **debit + credit**
+pair. Card limits snapshot the bank catalog at issue time, so catalog
+rebalancing never rewrites live cards.
 
 - **Debit** — prefunded. `fund_card` moves wallet cash onto it,
   `withdraw_card` moves it back. `pay_with_card` checks the per-transaction
@@ -190,6 +192,20 @@ registry.register_fns("bank",
 
 `statement(owner)` returns a full JSON snapshot (cash, card cash/debt,
 loan debt, net worth, memberships, arrears, cards, loans) for UI.
+
+---
+
+## Game3D integration
+
+The 3D game uses this same finance engine through its Bevy `Wallet` resource.
+Its `open_account`, `accounts`, `credit`, `debit` and `can_afford` methods
+provide a small entry point for future gameplay systems, while
+`system()` / `system_mut()` expose the full API for payments, transfers,
+statements and save snapshots. Player owners are independent string ids such
+as `game3d:player_1`.
+
+The 3D renderer does not yet have profile-save integration, so its wallet is
+session-only. Bank definitions still come from the shared `data/banks.xml`.
 
 ---
 
