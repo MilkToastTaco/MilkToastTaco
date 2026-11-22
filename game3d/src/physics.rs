@@ -163,8 +163,8 @@ fn sync_terrain_colliders(
             continue;
         }
         let snapshot = mesh.clone();
-        let task = AsyncComputeTaskPool::get()
-            .spawn(async move { Collider::trimesh_from_mesh(&snapshot) });
+        let task =
+            AsyncComputeTaskPool::get().spawn(async move { terrain_collider_from_mesh(&snapshot) });
         tasks.active.insert(entity, ColliderTask { mesh: id, task });
     }
 
@@ -183,6 +183,12 @@ fn sync_terrain_colliders(
             }
         }
     }
+}
+
+// Surface Nets already shares its vertices; duplicate welding hashes every
+// vertex without changing the triangles used for terrain collision.
+fn terrain_collider_from_mesh(mesh: &Mesh) -> Option<Collider> {
+    Collider::trimesh_from_mesh_with_config(mesh, TrimeshFlags::empty())
 }
 
 fn spawn_boundary_walls(
@@ -261,6 +267,85 @@ mod tests {
                 &SpatialQueryFilter::default(),
             )
             .map(|hit| hit.distance)
+    }
+
+    #[test]
+    fn terrain_collider_preserves_raycast_geometry_without_welding() {
+        let config = TerrainConfig {
+            size: Vec2::splat(8.0),
+            chunks: UVec2::ONE,
+            resolution: 32,
+            height_scale: 3.0,
+            ..default()
+        };
+        let mut volume = crate::terrain::DensityVolume::from_height_source(
+            &config,
+            &crate::terrain::FlatHeightSource { height: 1.0 },
+        )
+        .unwrap();
+        volume
+            .apply_spherical_brush(Vec3::new(0.0, 0.8, 0.0), 0.9, 1.0, 1.0, false)
+            .unwrap();
+        let terrain =
+            crate::terrain::build_density_chunk_mesh(&config, &volume, IVec2::ZERO).unwrap();
+
+        for mesh in [terrain, Mesh::from(Cuboid::new(4.0, 1.0, 4.0))] {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                AssetPlugin::default(),
+                bevy::transform::TransformPlugin,
+                PhysicsPlugins::default(),
+            ))
+            .init_asset::<Mesh>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                1.0 / 60.0,
+            )));
+            let reference = app
+                .world_mut()
+                .spawn((
+                    RigidBody::Static,
+                    Collider::trimesh_from_mesh(&mesh).unwrap(),
+                    Transform::default(),
+                ))
+                .id();
+            let optimized = app
+                .world_mut()
+                .spawn((
+                    RigidBody::Static,
+                    terrain_collider_from_mesh(&mesh).unwrap(),
+                    Transform::default(),
+                ))
+                .id();
+            app.finish();
+            app.cleanup();
+            for _ in 0..4 {
+                app.update();
+            }
+            let mut state: SystemState<SpatialQuery> = SystemState::new(app.world_mut());
+            let spatial = state.get(app.world()).unwrap();
+            for x in [-2.7, -0.37, 0.13, 0.61, 2.3] {
+                for z in [-2.4, -0.23, 0.17, 0.73, 2.5] {
+                    let origin = Vec3::new(x, 6.0, z);
+                    let cast = |excluded| {
+                        spatial.cast_ray(
+                            origin,
+                            Dir3::NEG_Y,
+                            12.0,
+                            true,
+                            &SpatialQueryFilter::from_excluded_entities([excluded]),
+                        )
+                    };
+                    let old = cast(optimized);
+                    let new = cast(reference);
+                    assert_eq!(old.is_some(), new.is_some(), "{origin:?}");
+                    if let (Some(old), Some(new)) = (old, new) {
+                        assert!((old.distance - new.distance).abs() < 1e-5, "{origin:?}");
+                        assert!(old.normal.dot(new.normal) > 0.9999, "{origin:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

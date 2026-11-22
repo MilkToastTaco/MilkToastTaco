@@ -15,3 +15,14 @@ allocator overhead, temporary meshing buffers, textures, or GPU memory.
 Asset registration is not GPU upload time; actual GPU upload is asynchronous
 and is not measured. World density preparation includes legacy conversion
 when necessary; world chunk meshing includes render-only border reconciliation.
+
+Development builds optimize the 3D game and its Avian and Parry physics
+dependencies, while retaining the normal development profile for the other
+workspace crates. This makes the initial build slower but reduces the cost of
+repeated terrain and collider work during play. Release builds are unchanged.
+
+A temporary automated driving comparison on the development machine found
+that these settings and the collider preprocessing change substantially
+reduced mesh and collider build times. Occasional slow frames also occurred
+with both terrain effects disabled; the measurements do not identify their
+cause or guarantee a minimum frame rate on other hardware.

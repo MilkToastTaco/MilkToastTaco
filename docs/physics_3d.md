@@ -17,7 +17,8 @@ result cannot replace a newer mesh. Empty or removed meshes lose their
 colliders. Physics pauses while the World Editor is open and remains paused
 after closing until pending terrain meshes and colliders have caught up.
 Collider builds are deferred during a brush stroke to leave more time for
-interactive editing.
+interactive editing. Terrain meshes retain their existing triangle geometry
+without running a duplicate-vertex welding pass for every collider rebuild.
 
 Outside the editor, physics continues against the last completed collider
 while an updated one is built; collision therefore trails the visible terrain
