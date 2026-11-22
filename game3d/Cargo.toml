@@ -18,6 +18,7 @@ avian3d = { workspace = true }
 bevy_egui = { workspace = true } # Editor panel overlay
 roxmltree = { workspace = true } # Lenient map.xml / objects.xml parsing
 serde = { workspace = true }
+serde_json = { workspace = true }
 ron = "0.12.2"
 mtt_logging = { path = "../logging" }
 mtt_game = { path = "../game" }

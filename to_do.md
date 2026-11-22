@@ -85,7 +85,7 @@
 - [x] Add Wallet system for game3d: multiple debit or credit accounts per player, issued by banks from `data/banks.xml`, with bank-defined debit transaction and credit-line limits. Provides the shared cash/account API for future money systems; 3D wallet state is currently session-only.
 - [x] Add a Frame lock option to the Configuration Menu. The session-only Performance setting caps the frame rate between 1 and 100 FPS (default 60).
 - [x] Add a Company System foundation: XML-configured registration fee, optional bank-funded startup investment, separate company balance, and sole-owner management. Multi-owner shares, loans/collateral, employees and credit ratings are future work (see `docs/companies.md`).
-- [ ] Add a `B` 'Finances Menu'. This menu will house menus for the Players finances (Banks, loans, eventually properties etc), and also Companies (Founding companies, managing, viewing finances, loans, etc)
+- [x] Add a `B` Finances menu for personal bank accounts, transfers, credit payments, personal loans and bank fees, plus company registration and fund management. Company loans and property finance remain future work; loan time uses 30-day months (see `docs/game3d_finances.md`).
 
 
 

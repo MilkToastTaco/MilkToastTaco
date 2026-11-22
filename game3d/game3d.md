@@ -111,14 +111,15 @@
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `E` enters
-  a nearby vehicle; `F2` opens the World Editor and `F3` opens Configuration.
+  a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
+  and `B` opens Finances.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
   The free vehicle view uses captured mouse look and slowly turns behind the
-  moving car. `Esc` frees the
-  mouse first, then closes the editor, Performance or Configuration menu,
-  then quits, `T` regrows procedural land (editor closed). Window is titled
+  moving car. `Esc` frees the mouse first, then closes the editor, Finance,
+  Performance or Configuration menu, then quits. `T` regrows procedural land
+  (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
 - Configuration (`F3`) currently has a Terrain category with session-only
   switches for driving terrain deformation and tyre tracks. Both effects are
@@ -135,6 +136,11 @@
   bank account, and separate company cash. The fee is configured in
   `data/company_system.xml`; company loans, ownership shares and employee
   management are not implemented yet.
+- The `B` Finances menu manages personal bank accounts, transfers, credit
+  payments, personal loans and fees, and lets the player create and manage
+  company funds. Loan interest and fees use a simple finance calendar with
+  30-day months and 12-month years; pausing the world clock pauses finance
+  time. Company loans and property finance are not available yet.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere

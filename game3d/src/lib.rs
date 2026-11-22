@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 use configuration::{ConfigurationMenu, ConfigurationPlugin};
 use editor::{EditorPlugin, EditorState};
+use finance_menu::{FinanceMenu, FinancePlugin};
 use maps::MapsPlugin;
 use player::PlayerPlugin;
 use sky::SkyPlugin;
@@ -39,6 +40,7 @@ mod benchmark;
 pub mod companies;
 mod configuration;
 pub mod editor;
+mod finance_menu;
 pub mod logging;
 pub mod maps;
 mod performance;
@@ -56,13 +58,13 @@ pub mod world_chunks;
 pub mod world_coords;
 pub mod world_terrain;
 
-// `Esc` walks a stack: captured mouse first, then the open editor, then
-// quit (matches the 2D game's quit key). Click captures the mouse for
-// first/third-person looking, so the first `Esc` always gives it back.
+// `Esc` gives back the mouse first, then closes the editor, Finance,
+// Performance and Configuration menus before quitting.
 fn quit_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
     mut editor: ResMut<EditorState>,
+    mut finances: ResMut<FinanceMenu>,
     mut performance: ResMut<performance::PerformancePanel>,
     mut configuration: ResMut<ConfigurationMenu>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
@@ -78,6 +80,8 @@ fn quit_on_esc(
         if editor.open {
             editor.open = false;
             editor.sculpting = false;
+        } else if finances.open {
+            finances.open = false;
         } else if performance.open {
             performance.open = false;
         } else if configuration.open {
@@ -209,8 +213,11 @@ pub fn run() {
             performance::PerformancePlugin,
             TimeOfDayPlugin,
             SkyPlugin,
+        ))
+        .add_plugins((
             wallet::WalletPlugin,
             companies::CompanyPlugin,
+            FinancePlugin,
         ))
         .add_plugins((
             EguiPlugin::default(),
