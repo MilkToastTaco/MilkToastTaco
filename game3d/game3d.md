@@ -130,6 +130,11 @@
   systems can give and spend player cash, check affordability, and open
   separate debit or credit accounts with bank-defined limits. Wallet balances
   are currently session-only; the 3D game does not yet have profile saves.
+- The company foundation supports session-only, single-owner companies with a
+  $500 default registration fee, optional startup investment from an owner's
+  bank account, and separate company cash. The fee is configured in
+  `data/company_system.xml`; company loans, ownership shares and employee
+  management are not implemented yet.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere

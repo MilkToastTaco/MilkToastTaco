@@ -1,0 +1,403 @@
+//! Session-scoped companies with independent balances backed by the shared wallet.
+
+use std::path::PathBuf;
+
+use bevy::prelude::*;
+
+use crate::wallet::Wallet;
+
+const DEFAULT_REGISTRATION_FEE: f64 = 500.0;
+const MAX_MONEY: f64 = 1.0e15;
+const MAX_NAME_LENGTH: usize = 48;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+/// A session-scoped business owned by one player.
+pub struct Company {
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+}
+
+impl Company {
+    /// Stable wallet identity used to keep company funds separate from players.
+    pub fn wallet_owner(&self) -> String {
+        format!("company:{}", self.id)
+    }
+}
+
+#[derive(Resource)]
+/// Company registry and money-management operations for Game3D.
+pub struct CompanySystem {
+    companies: Vec<Company>,
+    next_id: u64,
+    registration_fee: f64,
+}
+
+impl Default for CompanySystem {
+    fn default() -> Self {
+        Self {
+            companies: Vec::new(),
+            next_id: 1,
+            registration_fee: load_registration_fee(),
+        }
+    }
+}
+
+impl CompanySystem {
+    /// The non-refundable fee charged when registering a company.
+    pub fn registration_fee(&self) -> f64 {
+        self.registration_fee
+    }
+
+    /// Companies owned by the supplied player id.
+    pub fn companies_for(&self, owner: &str) -> Vec<Company> {
+        self.companies
+            .iter()
+            .filter(|company| company.owner == owner)
+            .cloned()
+            .collect()
+    }
+
+    /// Look up a company by its stable id.
+    pub fn company(&self, id: &str) -> Option<&Company> {
+        self.companies.iter().find(|company| company.id == id)
+    }
+
+    /// Read a company's separate wallet balance.
+    pub fn balance(&self, wallet: &Wallet, company_id: &str) -> Option<f64> {
+        self.company(company_id)
+            .map(|company| wallet.balance(&company.wallet_owner()))
+    }
+
+    /// Register a company by charging its fee and initial investment to one
+    /// of the player's active bank accounts.
+    pub fn create_company(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        account_id: &str,
+        name: &str,
+        initial_investment: f64,
+    ) -> Result<Company, String> {
+        let name = validate_name(name)?;
+        if owner.trim().is_empty() {
+            return Err("company owner must not be empty".to_string());
+        }
+        validate_money(initial_investment, true)?;
+        let total_charge = self.registration_fee + initial_investment;
+        validate_money(total_charge, true)?;
+        if wallet.system().find_card(owner, account_id).is_none() {
+            return Err(format!("bank account '{account_id}' not found"));
+        }
+
+        if self
+            .companies
+            .iter()
+            .any(|company| company.owner == owner && company.name.eq_ignore_ascii_case(name))
+        {
+            return Err(format!("you already own a company named '{name}'"));
+        }
+
+        let next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or_else(|| "company id space is exhausted".to_string())?;
+        let id = format!("company_{:06}", self.next_id);
+        let company = Company {
+            id,
+            name: name.to_string(),
+            owner: owner.to_string(),
+        };
+        let company_wallet = company.wallet_owner();
+
+        if total_charge > 0.0 {
+            wallet.system_mut().pay_with_card(
+                owner,
+                account_id,
+                total_charge,
+                "company registration and initial investment",
+            )?;
+        }
+        if initial_investment > 0.0 {
+            wallet
+                .system_mut()
+                .add_cash(&company_wallet, initial_investment)?;
+        }
+
+        self.next_id = next_id;
+        self.companies.push(company.clone());
+        Ok(company)
+    }
+
+    /// Add personal capital to a company using one of the owner's bank accounts.
+    pub fn invest(
+        &self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        account_id: &str,
+        amount: f64,
+    ) -> Result<f64, String> {
+        validate_money(amount, false)?;
+        let company = self.owned_company(owner, company_id)?;
+        let company_wallet = company.wallet_owner();
+        ensure_company_balance_can_grow(wallet, &company_wallet, amount)?;
+
+        wallet
+            .system_mut()
+            .pay_with_card(owner, account_id, amount, "company investment")?;
+        wallet.system_mut().add_cash(&company_wallet, amount)
+    }
+
+    /// Withdraw available company cash into its sole owner's wallet cash.
+    pub fn withdraw(
+        &self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        amount: f64,
+    ) -> Result<f64, String> {
+        validate_money(amount, false)?;
+        let company = self.owned_company(owner, company_id)?;
+        let company_wallet = company.wallet_owner();
+        let balance = wallet.balance(&company_wallet);
+        if balance + 1e-9 < amount {
+            return Err(format!(
+                "company balance ${balance:.2} cannot cover withdrawal ${amount:.2}"
+            ));
+        }
+        validate_money(wallet.balance(owner) + amount, true)?;
+
+        if !wallet.system_mut().deduct_cash(&company_wallet, amount)? {
+            return Err("company balance changed before withdrawal".to_string());
+        }
+        wallet.system_mut().add_cash(owner, amount)?;
+        Ok(wallet.balance(&company_wallet))
+    }
+
+    fn owned_company(&self, owner: &str, company_id: &str) -> Result<&Company, String> {
+        let company = self
+            .company(company_id)
+            .ok_or_else(|| format!("company '{company_id}' not found"))?;
+        if company.owner != owner {
+            return Err("only the company owner can manage its funds".to_string());
+        }
+        Ok(company)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// Registers and initializes the Game3D company resource.
+pub struct CompanyPlugin;
+
+impl Plugin for CompanyPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<CompanySystem>();
+    }
+}
+
+fn validate_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > MAX_NAME_LENGTH {
+        return Err(format!(
+            "company name must be between 1 and {MAX_NAME_LENGTH} characters"
+        ));
+    }
+    if name.chars().any(char::is_control) {
+        return Err("company name cannot contain control characters".to_string());
+    }
+    Ok(name)
+}
+
+fn validate_money(amount: f64, allow_zero: bool) -> Result<(), String> {
+    if !amount.is_finite() {
+        return Err("amount must be a finite number".to_string());
+    }
+    if if allow_zero {
+        amount < 0.0
+    } else {
+        amount <= 0.0
+    } {
+        return Err(if allow_zero {
+            "amount cannot be negative".to_string()
+        } else {
+            "amount must be greater than zero".to_string()
+        });
+    }
+    if amount > MAX_MONEY {
+        return Err("amount exceeds the $1,000,000,000,000,000 cap".to_string());
+    }
+    Ok(())
+}
+
+fn ensure_company_balance_can_grow(
+    wallet: &Wallet,
+    company_wallet: &str,
+    amount: f64,
+) -> Result<(), String> {
+    let new_balance = wallet.balance(company_wallet) + amount;
+    validate_money(new_balance, true)
+}
+
+fn load_registration_fee() -> f64 {
+    let path = company_settings_path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => {
+            crate::logging::warning(
+                "companies",
+                &format!(
+                    "{}: {error}; using ${DEFAULT_REGISTRATION_FEE:.0}",
+                    path.display()
+                ),
+            );
+            return DEFAULT_REGISTRATION_FEE;
+        }
+    };
+    let document = match roxmltree::Document::parse(&text) {
+        Ok(document) if document.root_element().has_tag_name("company_system") => document,
+        _ => {
+            crate::logging::warning(
+                "companies",
+                &format!(
+                    "{}: invalid XML; using ${DEFAULT_REGISTRATION_FEE:.0}",
+                    path.display()
+                ),
+            );
+            return DEFAULT_REGISTRATION_FEE;
+        }
+    };
+    let Some(raw_fee) = document.root_element().attribute("registration_fee") else {
+        crate::logging::warning(
+            "companies",
+            &format!(
+                "{}: missing registration_fee; using ${DEFAULT_REGISTRATION_FEE:.0}",
+                path.display()
+            ),
+        );
+        return DEFAULT_REGISTRATION_FEE;
+    };
+    match raw_fee.parse::<f64>() {
+        Ok(fee) if fee.is_finite() && (0.0..=MAX_MONEY).contains(&fee) => fee,
+        _ => {
+            crate::logging::warning(
+                "companies",
+                &format!(
+                    "{}: invalid registration_fee={raw_fee}; using ${DEFAULT_REGISTRATION_FEE:.0}",
+                    path.display()
+                ),
+            );
+            DEFAULT_REGISTRATION_FEE
+        }
+    }
+}
+
+fn company_settings_path() -> PathBuf {
+    crate::maps::find_maps_dir()
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("data"))
+        .join("company_system.xml")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wallet::{CardKind, Wallet};
+
+    fn funded_wallet(owner: &str, cash: f64) -> (Wallet, String) {
+        let mut wallet = Wallet::default();
+        wallet.credit(owner, cash).unwrap();
+        let account = wallet
+            .open_account(owner, "Westbank", CardKind::Debit)
+            .unwrap();
+        wallet
+            .system_mut()
+            .fund_card(owner, &account.card_id, cash)
+            .unwrap();
+        (wallet, account.card_id)
+    }
+
+    #[test]
+    fn registration_fee_comes_from_the_company_xml() {
+        assert_eq!(CompanySystem::default().registration_fee(), 500.0);
+    }
+
+    #[test]
+    fn registration_charges_the_fee_and_keeps_initial_investment_separate() {
+        let owner = "game3d:player_1";
+        let (mut wallet, account_id) = funded_wallet(owner, 2_000.0);
+        let mut companies = CompanySystem::default();
+
+        let company = companies
+            .create_company(&mut wallet, owner, &account_id, "  Acme Hauling  ", 800.0)
+            .unwrap();
+
+        assert_eq!(company.name, "Acme Hauling");
+        assert_eq!(
+            wallet
+                .system()
+                .find_card(owner, &account_id)
+                .unwrap()
+                .balance,
+            700.0
+        );
+        assert_eq!(companies.balance(&wallet, &company.id), Some(800.0));
+        assert!(companies.companies_for("game3d:player_2").is_empty());
+    }
+
+    #[test]
+    fn failed_registration_does_not_charge_or_create_a_company() {
+        let owner = "game3d:player_1";
+        let (mut wallet, account_id) = funded_wallet(owner, 600.0);
+        let mut companies = CompanySystem::default();
+
+        assert!(companies
+            .create_company(&mut wallet, owner, &account_id, "Short Funds", 200.0)
+            .is_err());
+        assert_eq!(
+            wallet
+                .system()
+                .find_card(owner, &account_id)
+                .unwrap()
+                .balance,
+            600.0
+        );
+        assert!(companies.companies_for(owner).is_empty());
+    }
+
+    #[test]
+    fn owner_can_invest_and_withdraw_but_other_players_cannot_manage_funds() {
+        let owner = "game3d:player_1";
+        let (mut wallet, account_id) = funded_wallet(owner, 3_000.0);
+        let mut companies = CompanySystem::default();
+        let company = companies
+            .create_company(&mut wallet, owner, &account_id, "Acme", 500.0)
+            .unwrap();
+
+        assert!(companies
+            .invest(
+                &mut wallet,
+                "game3d:player_2",
+                &company.id,
+                &account_id,
+                100.0
+            )
+            .is_err());
+        assert!(companies
+            .withdraw(&mut wallet, "game3d:player_2", &company.id, 100.0)
+            .is_err());
+        assert_eq!(
+            companies
+                .invest(&mut wallet, owner, &company.id, &account_id, 300.0)
+                .unwrap(),
+            800.0
+        );
+        assert_eq!(
+            companies
+                .withdraw(&mut wallet, owner, &company.id, 200.0)
+                .unwrap(),
+            600.0
+        );
+        assert_eq!(wallet.balance(owner), 200.0);
+    }
+}

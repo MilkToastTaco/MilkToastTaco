@@ -36,6 +36,7 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 // folders / sculpt panel), not inline here — they are meant to grow
 // (smooth voxels, vehicles, editor tools, ...) without touching this file.
 mod benchmark;
+pub mod companies;
 mod configuration;
 pub mod editor;
 pub mod logging;
@@ -209,6 +210,7 @@ pub fn run() {
             TimeOfDayPlugin,
             SkyPlugin,
             wallet::WalletPlugin,
+            companies::CompanyPlugin,
         ))
         .add_plugins((
             EguiPlugin::default(),
