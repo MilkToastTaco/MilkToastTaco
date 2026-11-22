@@ -1,6 +1,6 @@
 //! Session-only wheel compaction and digging on map density terrain.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use avian3d::prelude::{Gravity, PhysicsSystems};
 use bevy::prelude::*;
@@ -16,7 +16,7 @@ use crate::world_terrain::WorldTerrainSettings;
 
 const QUEUE_CELL: f32 = 0.20;
 const MAX_PENDING: usize = 4096;
-const MAX_BATCH: usize = 128;
+const MAX_BATCH: usize = 64;
 const MAX_LOAD_RATIO: f32 = 2.0;
 
 #[derive(Resource)]
@@ -41,7 +41,7 @@ impl Default for DeformationConfig {
             rut_radius: 0.48,
             dig_radius: 0.65,
             max_depth: 0.45,
-            update_interval: 0.5,
+            update_interval: 0.1,
         }
     }
 }
@@ -111,6 +111,7 @@ struct PendingDab {
 #[derive(Resource, Default)]
 pub(crate) struct DeformationState {
     pending: HashMap<IVec3, PendingDab>,
+    pending_order: VecDeque<IVec3>,
     // Positions, not lattice indices, remain valid when the field grows vertically.
     deltas: HashMap<[u32; 3], (Vec3, f32)>,
     seed: Option<u32>,
@@ -169,12 +170,12 @@ fn collect_wheel_deformation(
     meshes: Res<Assets<Mesh>>,
 ) {
     if deformation.seed != Some(terrain_config.seed) {
-        deformation.pending.clear();
+        deformation.clear_pending();
         deformation.deltas.clear();
         deformation.seed = Some(terrain_config.seed);
     }
     if !game_config.terrain_deformation_enabled || editor.open || world.enabled {
-        deformation.pending.clear();
+        deformation.clear_pending();
         for mut state in &mut vehicles {
             state.grip = [1.0; 4];
         }
@@ -246,10 +247,7 @@ fn collect_wheel_deformation(
                 }
                 continue;
             }
-            let dab = deformation.pending.entry(key).or_default();
-            dab.point = contact.point;
-            dab.rut = (dab.rut + rut).min(config.max_depth);
-            dab.dig = (dab.dig + dig).min(config.max_depth);
+            deformation.enqueue(key, contact.point, rut, dig, config.max_depth);
         }
     }
 }
@@ -269,7 +267,7 @@ fn apply_pending_deformation(
     mut volume: ResMut<DensityVolume>,
 ) {
     if !game_config.terrain_deformation_enabled {
-        deformation.pending.clear();
+        deformation.clear_pending();
         return;
     }
     if editor.open
@@ -280,16 +278,10 @@ fn apply_pending_deformation(
     {
         return;
     }
-    let keys: Vec<_> = deformation
-        .pending
-        .keys()
-        .copied()
-        .take(MAX_BATCH)
-        .collect();
     let mut dirty = HashSet::new();
-    for key in keys {
-        let Some(dab) = deformation.pending.remove(&key) else {
-            continue;
+    for _ in 0..MAX_BATCH {
+        let Some(dab) = deformation.pop_pending() else {
+            break;
         };
         for (depth, radius) in [(dab.rut, config.rut_radius), (dab.dig, config.dig_radius)] {
             if depth <= 0.0 || road_overlaps_disc(&tracks, dab.point.xz(), radius) {
@@ -348,6 +340,27 @@ fn apply_dab(
 }
 
 impl DeformationState {
+    fn clear_pending(&mut self) {
+        self.pending.clear();
+        self.pending_order.clear();
+        self.capacity_warned = false;
+    }
+
+    fn enqueue(&mut self, key: IVec3, point: Vec3, rut: f32, dig: f32, max_depth: f32) {
+        let dab = self.pending.entry(key).or_insert_with(|| {
+            self.pending_order.push_back(key);
+            PendingDab::default()
+        });
+        dab.point = point;
+        dab.rut = (dab.rut + rut).min(max_depth);
+        dab.dig = (dab.dig + dig).min(max_depth);
+    }
+
+    fn pop_pending(&mut self) -> Option<PendingDab> {
+        let key = self.pending_order.pop_front()?;
+        self.pending.remove(&key)
+    }
+
     pub(crate) fn delta_at(&self, position: Vec3) -> f32 {
         self.deltas
             .get(&position.to_array().map(f32::to_bits))
@@ -366,10 +379,9 @@ impl DeformationState {
     }
 
     pub(crate) fn reset(&mut self, seed: u32) {
-        self.pending.clear();
+        self.clear_pending();
         self.deltas.clear();
         self.seed = Some(seed);
-        self.capacity_warned = false;
     }
 
     /// Remove session-only changes from a copy, preserving edits made over them.
@@ -466,6 +478,27 @@ mod tests {
         let large_step = wheel_effect(nominal, nominal, 4.0, 4.0, 1.0, 1.0, &config);
         assert!((tiny_step.0 * 100.0 - large_step.0).abs() < 1e-5);
         assert!((tiny_step.1 * 100.0 - large_step.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn pending_dabs_are_coalesced_and_processed_in_arrival_order() {
+        let mut state = DeformationState::default();
+        let first = IVec3::new(1, 0, 0);
+        let second = IVec3::new(2, 0, 0);
+        state.enqueue(first, Vec3::X, 0.1, 0.0, 0.5);
+        state.enqueue(second, Vec3::X * 2.0, 0.2, 0.0, 0.5);
+        state.enqueue(first, Vec3::X * 1.1, 0.3, 0.1, 0.5);
+
+        assert_eq!(state.pending_order.len(), 2);
+        let dab = state.pop_pending().unwrap();
+        assert_eq!(dab.point, Vec3::X * 1.1);
+        assert!((dab.rut - 0.4).abs() < 1e-6);
+        assert!((dab.dig - 0.1).abs() < 1e-6);
+        assert_eq!(state.pop_pending().unwrap().point, Vec3::X * 2.0);
+        assert!(state.pop_pending().is_none());
+        state.enqueue(first, Vec3::ZERO, 0.1, 0.0, 0.5);
+        state.clear_pending();
+        assert!(state.pending.is_empty() && state.pending_order.is_empty());
     }
 
     #[test]

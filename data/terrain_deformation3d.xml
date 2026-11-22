@@ -3,4 +3,4 @@
 <terrain_deformation soft_grip="0.62" rut_per_metre="0.025"
                      dig_per_slip_metre="0.06" slip_threshold="0.5"
                      rut_radius="0.48" dig_radius="0.65" max_depth="0.45"
-                     update_interval="0.5" />
+                     update_interval="0.1" />

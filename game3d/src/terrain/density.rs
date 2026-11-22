@@ -979,6 +979,13 @@ pub fn build_surface_nets_mesh(
                     (x + 1, y + 1, z + 1),
                 ];
                 let values = corners.map(|(cx, cy, cz)| volume.get(cx, cy, cz));
+                let first_solid = values[0] > 0.0;
+                if values[1..]
+                    .iter()
+                    .all(|value| (*value > 0.0) == first_solid)
+                {
+                    continue;
+                }
                 let edges = [
                     (0, 1),
                     (2, 3),
@@ -1042,20 +1049,17 @@ pub fn build_surface_nets_mesh(
 
     let mut indices = Vec::new();
     let mut emit = |start_density: f32, cells: [(usize, usize, usize); 4]| {
-        let Some(vertices) = cells
-            .map(|(x, y, z)| {
-                if x < cell_x0 || x >= cell_x1 || z < cell_z0 || z >= cell_z1 || y >= cells_y {
-                    None
-                } else {
-                    cell_vertices[cell_slot(x, y, z)]
-                }
-            })
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-        else {
+        let vertices = cells.map(|(x, y, z)| {
+            if x < cell_x0 || x >= cell_x1 || z < cell_z0 || z >= cell_z1 || y >= cells_y {
+                None
+            } else {
+                cell_vertices[cell_slot(x, y, z)]
+            }
+        });
+        let [Some(a), Some(b), Some(c), Some(d)] = vertices else {
             return;
         };
-        let mut quad = [vertices[0], vertices[1], vertices[2], vertices[3]];
+        let mut quad = [a, b, c, d];
         if start_density <= 0.0 {
             quad.reverse();
         }

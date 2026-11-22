@@ -18,8 +18,11 @@ interval. Invalid values warn and use defaults. Wheel spin inertia and decay
 are configured in `data/vehicles3d/starter.xml`.
 
 Wheel contacts are sampled at the fixed physics rate. Small nearby changes
-are accumulated and applied in bounded batches to the map density volume.
+are accumulated and applied in arrival order in bounded batches to the map
+density volume. The default minimum batch interval is 0.1 seconds; mesh and
+collision rebuilds can make the actual interval longer under load.
 Only affected terrain chunks are remeshed, and new batches wait for terrain
 mesh and collision updates to catch up. Collision uses the last completed
 collider during rebuilding, so it can briefly lag behind the visible surface.
-Track page meshes are also rebuilt on bounded background tasks.
+Track page meshes are also rebuilt on bounded background tasks and do not
+cast shadows onto the ground.

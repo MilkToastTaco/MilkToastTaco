@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use avian3d::prelude::{LinearVelocity, PhysicsSystems};
 use bevy::asset::{AssetEvent, AssetEventSystems, AssetId, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::mesh::{PrimitiveTopology, VertexAttributeValues};
 use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
@@ -953,6 +954,7 @@ fn render_tracks(
             commands.spawn((
                 Mesh3d(handle.clone()),
                 MeshMaterial3d(tracks.material.as_ref().unwrap().clone()),
+                NotShadowCaster,
             ));
             handle
         };
