@@ -31,8 +31,10 @@ the exposed edges of loaded persistent chunks, while shared edges stay
 open. A missing or malformed mesh is reported and does not create a
 success-shaped fallback collider.
 
-The starter vehicle is the first dynamic body: four suspension rays query
-these colliders, then apply springs and tyre forces to the chassis. The
-wheel graphics are not separate physical bodies, and wheel contact is an
-approximation rather than a full tyre/drivetrain model. See
+The occupied starter vehicle is the first dynamic body: four suspension rays
+query these colliders, then apply springs and tyre forces to the chassis.
+Unoccupied vehicles are static and their wheel simulation is paused, so they
+cannot drift or deform terrain. Entering makes the selected vehicle dynamic
+again. The wheel graphics are not separate physical bodies, and wheel contact
+is an approximation rather than a full tyre/drivetrain model. See
 `vehicle_3d.md` for controls, tuning and current limitations.

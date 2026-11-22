@@ -3,7 +3,9 @@
 The starter car appears near the player in both map and persistent-world
 mode. Walk close and press **E** to enter; the walker is hidden and the
 camera eases behind the car. **W/S** accelerate and brake/reverse, **A/D**
-steer, and the arrow keys also work. Stop before pressing **E** to exit.
+steer, and the arrow keys also work. Stop before pressing **E** to exit. When you leave, the car's physics pauses:
+it stays put and no longer presses or digs into soft ground. Enter again to
+reactivate its physics.
 An exit needs enough clear space beside the vehicle.
 While driving, press **R** or click **Right vehicle (R)** to lift the car
 upright and stop its motion. Press **Esc** first if the mouse is captured.
@@ -50,15 +52,16 @@ and rock do not deform. These changes are session-only and are not saved
 with maps. Persistent-world chunks do not yet deform. See
 `docs/terrain_deformation_3d.md` for tuning and limitations.
 
-The chassis is an Avian dynamic rigid body. Four downward raycasts hit the
+The chassis is an Avian rigid body. Four downward raycasts hit the
 actual terrain and prop colliders; damped, travel-limited springs apply
 forces at the wheel mounts, and grip-limited driving, braking and lateral
 forces act at each contact. Gravity, collisions, and the resulting body
 pitch, roll and torque are solved by Avian. The visible wheels steer, rotate
 and move with suspension travel, but are not independent rigid bodies.
-The unoccupied car applies a parking brake.
-At startup the car is placed above the highest sampled terrain under its
-footprint and settles onto its suspension. Righting it uses nearby collision
+Only the occupied car runs dynamic physics. Unoccupied cars are fixed in place
+and do not deform terrain. At startup the car is placed at suspension rest
+height above the highest sampled terrain under its footprint. Righting it
+uses nearby collision
 surfaces and preserves its horizontal heading; space is still required above
 and around the vehicle.
 

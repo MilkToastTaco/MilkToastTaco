@@ -288,6 +288,7 @@ impl Plugin for EditorPlugin {
                 EguiPrimaryContextPass,
                 (
                     crate::vehicle::interact_vehicle,
+                    crate::vehicle::sync_vehicle_physics,
                     toggle_editor,
                     sculpt_system,
                     road_point_system,

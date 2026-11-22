@@ -210,7 +210,7 @@ fn wheel_model_transform(radius: f32) -> Transform {
         .with_scale(Vec3::splat(radius / WHEEL_MODEL_RADIUS))
 }
 
-// Sample the chassis footprint, not just its centre, before dropping it in.
+// Sample the chassis footprint so the parked vehicle starts at suspension rest.
 fn vehicle_spawn_height(
     config: &VehicleConfig,
     mut ground_at: impl FnMut(Vec3) -> Option<f32>,
@@ -223,7 +223,7 @@ fn vehicle_spawn_height(
             highest = highest.max(ground_at(Vec3::new(x, 0.0, z))?);
         }
     }
-    Some(highest + REST_HEIGHT + SUSPENSION_TRAVEL + SPAWN_EXTRA_CLEARANCE)
+    Some(highest + REST_HEIGHT)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,7 +293,7 @@ fn spawn_vehicle(
                 grip: [1.0; 4],
                 steering: 0.0,
             },
-            RigidBody::Dynamic,
+            RigidBody::Static,
             Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
             ColliderDensity(
                 config.mass / ((config.track + 0.25) * 0.65 * (config.wheelbase + 1.0)),
@@ -385,6 +385,10 @@ pub(crate) fn drive_vehicles(
     let dt = time.delta_secs().max(0.001);
     for (entity, mut state, mut forces) in &mut vehicles {
         let active = driving.vehicle == Some(entity);
+        if !active {
+            state.contacts = [None; 4];
+            continue;
+        }
         let throttle = if active {
             (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32
                 - (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as i8 as f32
@@ -508,6 +512,45 @@ fn animate_wheels(
         let steer = if wheel.index < 2 { state.steering } else { 0.0 };
         transform.rotation =
             Quat::from_rotation_y(steer) * Quat::from_rotation_x(-state.wheel_spin[wheel.index]);
+    }
+}
+
+/// Keep only the occupied vehicle in the dynamic physics simulation.
+pub(crate) fn sync_vehicle_physics(
+    mut commands: Commands,
+    driving: Res<Driving>,
+    mut vehicles: Query<
+        (
+            Entity,
+            &RigidBody,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
+            &mut VehicleState,
+        ),
+        With<Vehicle>,
+    >,
+) {
+    for (entity, body, mut velocity, mut angular_velocity, mut state) in &mut vehicles {
+        let active = driving.vehicle == Some(entity);
+        let is_dynamic = matches!(body, RigidBody::Dynamic);
+        if active == is_dynamic {
+            continue;
+        }
+        let mut entity_commands = commands.entity(entity);
+        entity_commands.insert(if active {
+            RigidBody::Dynamic
+        } else {
+            RigidBody::Static
+        });
+        if active {
+            entity_commands.remove::<Sleeping>();
+        }
+        velocity.0 = Vec3::ZERO;
+        angular_velocity.0 = Vec3::ZERO;
+        state.speed = 0.0;
+        state.contacts = [None; 4];
+        state.wheel_slip = [0.0; 4];
+        state.grip = [1.0; 4];
     }
 }
 
@@ -752,6 +795,7 @@ mod tests {
         .init_resource::<Driving>()
         .init_resource::<VehicleResetRequest>()
         .add_systems(Update, reset_vehicle)
+        .add_systems(Update, sync_vehicle_physics)
         .add_systems(
             FixedPostUpdate,
             drive_vehicles
@@ -910,7 +954,7 @@ mod tests {
             })
         })
         .unwrap();
-        assert!(height > 4.0 + REST_HEIGHT + SUSPENSION_TRAVEL);
+        assert!((height - (4.0 + REST_HEIGHT)).abs() < f32::EPSILON);
         assert!(vehicle_spawn_height(&config, |_| None).is_none());
     }
 
@@ -1034,6 +1078,11 @@ mod tests {
     fn parked_vehicle_stays_near_spawn_on_the_default_hills() {
         let (mut app, vehicle) = driving_app(2.0, false);
         app.world_mut().resource_mut::<Driving>().vehicle = None;
+        app.update();
+        assert!(matches!(
+            app.world().get::<RigidBody>(vehicle),
+            Some(RigidBody::Static)
+        ));
         let terrain = TerrainConfig::default();
         let source = source_for(&terrain);
         app.world_mut()
@@ -1057,6 +1106,48 @@ mod tests {
         let pos = app.world().get::<Transform>(vehicle).unwrap().translation;
         assert!(Vec2::new(pos.x, pos.z).length() < 2.0, "{pos:?}");
         assert!(pos.y.is_finite() && pos.y > -1.0, "{pos:?}");
+    }
+
+    #[test]
+    fn occupied_vehicle_reactivates_and_exited_vehicle_freezes() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        frames(&mut app, 120);
+        app.world_mut()
+            .get_mut::<LinearVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::new(1.0, 0.0, 0.0);
+        app.world_mut()
+            .get_mut::<AngularVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::Y;
+        app.world_mut().resource_mut::<Driving>().vehicle = None;
+        app.update();
+        assert!(matches!(
+            app.world().get::<RigidBody>(vehicle),
+            Some(RigidBody::Static)
+        ));
+        assert_eq!(
+            app.world().get::<LinearVelocity>(vehicle).unwrap().0,
+            Vec3::ZERO
+        );
+        assert_eq!(
+            app.world().get::<AngularVelocity>(vehicle).unwrap().0,
+            Vec3::ZERO
+        );
+        let contacts = &app.world().get::<VehicleState>(vehicle).unwrap().contacts;
+        assert!(contacts.iter().all(Option::is_none));
+        let parked = *app.world().get::<Transform>(vehicle).unwrap();
+        frames(&mut app, 120);
+        assert_eq!(*app.world().get::<Transform>(vehicle).unwrap(), parked);
+
+        app.world_mut().entity_mut(vehicle).insert(Sleeping);
+        app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
+        app.update();
+        assert!(matches!(
+            app.world().get::<RigidBody>(vehicle),
+            Some(RigidBody::Dynamic)
+        ));
+        assert!(app.world().get::<Sleeping>(vehicle).is_none());
     }
 
     #[test]
