@@ -83,6 +83,10 @@
 - [x] Add a Configuration Menu (`F3`; `C` remains the camera key) with a Terrain category and toggles for terrain deformation while driving and tyre tracks. More categories can be added later.
 - [ ] Make the Configuration Menu options save.
 - [x] Add Wallet system for game3d: multiple debit or credit accounts per player, issued by banks from `data/banks.xml`, with bank-defined debit transaction and credit-line limits. Provides the shared cash/account API for future money systems; 3D wallet state is currently session-only.
+- [ ] Add a Frame lock option to the Configuration Menu. So the user can set a custom FPS limit (1-100) and then the game will limit its FPS to lower than that (To help with very spikey frame rates.)
+- [ ] Add a Company System. (Like outlined in `RANDOMEXTENDEDDESCRIPTION.md`)
+- [ ] Add a `B` 'Finances Menu'. This menu will house menus for the Players finances (Banks, loans, eventually properties etc), and also Companies (Founding companies, managing, viewing finances, loans, etc)
+
 
 
 
