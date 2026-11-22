@@ -86,6 +86,10 @@
 - [x] Add a Frame lock option to the Configuration Menu. The session-only Performance setting caps the frame rate between 1 and 100 FPS (default 60).
 - [x] Add a Company System foundation: XML-configured registration fee, optional bank-funded startup investment, separate company balance, and sole-owner management. Multi-owner shares, loans/collateral, employees and credit ratings are future work (see `docs/companies.md`).
 - [x] Add a `B` Finances menu for personal bank accounts, transfers, credit payments, personal loans and bank fees, plus company registration and fund management. Company loans and property finance remain future work; loan time uses 30-day months (see `docs/game3d_finances.md`).
+- [ ] Make the player not move when typing in a UI (Right now while your typing in the finance menu, the player moves and jumps around)
+- [ ] Add Time + Date widget to the HUD (Next to current FPS?). Also add a new category under the configuration menu for "HUD", where you can toggle to enable/disable visibility of 'Time', 'Date' and 'FPS' widgets.
+- [ ] Add proper dedicated Time system, which handles Date + Time for the whole game. Will replace the basic time/calender system in the Finance menu, and also the sunset/sunrise stuff will also use it.
+
 
 
 
