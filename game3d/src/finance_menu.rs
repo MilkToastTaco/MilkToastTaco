@@ -11,17 +11,36 @@ const PLAYER_OWNER: &str = "game3d:player_1";
 const DAYS_PER_MONTH: u64 = 30;
 const MONTHS_PER_YEAR: u64 = 12;
 
-#[derive(Default, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
 enum FinancePage {
     #[default]
     Personal,
     Companies,
 }
 
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
+enum PersonalPanel {
+    #[default]
+    Accounts,
+    Transfers,
+    Credit,
+    Loans,
+    Fees,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
+enum CompanyPanel {
+    #[default]
+    Manage,
+    Start,
+}
+
 #[derive(Resource)]
 pub(crate) struct FinanceMenu {
     pub(crate) open: bool,
     page: FinancePage,
+    personal_panel: PersonalPanel,
+    company_panel: CompanyPanel,
     selected_bank: String,
     account_kind: CardKind,
     transfer_source: String,
@@ -48,6 +67,8 @@ impl Default for FinanceMenu {
         Self {
             open: false,
             page: FinancePage::default(),
+            personal_panel: PersonalPanel::default(),
+            company_panel: CompanyPanel::default(),
             selected_bank: String::new(),
             account_kind: CardKind::Debit,
             transfer_source: String::new(),
@@ -190,7 +211,8 @@ fn finance_menu(
     egui::Window::new("Finances (B)")
         .id("mtt_game3d_finances".into())
         .default_pos([36.0, 76.0])
-        .default_width(650.0)
+        .default_width(700.0)
+        .default_height(560.0)
         .open(&mut open)
         .show(ctx, |ui| {
             let (year, month, day) = calendar.date();
@@ -198,23 +220,52 @@ fn finance_menu(
                 "Player 1  |  Wallet cash: ${:.2}  |  Game date: {year}/{month:02}/{day:02}",
                 wallet.balance(PLAYER_OWNER)
             ));
+            ui.weak("Finances currently last for this session only.");
+            let previous_panel = (menu.page, menu.personal_panel, menu.company_panel);
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut menu.page, FinancePage::Personal, "Personal");
                 ui.selectable_value(&mut menu.page, FinancePage::Companies, "Companies");
             });
             ui.separator();
-
             let banks: Vec<BankDef> = wallet.banks().iter().cloned().collect();
             match menu.page {
-                FinancePage::Personal => {
-                    personal_finances_ui(ui, &mut menu, &mut wallet, &banks);
-                }
-                FinancePage::Companies => {
-                    company_finances_ui(ui, &mut menu, &mut wallet, &mut companies);
-                }
+                FinancePage::Personal => ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut menu.personal_panel,
+                        PersonalPanel::Accounts,
+                        "Accounts",
+                    );
+                    ui.selectable_value(
+                        &mut menu.personal_panel,
+                        PersonalPanel::Transfers,
+                        "Transfers",
+                    );
+                    ui.selectable_value(
+                        &mut menu.personal_panel,
+                        PersonalPanel::Credit,
+                        "Credit payments",
+                    );
+                    ui.selectable_value(&mut menu.personal_panel, PersonalPanel::Loans, "Loans");
+                    ui.selectable_value(&mut menu.personal_panel, PersonalPanel::Fees, "Bank fees");
+                }),
+                FinancePage::Companies => ui.horizontal_wrapped(|ui| {
+                    ui.selectable_value(
+                        &mut menu.company_panel,
+                        CompanyPanel::Manage,
+                        "My companies",
+                    );
+                    ui.selectable_value(
+                        &mut menu.company_panel,
+                        CompanyPanel::Start,
+                        "Start a company",
+                    );
+                }),
+            };
+            if previous_panel != (menu.page, menu.personal_panel, menu.company_panel) {
+                menu.status = None;
             }
+            ui.separator();
             if let Some(status) = &menu.status {
-                ui.separator();
                 ui.colored_label(
                     if status.is_error {
                         egui::Color32::LIGHT_RED
@@ -223,7 +274,19 @@ fn finance_menu(
                     },
                     &status.message,
                 );
+                ui.separator();
             }
+            egui::ScrollArea::vertical()
+                .id_salt((menu.page, menu.personal_panel, menu.company_panel))
+                .auto_shrink([false, false])
+                .show(ui, |ui| match menu.page {
+                    FinancePage::Personal => {
+                        personal_finances_ui(ui, &mut menu, &mut wallet, &banks)
+                    }
+                    FinancePage::Companies => {
+                        company_finances_ui(ui, &mut menu, &mut wallet, &mut companies)
+                    }
+                });
         });
     menu.open = open;
 }
@@ -235,43 +298,64 @@ fn personal_finances_ui(
     banks: &[BankDef],
 ) {
     let accounts = wallet.accounts(PLAYER_OWNER);
-    let loans = wallet.system().owner_loans(PLAYER_OWNER);
-    ui.collapsing("Bank accounts", |ui| {
-        if accounts.is_empty() {
-            ui.weak("You do not have any bank accounts yet.");
-        } else {
-            egui::Grid::new("mtt_finance_accounts")
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.strong("Bank");
-                    ui.strong("Type");
-                    ui.strong("Balance / debt");
-                    ui.strong("Limit");
-                    ui.end_row();
-                    for account in &accounts {
-                        ui.label(&account.bank_id);
-                        ui.label(account.kind.to_string());
-                        match account.kind {
-                            CardKind::Debit => {
-                                ui.label(format!("${:.2}", account.balance));
-                                ui.label(format!("${:.2} / transaction", account.debit_limit));
-                            }
-                            CardKind::Credit => {
-                                ui.label(format!("${:.2} owed", account.debt));
-                                ui.label(format!("${:.2} credit", account.credit_limit));
-                            }
-                        }
+    match menu.personal_panel {
+        PersonalPanel::Accounts => {
+            ui.heading("Your bank accounts");
+            ui.label("Debit accounts hold your money. Credit accounts let you borrow up to a limit; borrowed money becomes debt.");
+            if accounts.is_empty() {
+                ui.weak("You do not have any bank accounts yet.");
+            } else {
+                egui::Grid::new("mtt_finance_accounts")
+                    .striped(true)
+                    .show(ui, |ui| {
+                        ui.strong("Bank");
+                        ui.strong("Type");
+                        ui.strong("Balance / debt");
+                        ui.strong("Limit");
                         ui.end_row();
-                    }
-                });
-        }
+                        for account in &accounts {
+                            ui.label(&account.bank_id);
+                            ui.label(account.kind.to_string());
+                            match account.kind {
+                                CardKind::Debit => {
+                                    ui.label(format!("${:.2}", account.balance));
+                                    ui.label(format!("${:.2} / transaction", account.debit_limit));
+                                }
+                                CardKind::Credit => {
+                                    ui.label(format!("${:.2} owed", account.debt));
+                                    ui.label(format!("${:.2} credit", account.credit_limit));
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+            }
 
-        ui.separator();
-        ui.label("Open a bank account");
-        if let Some(bank) = bank_selector(ui, "New account bank", &mut menu.selected_bank, banks) {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut menu.account_kind, CardKind::Debit, "Debit");
-                ui.selectable_value(&mut menu.account_kind, CardKind::Credit, "Credit");
+            ui.separator();
+            ui.heading("Open an account");
+            ui.label("Choose a bank and account type. You can have one of each type at each bank.");
+            if let Some(bank) = bank_selector(ui, "Choose a bank", &mut menu.selected_bank, banks) {
+                if !bank.description.is_empty() {
+                    ui.label(&bank.description);
+                }
+                ui.label(format!(
+                    "Bank membership fee: ${:.2} per month.",
+                    bank.subscription_fee
+                ));
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut menu.account_kind, CardKind::Debit, "Debit");
+                    ui.selectable_value(&mut menu.account_kind, CardKind::Credit, "Credit");
+                });
+                ui.label(match menu.account_kind {
+                    CardKind::Debit => format!(
+                        "Debit: spend your own balance, up to ${:.2} per transaction.",
+                        bank.debit_limit
+                    ),
+                    CardKind::Credit => format!(
+                        "Credit: borrow up to ${:.2}; debt is charged {:.2}% yearly interest (APR).",
+                        bank.credit_limit, bank.apr
+                    ),
+                });
                 if ui.button("Open account").clicked() {
                     match wallet.open_account(PLAYER_OWNER, &bank.id, menu.account_kind) {
                         Ok(account) => set_success(
@@ -281,32 +365,23 @@ fn personal_finances_ui(
                         Err(error) => set_error(menu, error),
                     }
                 }
-            });
-        } else {
-            ui.weak("No banks are available.");
+            } else {
+                ui.weak("No banks are available.");
+            }
         }
-
-        if accounts.len() >= 2 {
-            ui.separator();
-            ui.label("Transfer between bank accounts");
-            account_selector(
-                ui,
-                "Transfer from",
-                &mut menu.transfer_source,
-                &accounts,
-                AccountFilter::Any,
-            );
-            account_selector(
-                ui,
-                "Transfer to",
-                &mut menu.transfer_destination,
-                &accounts,
-                AccountFilter::Any,
-            );
+        PersonalPanel::Transfers => {
+            ui.heading("Transfer between accounts");
+            ui.label("Move money between your accounts. Using credit as the source increases your debt; sending money to credit pays its debt.");
+            if accounts.len() < 2 {
+                ui.weak("Open at least two bank accounts to make a transfer.");
+                return;
+            }
+            account_selector(ui, "From", &mut menu.transfer_source, &accounts);
+            account_selector(ui, "To", &mut menu.transfer_destination, &accounts);
             ui.add(
                 egui::DragValue::new(&mut menu.transfer_amount)
                     .speed(10.0)
-                    .prefix("$"),
+                    .prefix("Transfer $"),
             );
             if ui.button("Transfer").clicked() {
                 match wallet.system_mut().transfer_between_cards(
@@ -320,148 +395,171 @@ fn personal_finances_ui(
                 }
             }
         }
-    });
-
-    ui.collapsing("Credit card payments", |ui| {
-        let credit_accounts: Vec<Account> = accounts
-            .iter()
-            .filter(|account| account.kind == CardKind::Credit && account.debt > 0.0)
-            .cloned()
-            .collect();
-        if credit_accounts.is_empty() {
-            ui.weak("You have no credit card debt.");
-            return;
-        }
-        account_selector(
-            ui,
-            "Credit account",
-            &mut menu.selected_credit_account,
-            &credit_accounts,
-            AccountFilter::Any,
-        );
-        ui.add(
-            egui::DragValue::new(&mut menu.credit_payment)
-                .speed(10.0)
-                .prefix("$"),
-        );
-        if ui.button("Pay from wallet cash").clicked() {
-            match wallet.system_mut().pay_credit(
-                PLAYER_OWNER,
-                &menu.selected_credit_account,
-                menu.credit_payment,
-                PaySource::Wallet,
-            ) {
-                Ok(amount) => set_success(
-                    menu,
-                    format!("Paid ${amount:.2} toward the credit account."),
-                ),
-                Err(error) => set_error(menu, error),
+        PersonalPanel::Credit => {
+            ui.heading("Credit payments");
+            ui.label("Pay credit debt using cash in your wallet. Paying reduces what you owe and frees up credit.");
+            let credit_accounts: Vec<Account> = accounts
+                .iter()
+                .filter(|account| account.kind == CardKind::Credit && account.debt > 0.0)
+                .cloned()
+                .collect();
+            if credit_accounts.is_empty() {
+                ui.weak("You have no credit card debt.");
+                return;
             }
-        }
-    });
-
-    ui.collapsing("Personal loans", |ui| {
-        if let Some(bank) = bank_selector(ui, "Loan bank", &mut menu.loan_bank, banks) {
-            ui.label(format!(
-                "{}: {:.2}% APR, up to ${:.0}, default term {} months.",
-                bank.display, bank.loan_apr, bank.loan_limit, bank.loan_term_months
-            ));
-            ui.add(
-                egui::DragValue::new(&mut menu.loan_principal)
-                    .speed(100.0)
-                    .prefix("Borrow $"),
+            account_selector(
+                ui,
+                "Credit account",
+                &mut menu.selected_credit_account,
+                &credit_accounts,
             );
-            if ui.button("Take loan").clicked() {
-                match wallet.system_mut().take_loan(
-                    PLAYER_OWNER,
-                    &bank.id,
-                    menu.loan_principal,
-                    None,
-                    None,
-                ) {
-                    Ok(loan) => {
-                        set_success(menu, format!("Loan of ${:.2} received.", loan.principal))
-                    }
-                    Err(error) => set_error(menu, error),
-                }
-            }
-        }
-        if loans.iter().all(|loan| !loan.is_open()) {
-            ui.weak("You have no open loans.");
-        }
-        let debit_accounts: Vec<Account> = accounts
-            .iter()
-            .filter(|account| account.kind == CardKind::Debit)
-            .cloned()
-            .collect();
-        for loan in loans.iter().filter(|loan| loan.is_open()) {
-            ui.separator();
-            ui.label(format!(
-                "{} - {}: ${:.2} owed, {:.2}% APR, minimum payment ${:.2} ({})",
-                loan.bank_id,
-                loan.status.label(),
-                loan.balance,
-                loan.annual_apr,
-                loan.min_payment_due(),
-                loan.schedule
-            ));
             ui.add(
-                egui::DragValue::new(&mut menu.loan_repayment)
+                egui::DragValue::new(&mut menu.credit_payment)
                     .speed(10.0)
-                    .prefix("Repay $"),
+                    .prefix("Pay $"),
             );
-            ui.checkbox(&mut menu.repay_from_debit, "Pay from a debit account");
-            if menu.repay_from_debit {
-                account_selector(
-                    ui,
-                    "Repayment account",
-                    &mut menu.repayment_account,
-                    &debit_accounts,
-                    AccountFilter::Debit,
-                );
-            }
-            if ui.button("Make payment").clicked() {
-                let source = if menu.repay_from_debit {
-                    PaySource::DebitCard(menu.repayment_account.clone())
-                } else {
-                    PaySource::Wallet
-                };
-                match wallet.system_mut().repay_loan(
-                    PLAYER_OWNER,
-                    &loan.loan_id,
-                    menu.loan_repayment,
-                    source,
+            if ui.button("Pay from wallet cash").clicked() {
+                match pay_credit_from_wallet(
+                    wallet,
+                    &menu.selected_credit_account,
+                    menu.credit_payment,
                 ) {
-                    Ok(amount) => set_success(menu, format!("Loan payment of ${amount:.2} made.")),
+                    Ok(remaining) => set_success(
+                        menu,
+                        format!("Payment complete. Credit debt remaining: ${remaining:.2}."),
+                    ),
                     Err(error) => set_error(menu, error),
                 }
             }
         }
-    });
-
-    let mut arrears: Vec<(String, f64)> = wallet
-        .system()
-        .fee_arrears(PLAYER_OWNER)
-        .into_iter()
-        .collect();
-    arrears.sort_by(|left, right| left.0.cmp(&right.0));
-    if !arrears.is_empty() {
-        ui.collapsing("Unpaid bank fees", |ui| {
-            for (bank, amount) in &arrears {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{bank}: ${amount:.2}"));
-                    if ui.button("Pay from wallet cash").clicked() {
-                        match wallet
-                            .system_mut()
-                            .pay_fee_arrears(PLAYER_OWNER, bank, *amount)
-                        {
-                            Ok(_) => set_success(menu, format!("Paid fees owed to {bank}.")),
+        PersonalPanel::Loans => {
+            ui.heading("Personal loans");
+            ui.label("A loan gives you wallet cash now, which you repay over time. You need an account with the bank before borrowing.");
+            ui.label("APR (annual percentage rate) is the yearly interest rate on the amount you still owe. Interest is added on the bank's schedule, so your balance can grow until it is repaid.");
+            ui.label("The minimum payment is the amount expected each month. Missed payments can lead to late fees or default.");
+            ui.separator();
+            ui.heading("Take out a loan");
+            if let Some(bank) = bank_selector(ui, "Loan bank", &mut menu.loan_bank, banks) {
+                ui.label(format!(
+                    "{}: {:.2}% APR, up to ${:.0}, repayment term {} months; interest {}.",
+                    bank.display,
+                    bank.loan_apr,
+                    bank.loan_limit,
+                    bank.loan_term_months,
+                    bank.interest_schedule
+                ));
+                ui.label(format!(
+                    "Late fee for a missed payment: ${:.2}.",
+                    bank.late_fee
+                ));
+                ui.add(
+                    egui::DragValue::new(&mut menu.loan_principal)
+                        .speed(100.0)
+                        .prefix("Borrow $"),
+                );
+                if ui.button("Take loan").clicked() {
+                    match wallet.system_mut().take_loan(
+                        PLAYER_OWNER,
+                        &bank.id,
+                        menu.loan_principal,
+                        None,
+                        None,
+                    ) {
+                        Ok(loan) => {
+                            set_success(menu, format!("Loan of ${:.2} received.", loan.principal))
+                        }
+                        Err(error) => set_error(menu, error),
+                    }
+                }
+            } else {
+                ui.weak("No banks are available.");
+            }
+            ui.separator();
+            ui.heading("Your loans");
+            let loans = wallet.system().owner_loans(PLAYER_OWNER);
+            if loans.iter().all(|loan| !loan.is_open()) {
+                ui.weak("You have no open loans.");
+            }
+            let debit_accounts: Vec<Account> = accounts
+                .iter()
+                .filter(|account| account.kind == CardKind::Debit)
+                .cloned()
+                .collect();
+            for loan in loans.iter().filter(|loan| loan.is_open()) {
+                ui.push_id(&loan.loan_id, |ui| {
+                    ui.separator();
+                    ui.label(format!(
+                        "{} - {}: ${:.2} owed, {:.2}% APR, minimum payment ${:.2} per month (interest {})",
+                        loan.bank_id,
+                        loan.status.label(),
+                        loan.balance,
+                        loan.annual_apr,
+                        loan.min_payment_due(),
+                        loan.schedule
+                    ));
+                    ui.add(
+                        egui::DragValue::new(&mut menu.loan_repayment)
+                            .speed(10.0)
+                            .prefix("Repay $"),
+                    );
+                    ui.checkbox(&mut menu.repay_from_debit, "Pay from a debit account");
+                    if menu.repay_from_debit {
+                        account_selector(
+                            ui,
+                            "Repayment account",
+                            &mut menu.repayment_account,
+                            &debit_accounts,
+                        );
+                    }
+                    if ui.button("Make payment").clicked() {
+                        let source = if menu.repay_from_debit {
+                            PaySource::DebitCard(menu.repayment_account.clone())
+                        } else {
+                            PaySource::Wallet
+                        };
+                        match wallet.system_mut().repay_loan(
+                            PLAYER_OWNER,
+                            &loan.loan_id,
+                            menu.loan_repayment,
+                            source,
+                        ) {
+                            Ok(amount) => {
+                                set_success(menu, format!("Loan payment of ${amount:.2} made."))
+                            }
                             Err(error) => set_error(menu, error),
                         }
                     }
                 });
             }
-        });
+        }
+        PersonalPanel::Fees => {
+            ui.heading("Unpaid bank fees");
+            ui.label("Bank fees that could not be collected are owed as arrears. Pay them from your wallet when you have enough cash.");
+            let mut arrears: Vec<(String, f64)> = wallet
+                .system()
+                .fee_arrears(PLAYER_OWNER)
+                .into_iter()
+                .collect();
+            arrears.sort_by(|left, right| left.0.cmp(&right.0));
+            if arrears.is_empty() {
+                ui.weak("You have no unpaid bank fees.");
+            } else {
+                for (bank, amount) in &arrears {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{bank}: ${amount:.2}"));
+                        if ui.button("Pay from wallet cash").clicked() {
+                            match wallet
+                                .system_mut()
+                                .pay_fee_arrears(PLAYER_OWNER, bank, *amount)
+                            {
+                                Ok(_) => set_success(menu, format!("Paid fees owed to {bank}.")),
+                                Err(error) => set_error(menu, error),
+                            }
+                        }
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -472,9 +570,14 @@ fn company_finances_ui(
     companies: &mut CompanySystem,
 ) {
     let owned = companies.companies_for(PLAYER_OWNER);
-    ui.collapsing("Start a company", |ui| {
+    if menu.company_panel == CompanyPanel::Start {
+        ui.heading("Start a company");
+        ui.label(
+            "Your company has its own money, separate from your wallet and personal bank accounts.",
+        );
+        ui.label("The registration fee is not returned. Your starting investment goes into the company and is available to withdraw later.");
         ui.label(format!(
-            "Non-refundable registration fee: ${:.2}",
+            "Registration fee: ${:.2}",
             companies.registration_fee()
         ));
         ui.label("Company name");
@@ -488,13 +591,7 @@ fn company_finances_ui(
         if accounts.is_empty() {
             ui.weak("Open a bank account before registering a company.");
         }
-        account_selector(
-            ui,
-            "Startup account",
-            &mut menu.company_account,
-            &accounts,
-            AccountFilter::Any,
-        );
+        account_selector(ui, "Startup account", &mut menu.company_account, &accounts);
         if ui.button("Register company").clicked() {
             match companies.create_company(
                 wallet,
@@ -506,15 +603,19 @@ fn company_finances_ui(
                 Ok(company) => {
                     menu.selected_company = company.id;
                     menu.company_name.clear();
+                    menu.company_panel = CompanyPanel::Manage;
                     set_success(menu, "Company registered.".to_string());
                 }
                 Err(error) => set_error(menu, error),
             }
         }
-    });
+        return;
+    }
 
+    ui.heading("My companies");
+    ui.label("Invest from a personal account or withdraw company money into your wallet.");
     if owned.is_empty() {
-        ui.weak("You do not own any companies yet.");
+        ui.weak("You do not own any companies yet. Choose Start a company to register one.");
         return;
     }
     if !owned
@@ -523,22 +624,14 @@ fn company_finances_ui(
     {
         menu.selected_company = owned[0].id.clone();
     }
-    egui::ComboBox::from_id_salt("mtt_finance_company")
-        .selected_text(
-            owned
-                .iter()
-                .find(|company| company.id == menu.selected_company)
-                .map_or("Select a company", |company| company.name.as_str()),
-        )
-        .show_ui(ui, |ui| {
-            for company in &owned {
-                ui.selectable_value(
-                    &mut menu.selected_company,
-                    company.id.clone(),
-                    &company.name,
-                );
-            }
-        });
+    ui.label("Select a company:");
+    for company in &owned {
+        ui.selectable_value(
+            &mut menu.selected_company,
+            company.id.clone(),
+            &company.name,
+        );
+    }
 
     let Some(company) = companies.company(&menu.selected_company) else {
         ui.weak("Select one of your companies to manage its funds.");
@@ -559,7 +652,6 @@ fn company_finances_ui(
         "Investment account",
         &mut menu.company_account,
         &accounts,
-        AccountFilter::Any,
     );
     ui.add(
         egui::DragValue::new(&mut menu.company_investment)
@@ -594,46 +686,32 @@ fn company_finances_ui(
     }
 }
 
-#[derive(Clone, Copy)]
-enum AccountFilter {
-    Any,
-    Debit,
-}
-
-fn account_selector(
-    ui: &mut egui::Ui,
-    label: &str,
-    selected: &mut String,
-    accounts: &[Account],
-    filter: AccountFilter,
-) {
-    let matches = |account: &&Account| match filter {
-        AccountFilter::Any => true,
-        AccountFilter::Debit => account.kind == CardKind::Debit,
-    };
-    let options: Vec<&Account> = accounts.iter().filter(matches).collect();
-    if !options.iter().any(|account| account.card_id == *selected) {
-        *selected = options
+fn account_selector(ui: &mut egui::Ui, label: &str, selected: &mut String, accounts: &[Account]) {
+    if !accounts.iter().any(|account| account.card_id == *selected) {
+        *selected = accounts
             .first()
             .map_or_else(String::new, |account| account.card_id.clone());
     }
-    let selected_text = options
-        .iter()
-        .find(|account| account.card_id == *selected)
-        .map_or("No matching account".to_string(), |account| {
-            account_label(account)
-        });
-    egui::ComboBox::from_id_salt(label)
-        .selected_text(selected_text)
-        .show_ui(ui, |ui| {
-            for account in options {
-                ui.selectable_value(selected, account.card_id.clone(), account_label(account));
-            }
-        });
+    ui.group(|ui| {
+        ui.label(label);
+        if accounts.is_empty() {
+            ui.weak("No matching accounts.");
+        }
+        for account in accounts {
+            ui.selectable_value(selected, account.card_id.clone(), account_label(account));
+        }
+    });
 }
 
 fn account_label(account: &Account) -> String {
-    format!("{} {} {}", account.bank_id, account.kind, account.number)
+    let balance = match account.kind {
+        CardKind::Debit => format!("${:.2} available", account.balance),
+        CardKind::Credit => format!("${:.2} owed", account.debt),
+    };
+    format!(
+        "{} {} {} - {balance}",
+        account.bank_id, account.kind, account.number
+    )
 }
 
 fn bank_selector<'a>(
@@ -645,15 +723,38 @@ fn bank_selector<'a>(
     if !banks.iter().any(|bank| bank.id == *selected) {
         *selected = banks.first()?.id.clone();
     }
-    let selected_bank = banks.iter().find(|bank| bank.id == *selected)?;
-    egui::ComboBox::from_id_salt(label)
-        .selected_text(&selected_bank.display)
-        .show_ui(ui, |ui| {
-            for bank in banks {
-                ui.selectable_value(selected, bank.id.clone(), &bank.display);
-            }
-        });
+    ui.group(|ui| {
+        ui.label(label);
+        for bank in banks {
+            ui.selectable_value(selected, bank.id.clone(), &bank.display);
+        }
+    });
     banks.iter().find(|bank| bank.id == *selected)
+}
+
+// The shared engine deducts the requested amount before capping credit debt.
+fn pay_credit_from_wallet(
+    wallet: &mut Wallet,
+    account_id: &str,
+    amount: f64,
+) -> Result<f64, String> {
+    let account = wallet
+        .accounts(PLAYER_OWNER)
+        .into_iter()
+        .find(|account| account.card_id == account_id && account.kind == CardKind::Credit)
+        .ok_or_else(|| "Select a credit account.".to_string())?;
+    if !amount.is_finite() || amount <= 0.0 {
+        return Err("Enter a positive payment amount.".to_string());
+    }
+    if amount > account.debt {
+        return Err(format!(
+            "Payment cannot exceed the ${:.2} owed.",
+            account.debt
+        ));
+    }
+    wallet
+        .system_mut()
+        .pay_credit(PLAYER_OWNER, account_id, amount, PaySource::Wallet)
 }
 
 fn set_success(menu: &mut FinanceMenu, message: String) {
@@ -707,5 +808,58 @@ mod tests {
     fn world_day_length_maps_to_one_finance_day() {
         assert_eq!(game_days_for_tick(360.0, 360.0), 1.0);
         assert_eq!(game_days_for_tick(1.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn credit_payment_rejects_overpayment_without_losing_cash() {
+        let mut wallet = Wallet::default();
+        let debit = wallet
+            .open_account(PLAYER_OWNER, "Westbank", CardKind::Debit)
+            .unwrap();
+        let credit = wallet
+            .open_account(PLAYER_OWNER, "Westbank", CardKind::Credit)
+            .unwrap();
+        wallet
+            .system_mut()
+            .transfer_between_cards(PLAYER_OWNER, &credit.card_id, &debit.card_id, 50.0)
+            .unwrap();
+        wallet.credit(PLAYER_OWNER, 100.0).unwrap();
+
+        assert!(pay_credit_from_wallet(&mut wallet, &credit.card_id, 60.0).is_err());
+        assert_eq!(wallet.balance(PLAYER_OWNER), 100.0);
+        assert_eq!(
+            pay_credit_from_wallet(&mut wallet, &credit.card_id, 20.0).unwrap(),
+            30.0
+        );
+        assert_eq!(wallet.balance(PLAYER_OWNER), 80.0);
+    }
+
+    #[test]
+    fn account_choices_preserve_valid_selection_and_recover_missing_selection() {
+        let mut wallet = Wallet::default();
+        let first = wallet
+            .open_account(PLAYER_OWNER, "Westbank", CardKind::Debit)
+            .unwrap();
+        let second = wallet
+            .open_account(PLAYER_OWNER, "Westbank", CardKind::Credit)
+            .unwrap();
+        let accounts = wallet.accounts(PLAYER_OWNER);
+        let mut selected = second.card_id.clone();
+        let context = egui::Context::default();
+
+        context
+            .run_ui(Default::default(), |ui| {
+                account_selector(ui, "Account", &mut selected, &accounts);
+            })
+            .drop_without_applying_deltas();
+        assert_eq!(selected, second.card_id);
+
+        selected = "removed account".to_string();
+        context
+            .run_ui(Default::default(), |ui| {
+                account_selector(ui, "Account", &mut selected, std::slice::from_ref(&first));
+            })
+            .drop_without_applying_deltas();
+        assert_eq!(selected, first.card_id);
     }
 }
