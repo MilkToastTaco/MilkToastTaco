@@ -1,12 +1,15 @@
 //! Session configuration menu and toggles for optional gameplay effects.
 
+use std::time::{Duration, Instant};
+
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 #[derive(Resource)]
 pub(crate) struct GameConfiguration {
     pub(crate) terrain_deformation_enabled: bool,
     pub(crate) tire_tracks_enabled: bool,
+    pub(crate) fps_limit: u32,
 }
 
 impl Default for GameConfiguration {
@@ -14,8 +17,15 @@ impl Default for GameConfiguration {
         Self {
             terrain_deformation_enabled: true,
             tire_tracks_enabled: true,
+            fps_limit: 60,
         }
     }
+}
+
+#[derive(Default)]
+struct FrameLimiterClock {
+    fps_limit: Option<u32>,
+    next_frame: Option<Instant>,
 }
 
 #[derive(Resource, Default)]
@@ -32,7 +42,8 @@ impl Plugin for ConfigurationPlugin {
             .add_systems(
                 EguiPrimaryContextPass,
                 (toggle_configuration_menu, configuration_menu).chain(),
-            );
+            )
+            .add_systems(Last, apply_frame_limit);
     }
 }
 
@@ -90,7 +101,42 @@ fn configuration_menu(
                     ui.checkbox(&mut config.tire_tracks_enabled, "Enable tire tracks");
                 });
             });
+            ui.separator();
+            ui.heading("Performance");
+            ui.add(
+                egui::Slider::new(&mut config.fps_limit, 1..=100)
+                    .text("FPS limit")
+                    .integer(),
+            );
+            ui.weak("Limits the game to this frame rate for the current session.");
         });
+}
+
+fn apply_frame_limit(config: Res<GameConfiguration>, mut clock: Local<FrameLimiterClock>) {
+    let fps_limit = config.fps_limit.clamp(1, 100);
+    let frame_period = Duration::from_secs_f64(1.0 / f64::from(fps_limit));
+    let now = Instant::now();
+
+    if clock.fps_limit != Some(fps_limit) {
+        clock.fps_limit = Some(fps_limit);
+        clock.next_frame = Some(now);
+    }
+
+    if let Some(deadline) = clock.next_frame {
+        if let Some(delay) = deadline.checked_duration_since(now) {
+            std::thread::sleep(delay);
+        }
+        clock.next_frame = Some(next_frame_deadline(deadline, frame_period, Instant::now()));
+    }
+}
+
+fn next_frame_deadline(deadline: Instant, frame_period: Duration, now: Instant) -> Instant {
+    let next = deadline + frame_period;
+    if next > now {
+        next
+    } else {
+        now + frame_period
+    }
 }
 
 #[cfg(test)]
@@ -106,5 +152,24 @@ mod tests {
         keys.press(KeyCode::F3);
         assert!(configuration_toggle_requested(&keys, false));
         assert!(!configuration_toggle_requested(&keys, true));
+    }
+
+    #[test]
+    fn frame_limiter_skips_missed_deadlines_instead_of_catching_up() {
+        let frame_period = Duration::from_millis(100);
+        let deadline = Instant::now();
+
+        assert_eq!(
+            next_frame_deadline(deadline, frame_period, deadline),
+            deadline + frame_period
+        );
+        assert_eq!(
+            next_frame_deadline(deadline, frame_period, deadline + frame_period),
+            deadline + frame_period + frame_period
+        );
+        assert_eq!(
+            next_frame_deadline(deadline, frame_period, deadline + frame_period * 3),
+            deadline + frame_period * 4
+        );
     }
 }

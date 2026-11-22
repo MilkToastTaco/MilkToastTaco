@@ -124,7 +124,8 @@
   switches for driving terrain deformation and tyre tracks. Both effects are
   enabled by default; turning one off stops new ruts or tracks from being
   created, while existing terrain changes and track marks remain for the
-  session.
+  session. The Performance section provides a session-only frame limit from
+  1 to 100 FPS, starting at 60.
 - The wallet foundation reads bank offers from `data/banks.xml`. Gameplay
   systems can give and spend player cash, check affordability, and open
   separate debit or credit accounts with bank-defined limits. Wallet balances
