@@ -5,14 +5,13 @@ use std::collections::{HashMap, HashSet};
 use avian3d::prelude::{Gravity, PhysicsSystems};
 use bevy::prelude::*;
 
-use crate::editor::{dirty_chunks, EditorState, TerrainMeshTasks};
-use crate::maps::{find_maps_dir, HeightGrid};
+use crate::configuration::GameConfiguration;
+use crate::editor::{EditorState, TerrainMeshTasks, dirty_chunks};
+use crate::maps::{HeightGrid, find_maps_dir};
 use crate::physics::TerrainColliderTasks;
 use crate::terrain::{DensityVolume, TerrainChunk, TerrainConfig};
-use crate::tire_tracks::{
-    road_covers, road_overlaps_disc, terrain_softness, SurfaceCache, TrackState,
-};
-use crate::vehicle::{drive_vehicles, Vehicle, VehicleConfig, VehicleState};
+use crate::tire_tracks::{SurfaceCache, TrackState, road_covers, road_overlaps_disc, terrain_softness};
+use crate::vehicle::{Vehicle, VehicleConfig, VehicleState, drive_vehicles};
 use crate::world_terrain::WorldTerrainSettings;
 
 const QUEUE_CELL: f32 = 0.20;
@@ -159,6 +158,7 @@ fn collect_wheel_deformation(
     editor: Res<EditorState>,
     world: Res<WorldTerrainSettings>,
     terrain_config: Res<TerrainConfig>,
+    game_config: Res<GameConfiguration>,
     vehicle_config: Res<VehicleConfig>,
     config: Res<DeformationConfig>,
     mut deformation: ResMut<DeformationState>,
@@ -173,7 +173,7 @@ fn collect_wheel_deformation(
         deformation.deltas.clear();
         deformation.seed = Some(terrain_config.seed);
     }
-    if editor.open || world.enabled {
+    if !game_config.terrain_deformation_enabled || editor.open || world.enabled {
         deformation.pending.clear();
         for mut state in &mut vehicles {
             state.grip = [1.0; 4];
@@ -259,6 +259,7 @@ fn collect_wheel_deformation(
 fn apply_pending_deformation(
     time: Res<Time>,
     config: Res<DeformationConfig>,
+    game_config: Res<GameConfiguration>,
     terrain_config: Res<TerrainConfig>,
     mut deformation: ResMut<DeformationState>,
     mut editor: ResMut<EditorState>,
@@ -267,6 +268,10 @@ fn apply_pending_deformation(
     tracks: Res<TrackState>,
     mut volume: ResMut<DensityVolume>,
 ) {
+    if !game_config.terrain_deformation_enabled {
+        deformation.pending.clear();
+        return;
+    }
     if editor.open
         || deformation.pending.is_empty()
         || time.elapsed_secs_f64() - deformation.last_batch < f64::from(config.update_interval)

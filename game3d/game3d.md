@@ -111,14 +111,20 @@
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `E` enters
-  a nearby vehicle; `F2` opens the World Editor. In a vehicle, `W`
+  a nearby vehicle; `F2` opens the World Editor and `F3` opens Configuration.
+  In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
   The free vehicle view uses captured mouse look and slowly turns behind the
   moving car. `Esc` frees the
-  mouse first, then closes the editor or Performance menu, then quits, `T` regrows
-  procedural land (editor closed). Window is titled
+  mouse first, then closes the editor, Performance or Configuration menu,
+  then quits, `T` regrows procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
+- Configuration (`F3`) currently has a Terrain category with session-only
+  switches for driving terrain deformation and tyre tracks. Both effects are
+  enabled by default; turning one off stops new ruts or tracks from being
+  created, while existing terrain changes and track marks remain for the
+  session.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with 3D Add and Carve sphere

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::render::mesh::{PrimitiveTopology, VertexAttributeValues};
 use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
+use crate::configuration::GameConfiguration;
 use crate::editor::EditorState;
 use crate::maps::{find_maps_dir, MapDef};
 use crate::roads::{clip_triangle, road_track_exclusions, SurfaceVertex};
@@ -528,9 +529,10 @@ fn advance_track(tracks: &mut TrackState, config: &TrackConfig, key: (Entity, us
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn record_contacts(
     editor: Res<EditorState>,
+    game_config: Res<GameConfiguration>,
     config: Res<TrackConfig>,
     mut tracks: ResMut<TrackState>,
     mut surfaces: ResMut<SurfaceCache>,
@@ -538,7 +540,7 @@ fn record_contacts(
     terrain: Query<(&Mesh3d, &Transform), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
     meshes: Res<Assets<Mesh>>,
 ) {
-    if editor.open {
+    if editor.open || !game_config.tire_tracks_enabled {
         tracks.previous.clear();
         return;
     }
@@ -1065,6 +1067,7 @@ pub(crate) fn install_driving_test_tracks(app: &mut App) {
     )).id();
     app.init_resource::<TrackState>()
         .init_resource::<SurfaceCache>()
+        .init_resource::<GameConfiguration>()
         .insert_resource(TrackConfig::default())
         .add_systems(
             FixedPostUpdate,

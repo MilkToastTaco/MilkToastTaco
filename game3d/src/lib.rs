@@ -18,9 +18,10 @@ use avian3d::prelude::PhysicsPlugins;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use std::path::{Path, PathBuf};
 
+use configuration::{ConfigurationMenu, ConfigurationPlugin};
 use editor::{EditorPlugin, EditorState};
 use maps::MapsPlugin;
 use player::PlayerPlugin;
@@ -35,6 +36,7 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 // folders / sculpt panel), not inline here — they are meant to grow
 // (smooth voxels, vehicles, editor tools, ...) without touching this file.
 mod benchmark;
+mod configuration;
 pub mod editor;
 pub mod logging;
 pub mod maps;
@@ -60,6 +62,7 @@ fn quit_on_esc(
     mut exit: MessageWriter<AppExit>,
     mut editor: ResMut<EditorState>,
     mut performance: ResMut<performance::PerformancePanel>,
+    mut configuration: ResMut<ConfigurationMenu>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -75,6 +78,8 @@ fn quit_on_esc(
             editor.sculpting = false;
         } else if performance.open {
             performance.open = false;
+        } else if configuration.open {
+            configuration.open = false;
         } else {
             logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);
@@ -198,6 +203,7 @@ pub fn run() {
             VehiclePlugin,
             tire_tracks::TireTrackPlugin,
             terrain_deformation::TerrainDeformationPlugin,
+            ConfigurationPlugin,
             performance::PerformancePlugin,
             TimeOfDayPlugin,
             SkyPlugin,

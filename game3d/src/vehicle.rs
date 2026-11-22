@@ -823,6 +823,21 @@ mod tests {
     }
 
     #[test]
+    fn disabled_tire_tracks_do_not_record_new_marks() {
+        let (mut app, _) = driving_app(2.0, false);
+        crate::tire_tracks::install_driving_test_tracks(&mut app);
+        frames(&mut app, 240);
+        app.world_mut()
+            .resource_mut::<crate::configuration::GameConfiguration>()
+            .tire_tracks_enabled = false;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        frames(&mut app, 180);
+        assert_eq!(crate::tire_tracks::driving_test_track_count(&app), 0);
+    }
+
+    #[test]
     fn steering_moves_gradually_and_reverses_without_jumping() {
         let config = VehicleConfig::default();
         let lock = config.steering_degrees.to_radians();

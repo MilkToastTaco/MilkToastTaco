@@ -142,3 +142,4 @@ Never remove existing completion log entries.
 [14:31/21/11/2026] - Added a non-interactive live FPS counter to the top-right of the 3D game, using smoothed frame-time diagnostics.
 [14:51/21/11/2026] - Reduced 3D driving stutter by refreshing terrain surface indexes and road projections on bounded background tasks, retaining usable previous results and discarding superseded road edits. Road rebuilds now ignore distant terrain changes.
 [15:01/21/11/2026] - Added a 3D Performance menu on P with session-wide FPS average and extremes, plus a bounded one-minute graph showing per-second averages and slowest frames.
+[07:50/22/11/2026] - Added the F3 Configuration menu with session-only Terrain switches for driving deformation and tyre tracks; both effects remain enabled by default. C remains the camera key. Updated the 3D guide and Patch Note #33.
