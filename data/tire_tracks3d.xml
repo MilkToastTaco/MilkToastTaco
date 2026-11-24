@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Visual-only session tracks: width in metres, strength per metre traveled. -->
 <tire_tracks texture="3D/textures/Dirt/Dirt_01-512x512.png"
-             width="0.35" strength_per_metre="0.18" max_opacity="0.85"
-             darkening="0.70" />
+             width="0.35" strength_per_metre="0.25" max_opacity="0.85"
+             darkening="0.90" />

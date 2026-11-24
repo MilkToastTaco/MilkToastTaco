@@ -4,10 +4,8 @@ use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
-use super::{TerrainConfig, MIN_RESOLUTION, MAX_RESOLUTION};
-use crate::world_chunks::{
-    ChunkCoord, WorldChunk, CHUNK_SIZE_METRES,
-};
+use super::{TerrainConfig, MAX_RESOLUTION, MIN_RESOLUTION};
+use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
 
 pub(crate) const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
 
@@ -100,11 +98,7 @@ pub fn build_terrain_mesh(config: &TerrainConfig, source: &dyn HeightSource) -> 
 /// covering just `coord`'s tile of the footprint (see [`chunk_origin`]).
 /// Because every tile samples the same global source at shared edge
 /// coordinates, neighbouring tiles meet seamlessly.
-pub fn build_chunk_mesh(
-    config: &TerrainConfig,
-    source: &dyn HeightSource,
-    coord: IVec2,
-) -> Mesh {
+pub fn build_chunk_mesh(config: &TerrainConfig, source: &dyn HeightSource, coord: IVec2) -> Mesh {
     build_grid(
         chunk_origin(config, coord),
         chunk_size(config),
@@ -149,6 +143,17 @@ pub fn build_world_chunk_mesh(
     if !height_range.0.is_finite() || !height_range.1.is_finite() {
         return Err("terrain mesh height range must be finite".to_string());
     }
+    let west = neighbor(-1, 0);
+    let east = neighbor(1, 0);
+    let south = neighbor(0, -1);
+    let north = neighbor(0, 1);
+    let mut heights = Vec::with_capacity(side * side);
+    for iz in 0..side {
+        for ix in 0..side {
+            heights.push(sample(chunk, ix, iz)?);
+        }
+    }
+
     let mut positions = Vec::with_capacity(side * side);
     let mut normals = Vec::with_capacity(side * side);
     let mut uvs = Vec::with_capacity(side * side);
@@ -158,48 +163,49 @@ pub fn build_world_chunk_mesh(
 
     for iz in 0..side {
         for ix in 0..side {
+            let index = iz * side + ix;
             let local_x = local_position(ix);
             let local_z = local_position(iz);
-            let height = sample(chunk, ix, iz)?;
+            let height = heights[index];
             let left = if ix > 0 {
-                sample(chunk, ix - 1, iz)?
-            } else if let Some(west) = neighbor(-1, 0) {
+                heights[index - 1]
+            } else if let Some(west) = west {
                 west.sample_height(CHUNK_SIZE_METRES - spacing as f64, local_z)?
             } else {
                 height
             };
             let right = if ix < resolution {
-                sample(chunk, ix + 1, iz)?
-            } else if let Some(east) = neighbor(1, 0) {
+                heights[index + 1]
+            } else if let Some(east) = east {
                 east.sample_height(spacing as f64, local_z)?
             } else {
                 height
             };
-            let south = if iz > 0 {
-                sample(chunk, ix, iz - 1)?
-            } else if let Some(south) = neighbor(0, -1) {
+            let south_height = if iz > 0 {
+                heights[index - side]
+            } else if let Some(south) = south {
                 south.sample_height(local_x, CHUNK_SIZE_METRES - spacing as f64)?
             } else {
                 height
             };
-            let north = if iz < resolution {
-                sample(chunk, ix, iz + 1)?
-            } else if let Some(north) = neighbor(0, 1) {
+            let north_height = if iz < resolution {
+                heights[index + side]
+            } else if let Some(north) = north {
                 north.sample_height(local_x, spacing as f64)?
             } else {
                 height
             };
             let dx_span = if ix > 0 && ix < resolution
-                || ix == 0 && neighbor(-1, 0).is_some()
-                || ix == resolution && neighbor(1, 0).is_some()
+                || ix == 0 && west.is_some()
+                || ix == resolution && east.is_some()
             {
                 spacing * 2.0
             } else {
                 spacing
             };
             let dz_span = if iz > 0 && iz < resolution
-                || iz == 0 && neighbor(0, -1).is_some()
-                || iz == resolution && neighbor(0, 1).is_some()
+                || iz == 0 && south.is_some()
+                || iz == resolution && north.is_some()
             {
                 spacing * 2.0
             } else {
@@ -208,7 +214,7 @@ pub fn build_world_chunk_mesh(
             let normal = Vec3::new(
                 -(right - left) / dx_span,
                 1.0,
-                -(north - south) / dz_span,
+                -(north_height - south_height) / dz_span,
             )
             .normalize();
             let h01 = ((height - min_height) / height_span).clamp(0.0, 1.0);
@@ -226,27 +232,7 @@ pub fn build_world_chunk_mesh(
         }
     }
 
-    let mut indices = Vec::with_capacity(resolution * resolution * 6);
-    for iz in 0..resolution {
-        for ix in 0..resolution {
-            let a = (iz * side + ix) as u32;
-            let b = a + 1;
-            let c = a + side as u32;
-            let d = c + 1;
-            indices.extend_from_slice(&[a, c, b, b, c, d]);
-        }
-    }
-
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        bevy::asset::RenderAssetUsages::default(),
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(indices));
-    Ok(mesh)
+    Ok(build_grid_mesh(positions, normals, uvs, colors, resolution))
 }
 
 // Shared grid builder: `origin` is the tile's min corner, `size` its
@@ -264,6 +250,20 @@ fn build_grid(
     let cell_x = size.x / res as f32;
     let cell_z = size.y / res as f32;
 
+    // On square cells, each interior normal sample is already a mesh vertex.
+    // Cache those heights once and only sample outside the grid at its edges.
+    let cached_heights = (cell_x == cell_z && cell_x >= 0.0001).then(|| {
+        let mut heights = Vec::with_capacity(n * n);
+        for iz in 0..n {
+            for ix in 0..n {
+                let x = origin.x + ix as f32 * cell_x;
+                let z = origin.y + iz as f32 * cell_z;
+                heights.push(source.height(x, z));
+            }
+        }
+        heights
+    });
+
     let mut positions = Vec::with_capacity(n * n);
     let mut normals = Vec::with_capacity(n * n);
     let mut uvs = Vec::with_capacity(n * n);
@@ -274,8 +274,40 @@ fn build_grid(
             // World-space sample point inside this tile.
             let x = origin.x + ix as f32 * cell_x;
             let z = origin.y + iz as f32 * cell_z;
-            let h = source.height(x, z);
-            let normal = sample_normal(source, x, z, cell_x.min(cell_z));
+            let index = iz * n + ix;
+            let h = cached_heights
+                .as_ref()
+                .map_or_else(|| source.height(x, z), |heights| heights[index]);
+            let normal = if let Some(heights) = &cached_heights {
+                let left = if ix > 0 {
+                    heights[index - 1]
+                } else {
+                    source.height(x - cell_x, z)
+                };
+                let right = if ix < res {
+                    heights[index + 1]
+                } else {
+                    source.height(x + cell_x, z)
+                };
+                let down = if iz > 0 {
+                    heights[index - n]
+                } else {
+                    source.height(x, z - cell_z)
+                };
+                let up = if iz < res {
+                    heights[index + n]
+                } else {
+                    source.height(x, z + cell_z)
+                };
+                Vec3::new(
+                    -(right - left) / (2.0 * cell_x),
+                    1.0,
+                    -(up - down) / (2.0 * cell_z),
+                )
+                .normalize()
+            } else {
+                sample_normal(source, x, z, cell_x.min(cell_z))
+            };
             let height01 = if height_scale > 0.0 {
                 h / height_scale
             } else {
@@ -288,20 +320,17 @@ fn build_grid(
         }
     }
 
-    // Two up-facing (+Y) triangles per quad. Winding (a, c, b) / (b, c, d)
-    // puts the front face on top (see comment in tests: the naive order
-    // faces the ground).
-    let mut indices = Vec::with_capacity(res * res * 6);
-    for iz in 0..res {
-        for ix in 0..res {
-            let a = (iz * n + ix) as u32;
-            let b = a + 1;
-            let c = a + n as u32;
-            let d = c + 1;
-            indices.extend_from_slice(&[a, c, b, b, c, d]);
-        }
-    }
+    build_grid_mesh(positions, normals, uvs, colors, res)
+}
 
+fn build_grid_mesh(
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
+    resolution: usize,
+) -> Mesh {
+    let side = resolution + 1;
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         bevy::asset::RenderAssetUsages::default(),
@@ -310,8 +339,39 @@ fn build_grid(
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(indices));
+    mesh.insert_indices(grid_indices(resolution, side));
     mesh
+}
+
+// Two up-facing (+Y) triangles per quad; use the smallest index type that
+// addresses every vertex to reduce terrain mesh payload and upload bandwidth.
+fn grid_indices(resolution: usize, side: usize) -> Indices {
+    let vertex_count = side * side;
+    if vertex_count <= usize::from(u16::MAX) + 1 {
+        let mut indices = Vec::with_capacity(resolution * resolution * 6);
+        for iz in 0..resolution {
+            for ix in 0..resolution {
+                let a = (iz * side + ix) as u16;
+                let b = a + 1;
+                let c = a + side as u16;
+                let d = c + 1;
+                indices.extend_from_slice(&[a, c, b, b, c, d]);
+            }
+        }
+        Indices::U16(indices)
+    } else {
+        let mut indices = Vec::with_capacity(resolution * resolution * 6);
+        for iz in 0..resolution {
+            for ix in 0..resolution {
+                let a = (iz * side + ix) as u32;
+                let b = a + 1;
+                let c = a + side as u32;
+                let d = c + 1;
+                indices.extend_from_slice(&[a, c, b, b, c, d]);
+            }
+        }
+        Indices::U32(indices)
+    }
 }
 
 #[cfg(test)]
@@ -336,6 +396,7 @@ mod tests {
         let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
         assert_eq!(pos.len(), 5 * 5);
         let idx = mesh.indices().unwrap();
+        assert!(matches!(idx, Indices::U16(_)));
         assert_eq!(idx.len(), 4 * 4 * 6);
         assert_eq!(attr_row2(&mesh, Mesh::ATTRIBUTE_UV_0, 0), [-1.75, -1.75]);
         assert_eq!(attr_row2(&mesh, Mesh::ATTRIBUTE_UV_0, 24), [1.75, 1.75]);
@@ -346,6 +407,49 @@ mod tests {
         // Every index points at a real vertex.
         for i in idx.iter() {
             assert!(i < 25, "index {} out of range", i);
+        }
+    }
+
+    #[test]
+    fn square_grid_reuses_height_samples_for_normals() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingSource(AtomicUsize);
+        impl HeightSource for CountingSource {
+            fn height(&self, x: f32, z: f32) -> f32 {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                (x.sin() * z.cos() + 1.0) * 2.5
+            }
+        }
+
+        let source = CountingSource(AtomicUsize::new(0));
+        let config = TerrainConfig {
+            size: Vec2::splat(100.0),
+            chunks: UVec2::ONE,
+            resolution: 64,
+            ..TerrainConfig::default()
+        };
+        let mesh = build_terrain_mesh(&config, &source);
+        let side = config.resolution as usize + 1;
+        assert_eq!(source.0.load(Ordering::Relaxed), side * side + side * 4);
+
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let epsilon = config.size.x / config.resolution as f32;
+        for index in [0, side / 2, side * (side / 2) + side / 2, side * side - 1] {
+            let point = positions[index];
+            let expected = sample_normal(&source, point[0], point[2], epsilon).to_array();
+            for axis in 0..3 {
+                assert!((normals[index][axis] - expected[axis]).abs() < 1e-6);
+            }
         }
     }
 
@@ -366,7 +470,11 @@ mod tests {
     fn heights_match_source() {
         use super::super::height_source::NoiseHeightSource;
         let config = flat_config();
-        let src = NoiseHeightSource { height_scale: 5.0, seed: 42, octaves: 3 };
+        let src = NoiseHeightSource {
+            height_scale: 5.0,
+            seed: 42,
+            octaves: 3,
+        };
         let mesh = build_terrain_mesh(&config, &src);
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
         for p in positions.as_float3().unwrap().iter() {
@@ -404,6 +512,7 @@ mod tests {
         let mesh = build_terrain_mesh(&config, &FlatHeightSource { height: 0.0 });
         let pos = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
         assert_eq!(pos.len(), (MAX_RESOLUTION as usize + 1).pow(2));
+        assert!(matches!(mesh.indices(), Some(Indices::U32(_))));
     }
 
     fn chunked_config() -> TerrainConfig {
@@ -441,7 +550,11 @@ mod tests {
     fn neighbour_chunks_share_seamless_edges() {
         use super::super::height_source::NoiseHeightSource;
         let config = chunked_config();
-        let src = NoiseHeightSource { height_scale: 5.0, seed: 42, octaves: 3 };
+        let src = NoiseHeightSource {
+            height_scale: 5.0,
+            seed: 42,
+            octaves: 3,
+        };
         let n = config.resolution as usize + 1;
         // West/east neighbours: left tile's max-x column vs right tile's
         // min-x column, row by row.
@@ -457,7 +570,10 @@ mod tests {
                     assert!(
                         (pa[k] - pb[k]).abs() < 1e-4,
                         "seam row {} attr {:?} differs: {:?} vs {:?}",
-                        row, attr, pa, pb
+                        row,
+                        attr,
+                        pa,
+                        pb
                     );
                 }
             }
@@ -477,7 +593,9 @@ mod tests {
                 assert!(
                     (pa[k] - pb[k]).abs() < 1e-4,
                     "z-seam col {} differs: {:?} vs {:?}",
-                    col, pa, pb
+                    col,
+                    pa,
+                    pb
                 );
             }
         }
@@ -490,7 +608,10 @@ mod tests {
         let config = chunked_config();
         assert_eq!(chunk_count(&config), UVec2::new(2, 2));
         assert_eq!(chunk_size(&config), Vec2::new(5.0, 5.0));
-        assert_eq!(chunk_origin(&config, IVec2::new(0, 0)), Vec2::new(-5.0, -5.0));
+        assert_eq!(
+            chunk_origin(&config, IVec2::new(0, 0)),
+            Vec2::new(-5.0, -5.0)
+        );
         assert_eq!(chunk_origin(&config, IVec2::new(1, 1)), Vec2::new(0.0, 0.0));
         // Far edge of the far tile == footprint edge.
         let far = chunk_origin(&config, IVec2::new(1, 1)) + chunk_size(&config);
@@ -504,7 +625,10 @@ mod tests {
         config.chunks = UVec2::ZERO;
         assert_eq!(chunk_count(&config), UVec2::ONE);
         let mesh = build_chunk_mesh(&config, &FlatHeightSource { height: 1.0 }, IVec2::ZERO);
-        assert_eq!(mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().len(), 5 * 5);
+        assert_eq!(
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().len(),
+            5 * 5
+        );
     }
 
     #[test]
@@ -558,14 +682,8 @@ mod tests {
             .map(|position| position[1])
             .collect();
         assert_eq!(heights, chunk.heights);
-        assert_eq!(
-            positions.as_float3().unwrap()[0],
-            [-500.0, 1.0, -500.0]
-        );
-        assert_eq!(
-            positions.as_float3().unwrap()[8],
-            [500.0, 9.0, 500.0]
-        );
+        assert_eq!(positions.as_float3().unwrap()[0], [-500.0, 1.0, -500.0]);
+        assert_eq!(positions.as_float3().unwrap()[8], [500.0, 9.0, 500.0]);
     }
 
     #[test]
@@ -589,5 +707,6 @@ mod tests {
             mesh.indices().unwrap().len(),
             MAX_WORLD_MESH_RESOLUTION as usize * MAX_WORLD_MESH_RESOLUTION as usize * 6
         );
+        assert!(matches!(mesh.indices(), Some(Indices::U16(_))));
     }
 }

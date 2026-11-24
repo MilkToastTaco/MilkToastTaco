@@ -369,11 +369,24 @@ struct TrackJob {
 #[derive(Resource, Default)]
 pub(crate) struct TrackState {
     pages: HashMap<IVec2, TrackPage>,
+    // Keep clean, accumulated pages out of the per-frame rebuild scan.
+    dirty_pages: HashSet<IVec2>,
     previous: HashMap<(Entity, usize), Vec3>,
     road_segments: Vec<(Vec2, Vec2, f32)>,
     material: Option<Handle<StandardMaterial>>,
     capacity_warned: bool,
     jobs: HashMap<IVec2, TrackJob>,
+}
+
+impl TrackState {
+    fn mark_page_dirty(&mut self, coord: IVec2) {
+        let Some(page) = self.pages.get_mut(&coord) else {
+            return;
+        };
+        page.dirty = true;
+        page.revision = page.revision.wrapping_add(1);
+        self.dirty_pages.insert(coord);
+    }
 }
 
 pub struct TireTrackPlugin;
@@ -486,30 +499,35 @@ fn stamp(tracks: &mut TrackState, config: &TrackConfig, position: Vec3, distance
                 }
                 continue;
             }
-            let page = tracks.pages.entry(page).or_default();
-            let layers = page.cells.entry(cell).or_default();
-            let layer = layers
-                .iter()
-                .position(|layer| (layer.height - position.y).abs() <= 0.8);
-            let entry = match layer {
-                Some(index) => &mut layers[index],
-                None => {
-                    layers.push(TrackCell {
-                        strength: 0.0,
-                        height: position.y,
-                    });
-                    layers.last_mut().unwrap()
+            let mut changed = false;
+            {
+                let page = tracks.pages.entry(page).or_default();
+                let layers = page.cells.entry(cell).or_default();
+                let layer = layers
+                    .iter()
+                    .position(|layer| (layer.height - position.y).abs() <= 0.8);
+                let entry = match layer {
+                    Some(index) => &mut layers[index],
+                    None => {
+                        layers.push(TrackCell {
+                            strength: 0.0,
+                            height: position.y,
+                        });
+                        layers.last_mut().unwrap()
+                    }
+                };
+                let old = entry.strength;
+                entry.strength = (entry.strength
+                    + config.strength_per_metre * distance / config.width * coverage)
+                    .min(1.0);
+                if entry.strength > old || (entry.height - position.y).abs() > 0.05 {
+                    changed = true;
                 }
-            };
-            let old = entry.strength;
-            entry.strength = (entry.strength
-                + config.strength_per_metre * distance / config.width * coverage)
-                .min(1.0);
-            if entry.strength > old || (entry.height - position.y).abs() > 0.05 {
-                page.dirty = true;
-                page.revision = page.revision.wrapping_add(1);
+                entry.height = position.y;
             }
-            entry.height = position.y;
+            if changed {
+                tracks.mark_page_dirty(page);
+            }
         }
     }
 }
@@ -789,7 +807,11 @@ fn triangles_for_page(
 }
 
 fn dirty_pages_overlapping(tracks: &mut TrackState, bounds: &[(Vec2, Vec2)]) {
+    if bounds.is_empty() {
+        return;
+    }
     let page_size = PAGE_CELLS as f32 * CELL;
+    let mut dirty = Vec::new();
     for (coord, page) in &mut tracks.pages {
         let min = coord.as_vec2() * page_size;
         let max = min + Vec2::splat(page_size);
@@ -799,8 +821,10 @@ fn dirty_pages_overlapping(tracks: &mut TrackState, bounds: &[(Vec2, Vec2)]) {
         {
             page.dirty = true;
             page.revision = page.revision.wrapping_add(1);
+            dirty.push(*coord);
         }
     }
+    tracks.dirty_pages.extend(dirty);
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -892,10 +916,16 @@ fn render_tracks(
     changed_bounds.extend(surfaces.poll_indexes());
 
     if unknown_bounds {
-        for page in tracks.pages.values_mut() {
-            page.dirty = true;
-            page.revision = page.revision.wrapping_add(1);
-        }
+        let dirty: Vec<_> = tracks
+            .pages
+            .iter_mut()
+            .map(|(coord, page)| {
+                page.dirty = true;
+                page.revision = page.revision.wrapping_add(1);
+                *coord
+            })
+            .collect();
+        tracks.dirty_pages.extend(dirty);
     } else {
         dirty_pages_overlapping(&mut tracks, &changed_bounds);
     }
@@ -936,6 +966,7 @@ fn render_tracks(
             Ok(mesh) => mesh,
             Err(error) => {
                 crate::logging::error("tire_tracks", &error);
+                tracks.dirty_pages.insert(coord);
                 continue;
             }
         };
@@ -945,6 +976,7 @@ fn render_tracks(
         let handle = if let Some(handle) = &page.mesh {
             let Some(mut target) = meshes.get_mut(handle) else {
                 crate::logging::error("tire_tracks", "Track mesh asset is unavailable");
+                tracks.dirty_pages.insert(coord);
                 continue;
             };
             *target = mesh;
@@ -958,21 +990,28 @@ fn render_tracks(
             ));
             handle
         };
-        let page = tracks.pages.get_mut(&coord).unwrap();
-        page.mesh = Some(handle);
-        page.last_build = now;
-        page.dirty = page.revision != revision;
+        let dirty = {
+            let page = tracks.pages.get_mut(&coord).unwrap();
+            page.mesh = Some(handle);
+            page.last_build = now;
+            page.dirty = page.revision != revision;
+            page.dirty
+        };
+        if dirty {
+            tracks.dirty_pages.insert(coord);
+        }
     }
     let slots = MAX_REBUILDS_PER_FRAME.saturating_sub(tracks.jobs.len());
     let mut selected: Vec<_> = tracks
-        .pages
+        .dirty_pages
         .iter()
-        .filter(|(coord, page)| {
-            !tracks.jobs.contains_key(coord)
+        .filter_map(|coord| {
+            let page = tracks.pages.get(coord)?;
+            (!tracks.jobs.contains_key(coord)
                 && page.dirty
-                && (page.mesh.is_none() || now - page.last_build >= REBUILD_INTERVAL)
+                && (page.mesh.is_none() || now - page.last_build >= REBUILD_INTERVAL))
+                .then_some((*coord, page.last_build))
         })
-        .map(|(coord, page)| (*coord, page.last_build))
         .collect();
     selected.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
     let mut surface_budget = MAX_NEW_SURFACES_PER_FRAME;
@@ -1036,6 +1075,7 @@ fn render_tracks(
         let task = AsyncComputeTaskPool::get()
             .spawn(async move { build_track_mesh(coord, &page, &config, &sources) });
         tracks.jobs.insert(coord, TrackJob { task, revision });
+        tracks.dirty_pages.remove(&coord);
     }
 }
 
@@ -1059,14 +1099,20 @@ pub(crate) fn install_driving_test_tracks(app: &mut App) {
     ground.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0, 1.0, 0.0, 0.0]; 4]);
     ground.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0, 1.0, 0.0]; 4]);
     ground.insert_indices(Indices::U32(vec![0, 2, 1, 1, 2, 3]));
-    let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(ground.clone());
-    let entity = app.world_mut().spawn((
-        TerrainChunk { coord: IVec2::ZERO },
-        Mesh3d(handle.clone()),
-        RigidBody::Static,
-        Collider::cuboid(100.0, 1.0, 100.0),
-        Transform::from_xyz(0.0, -0.5, 0.0),
-    )).id();
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<Mesh>>()
+        .add(ground.clone());
+    let entity = app
+        .world_mut()
+        .spawn((
+            TerrainChunk { coord: IVec2::ZERO },
+            Mesh3d(handle.clone()),
+            RigidBody::Static,
+            Collider::cuboid(100.0, 1.0, 100.0),
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ))
+        .id();
     app.init_resource::<TrackState>()
         .init_resource::<SurfaceCache>()
         .init_resource::<GameConfiguration>()
@@ -1078,7 +1124,14 @@ pub(crate) fn install_driving_test_tracks(app: &mut App) {
                 .before(PhysicsSystems::StepSimulation),
         );
     let mut cache = app.world_mut().resource_mut::<SurfaceCache>();
-    let surface = cache.ensure(entity, handle.id(), &ground, &Transform::from_xyz(0.0, -0.5, 0.0)).unwrap();
+    let surface = cache
+        .ensure(
+            entity,
+            handle.id(),
+            &ground,
+            &Transform::from_xyz(0.0, -0.5, 0.0),
+        )
+        .unwrap();
     surface.build_index(&ground).unwrap();
     surface.stale = false;
 }
@@ -1153,11 +1206,23 @@ mod tests {
         let point = Vec3::new(0.125, 0.0, 0.125);
         stamp(&mut tracks, &config, point, 0.1);
         let first = tracks.pages[&IVec2::ZERO].revision;
+        assert!(tracks.dirty_pages.contains(&IVec2::ZERO));
         stamp(&mut tracks, &config, point, 0.1);
         let second = tracks.pages[&IVec2::ZERO].revision;
         assert_ne!(first, second);
         dirty_pages_overlapping(&mut tracks, &[(Vec2::ZERO, Vec2::ONE)]);
         assert_ne!(second, tracks.pages[&IVec2::ZERO].revision);
+    }
+
+    #[test]
+    fn empty_terrain_changes_do_not_dirty_track_pages() {
+        let mut tracks = TrackState::default();
+        tracks.pages.insert(IVec2::ZERO, TrackPage::default());
+
+        dirty_pages_overlapping(&mut tracks, &[]);
+
+        assert!(!tracks.pages[&IVec2::ZERO].dirty);
+        assert!(tracks.dirty_pages.is_empty());
     }
 
     #[test]
@@ -1350,14 +1415,20 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(cache.jobs.is_empty());
-        assert!(soft_surface_at(&cache.entries[&entity], Vec3::new(0.25, 0.0, 0.25)));
+        assert!(soft_surface_at(
+            &cache.entries[&entity],
+            Vec3::new(0.25, 0.0, 0.25)
+        ));
         cache.request_index(entity, &rock);
         while !cache.jobs.is_empty() && std::time::Instant::now() < deadline {
             cache.poll_indexes();
             std::thread::yield_now();
         }
         assert!(cache.jobs.is_empty());
-        assert!(!soft_surface_at(&cache.entries[&entity], Vec3::new(0.25, 0.0, 0.25)));
+        assert!(!soft_surface_at(
+            &cache.entries[&entity],
+            Vec3::new(0.25, 0.0, 0.25)
+        ));
         assert!(!cache.entries[&entity].stale);
     }
 
@@ -1370,7 +1441,15 @@ mod tests {
         let mut cache = SurfaceCache::default();
         let point = Vec3::new(0.25, 0.0, 0.25);
         assert_eq!(
-            terrain_softness(&mut cache, entity, &mesh, &handle, &Transform::IDENTITY, point).unwrap(),
+            terrain_softness(
+                &mut cache,
+                entity,
+                &mesh,
+                &handle,
+                &Transform::IDENTITY,
+                point
+            )
+            .unwrap(),
             None
         );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -1380,7 +1459,15 @@ mod tests {
         }
         assert!(cache.jobs.is_empty());
         assert_eq!(
-            terrain_softness(&mut cache, entity, &mesh, &handle, &Transform::IDENTITY, point).unwrap(),
+            terrain_softness(
+                &mut cache,
+                entity,
+                &mesh,
+                &handle,
+                &Transform::IDENTITY,
+                point
+            )
+            .unwrap(),
             Some(1.0)
         );
     }

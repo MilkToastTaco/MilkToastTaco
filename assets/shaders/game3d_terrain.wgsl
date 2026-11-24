@@ -21,10 +21,21 @@ fn fragment(
 ) -> FragmentOutput {
     let weights = vertex_output.color;
     let uv = vertex_output.uv;
-    let surface = textureSample(sand_texture, sand_sampler, uv) * weights.r
-        + textureSample(dirt_texture, dirt_sampler, uv) * weights.g
-        + textureSample(grass_texture, grass_sampler, uv) * weights.b
-        + textureSample(rock_texture, rock_sampler, uv) * weights.a;
+    let uv_dx = dpdx(uv);
+    let uv_dy = dpdy(uv);
+    var surface = vec4<f32>(0.0);
+    if weights.r > 0.0 {
+        surface += textureSampleGrad(sand_texture, sand_sampler, uv, uv_dx, uv_dy) * weights.r;
+    }
+    if weights.g > 0.0 {
+        surface += textureSampleGrad(dirt_texture, dirt_sampler, uv, uv_dx, uv_dy) * weights.g;
+    }
+    if weights.b > 0.0 {
+        surface += textureSampleGrad(grass_texture, grass_sampler, uv, uv_dx, uv_dy) * weights.b;
+    }
+    if weights.a > 0.0 {
+        surface += textureSampleGrad(rock_texture, rock_sampler, uv, uv_dx, uv_dy) * weights.a;
+    }
 
     var pbr_input = pbr_input_from_standard_material(vertex_output, is_front);
     pbr_input.material.base_color = surface;
