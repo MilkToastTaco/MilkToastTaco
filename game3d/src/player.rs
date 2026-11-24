@@ -30,6 +30,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 
 use crate::editor::EditorState;
+use crate::inventory::InventoryMenu;
 use crate::maps::TerrainHeights;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
@@ -377,13 +378,14 @@ fn toggle_camera_mode(
 fn lock_cursor(
     mouse: Res<ButtonInput<MouseButton>>,
     editor: Res<EditorState>,
+    inventory: Res<InventoryMenu>,
     mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Ok(mut cursor) = cursors.single_mut() else {
         return;
     };
-    if editor.open {
+    if editor.open || inventory.open {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
         return;
@@ -521,6 +523,7 @@ fn move_player(
     world_settings: Option<Res<WorldTerrainSettings>>,
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
     editor: Res<EditorState>,
+    inventory: Res<InventoryMenu>,
     look: Res<LookAngles>,
     driving: Res<Driving>,
     mode: Res<CameraMode>,
@@ -532,7 +535,7 @@ fn move_player(
     >,
 ) {
     // Frozen while the editor or a vehicle owns movement.
-    if editor.open || driving.vehicle.is_some() {
+    if editor.open || inventory.open || driving.vehicle.is_some() {
         return;
     }
     let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
@@ -958,6 +961,7 @@ mod tests {
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<EditorState>()
+        .init_resource::<InventoryMenu>()
         .init_resource::<LookAngles>()
         .init_resource::<Driving>()
         .init_resource::<CameraMode>()
@@ -992,6 +996,12 @@ mod tests {
         let before = app.world().get::<Transform>(player).unwrap().translation;
         assert!(before.x > 1.2 && before.x < 1.52, "{before:?}");
         app.world_mut().resource_mut::<EditorState>().open = true;
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
+        app.world_mut().resource_mut::<EditorState>().open = false;
+        app.world_mut().resource_mut::<InventoryMenu>().open = true;
         for _ in 0..10 {
             app.update();
         }

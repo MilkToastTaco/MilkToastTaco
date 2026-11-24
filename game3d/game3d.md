@@ -100,7 +100,7 @@
   jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `E` enters
   a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
-  and `B` opens Finances.
+  `B` opens Finances, and `I` opens Inventory.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
@@ -129,6 +129,12 @@
   company funds. Loan interest and fees use a simple finance calendar with
   30-day months and 12-month years; pausing the world clock pauses finance
   time. Company loans and property finance are not available yet.
+- Inventory (`src/inventory.rs`): the player carries up to 50 kg, with item
+  weights loaded from `data/items.xml`. Press `I` to manage general storage
+  and five active item slots; opening the menu releases the mouse and pauses
+  walking. One item at a time can be moved between storage and active slots.
+  The inventory starts empty, and the catalogue simulates pickups until
+  world item pickups are implemented. Inventory state lasts for the session.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /

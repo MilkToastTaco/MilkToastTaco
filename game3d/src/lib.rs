@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use configuration::{ConfigurationMenu, ConfigurationPlugin};
 use editor::{EditorPlugin, EditorState};
 use finance_menu::{FinanceMenu, FinancePlugin};
+use inventory::InventoryPlugin;
 use maps::MapsPlugin;
 use player::PlayerPlugin;
 use sky::SkyPlugin;
@@ -41,6 +42,7 @@ pub mod companies;
 mod configuration;
 pub mod editor;
 mod finance_menu;
+pub mod inventory;
 pub mod logging;
 pub mod maps;
 mod performance;
@@ -59,7 +61,8 @@ pub mod world_coords;
 pub mod world_terrain;
 
 // `Esc` gives back the mouse first, then closes the editor, Finance,
-// Performance and Configuration menus before quitting.
+// Performance, Configuration or Inventory menu before quitting.
+#[allow(clippy::too_many_arguments)]
 fn quit_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
@@ -67,6 +70,7 @@ fn quit_on_esc(
     mut finances: ResMut<FinanceMenu>,
     mut performance: ResMut<performance::PerformancePanel>,
     mut configuration: ResMut<ConfigurationMenu>,
+    mut inventory: ResMut<inventory::InventoryMenu>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -86,6 +90,8 @@ fn quit_on_esc(
             performance.open = false;
         } else if configuration.open {
             configuration.open = false;
+        } else if inventory.open {
+            inventory.open = false;
         } else {
             logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);
@@ -218,6 +224,7 @@ pub fn run() {
             wallet::WalletPlugin,
             companies::CompanyPlugin,
             FinancePlugin,
+            InventoryPlugin,
         ))
         .add_plugins((
             EguiPlugin::default(),
