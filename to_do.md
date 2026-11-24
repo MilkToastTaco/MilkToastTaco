@@ -67,6 +67,11 @@
 
 
 
+
+
+
+
+
 ## 3D related:
 - [x] Add Volumetric editing (Via the world editor) + Volumetric persistance (Save and load actual density fields instead of converting back into height grids.) — done: the map editor has 3D Add/Carve brushes and persists canonical density fields; legacy heightmaps remain loadable, with a projected CSV kept for compatibility.
 - [x] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.
@@ -89,6 +94,10 @@
 - [ ] Make the player not move when typing in a UI (Right now while your typing in the finance menu, the player moves and jumps around)
 - [ ] Add Time + Date widget to the HUD (Next to current FPS?). Also add a new category under the configuration menu for "HUD", where you can toggle to enable/disable visibility of 'Time', 'Date' and 'FPS' widgets.
 - [ ] Add proper dedicated Time system, which handles Date + Time for the whole game. Will replace the basic time/calender system in the Finance menu, and also the sunset/sunrise stuff will also use it.
+- [ ] Add inventory system. The player can carry a set ammount of weight on them at a time (eg. 50kg) and diffrent items have diffrent weights (as defined in `data/items.xml`). The player also has 5 'active' slots, which is what they will be eventually able to switch between easily (Like a hotbar). They can move items between there Active items and there general inventory in the Inventory Menu (`I`?)
+
+
+
 
 
 
