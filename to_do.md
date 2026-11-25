@@ -93,7 +93,7 @@
 - [x] Add a `B` Finances menu for personal bank accounts, transfers, credit payments, personal loans and bank fees, plus company registration and fund management. Company loans and property finance remain future work; loan time uses 30-day months (see `docs/game3d_finances.md`).
 - [ ] Make the player not move when typing in a UI (Right now while your typing in the finance menu, the player moves and jumps around)
 - [ ] Add Time + Date widget to the HUD (Next to current FPS?). Also add a new category under the configuration menu for "HUD", where you can toggle to enable/disable visibility of 'Time', 'Date' and 'FPS' widgets.
-- [ ] Add proper dedicated Time system, which handles Date + Time for the whole game. Will replace the basic time/calender system in the Finance menu, and also the sunset/sunrise stuff will also use it.
+- [ ] Add proper dedicated Time system, which handles Date + Time for the whole game. Will replace the basic time/calender system in the Finance menu, and also the sunset/sunrise stuff will also use it. (And timestamps for the company management History entries!)
 - [x] Add inventory system. The player carries up to 50kg using item weights from `data/items.xml`, with five active slots and an `I` menu for moving items between active slots and general storage.
 - [x] Add a Radial Menu. On foot, press `X` to open the centered, semi-transparent menu, choose one of the five active inventory slots, then use an item-defined option when available. Item actions can be extended through the item catalogue; none are configured yet.
 - [ ] Make the radial menu close if you click off of it.
