@@ -32,6 +32,7 @@ enum PersonalPanel {
 enum CompanyPanel {
     #[default]
     Manage,
+    History,
     Start,
 }
 
@@ -254,6 +255,7 @@ fn finance_menu(
                         CompanyPanel::Manage,
                         "My companies",
                     );
+                    ui.selectable_value(&mut menu.company_panel, CompanyPanel::History, "History");
                     ui.selectable_value(
                         &mut menu.company_panel,
                         CompanyPanel::Start,
@@ -612,8 +614,15 @@ fn company_finances_ui(
         return;
     }
 
-    ui.heading("My companies");
-    ui.label("Invest from a personal account or withdraw company money into your wallet.");
+    let showing_history = menu.company_panel == CompanyPanel::History;
+    ui.heading(if showing_history {
+        "Company history"
+    } else {
+        "My companies"
+    });
+    if !showing_history {
+        ui.label("Invest from a personal account or withdraw company money into your wallet.");
+    }
     if owned.is_empty() {
         ui.weak("You do not own any companies yet. Choose Start a company to register one.");
         return;
@@ -633,7 +642,7 @@ fn company_finances_ui(
         );
     }
 
-    let Some(company) = companies.company(&menu.selected_company) else {
+    let Some(company) = companies.company(&menu.selected_company).cloned() else {
         ui.weak("Select one of your companies to manage its funds.");
         return;
     };
@@ -641,6 +650,43 @@ fn company_finances_ui(
         ui.colored_label(egui::Color32::LIGHT_RED, "Company funds are unavailable.");
         return;
     };
+    if showing_history {
+        ui.heading(&company.name);
+        ui.label(format!("Current company balance: ${balance:.2}"));
+        ui.separator();
+        let history = companies.history_for(&company.id);
+        if history.is_empty() {
+            ui.weak("No company transactions have been recorded yet.");
+            return;
+        }
+        egui::Grid::new(("mtt_company_history", &company.id))
+            .striped(true)
+            .show(ui, |ui| {
+                ui.strong("Type");
+                ui.strong("Details");
+                ui.strong("Amount");
+                ui.strong("Balance after");
+                ui.end_row();
+                for transaction in history {
+                    ui.label(&transaction.category);
+                    ui.label(&transaction.description);
+                    if transaction.amount >= 0.0 {
+                        ui.colored_label(
+                            egui::Color32::LIGHT_GREEN,
+                            format!("+${:.2}", transaction.amount),
+                        );
+                    } else {
+                        ui.colored_label(
+                            egui::Color32::LIGHT_RED,
+                            format!("-${:.2}", transaction.amount.abs()),
+                        );
+                    }
+                    ui.label(format!("${:.2}", transaction.balance_after));
+                    ui.end_row();
+                }
+            });
+        return;
+    }
     ui.heading(&company.name);
     ui.label(format!("Company balance: ${balance:.2}"));
 

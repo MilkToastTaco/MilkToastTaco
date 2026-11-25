@@ -31,8 +31,9 @@ registry.register(
 ```
 
 Current providers persist the player and camera, vehicle position and driving
-state, world clock, inventory, wallet, and companies. The wallet provider uses
-the shared bank-wallet snapshot; company balances are held in that wallet.
+state, world clock, inventory, wallet, companies, and company transaction
+history. The wallet provider uses the shared bank-wallet snapshot; company
+balances are held in that wallet.
 Configuration toggles and the frame limit remain session-only and are tracked
 as a separate task.
 

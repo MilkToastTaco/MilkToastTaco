@@ -30,7 +30,11 @@ minimum payments and the consequences of missed payments.
 The Companies section has separate panels for starting and managing a company.
 It lists the player's companies, shows each separate company balance, and
 supports additional bank-funded investment or withdrawal of available cash to
-the player's wallet. The registration fee is read from `data/company_system.xml`.
+the player's wallet. The History panel lists company balance changes newest
+first, including opening investments, later investments and withdrawals, with
+the resulting balance. Company history is saved with the company records.
+Company loans are not available yet. The registration fee is read from
+`data/company_system.xml`.
 
 This menu currently covers personal accounts and loans plus the
 single-owner company foundation. Company loans, shared ownership, employee

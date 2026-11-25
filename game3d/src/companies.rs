@@ -26,10 +26,21 @@ impl Company {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CompanyTransaction {
+    pub(crate) company_id: String,
+    pub(crate) category: String,
+    pub(crate) description: String,
+    /// Positive amounts add company funds; negative amounts remove them.
+    pub(crate) amount: f64,
+    pub(crate) balance_after: f64,
+}
+
 #[derive(Resource)]
 /// Company registry and money-management operations for Game3D.
 pub struct CompanySystem {
     companies: Vec<Company>,
+    history: Vec<CompanyTransaction>,
     next_id: u64,
     registration_fee: f64,
 }
@@ -38,6 +49,7 @@ impl Default for CompanySystem {
     fn default() -> Self {
         Self {
             companies: Vec::new(),
+            history: Vec::new(),
             next_id: 1,
             registration_fee: load_registration_fee(),
         }
@@ -57,6 +69,13 @@ impl CompanySystem {
                 "id": company.id,
                 "name": company.name,
                 "owner": company.owner,
+            })).collect::<Vec<_>>(),
+            "history": self.history.iter().map(|transaction| serde_json::json!({
+                "company_id": transaction.company_id,
+                "category": transaction.category,
+                "description": transaction.description,
+                "amount": transaction.amount,
+                "balance_after": transaction.balance_after,
             })).collect::<Vec<_>>(),
         })
     }
@@ -110,6 +129,78 @@ impl CompanySystem {
                 owner: owner.to_string(),
             });
         }
+        let mut history = Vec::new();
+        if let Some(saved_history) = state.get("history") {
+            if let Some(rows) = saved_history.as_array() {
+                for row in rows {
+                    let Some(company_id) = row.get("company_id").and_then(Value::as_str) else {
+                        crate::logging::warning(
+                            "companies",
+                            "save contains a transaction without a company id",
+                        );
+                        continue;
+                    };
+                    let Some(category) = row.get("category").and_then(Value::as_str) else {
+                        crate::logging::warning(
+                            "companies",
+                            "save contains a transaction without a category",
+                        );
+                        continue;
+                    };
+                    let Some(description) = row.get("description").and_then(Value::as_str) else {
+                        crate::logging::warning(
+                            "companies",
+                            "save contains a transaction without a description",
+                        );
+                        continue;
+                    };
+                    let Some(amount) = row.get("amount").and_then(Value::as_f64) else {
+                        crate::logging::warning(
+                            "companies",
+                            "save contains a transaction without a valid amount",
+                        );
+                        continue;
+                    };
+                    let Some(balance_after) = row.get("balance_after").and_then(Value::as_f64)
+                    else {
+                        crate::logging::warning(
+                            "companies",
+                            "save contains a transaction without a valid balance",
+                        );
+                        continue;
+                    };
+                    if !ids.contains(company_id)
+                        || category.trim().is_empty()
+                        || description.trim().is_empty()
+                        || category.chars().any(char::is_control)
+                        || description.chars().any(char::is_control)
+                        || !amount.is_finite()
+                        || !balance_after.is_finite()
+                        || balance_after < 0.0
+                    {
+                        crate::logging::warning(
+                            "companies",
+                            &format!(
+                                "save contains an invalid transaction for company '{company_id}', skipping"
+                            ),
+                        );
+                        continue;
+                    }
+                    history.push(CompanyTransaction {
+                        company_id: company_id.to_string(),
+                        category: category.to_string(),
+                        description: description.to_string(),
+                        amount,
+                        balance_after,
+                    });
+                }
+            } else {
+                crate::logging::warning(
+                    "companies",
+                    "save contains an invalid company transaction history; skipping it",
+                );
+            }
+        }
         let minimum_next_id = companies
             .iter()
             .filter_map(|company| company.id.strip_prefix("company_")?.parse::<u64>().ok())
@@ -123,6 +214,7 @@ impl CompanySystem {
             .filter(|next_id| *next_id >= minimum_next_id)
             .unwrap_or(minimum_next_id);
         self.companies = companies;
+        self.history = history;
         Ok(())
     }
 
@@ -138,6 +230,33 @@ impl CompanySystem {
     /// Look up a company by its stable id.
     pub fn company(&self, id: &str) -> Option<&Company> {
         self.companies.iter().find(|company| company.id == id)
+    }
+
+    /// Transactions for one company, newest first.
+    pub(crate) fn history_for(&self, company_id: &str) -> Vec<&CompanyTransaction> {
+        self.history
+            .iter()
+            .rev()
+            .filter(|transaction| transaction.company_id == company_id)
+            .collect()
+    }
+
+    /// Append a completed company-balance change to the persistent history.
+    fn record_transaction(
+        &mut self,
+        company_id: &str,
+        category: &str,
+        description: &str,
+        amount: f64,
+        balance_after: f64,
+    ) {
+        self.history.push(CompanyTransaction {
+            company_id: company_id.to_string(),
+            category: category.to_string(),
+            description: description.to_string(),
+            amount,
+            balance_after,
+        });
     }
 
     /// Read a company's separate wallet balance.
@@ -199,6 +318,13 @@ impl CompanySystem {
             wallet
                 .system_mut()
                 .add_cash(&company_wallet, initial_investment)?;
+            self.record_transaction(
+                &company.id,
+                "Opening investment",
+                "Initial company investment",
+                initial_investment,
+                wallet.balance(&company_wallet),
+            );
         }
 
         self.next_id = next_id;
@@ -208,7 +334,7 @@ impl CompanySystem {
 
     /// Add personal capital to a company using one of the owner's bank accounts.
     pub fn invest(
-        &self,
+        &mut self,
         wallet: &mut Wallet,
         owner: &str,
         company_id: &str,
@@ -223,12 +349,20 @@ impl CompanySystem {
         wallet
             .system_mut()
             .pay_with_card(owner, account_id, amount, "company investment")?;
-        wallet.system_mut().add_cash(&company_wallet, amount)
+        let balance = wallet.system_mut().add_cash(&company_wallet, amount)?;
+        self.record_transaction(
+            company_id,
+            "Investment",
+            "Owner investment",
+            amount,
+            balance,
+        );
+        Ok(balance)
     }
 
     /// Withdraw available company cash into its sole owner's wallet cash.
     pub fn withdraw(
-        &self,
+        &mut self,
         wallet: &mut Wallet,
         owner: &str,
         company_id: &str,
@@ -249,7 +383,15 @@ impl CompanySystem {
             return Err("company balance changed before withdrawal".to_string());
         }
         wallet.system_mut().add_cash(owner, amount)?;
-        Ok(wallet.balance(&company_wallet))
+        let new_balance = wallet.balance(&company_wallet);
+        self.record_transaction(
+            company_id,
+            "Withdrawal",
+            "Transferred to owner's wallet",
+            -amount,
+            new_balance,
+        );
+        Ok(new_balance)
     }
 
     fn owned_company(&self, owner: &str, company_id: &str) -> Result<&Company, String> {
@@ -472,6 +614,61 @@ mod tests {
 
         assert_eq!(restored.companies, original.companies);
         assert_eq!(restored.next_id, 8);
+    }
+
+    #[test]
+    fn company_transaction_history_tracks_balance_changes_and_round_trips() {
+        let owner = "game3d:player_1";
+        let (mut wallet, account_id) = funded_wallet(owner, 3_000.0);
+        let mut companies = CompanySystem::default();
+        let company = companies
+            .create_company(&mut wallet, owner, &account_id, "Acme", 500.0)
+            .unwrap();
+        companies
+            .invest(&mut wallet, owner, &company.id, &account_id, 300.0)
+            .unwrap();
+        companies
+            .withdraw(&mut wallet, owner, &company.id, 200.0)
+            .unwrap();
+
+        let history = companies.history_for(&company.id);
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[0].category, "Withdrawal");
+        assert_eq!(history[0].amount, -200.0);
+        assert_eq!(history[0].balance_after, 600.0);
+        assert_eq!(history[1].category, "Investment");
+        assert_eq!(history[1].amount, 300.0);
+        assert_eq!(history[2].category, "Opening investment");
+
+        let saved_history: Vec<CompanyTransaction> = history.into_iter().cloned().collect();
+        let saved = companies.save_state();
+        let mut restored = CompanySystem::default();
+        restored.load_state(&saved).unwrap();
+        assert_eq!(
+            restored
+                .history_for(&company.id)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            saved_history
+        );
+    }
+
+    #[test]
+    fn older_company_saves_without_history_still_load() {
+        let state = serde_json::json!({
+            "next_id": 2,
+            "companies": [{
+                "id": "company_000001",
+                "name": "Acme",
+                "owner": "game3d:player_1",
+            }],
+        });
+        let mut companies = CompanySystem::default();
+
+        companies.load_state(&state).unwrap();
+
+        assert!(companies.history_for("company_000001").is_empty());
     }
 
     #[test]

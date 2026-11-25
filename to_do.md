@@ -98,7 +98,7 @@
 - [x] Add a Radial Menu. On foot, press `X` to open the centered, semi-transparent menu, choose one of the five active inventory slots, then use an item-defined option when available. Item actions can be extended through the item catalogue; none are configured yet.
 - [ ] Make the radial menu close if you click off of it.
 - [x] Add a dedicated `game3d/` save system. Should be very expandable for when we add more systems and features, so they can easily save also. Should save to a `[game_save_name].sav`. The user should be able to save there game via the `F3` configuration menu. Provide a savegame name and click save (dosent allow special chars etc). And you can also Load games and it will show you all .sav files it has found. (Saves saved to `C:\Users\FunnyTom7777\AppData\Roaming\MilkToastTaco\saves3d\`) — done: named XML saves with a provider registry, safe names and explicit overwrite confirmation, and an F3 Save Games page that discovers and loads saves.
-- [ ] Add a 'History' tab to the Company management menu. So you can see ALL recent transactions (ingoing/outgoing) of the company balance, loans, payments, everything. The history will also save, so leaving and loading again will retain previus history that you can read through.
+- [x] Add a 'History' tab to the Company management menu. The tab lists company balance transactions newest first, and its history is included in named saves — done for the current company transactions (opening investments, investments and withdrawals). Company loans are not available yet.
 
 
 
