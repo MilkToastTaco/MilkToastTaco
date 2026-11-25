@@ -95,6 +95,7 @@
 - [ ] Add Time + Date widget to the HUD (Next to current FPS?). Also add a new category under the configuration menu for "HUD", where you can toggle to enable/disable visibility of 'Time', 'Date' and 'FPS' widgets.
 - [ ] Add proper dedicated Time system, which handles Date + Time for the whole game. Will replace the basic time/calender system in the Finance menu, and also the sunset/sunrise stuff will also use it.
 - [x] Add inventory system. The player carries up to 50kg using item weights from `data/items.xml`, with five active slots and an `I` menu for moving items between active slots and general storage.
+- [ ] Add a Radial Menu. When the player is on foot, they can press `x` to open the Radial Menu. The Radial Menu will appear at the center of the screen with a semi-transparent background (So you can see whats behind it), and at the top of it you will have 5 options which are your 'Active' inventory slots, like configured in the `I` inventory menu. at the bottom of the Radial menu, you will have options for your currently 'chosen' active item (Which will be highlighted at the top of the Radial menu, whicever active item you have 'activated'/'chosen'). This should be a exdendable system to future items can define there own radial menu options for the user to use. right now no items really need to use it though.
 
 
 
