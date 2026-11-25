@@ -16,6 +16,7 @@
 
 ## Design Considerations:
 - Complexity is good! its what we're aiming for. If you have to write a new system to support another new system? Go for it! Just try not to recreate what can be done with existing systems (basically don’t create overlapping systems. If you need a new system that is close to something a existing system does, and the new system is not too big, try add it to the existing system if possible. Otherwise create a new system.)
+- Make sure when implementing new systems or features, to keep in mind (especially with `game3d/`) that multiplayer will eventually be added (not for awhile though.) But we should try and build the systems now so they wont need extreme changes later to support multible players.
 
 
 ## Completion Log
