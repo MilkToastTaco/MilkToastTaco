@@ -14,3 +14,18 @@ until emptied.
 
 Inventory contents and active slots are session-only because Game3D does not
 yet have profile saves.
+
+On foot, press `X` to open the centered, semi-transparent circular Radial
+Menu. Its top half has five selectable active-item segments; the lower half
+shows segments for the selected item's options. `Esc` closes the menu. Items
+can add options in `data/items.xml`:
+
+```xml
+<radial_options>
+    <option id="drink" label="Drink"/>
+</radial_options>
+```
+
+Choosing an option emits an `ItemRadialActionSelected` message with the item,
+slot and option ID for a gameplay system to handle. No items currently define
+radial options, so their option area is empty.

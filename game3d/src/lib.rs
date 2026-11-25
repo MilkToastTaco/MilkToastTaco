@@ -60,8 +60,7 @@ pub mod world_chunks;
 pub mod world_coords;
 pub mod world_terrain;
 
-// `Esc` gives back the mouse first, then closes the editor, Finance,
-// Performance, Configuration or Inventory menu before quitting.
+// `Esc` gives back the mouse first, then closes an open menu before quitting.
 #[allow(clippy::too_many_arguments)]
 fn quit_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
@@ -71,6 +70,7 @@ fn quit_on_esc(
     mut performance: ResMut<performance::PerformancePanel>,
     mut configuration: ResMut<ConfigurationMenu>,
     mut inventory: ResMut<inventory::InventoryMenu>,
+    mut radial: ResMut<inventory::RadialMenu>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -92,6 +92,8 @@ fn quit_on_esc(
             configuration.open = false;
         } else if inventory.open {
             inventory.open = false;
+        } else if radial.open {
+            radial.open = false;
         } else {
             logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);

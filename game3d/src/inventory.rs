@@ -1,10 +1,11 @@
-//! Game3D's session-only player inventory, item catalog and inventory menu.
+//! Game3D's session-only player inventory, item catalog and item menus.
 
 use std::collections::{BTreeMap, HashSet};
+use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -16,9 +17,26 @@ pub struct ItemDefinition {
     pub weight_kg: f64,
 }
 
+/// One item-defined action shown for the selected active item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemRadialOption {
+    pub id: String,
+    pub label: String,
+}
+
+/// Emitted when a player chooses an item-defined radial option.
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
+pub struct ItemRadialActionSelected {
+    pub player: Entity,
+    pub item_id: i32,
+    pub active_slot: usize,
+    pub action_id: String,
+}
+
 #[derive(Resource, Clone, Debug, Default)]
 pub struct ItemCatalog {
     entries: Vec<ItemDefinition>,
+    radial_options: BTreeMap<i32, Vec<ItemRadialOption>>,
 }
 
 impl ItemCatalog {
@@ -32,6 +50,13 @@ impl ItemCatalog {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    pub fn radial_options(&self, item_id: i32) -> &[ItemRadialOption] {
+        self.radial_options
+            .get(&item_id)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 }
 
@@ -226,6 +251,12 @@ pub(crate) struct InventoryMenu {
     status: Option<String>,
 }
 
+#[derive(Resource, Default)]
+pub(crate) struct RadialMenu {
+    pub(crate) open: bool,
+    selected_slot: usize,
+}
+
 #[derive(Debug, Clone, Copy)]
 enum InventoryAction {
     PickUp(i32),
@@ -241,11 +272,19 @@ pub(crate) struct InventoryPlugin;
 impl Plugin for InventoryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<InventoryMenu>()
+            .init_resource::<RadialMenu>()
+            .add_message::<ItemRadialActionSelected>()
             .add_systems(Startup, load_item_catalog)
             .add_systems(Update, ensure_player_inventory)
             .add_systems(
                 EguiPrimaryContextPass,
-                (toggle_inventory_menu, inventory_menu).chain(),
+                (
+                    toggle_radial_menu,
+                    radial_menu,
+                    toggle_inventory_menu,
+                    inventory_menu,
+                )
+                    .chain(),
             );
     }
 }
@@ -308,6 +347,7 @@ fn parse_item_catalog(xml: &str) -> ItemCatalog {
     }
 
     let mut items = BTreeMap::new();
+    let mut radial_options_by_item = BTreeMap::new();
     for node in root.children().filter(|node| node.is_element()) {
         if node.tag_name().name() != "item" {
             continue;
@@ -328,15 +368,46 @@ fn parse_item_catalog(xml: &str) -> ItemCatalog {
             );
             continue;
         };
+        let mut radial_options = Vec::new();
+        let mut option_ids = HashSet::new();
+        if let Some(options) = node
+            .children()
+            .find(|child| child.is_element() && child.tag_name().name() == "radial_options")
+        {
+            for option in options
+                .children()
+                .filter(|child| child.is_element() && child.tag_name().name() == "option")
+            {
+                let action_id = option
+                    .attribute("id")
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty());
+                let label = option
+                    .attribute("label")
+                    .map(str::trim)
+                    .filter(|label| !label.is_empty());
+                let (Some(action_id), Some(label)) = (action_id, label) else {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("Skipped invalid radial option for item {id}"),
+                    );
+                    continue;
+                };
+                if !option_ids.insert(action_id.to_string()) {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("Skipped duplicate radial option {action_id:?} for item {id}"),
+                    );
+                    continue;
+                }
+                radial_options.push(ItemRadialOption {
+                    id: action_id.to_string(),
+                    label: label.to_string(),
+                });
+            }
+        }
         if items
-            .insert(
-                id,
-                ItemDefinition {
-                    id,
-                    name,
-                    weight_kg,
-                },
-            )
+            .insert(id, ItemDefinition { id, name, weight_kg })
             .is_some()
         {
             crate::logging::warning(
@@ -344,9 +415,11 @@ fn parse_item_catalog(xml: &str) -> ItemCatalog {
                 &format!("Duplicate item id {id}; the later definition is used"),
             );
         }
+        radial_options_by_item.insert(id, radial_options);
     }
     ItemCatalog {
         entries: items.into_values().collect(),
+        radial_options: radial_options_by_item,
     }
 }
 
@@ -368,10 +441,407 @@ fn ensure_player_inventory(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn toggle_radial_menu(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut contexts: EguiContexts,
+    driving: Res<crate::vehicle::Driving>,
+    editor: Res<crate::editor::EditorState>,
+    inventory: Res<InventoryMenu>,
+    finances: Res<crate::finance_menu::FinanceMenu>,
+    configuration: Res<crate::configuration::ConfigurationMenu>,
+    performance: Res<crate::performance::PerformancePanel>,
+    mut menu: ResMut<RadialMenu>,
+) {
+    let can_open = driving.vehicle.is_none()
+        && !editor.open
+        && !inventory.open
+        && !finances.open
+        && !configuration.open
+        && !performance.open;
+    if !can_open {
+        menu.open = false;
+        return;
+    }
+
+    let typing = contexts
+        .ctx_mut()
+        .map(|ctx| ctx.egui_wants_keyboard_input())
+        .unwrap_or(true);
+    if radial_toggle_requested(&keys, typing, menu.open, can_open) {
+        menu.open = !menu.open;
+    }
+}
+
+fn radial_toggle_requested(
+    keys: &ButtonInput<KeyCode>,
+    typing: bool,
+    is_open: bool,
+    on_foot: bool,
+) -> bool {
+    keys.just_pressed(KeyCode::KeyX) && on_foot && (!typing || is_open)
+}
+
+fn initial_radial_slot(inventory: &PlayerInventory, selected_slot: usize) -> usize {
+    let selected_slot = selected_slot.min(ACTIVE_SLOT_COUNT - 1);
+    if inventory.active_slots()[selected_slot].is_some() {
+        return selected_slot;
+    }
+    inventory
+        .active_slots()
+        .iter()
+        .position(Option::is_some)
+        .unwrap_or(selected_slot)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RadialSegment {
+    ActiveSlot(usize),
+    ItemOption(usize),
+}
+
+/// Hit-tests the upper inventory half and lower item-action half of the ring.
+fn radial_segment_at(
+    center: egui::Pos2,
+    point: egui::Pos2,
+    inner_radius: f32,
+    outer_radius: f32,
+    option_count: usize,
+) -> Option<RadialSegment> {
+    let offset = point - center;
+    let radius = offset.length();
+    if radius < inner_radius || radius > outer_radius {
+        return None;
+    }
+
+    let angle = offset.y.atan2(offset.x).rem_euclid(TAU);
+    if angle >= PI {
+        let fraction = (angle - PI) / PI;
+        let slot = (fraction * ACTIVE_SLOT_COUNT as f32).floor() as usize;
+        Some(RadialSegment::ActiveSlot(
+            slot.min(ACTIVE_SLOT_COUNT - 1),
+        ))
+    } else if option_count > 0 {
+        let fraction = angle / PI;
+        let option = (fraction * option_count as f32).floor() as usize;
+        Some(RadialSegment::ItemOption(option.min(option_count - 1)))
+    } else {
+        None
+    }
+}
+
+/// Approximate one annular wedge with outer and inner arc points.
+fn radial_segment_points(
+    center: egui::Pos2,
+    inner_radius: f32,
+    outer_radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+) -> (Vec<egui::Pos2>, Vec<egui::Pos2>) {
+    let steps = (((end_angle - start_angle) * outer_radius / 8.0).ceil() as usize).max(3);
+    let mut outer_points = Vec::with_capacity(steps + 1);
+    let mut inner_points = Vec::with_capacity(steps + 1);
+    for step in 0..=steps {
+        let angle = start_angle + (end_angle - start_angle) * step as f32 / steps as f32;
+        let direction = egui::vec2(angle.cos(), angle.sin());
+        outer_points.push(center + direction * outer_radius);
+        inner_points.push(center + direction * inner_radius);
+    }
+    (outer_points, inner_points)
+}
+
+/// Draw one selectable, translucent segment of the radial menu.
+#[allow(clippy::too_many_arguments)]
+fn draw_radial_segment(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    inner_radius: f32,
+    outer_radius: f32,
+    start_angle: f32,
+    end_angle: f32,
+    fill: egui::Color32,
+    stroke: egui::Color32,
+) {
+    let (outer_points, inner_points) = radial_segment_points(
+        center,
+        inner_radius,
+        outer_radius,
+        start_angle,
+        end_angle,
+    );
+    for index in 0..outer_points.len() - 1 {
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                outer_points[index],
+                outer_points[index + 1],
+                inner_points[index + 1],
+                inner_points[index],
+            ],
+            fill,
+            egui::Stroke::NONE,
+        ));
+    }
+    let start_boundary = [outer_points[0], inner_points[0]];
+    let end_boundary = [
+        *outer_points.last().expect("segment always contains an outer arc"),
+        *inner_points.last().expect("segment always contains an inner arc"),
+    ];
+    let outline = egui::Stroke::new(1.5, stroke);
+    painter.add(egui::Shape::line(outer_points, outline));
+    painter.add(egui::Shape::line(inner_points, outline));
+    painter.line_segment(start_boundary, outline);
+    painter.line_segment(end_boundary, outline);
+}
+
+/// Keep segment labels readable by wrapping and limiting their line count.
+fn radial_label(text: &str, max_chars: usize, max_lines: usize) -> String {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let added_chars = word.chars().count() + usize::from(!current.is_empty());
+        if !current.is_empty() && current.chars().count() + added_chars > max_chars {
+            lines.push(std::mem::take(&mut current));
+            if lines.len() == max_lines {
+                if let Some(last) = lines.last_mut() {
+                    last.push_str("...");
+                }
+                return lines.join("\n");
+            }
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines.join("\n")
+}
+
+/// Render and handle the centered ring, with inventory slots above and item actions below.
+fn radial_menu(
+    mut contexts: EguiContexts,
+    catalog: Option<Res<ItemCatalog>>,
+    mut menu: ResMut<RadialMenu>,
+    players: Query<(Entity, &PlayerInventory), With<crate::player::Player>>,
+    mut selected_actions: MessageWriter<ItemRadialActionSelected>,
+) {
+    if !menu.open {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    let Some((player, inventory)) = players.iter().next() else {
+        return;
+    };
+    let Some(catalog) = catalog.as_deref() else {
+        return;
+    };
+
+    let selected_slot = initial_radial_slot(inventory, menu.selected_slot);
+    let active_stack = inventory.active_slots()[selected_slot].as_ref();
+    let selected_item = active_stack.and_then(|stack| catalog.get(stack.item_id));
+    let options = selected_item
+        .map(|item| catalog.radial_options(item.id))
+        .unwrap_or_default();
+    let option_count = options.len();
+    let mut clicked_segment = None;
+    let mut selected_action = None;
+
+    egui::Area::new("mtt_game3d_radial_menu".into())
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .interactable(true)
+        .show(ctx, |ui| {
+            let (response, painter) =
+                ui.allocate_painter(egui::vec2(520.0, 520.0), egui::Sense::click());
+            let center = response.rect.center();
+            let inner_radius = 86.0;
+            let outer_radius = 242.0;
+            let label_radius = (inner_radius + outer_radius) * 0.5;
+            let hovered_segment = ui.ctx().pointer_hover_pos().and_then(|point| {
+                radial_segment_at(
+                    center,
+                    point,
+                    inner_radius,
+                    outer_radius,
+                    option_count,
+                )
+            });
+
+            for slot in 0..ACTIVE_SLOT_COUNT {
+                let start_angle = PI + PI * slot as f32 / ACTIVE_SLOT_COUNT as f32;
+                let end_angle = PI + PI * (slot + 1) as f32 / ACTIVE_SLOT_COUNT as f32;
+                let highlighted = slot == selected_slot
+                    || hovered_segment == Some(RadialSegment::ActiveSlot(slot));
+                draw_radial_segment(
+                    &painter,
+                    center,
+                    inner_radius,
+                    outer_radius,
+                    start_angle,
+                    end_angle,
+                    if highlighted {
+                        egui::Color32::from_rgba_unmultiplied(137, 103, 35, 225)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(28, 38, 48, 215)
+                    },
+                    egui::Color32::from_gray(185),
+                );
+                let angle = (start_angle + end_angle) * 0.5;
+                let position = center + egui::vec2(angle.cos(), angle.sin()) * label_radius;
+                let label = inventory.active_slots()[slot]
+                    .as_ref()
+                    .and_then(|stack| {
+                        catalog
+                            .get(stack.item_id)
+                            .map(|item| format!("{}. {}\nx{}", slot + 1, item.name, stack.quantity))
+                    })
+                    .unwrap_or_else(|| format!("{}. Empty", slot + 1));
+                painter.text(
+                    position,
+                    egui::Align2::CENTER_CENTER,
+                    radial_label(&label, 14, 3),
+                    egui::FontId::proportional(13.0),
+                    egui::Color32::WHITE,
+                );
+            }
+
+            if options.is_empty() {
+                draw_radial_segment(
+                    &painter,
+                    center,
+                    inner_radius,
+                    outer_radius,
+                    0.0,
+                    PI,
+                    egui::Color32::from_rgba_unmultiplied(25, 30, 36, 185),
+                    egui::Color32::from_gray(130),
+                );
+                painter.text(
+                    center + egui::vec2(0.0, label_radius),
+                    egui::Align2::CENTER_CENTER,
+                    if selected_item.is_some() {
+                        "No item actions"
+                    } else {
+                        "Empty active slot"
+                    },
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::LIGHT_GRAY,
+                );
+            } else {
+                for (index, option) in options.iter().enumerate() {
+                    let start_angle = PI * index as f32 / option_count as f32;
+                    let end_angle = PI * (index + 1) as f32 / option_count as f32;
+                    let highlighted =
+                        hovered_segment == Some(RadialSegment::ItemOption(index));
+                    draw_radial_segment(
+                        &painter,
+                        center,
+                        inner_radius,
+                        outer_radius,
+                        start_angle,
+                        end_angle,
+                        if highlighted {
+                            egui::Color32::from_rgba_unmultiplied(48, 102, 120, 230)
+                        } else {
+                            egui::Color32::from_rgba_unmultiplied(28, 55, 62, 215)
+                        },
+                        egui::Color32::from_gray(185),
+                    );
+                    let angle = (start_angle + end_angle) * 0.5;
+                    let position = center + egui::vec2(angle.cos(), angle.sin()) * label_radius;
+                    let max_chars =
+                        ((label_radius * (end_angle - start_angle) / 7.0) as usize).clamp(5, 24);
+                    painter.text(
+                        position,
+                        egui::Align2::CENTER_CENTER,
+                        radial_label(&option.label, max_chars, 3),
+                        egui::FontId::proportional(13.0),
+                        egui::Color32::WHITE,
+                    );
+                }
+            }
+
+            painter.circle_filled(
+                center,
+                inner_radius - 5.0,
+                egui::Color32::from_black_alpha(225),
+            );
+            painter.circle_stroke(
+                center,
+                inner_radius - 5.0,
+                egui::Stroke::new(1.5, egui::Color32::from_gray(185)),
+            );
+            let center_label = selected_item
+                .map(|item| radial_label(&item.name, 16, 2))
+                .unwrap_or_else(|| "No item selected".to_string());
+            painter.text(
+                center - egui::vec2(0.0, 21.0),
+                egui::Align2::CENTER_CENTER,
+                center_label,
+                egui::FontId::proportional(16.0),
+                egui::Color32::WHITE,
+            );
+            if let Some(stack) = active_stack {
+                painter.text(
+                    center + egui::vec2(0.0, 4.0),
+                    egui::Align2::CENTER_CENTER,
+                    format!("x{}", stack.quantity),
+                    egui::FontId::proportional(13.0),
+                    egui::Color32::LIGHT_GRAY,
+                );
+            }
+            painter.text(
+                center + egui::vec2(0.0, 30.0),
+                egui::Align2::CENTER_CENTER,
+                "X / Esc to close",
+                egui::FontId::proportional(11.0),
+                egui::Color32::GRAY,
+            );
+
+            if response.clicked() {
+                clicked_segment = response.interact_pointer_pos().and_then(|point| {
+                    radial_segment_at(
+                        center,
+                        point,
+                        inner_radius,
+                        outer_radius,
+                        option_count,
+                    )
+                });
+            }
+        });
+
+    let mut selected_slot = selected_slot;
+    if let Some(segment) = clicked_segment {
+        match segment {
+            RadialSegment::ActiveSlot(slot) => selected_slot = slot,
+            RadialSegment::ItemOption(index) => {
+                if let (Some(item), Some(option)) = (selected_item, options.get(index)) {
+                    selected_action = Some((item.id, option.id.clone()));
+                }
+            }
+        }
+    }
+    menu.selected_slot = selected_slot;
+    if let Some((item_id, action_id)) = selected_action {
+        selected_actions.write(ItemRadialActionSelected {
+            player,
+            item_id,
+            active_slot: selected_slot,
+            action_id,
+        });
+        menu.open = false;
+    }
+}
+
 fn toggle_inventory_menu(
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
     mut menu: ResMut<InventoryMenu>,
+    mut radial_menu: ResMut<RadialMenu>,
 ) {
     let typing = contexts
         .ctx_mut()
@@ -379,6 +849,9 @@ fn toggle_inventory_menu(
         .unwrap_or(true);
     if inventory_toggle_requested(&keys, typing, menu.open) {
         menu.open = !menu.open;
+        if menu.open {
+            radial_menu.open = false;
+        }
     }
 }
 
@@ -605,6 +1078,35 @@ mod tests {
     }
 
     #[test]
+    fn parses_item_radial_options_and_skips_invalid_or_duplicate_entries() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>bread</item_name><item_id>1</item_id><weight>0.5</weight>
+                    <radial_options>
+                        <option id="eat" label="Eat"/>
+                        <option id="eat" label="Eat again"/>
+                        <option id="" label="Missing id"/>
+                        <option id="discard" label="Discard"/>
+                    </radial_options>
+                </item>
+            </items>"#,
+        );
+        assert_eq!(
+            catalog.radial_options(1).to_vec(),
+            vec![
+                ItemRadialOption {
+                    id: "eat".to_string(),
+                    label: "Eat".to_string(),
+                },
+                ItemRadialOption {
+                    id: "discard".to_string(),
+                    label: "Discard".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn loads_weights_from_the_repository_item_catalog() {
         let path = discover_items_xml().expect("repository data/items.xml");
         let xml = std::fs::read_to_string(path).expect("read item catalog");
@@ -650,5 +1152,52 @@ mod tests {
         assert!(inventory_toggle_requested(&keys, false, false));
         assert!(!inventory_toggle_requested(&keys, true, false));
         assert!(inventory_toggle_requested(&keys, true, true));
+    }
+
+    #[test]
+    fn radial_menu_uses_x_only_on_foot_and_selects_an_occupied_slot() {
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyX);
+        assert!(radial_toggle_requested(&keys, false, false, true));
+        assert!(!radial_toggle_requested(&keys, true, false, true));
+        assert!(radial_toggle_requested(&keys, true, true, true));
+        assert!(!radial_toggle_requested(&keys, false, false, false));
+
+        let catalog = catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 1, 1).unwrap();
+        assert!(inventory.move_to_active(1, 0));
+        assert_eq!(initial_radial_slot(&inventory, 4), 0);
+        inventory.add(&catalog, 2, 1).unwrap();
+        assert!(inventory.move_to_active(2, 3));
+        assert_eq!(initial_radial_slot(&inventory, 3), 3);
+    }
+
+    #[test]
+    fn radial_segments_hit_top_slots_and_bottom_item_options() {
+        let center = egui::pos2(100.0, 100.0);
+        let point_at = |angle: f32, radius: f32| {
+            center + egui::vec2(angle.cos(), angle.sin()) * radius
+        };
+        assert_eq!(
+            radial_segment_at(center, point_at(PI + PI / 10.0, 150.0), 80.0, 220.0, 2),
+            Some(RadialSegment::ActiveSlot(0))
+        );
+        assert_eq!(
+            radial_segment_at(center, point_at(TAU - PI / 10.0, 150.0), 80.0, 220.0, 2),
+            Some(RadialSegment::ActiveSlot(4))
+        );
+        assert_eq!(
+            radial_segment_at(center, point_at(PI / 2.0, 150.0), 80.0, 220.0, 2),
+            Some(RadialSegment::ItemOption(1))
+        );
+        assert_eq!(
+            radial_segment_at(center, center, 80.0, 220.0, 2),
+            None
+        );
+        assert_eq!(
+            radial_segment_at(center, point_at(PI / 2.0, 150.0), 80.0, 220.0, 0),
+            None
+        );
     }
 }

@@ -100,13 +100,14 @@
   jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `E` enters
   a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
-  `B` opens Finances, and `I` opens Inventory.
+  `B` opens Finances, `I` opens Inventory, and `X` opens the on-foot Radial
+  Menu. `Esc` closes the Radial Menu.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
   The free vehicle view uses captured mouse look and slowly turns behind the
-  moving car. `Esc` frees the mouse first, then closes the editor, Finance,
-  Performance or Configuration menu, then quits. `T` regrows procedural land
+  moving car. `Esc` frees the mouse first, then closes any open menu (including
+  Inventory and the Radial Menu) before quitting. `T` regrows procedural land
   (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
 - Configuration (`F3`) currently has a Terrain category with session-only
@@ -135,6 +136,13 @@
   walking. One item at a time can be moved between storage and active slots.
   The inventory starts empty, and the catalogue simulates pickups until
   world item pickups are implemented. Inventory state lasts for the session.
+- Radial Menu: press `X` on foot for a centered, semi-transparent circle.
+  Five active-item segments fill the top half; the selected item's option
+  segments fill the bottom half. Options are listed in an item's
+  `<radial_options>` element in `data/items.xml` and
+  emit an `ItemRadialActionSelected` message for gameplay systems to handle;
+  no items currently define options. Opening the menu releases the mouse and
+  pauses walking.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /

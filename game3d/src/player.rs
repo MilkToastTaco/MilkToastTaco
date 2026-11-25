@@ -30,7 +30,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 
 use crate::editor::EditorState;
-use crate::inventory::InventoryMenu;
+use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::maps::TerrainHeights;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
@@ -333,16 +333,18 @@ fn update_camera_keyboard(mut contexts: EguiContexts, mut blocked: ResMut<Camera
 }
 
 // `C` changes the view for the current context without changing the other.
+#[allow(clippy::too_many_arguments)]
 fn toggle_camera_mode(
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
     blocked: Res<CameraKeyboardBlocked>,
+    radial: Res<RadialMenu>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<&Transform, With<Vehicle>>,
 ) {
-    if editor.open || blocked.0 || !keys.just_pressed(KeyCode::KeyC) {
+    if editor.open || radial.open || blocked.0 || !keys.just_pressed(KeyCode::KeyC) {
         return;
     }
     if let Some(vehicle) = driving.vehicle {
@@ -379,13 +381,14 @@ fn lock_cursor(
     mouse: Res<ButtonInput<MouseButton>>,
     editor: Res<EditorState>,
     inventory: Res<InventoryMenu>,
+    radial: Res<RadialMenu>,
     mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Ok(mut cursor) = cursors.single_mut() else {
         return;
     };
-    if editor.open || inventory.open {
+    if editor.open || inventory.open || radial.open {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
         return;
@@ -406,13 +409,14 @@ fn look_player(
     time: Res<Time>,
     mut motion: MessageReader<MouseMotion>,
     editor: Res<EditorState>,
+    radial: Res<RadialMenu>,
     driving: Res<Driving>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<LookAngles>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<(&Transform, &LinearVelocity), With<Vehicle>>,
 ) {
-    if editor.open {
+    if editor.open || radial.open {
         for _ in motion.read() {}
         return;
     }
@@ -524,6 +528,7 @@ fn move_player(
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
     editor: Res<EditorState>,
     inventory: Res<InventoryMenu>,
+    radial: Res<RadialMenu>,
     look: Res<LookAngles>,
     driving: Res<Driving>,
     mode: Res<CameraMode>,
@@ -535,7 +540,7 @@ fn move_player(
     >,
 ) {
     // Frozen while the editor or a vehicle owns movement.
-    if editor.open || inventory.open || driving.vehicle.is_some() {
+    if editor.open || inventory.open || radial.open || driving.vehicle.is_some() {
         return;
     }
     let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
@@ -759,6 +764,7 @@ mod tests {
             .init_resource::<VehicleCamera>()
             .init_resource::<CameraKeyboardBlocked>()
             .init_resource::<LookAngles>()
+            .init_resource::<RadialMenu>()
             .add_message::<MouseMotion>()
             .add_systems(Update, (toggle_camera_mode, look_player).chain());
         app.world_mut().spawn((
@@ -785,6 +791,10 @@ mod tests {
         press_camera_key(&mut app, KeyCode::KeyC);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
         app.world_mut().resource_mut::<CameraKeyboardBlocked>().0 = false;
+        app.world_mut().resource_mut::<RadialMenu>().open = true;
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
+        app.world_mut().resource_mut::<RadialMenu>().open = false;
         press_camera_key(&mut app, KeyCode::KeyC);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
 
@@ -962,6 +972,7 @@ mod tests {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<EditorState>()
         .init_resource::<InventoryMenu>()
+        .init_resource::<RadialMenu>()
         .init_resource::<LookAngles>()
         .init_resource::<Driving>()
         .init_resource::<CameraMode>()
@@ -1002,6 +1013,12 @@ mod tests {
         assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
         app.world_mut().resource_mut::<EditorState>().open = false;
         app.world_mut().resource_mut::<InventoryMenu>().open = true;
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
+        app.world_mut().resource_mut::<InventoryMenu>().open = false;
+        app.world_mut().resource_mut::<RadialMenu>().open = true;
         for _ in 0..10 {
             app.update();
         }
