@@ -97,6 +97,7 @@
 - [x] Add inventory system. The player carries up to 50kg using item weights from `data/items.xml`, with five active slots and an `I` menu for moving items between active slots and general storage.
 - [x] Add a Radial Menu. On foot, press `X` to open the centered, semi-transparent menu, choose one of the five active inventory slots, then use an item-defined option when available. Item actions can be extended through the item catalogue; none are configured yet.
 - [ ] Make the radial menu close if you click off of it.
+- [ ] Add a dedicated `game3d/` save system. Should be very expandable for when we add more systems and features, so they can easily save also. Should save to a `[game_save_name].sav`. The user should be able to save there game via the `F3` configuration menu. Provide a savegame name and click save (dosent allow special chars etc). And you can also Load games and it will show you all .sav files it has found. (Saves saved to `C:\Users\FunnyTom7777\AppData\Roaming\MilkToastTaco\saves3d\`)
 
 
 
