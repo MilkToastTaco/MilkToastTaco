@@ -1,15 +1,13 @@
-//! Player and company finance screens, plus the 3D game's loan calendar.
+//! Player and company finance screens, connected to the shared Game3D clock.
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::companies::CompanySystem;
-use crate::time_of_day::TimeOfDay;
+use crate::game_time::{clock_label, GameDateTime, GameTime};
 use crate::wallet::{Account, BankDef, CardKind, PaySource, Wallet};
 
 const PLAYER_OWNER: &str = "game3d:player_1";
-const DAYS_PER_MONTH: u64 = 30;
-const MONTHS_PER_YEAR: u64 = 12;
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
 enum FinancePage {
@@ -99,29 +97,7 @@ struct MenuStatus {
 }
 
 #[derive(Resource, Default)]
-struct FinanceCalendar {
-    elapsed_game_days: f64,
-    total_days: u64,
-    wallet_watermark: Option<u64>,
-}
-
-impl FinanceCalendar {
-    fn advance(&mut self, game_days: f64) {
-        if game_days.is_finite() && game_days > 0.0 {
-            self.elapsed_game_days = (self.elapsed_game_days + game_days).min(i64::MAX as f64);
-            self.total_days = self.elapsed_game_days.floor() as u64;
-        }
-    }
-
-    fn date(&self) -> (u64, u64, u64) {
-        let month_index = self.total_days / DAYS_PER_MONTH;
-        (
-            month_index / MONTHS_PER_YEAR + 1,
-            month_index % MONTHS_PER_YEAR + 1,
-            self.total_days % DAYS_PER_MONTH + 1,
-        )
-    }
-}
+struct FinanceWalletTimeWatermark(Option<u64>);
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FinancePlugin;
@@ -129,8 +105,8 @@ pub(crate) struct FinancePlugin;
 impl Plugin for FinancePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FinanceMenu>()
-            .init_resource::<FinanceCalendar>()
-            .add_systems(Update, advance_finance_calendar)
+            .init_resource::<FinanceWalletTimeWatermark>()
+            .add_systems(Update, sync_finance_wallet_time)
             .add_systems(
                 EguiPrimaryContextPass,
                 (toggle_finance_menu, finance_menu).chain(),
@@ -138,43 +114,33 @@ impl Plugin for FinancePlugin {
     }
 }
 
-fn advance_finance_calendar(
-    time: Res<Time>,
-    clock: Res<TimeOfDay>,
-    mut calendar: ResMut<FinanceCalendar>,
+fn sync_finance_wallet_time(
+    game_time: Res<GameTime>,
+    mut watermark: ResMut<FinanceWalletTimeWatermark>,
     mut wallet: ResMut<Wallet>,
 ) {
-    if clock.running {
-        calendar.advance(game_days_for_tick(
-            time.delta_secs(),
-            clock.day_length_seconds,
-        ));
-    }
-
-    if calendar.wallet_watermark == Some(calendar.total_days) {
-        return;
-    }
-    let (year, month, _) = calendar.date();
-    let payload = serde_json::json!({
-        "total_days": calendar.total_days,
-        "year": year,
-        "month": month,
-    });
-    wallet
-        .system_mut()
-        .handle_bus_event("game.time_tick", &payload);
-    calendar.wallet_watermark = Some(calendar.total_days);
+    sync_wallet_time(&game_time, &mut watermark, &mut wallet);
 }
 
-fn game_days_for_tick(delta_seconds: f32, day_length_seconds: f32) -> f64 {
-    if !delta_seconds.is_finite()
-        || delta_seconds <= 0.0
-        || !day_length_seconds.is_finite()
-        || day_length_seconds <= 0.0
-    {
-        return 0.0;
+fn sync_wallet_time(
+    game_time: &GameTime,
+    watermark: &mut FinanceWalletTimeWatermark,
+    wallet: &mut Wallet,
+) -> Option<crate::wallet::TimeReport> {
+    if watermark.0 == Some(game_time.total_days) {
+        return None;
     }
-    f64::from(delta_seconds) / f64::from(day_length_seconds)
+    let date_time = game_time.date_time();
+    let payload = serde_json::json!({
+        "total_days": game_time.total_days,
+        "year": date_time.year.min(i32::MAX as u64) as i32,
+        "month": date_time.month,
+    });
+    let report = wallet
+        .system_mut()
+        .handle_bus_event("game.time_tick", &payload);
+    watermark.0 = Some(game_time.total_days);
+    Some(report)
 }
 
 fn toggle_finance_menu(
@@ -200,7 +166,7 @@ fn finance_menu(
     mut menu: ResMut<FinanceMenu>,
     mut wallet: ResMut<Wallet>,
     mut companies: ResMut<CompanySystem>,
-    calendar: Res<FinanceCalendar>,
+    game_time: Res<GameTime>,
 ) {
     if !menu.open {
         return;
@@ -216,12 +182,14 @@ fn finance_menu(
         .default_height(560.0)
         .open(&mut open)
         .show(ctx, |ui| {
-            let (year, month, day) = calendar.date();
+            let date_time = game_time.date_time();
             ui.label(format!(
-                "Player 1  |  Wallet cash: ${:.2}  |  Game date: {year}/{month:02}/{day:02}",
-                wallet.balance(PLAYER_OWNER)
+                "Player 1  |  Wallet cash: ${:.2}  |  {}  {}",
+                wallet.balance(PLAYER_OWNER),
+                date_time.date_label(),
+                clock_label(game_time.hours)
             ));
-            ui.weak("Finances currently last for this session only.");
+            ui.weak("Personal and company finances are stored in named saves.");
             let previous_panel = (menu.page, menu.personal_panel, menu.company_panel);
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut menu.page, FinancePage::Personal, "Personal");
@@ -286,7 +254,7 @@ fn finance_menu(
                         personal_finances_ui(ui, &mut menu, &mut wallet, &banks)
                     }
                     FinancePage::Companies => {
-                        company_finances_ui(ui, &mut menu, &mut wallet, &mut companies)
+                        company_finances_ui(ui, &mut menu, &mut wallet, &mut companies, date_time)
                     }
                 });
         });
@@ -570,6 +538,7 @@ fn company_finances_ui(
     menu: &mut FinanceMenu,
     wallet: &mut Wallet,
     companies: &mut CompanySystem,
+    timestamp: GameDateTime,
 ) {
     let owned = companies.companies_for(PLAYER_OWNER);
     if menu.company_panel == CompanyPanel::Start {
@@ -595,12 +564,13 @@ fn company_finances_ui(
         }
         account_selector(ui, "Startup account", &mut menu.company_account, &accounts);
         if ui.button("Register company").clicked() {
-            match companies.create_company(
+            match companies.create_company_at(
                 wallet,
                 PLAYER_OWNER,
                 &menu.company_account,
                 &menu.company_name,
                 menu.company_starting_investment,
+                timestamp,
             ) {
                 Ok(company) => {
                     menu.selected_company = company.id;
@@ -662,12 +632,19 @@ fn company_finances_ui(
         egui::Grid::new(("mtt_company_history", &company.id))
             .striped(true)
             .show(ui, |ui| {
+                ui.strong("Date and time");
                 ui.strong("Type");
                 ui.strong("Details");
                 ui.strong("Amount");
                 ui.strong("Balance after");
                 ui.end_row();
                 for transaction in history {
+                    ui.label(
+                        transaction.timestamp.map_or_else(
+                            || "Unknown".to_string(),
+                            |timestamp| timestamp.to_string(),
+                        ),
+                    );
                     ui.label(&transaction.category);
                     ui.label(&transaction.description);
                     if transaction.amount >= 0.0 {
@@ -705,12 +682,13 @@ fn company_finances_ui(
             .prefix("$"),
     );
     if ui.button("Invest in company").clicked() {
-        match companies.invest(
+        match companies.invest_at(
             wallet,
             PLAYER_OWNER,
             &company.id,
             &menu.company_account,
             menu.company_investment,
+            timestamp,
         ) {
             Ok(balance) => set_success(menu, format!("Company balance is now ${balance:.2}.")),
             Err(error) => set_error(menu, error),
@@ -725,7 +703,13 @@ fn company_finances_ui(
             .prefix("$"),
     );
     if ui.button("Withdraw").clicked() {
-        match companies.withdraw(wallet, PLAYER_OWNER, &company.id, menu.company_withdrawal) {
+        match companies.withdraw_at(
+            wallet,
+            PLAYER_OWNER,
+            &company.id,
+            menu.company_withdrawal,
+            timestamp,
+        ) {
             Ok(balance) => set_success(menu, format!("Company balance is now ${balance:.2}.")),
             Err(error) => set_error(menu, error),
         }
@@ -830,30 +814,20 @@ mod tests {
     }
 
     #[test]
-    fn finance_calendar_uses_thirty_day_months() {
-        let mut calendar = FinanceCalendar::default();
-        calendar.advance(29.5);
-        assert_eq!(calendar.date(), (1, 1, 30));
+    fn shared_calendar_ticks_wallet_once_per_day_with_date_boundaries() {
+        let mut wallet = Wallet::default();
+        let mut game_time = GameTime::default();
+        let mut watermark = FinanceWalletTimeWatermark::default();
 
-        calendar.advance(0.5);
-        assert_eq!(calendar.date(), (1, 2, 1));
+        let first = sync_wallet_time(&game_time, &mut watermark, &mut wallet).unwrap();
+        assert_eq!(first.days, 0);
+        assert!(sync_wallet_time(&game_time, &mut watermark, &mut wallet).is_none());
 
-        calendar.advance(330.0);
-        assert_eq!(calendar.date(), (2, 1, 1));
-    }
-
-    #[test]
-    fn finance_calendar_ignores_invalid_elapsed_time() {
-        let mut calendar = FinanceCalendar::default();
-        calendar.advance(f64::NAN);
-        calendar.advance(-1.0);
-        assert_eq!(calendar.date(), (1, 1, 1));
-    }
-
-    #[test]
-    fn world_day_length_maps_to_one_finance_day() {
-        assert_eq!(game_days_for_tick(360.0, 360.0), 1.0);
-        assert_eq!(game_days_for_tick(1.0, 0.0), 0.0);
+        game_time.total_days = 30;
+        let next_month = sync_wallet_time(&game_time, &mut watermark, &mut wallet).unwrap();
+        assert_eq!(next_month.days, 30);
+        assert_eq!(next_month.months, 1);
+        assert!(sync_wallet_time(&game_time, &mut watermark, &mut wallet).is_none());
     }
 
     #[test]

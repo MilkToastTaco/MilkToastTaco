@@ -568,20 +568,21 @@ impl Plugin for SaveSystemPlugin {
 
 fn save_time(world: &World) -> Result<Value, String> {
     let clock = world
-        .get_resource::<crate::time_of_day::TimeOfDay>()
+        .get_resource::<crate::game_time::GameTime>()
         .ok_or_else(|| "world clock is not initialized".to_string())?;
     Ok(serde_json::json!({
         "hours": clock.hours,
         "running": clock.running,
         "day_length_seconds": clock.day_length_seconds,
+        "total_days": clock.total_days,
     }))
 }
 
 fn load_time(world: &mut World, state: &Value) -> Result<(), String> {
     let mut clock = world
-        .get_resource_mut::<crate::time_of_day::TimeOfDay>()
+        .get_resource_mut::<crate::game_time::GameTime>()
         .ok_or_else(|| "world clock is not initialized".to_string())?;
-    crate::time_of_day::normalize_saved_clock(&mut clock, state);
+    crate::game_time::normalize_saved_time(&mut clock, state);
     Ok(())
 }
 
@@ -669,6 +670,7 @@ fn process_save_operation(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game_time::GameTime;
 
     #[derive(Resource, Default)]
     struct Counter(i64);
@@ -701,6 +703,30 @@ mod tests {
             )
             .unwrap();
         registry
+    }
+
+    #[test]
+    fn time_provider_round_trips_calendar_and_loads_legacy_clock_state() {
+        let mut world = World::new();
+        world.insert_resource(GameTime {
+            hours: 18.5,
+            running: false,
+            day_length_seconds: 900.0,
+            total_days: 391,
+        });
+
+        let saved = save_time(&world).unwrap();
+        assert_eq!(saved["total_days"], 391);
+        world.resource_mut::<GameTime>().total_days = 0;
+        load_time(&mut world, &saved).unwrap();
+        assert_eq!(world.resource::<GameTime>().total_days, 391);
+
+        load_time(&mut world, &serde_json::json!({"hours": 8.0})).unwrap();
+        assert_eq!(world.resource::<GameTime>().total_days, 0);
+        assert_eq!(
+            world.resource::<GameTime>().date_time().date_label(),
+            "Year 1, Month 1, Day 1"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Physically based atmosphere, moving sun, and the in-game lighting panel.
 //!
-//! The visual systems consume the independent [`crate::time_of_day::TimeOfDay`]
+//! The visual systems consume the independent [`crate::game_time::GameTime`]
 //! resource; the clock itself has no dependency on this module.
 
 use bevy::camera::Exposure;
@@ -12,7 +12,7 @@ use bevy::pbr::AtmosphereSettings;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
-use crate::time_of_day::{clock_label, TimeOfDay};
+use crate::game_time::{clock_label, GameTime};
 
 const SUNRISE_HOUR: f32 = 6.0;
 const DAYLIGHT_AMBIENT: f32 = 450.0;
@@ -68,7 +68,7 @@ fn setup_atmosphere(
 // The sun makes one circuit every 24 game hours. Its direct light fades
 // smoothly through dawn and dusk while the ambient fill remains at night.
 fn update_sun_and_ambient(
-    clock: Res<TimeOfDay>,
+    clock: Res<GameTime>,
     mut suns: Query<(&mut Transform, &mut DirectionalLight), With<DaylightSun>>,
     mut ambient: ResMut<GlobalAmbientLight>,
 ) {
@@ -114,7 +114,7 @@ fn toggle_lighting_panel(
 fn lighting_panel(
     mut contexts: EguiContexts,
     mut panel: ResMut<LightingPanel>,
-    mut clock: ResMut<TimeOfDay>,
+    mut clock: ResMut<GameTime>,
 ) {
     if !panel.open {
         return;

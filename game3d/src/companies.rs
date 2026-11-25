@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use bevy::prelude::*;
 use serde_json::Value;
 
+use crate::game_time::GameDateTime;
 use crate::wallet::Wallet;
 
 const DEFAULT_REGISTRATION_FEE: f64 = 500.0;
@@ -34,6 +35,7 @@ pub(crate) struct CompanyTransaction {
     /// Positive amounts add company funds; negative amounts remove them.
     pub(crate) amount: f64,
     pub(crate) balance_after: f64,
+    pub(crate) timestamp: Option<GameDateTime>,
 }
 
 #[derive(Resource)]
@@ -76,6 +78,7 @@ impl CompanySystem {
                 "description": transaction.description,
                 "amount": transaction.amount,
                 "balance_after": transaction.balance_after,
+                "timestamp": transaction.timestamp.map(GameDateTime::to_value),
             })).collect::<Vec<_>>(),
         })
     }
@@ -186,12 +189,28 @@ impl CompanySystem {
                         );
                         continue;
                     }
+                    let timestamp = row
+                        .get("timestamp")
+                        .filter(|value| !value.is_null())
+                        .and_then(GameDateTime::from_value);
+                    if row
+                        .get("timestamp")
+                        .is_some_and(|value| !value.is_null() && timestamp.is_none())
+                    {
+                        crate::logging::warning(
+                            "companies",
+                            &format!(
+                                "save contains an invalid timestamp for company '{company_id}' history, keeping it unknown"
+                            ),
+                        );
+                    }
                     history.push(CompanyTransaction {
                         company_id: company_id.to_string(),
                         category: category.to_string(),
                         description: description.to_string(),
                         amount,
                         balance_after,
+                        timestamp,
                     });
                 }
             } else {
@@ -249,6 +268,7 @@ impl CompanySystem {
         description: &str,
         amount: f64,
         balance_after: f64,
+        timestamp: Option<GameDateTime>,
     ) {
         self.history.push(CompanyTransaction {
             company_id: company_id.to_string(),
@@ -256,6 +276,7 @@ impl CompanySystem {
             description: description.to_string(),
             amount,
             balance_after,
+            timestamp,
         });
     }
 
@@ -274,6 +295,45 @@ impl CompanySystem {
         account_id: &str,
         name: &str,
         initial_investment: f64,
+    ) -> Result<Company, String> {
+        self.create_company_with_timestamp(
+            wallet,
+            owner,
+            account_id,
+            name,
+            initial_investment,
+            None,
+        )
+    }
+
+    /// Register a company and timestamp its opening investment.
+    pub fn create_company_at(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        account_id: &str,
+        name: &str,
+        initial_investment: f64,
+        timestamp: GameDateTime,
+    ) -> Result<Company, String> {
+        self.create_company_with_timestamp(
+            wallet,
+            owner,
+            account_id,
+            name,
+            initial_investment,
+            Some(timestamp),
+        )
+    }
+
+    fn create_company_with_timestamp(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        account_id: &str,
+        name: &str,
+        initial_investment: f64,
+        timestamp: Option<GameDateTime>,
     ) -> Result<Company, String> {
         let name = validate_name(name)?;
         if owner.trim().is_empty() {
@@ -324,6 +384,7 @@ impl CompanySystem {
                 "Initial company investment",
                 initial_investment,
                 wallet.balance(&company_wallet),
+                timestamp,
             );
         }
 
@@ -341,6 +402,38 @@ impl CompanySystem {
         account_id: &str,
         amount: f64,
     ) -> Result<f64, String> {
+        self.invest_with_timestamp(wallet, owner, company_id, account_id, amount, None)
+    }
+
+    /// Add personal capital to a company and timestamp the investment.
+    pub fn invest_at(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        account_id: &str,
+        amount: f64,
+        timestamp: GameDateTime,
+    ) -> Result<f64, String> {
+        self.invest_with_timestamp(
+            wallet,
+            owner,
+            company_id,
+            account_id,
+            amount,
+            Some(timestamp),
+        )
+    }
+
+    fn invest_with_timestamp(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        account_id: &str,
+        amount: f64,
+        timestamp: Option<GameDateTime>,
+    ) -> Result<f64, String> {
         validate_money(amount, false)?;
         let company = self.owned_company(owner, company_id)?;
         let company_wallet = company.wallet_owner();
@@ -356,6 +449,7 @@ impl CompanySystem {
             "Owner investment",
             amount,
             balance,
+            timestamp,
         );
         Ok(balance)
     }
@@ -367,6 +461,29 @@ impl CompanySystem {
         owner: &str,
         company_id: &str,
         amount: f64,
+    ) -> Result<f64, String> {
+        self.withdraw_with_timestamp(wallet, owner, company_id, amount, None)
+    }
+
+    /// Withdraw company cash and timestamp the transaction.
+    pub fn withdraw_at(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        amount: f64,
+        timestamp: GameDateTime,
+    ) -> Result<f64, String> {
+        self.withdraw_with_timestamp(wallet, owner, company_id, amount, Some(timestamp))
+    }
+
+    fn withdraw_with_timestamp(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        amount: f64,
+        timestamp: Option<GameDateTime>,
     ) -> Result<f64, String> {
         validate_money(amount, false)?;
         let company = self.owned_company(owner, company_id)?;
@@ -390,6 +507,7 @@ impl CompanySystem {
             "Transferred to owner's wallet",
             -amount,
             new_balance,
+            timestamp,
         );
         Ok(new_balance)
     }
@@ -621,14 +739,29 @@ mod tests {
         let owner = "game3d:player_1";
         let (mut wallet, account_id) = funded_wallet(owner, 3_000.0);
         let mut companies = CompanySystem::default();
+        let timestamp = GameDateTime {
+            year: 2,
+            month: 3,
+            day: 4,
+            hour: 5,
+            minute: 6,
+            second: 7,
+        };
         let company = companies
-            .create_company(&mut wallet, owner, &account_id, "Acme", 500.0)
+            .create_company_at(&mut wallet, owner, &account_id, "Acme", 500.0, timestamp)
             .unwrap();
         companies
-            .invest(&mut wallet, owner, &company.id, &account_id, 300.0)
+            .invest_at(
+                &mut wallet,
+                owner,
+                &company.id,
+                &account_id,
+                300.0,
+                timestamp,
+            )
             .unwrap();
         companies
-            .withdraw(&mut wallet, owner, &company.id, 200.0)
+            .withdraw_at(&mut wallet, owner, &company.id, 200.0, timestamp)
             .unwrap();
 
         let history = companies.history_for(&company.id);
@@ -639,6 +772,9 @@ mod tests {
         assert_eq!(history[1].category, "Investment");
         assert_eq!(history[1].amount, 300.0);
         assert_eq!(history[2].category, "Opening investment");
+        assert!(history
+            .iter()
+            .all(|transaction| transaction.timestamp == Some(timestamp)));
 
         let saved_history: Vec<CompanyTransaction> = history.into_iter().cloned().collect();
         let saved = companies.save_state();
@@ -669,6 +805,29 @@ mod tests {
         companies.load_state(&state).unwrap();
 
         assert!(companies.history_for("company_000001").is_empty());
+    }
+
+    #[test]
+    fn older_company_history_without_timestamps_loads_as_unknown() {
+        let state = serde_json::json!({
+            "companies": [{
+                "id": "company_000001",
+                "name": "Acme",
+                "owner": "game3d:player_1",
+            }],
+            "history": [{
+                "company_id": "company_000001",
+                "category": "Investment",
+                "description": "Owner investment",
+                "amount": 100.0,
+                "balance_after": 100.0,
+            }],
+        });
+        let mut companies = CompanySystem::default();
+
+        companies.load_state(&state).unwrap();
+
+        assert_eq!(companies.history_for("company_000001")[0].timestamp, None);
     }
 
     #[test]

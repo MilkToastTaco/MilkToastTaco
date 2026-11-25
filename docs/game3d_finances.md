@@ -19,11 +19,12 @@ interest and membership fee. Credit payments cannot exceed the debt owed.
 Personal loans use the shared bank-wallet engine. The menu displays the
 outstanding amount and minimum payment, lets the player borrow up to each
 bank's limit, and supports repayments from wallet cash or a debit account.
-Monthly interest, fees and missed-payment rules advance with the Game3D clock.
-The finance calendar starts at year 1, month 1, day 1 and uses 30-day months
-and 12-month years. Pausing the world clock pauses finance time; changing the
-displayed hour does not skip finance days. The loan panel explains APR,
-minimum payments and the consequences of missed payments.
+Monthly interest, fees and missed-payment rules advance with the shared
+Game3D clock. Its calendar starts at year 1, month 1, day 1 and uses 30-day
+months and 12-month years. Pausing the world clock pauses finance time;
+changing the displayed hour does not skip finance days. The finance window
+shows the same date and time used by the sky and saved games. The loan panel
+explains APR, minimum payments and the consequences of missed payments.
 
 ## Companies
 
@@ -32,7 +33,9 @@ It lists the player's companies, shows each separate company balance, and
 supports additional bank-funded investment or withdrawal of available cash to
 the player's wallet. The History panel lists company balance changes newest
 first, including opening investments, later investments and withdrawals, with
-the resulting balance. Company history is saved with the company records.
+the resulting balance and in-game date/time. Entries from older saves that
+predate timestamps display an unknown date. Company history is saved with the
+company records.
 Company loans are not available yet. The registration fee is read from
 `data/company_system.xml`.
 

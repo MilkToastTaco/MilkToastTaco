@@ -10,7 +10,7 @@
 //! [`run`] composes everything for the thin `src/main.rs` binary entry.
 //!
 //! The window combines [`terrain`] (heightmap hills), [`player`] (a WASD
-//! walker and follow camera), [`time_of_day`] (the independent world clock),
+//! walker and follow camera), [`game_time`] (the shared calendar and clock),
 //! [`sky`] (atmosphere and sunlight), and [`maps`] (authored worlds).
 //! [`editor`] opens an in-game sculpt panel over the top of it all.
 
@@ -24,13 +24,13 @@ use std::path::{Path, PathBuf};
 use configuration::{ConfigurationMenu, ConfigurationPlugin};
 use editor::{EditorPlugin, EditorState};
 use finance_menu::{FinanceMenu, FinancePlugin};
+use game_time::GameTimePlugin;
 use inventory::InventoryPlugin;
 use maps::MapsPlugin;
 use player::PlayerPlugin;
 use save_system::SaveSystemPlugin;
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
-use time_of_day::TimeOfDayPlugin;
 use vehicle::VehiclePlugin;
 use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
@@ -43,6 +43,7 @@ pub mod companies;
 mod configuration;
 pub mod editor;
 mod finance_menu;
+pub mod game_time;
 pub mod inventory;
 pub mod logging;
 pub mod maps;
@@ -222,7 +223,7 @@ pub fn run() {
             SaveSystemPlugin,
             ConfigurationPlugin,
             performance::PerformancePlugin,
-            TimeOfDayPlugin,
+            GameTimePlugin,
             SkyPlugin,
         ))
         .add_plugins((
