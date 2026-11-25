@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use serde_json::Value;
 pub use mtt_game::gameplay::bank_wallet_system::bank_wallet_cards::{BankCard, CardKind};
 pub use mtt_game::gameplay::bank_wallet_system::bank_wallet_defs::{
     BankDef, BankDefs, InterestSchedule,
@@ -100,6 +101,21 @@ impl Plugin for WalletPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Wallet>();
     }
+}
+
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    world
+        .get_resource::<Wallet>()
+        .map(|wallet| wallet.system().save_state())
+        .ok_or_else(|| "wallet is not initialized".to_string())
+}
+
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    let mut wallet = world
+        .get_resource_mut::<Wallet>()
+        .ok_or_else(|| "wallet is not initialized".to_string())?;
+    wallet.system_mut().load_state(state);
+    Ok(())
 }
 
 #[cfg(test)]

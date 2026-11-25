@@ -28,6 +28,7 @@ use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
+use serde_json::Value;
 
 use crate::editor::EditorState;
 use crate::inventory::{InventoryMenu, RadialMenu};
@@ -141,6 +142,122 @@ impl Default for LookAngles {
     fn default() -> Self {
         Self { yaw: 0.0, pitch: 0.0 }
     }
+}
+
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    let player = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<Player>().map(|_| entity.id()))
+        .ok_or_else(|| "player is not spawned".to_string())?;
+    let transform = world
+        .get::<Transform>(player)
+        .ok_or_else(|| "player has no transform".to_string())?;
+    let heading = world
+        .get::<PlayerHeading>(player)
+        .ok_or_else(|| "player has no heading".to_string())?;
+    let velocity = world
+        .get::<PlayerVelocity>(player)
+        .ok_or_else(|| "player has no velocity".to_string())?;
+    let look = world
+        .get_resource::<LookAngles>()
+        .ok_or_else(|| "player look state is not initialized".to_string())?;
+    let camera_mode = world
+        .get_resource::<CameraMode>()
+        .ok_or_else(|| "camera mode is not initialized".to_string())?;
+    Ok(serde_json::json!({
+        "position": [transform.translation.x, transform.translation.y, transform.translation.z],
+        "heading": heading.0,
+        "velocity": [velocity.0.x, velocity.0.y, velocity.0.z],
+        "look_yaw": look.yaw,
+        "look_pitch": look.pitch,
+        "camera_mode": match camera_mode {
+            CameraMode::First => "first",
+            CameraMode::Third => "third",
+        },
+    }))
+}
+
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    let player = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<Player>().map(|_| entity.id()))
+        .ok_or_else(|| "player is not spawned".to_string())?;
+    let position = saved_vec3(state, "position")?;
+    let velocity = saved_vec3(state, "velocity")?;
+    let heading = state
+        .get("heading")
+        .and_then(Value::as_f64)
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| "saved player heading is invalid".to_string())?
+        .rem_euclid(TAU);
+    let camera_mode = match state.get("camera_mode").and_then(Value::as_str) {
+        Some("first") => Some(CameraMode::First),
+        Some("third") => Some(CameraMode::Third),
+        Some(mode) => return Err(format!("unknown saved camera mode '{mode}'")),
+        None => None,
+    };
+    if world.get::<Transform>(player).is_none()
+        || world.get::<PlayerHeading>(player).is_none()
+        || world.get::<PlayerVelocity>(player).is_none()
+    {
+        return Err("player is missing required movement components".to_string());
+    }
+
+    let Some(mut transform) = world.get_mut::<Transform>(player) else {
+        return Err("player has no transform".to_string());
+    };
+    transform.translation = position;
+    transform.rotation = Quat::from_rotation_y(heading);
+    let Some(mut player_heading) = world.get_mut::<PlayerHeading>(player) else {
+        return Err("player has no heading".to_string());
+    };
+    player_heading.0 = heading;
+    let Some(mut player_velocity) = world.get_mut::<PlayerVelocity>(player) else {
+        return Err("player has no velocity".to_string());
+    };
+    player_velocity.0 = velocity;
+
+    let look_yaw = state
+        .get("look_yaw")
+        .and_then(Value::as_f64)
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite())
+        .unwrap_or(heading);
+    let look_pitch = state
+        .get("look_pitch")
+        .and_then(Value::as_f64)
+        .map(|value| value as f32)
+        .filter(|value| value.is_finite())
+        .unwrap_or_default()
+        .clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    if let Some(mut look) = world.get_resource_mut::<LookAngles>() {
+        look.yaw = look_yaw.rem_euclid(TAU);
+        look.pitch = look_pitch;
+    }
+    if let (Some(mode), Some(mut current_mode)) =
+        (camera_mode, world.get_resource_mut::<CameraMode>())
+    {
+        *current_mode = mode;
+    }
+    Ok(())
+}
+
+fn saved_vec3(state: &Value, key: &str) -> Result<Vec3, String> {
+    let values = state
+        .get(key)
+        .and_then(Value::as_array)
+        .filter(|values| values.len() == 3)
+        .ok_or_else(|| format!("saved player {key} is invalid"))?;
+    let mut components = [0.0; 3];
+    for (index, value) in values.iter().enumerate() {
+        components[index] = value
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("saved player {key} is invalid"))?;
+    }
+    Ok(Vec3::from_array(components))
 }
 
 /// Read the WASD/arrows wish direction (x = strafe, y = forward/back).
@@ -780,6 +897,37 @@ mod tests {
         keys.press(key);
         app.update();
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+    }
+
+    #[test]
+    fn player_save_round_trip_restores_position_motion_and_camera() {
+        let mut world = World::new();
+        world.insert_resource(LookAngles { yaw: 1.2, pitch: 0.3 });
+        world.insert_resource(CameraMode::Third);
+        let player = world
+            .spawn((
+                Player,
+                Transform::from_xyz(3.0, 4.0, 5.0),
+                PlayerHeading(0.7),
+                PlayerVelocity(Vec3::new(1.0, 2.0, 3.0)),
+            ))
+            .id();
+        let saved = save_state(&world).unwrap();
+
+        world.get_mut::<Transform>(player).unwrap().translation = Vec3::ZERO;
+        world.get_mut::<PlayerVelocity>(player).unwrap().0 = Vec3::ZERO;
+        world.insert_resource(CameraMode::First);
+        load_state(&mut world, &saved).unwrap();
+
+        assert_eq!(
+            world.get::<Transform>(player).unwrap().translation,
+            Vec3::new(3.0, 4.0, 5.0)
+        );
+        assert_eq!(
+            world.get::<PlayerVelocity>(player).unwrap().0,
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        assert_eq!(*world.resource::<CameraMode>(), CameraMode::Third);
     }
 
     #[test]

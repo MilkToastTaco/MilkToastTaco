@@ -6,6 +6,7 @@ use std::fs;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts};
+use serde_json::Value;
 
 use crate::editor::EditorState;
 use crate::maps::{find_maps_dir, TerrainHeights};
@@ -155,6 +156,135 @@ pub struct VehicleState {
     pub(crate) grip: [f32; 4],
     steering: f32,
     pub(crate) contacts: [Option<WheelContact>; 4],
+}
+
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    let vehicle = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<Vehicle>().map(|_| entity.id()))
+        .ok_or_else(|| "vehicle is not spawned".to_string())?;
+    let transform = world
+        .get::<Transform>(vehicle)
+        .ok_or_else(|| "vehicle has no transform".to_string())?;
+    let linear = world
+        .get::<LinearVelocity>(vehicle)
+        .ok_or_else(|| "vehicle has no linear velocity".to_string())?;
+    let angular = world
+        .get::<AngularVelocity>(vehicle)
+        .ok_or_else(|| "vehicle has no angular velocity".to_string())?;
+    let driving = world
+        .get_resource::<Driving>()
+        .ok_or_else(|| "vehicle driving state is not initialized".to_string())?;
+    Ok(serde_json::json!({
+        "position": transform.translation.to_array(),
+        "rotation": transform.rotation.to_array(),
+        "linear_velocity": linear.0.to_array(),
+        "angular_velocity": angular.0.to_array(),
+        "driving": driving.vehicle == Some(vehicle),
+    }))
+}
+
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    let position = saved_vec3(state, "position")?;
+    let linear_velocity = saved_vec3(state, "linear_velocity")?;
+    let angular_velocity = saved_vec3(state, "angular_velocity")?;
+    let rotation_values = state
+        .get("rotation")
+        .and_then(Value::as_array)
+        .filter(|values| values.len() == 4)
+        .ok_or_else(|| "saved vehicle rotation is invalid".to_string())?;
+    let mut rotation = [0.0; 4];
+    for (index, value) in rotation_values.iter().enumerate() {
+        rotation[index] = value
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| "saved vehicle rotation is invalid".to_string())?;
+    }
+    let rotation = Quat::from_array(rotation);
+    if rotation.length_squared() < 1e-8 {
+        return Err("saved vehicle rotation is invalid".to_string());
+    }
+    let rotation = rotation.normalize();
+    let is_driving = state
+        .get("driving")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let vehicle = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<Vehicle>().map(|_| entity.id()))
+        .ok_or_else(|| "vehicle is not spawned".to_string())?;
+    if world.get::<Transform>(vehicle).is_none()
+        || world.get::<LinearVelocity>(vehicle).is_none()
+        || world.get::<AngularVelocity>(vehicle).is_none()
+        || world.get::<VehicleState>(vehicle).is_none()
+    {
+        return Err("vehicle is missing required physics components".to_string());
+    }
+
+    let Some(mut transform) = world.get_mut::<Transform>(vehicle) else {
+        return Err("vehicle has no transform".to_string());
+    };
+    transform.translation = position;
+    transform.rotation = rotation;
+    let Some(mut velocity) = world.get_mut::<LinearVelocity>(vehicle) else {
+        return Err("vehicle has no linear velocity".to_string());
+    };
+    velocity.0 = linear_velocity;
+    let Some(mut velocity) = world.get_mut::<AngularVelocity>(vehicle) else {
+        return Err("vehicle has no angular velocity".to_string());
+    };
+    velocity.0 = angular_velocity;
+    {
+        let Some(mut vehicle_state) = world.get_mut::<VehicleState>(vehicle) else {
+            return Err("vehicle has no runtime state".to_string());
+        };
+        vehicle_state.yaw = rotation.to_euler(EulerRot::YXZ).0;
+        vehicle_state.speed = linear_velocity.dot(rotation * -Vec3::Z);
+        vehicle_state.wheel_spin = [0.0; 4];
+        vehicle_state.wheel_slip = [0.0; 4];
+        vehicle_state.contacts = [None; 4];
+        vehicle_state.grip = [1.0; 4];
+        vehicle_state.steering = 0.0;
+    }
+    world.entity_mut(vehicle).insert(if is_driving {
+        RigidBody::Dynamic
+    } else {
+        RigidBody::Static
+    });
+    if let Some(mut driving) = world.get_resource_mut::<Driving>() {
+        driving.vehicle = is_driving.then_some(vehicle);
+        driving.interaction_handled = false;
+    }
+    let player = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<Player>().map(|_| entity.id()));
+    if let Some(player) = player {
+        let mut entity = world.entity_mut(player);
+        if is_driving {
+            entity.insert(ColliderDisabled);
+        } else {
+            entity.remove::<ColliderDisabled>();
+        }
+    }
+    Ok(())
+}
+
+fn saved_vec3(state: &Value, key: &str) -> Result<Vec3, String> {
+    let values = state
+        .get(key)
+        .and_then(Value::as_array)
+        .filter(|values| values.len() == 3)
+        .ok_or_else(|| format!("saved vehicle {key} is invalid"))?;
+    let mut components = [0.0; 3];
+    for (index, value) in values.iter().enumerate() {
+        components[index] = value
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("saved vehicle {key} is invalid"))?;
+    }
+    Ok(Vec3::from_array(components))
 }
 
 #[derive(Clone, Copy)]
@@ -838,6 +968,51 @@ mod tests {
         app.finish();
         app.cleanup();
         (app, entity)
+    }
+
+    #[test]
+    fn vehicle_save_round_trip_restores_transform_motion_and_occupancy() {
+        let mut world = World::new();
+        let vehicle = world
+            .spawn((
+                Vehicle,
+                VehicleState {
+                    yaw: 0.0,
+                    speed: 0.0,
+                    wheel_lengths: [REST_HEIGHT; 4],
+                    wheel_spin: [0.0; 4],
+                    wheel_slip: [0.0; 4],
+                    grip: [1.0; 4],
+                    contacts: [None; 4],
+                    steering: 0.0,
+                },
+                Transform::from_xyz(2.0, 3.0, 4.0),
+                RigidBody::Dynamic,
+                LinearVelocity(Vec3::new(5.0, 0.0, 0.0)),
+                AngularVelocity(Vec3::new(0.0, 0.0, 0.5)),
+            ))
+            .id();
+        world.insert_resource(Driving {
+            vehicle: Some(vehicle),
+            interaction_handled: false,
+        });
+        let saved = save_state(&world).unwrap();
+        world.get_mut::<Transform>(vehicle).unwrap().translation = Vec3::ZERO;
+        world.get_mut::<LinearVelocity>(vehicle).unwrap().0 = Vec3::ZERO;
+        world.resource_mut::<Driving>().vehicle = None;
+
+        load_state(&mut world, &saved).unwrap();
+
+        assert_eq!(
+            world.get::<Transform>(vehicle).unwrap().translation,
+            Vec3::new(2.0, 3.0, 4.0)
+        );
+        assert_eq!(
+            world.get::<LinearVelocity>(vehicle).unwrap().0,
+            Vec3::new(5.0, 0.0, 0.0)
+        );
+        assert_eq!(world.resource::<Driving>().vehicle, Some(vehicle));
+        assert_eq!(*world.get::<RigidBody>(vehicle).unwrap(), RigidBody::Dynamic);
     }
 
     fn frames(app: &mut App, count: usize) {

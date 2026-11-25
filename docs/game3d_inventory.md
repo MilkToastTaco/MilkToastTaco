@@ -12,8 +12,8 @@ slot, then use **Activate 1** to move an item from general storage into it.
 An active slot can stack matching items, but cannot hold a different item
 until emptied.
 
-Inventory contents and active slots are session-only because Game3D does not
-yet have profile saves.
+Inventory contents and active slots are included in Game3D named saves. Open
+Configuration with `F3`, choose **Save Games**, and save or load a game.
 
 On foot, press `X` to open the centered, semi-transparent circular Radial
 Menu. Its top half has five selectable active-item segments; the lower half

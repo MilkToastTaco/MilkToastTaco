@@ -27,6 +27,7 @@ use finance_menu::{FinanceMenu, FinancePlugin};
 use inventory::InventoryPlugin;
 use maps::MapsPlugin;
 use player::PlayerPlugin;
+use save_system::SaveSystemPlugin;
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
 use time_of_day::TimeOfDayPlugin;
@@ -49,6 +50,7 @@ mod performance;
 pub mod physics;
 pub mod player;
 pub mod roads;
+pub mod save_system;
 pub mod sky;
 pub mod terrain;
 mod terrain_deformation;
@@ -217,6 +219,7 @@ pub fn run() {
             VehiclePlugin,
             tire_tracks::TireTrackPlugin,
             terrain_deformation::TerrainDeformationPlugin,
+            SaveSystemPlugin,
             ConfigurationPlugin,
             performance::PerformancePlugin,
             TimeOfDayPlugin,

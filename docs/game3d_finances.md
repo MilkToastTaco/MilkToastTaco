@@ -3,7 +3,8 @@
 Press `B` to open the Finances window. Choose Personal or Companies, then
 choose a panel for the task you want. Banks, accounts and companies are
 selected directly from visible lists, and the panel scrolls when necessary.
-Press `Esc` to close it. All finance state is currently session-only.
+Press `Esc` to close it. Personal accounts, wallet balances, loans, fees and
+company records persist in Game3D named saves.
 
 ## Personal finances
 
@@ -33,4 +34,4 @@ the player's wallet. The registration fee is read from `data/company_system.xml`
 
 This menu currently covers personal accounts and loans plus the
 single-owner company foundation. Company loans, shared ownership, employee
-management, property finance, and profile-save integration are future work.
+management, and property finance are future work.

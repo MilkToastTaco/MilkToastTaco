@@ -31,6 +31,14 @@ struct FrameLimiterClock {
 #[derive(Resource, Default)]
 pub(crate) struct ConfigurationMenu {
     pub(crate) open: bool,
+    category: ConfigurationCategory,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ConfigurationCategory {
+    #[default]
+    Terrain,
+    SaveGames,
 }
 
 pub(crate) struct ConfigurationPlugin;
@@ -69,6 +77,7 @@ fn configuration_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<ConfigurationMenu>,
     mut config: ResMut<GameConfiguration>,
+    mut save_menu: ResMut<crate::save_system::SaveGameMenu>,
 ) {
     if !menu.open {
         return;
@@ -76,40 +85,63 @@ fn configuration_menu(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
+    let mut is_open = menu.open;
+    let mut category = menu.category;
     egui::Window::new("Configuration (F3)")
         .id("mtt_game3d_configuration".into())
         .default_pos([24.0, 60.0])
         .default_width(510.0)
-        .open(&mut menu.open)
+        .open(&mut is_open)
         .show(ctx, |ui| {
-            ui.label("These settings apply for the current game session.");
+            ui.label("Configuration options apply for the current game session.");
             ui.separator();
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_min_width(110.0);
-                    ui.label(egui::RichText::new("Terrain").strong());
-                    ui.add_space(8.0);
-                    ui.weak("More categories coming soon.");
+                    if ui
+                        .selectable_label(category == ConfigurationCategory::Terrain, "Terrain")
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Terrain;
+                    }
+                    if ui
+                        .selectable_label(
+                            category == ConfigurationCategory::SaveGames,
+                            "Save Games",
+                        )
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::SaveGames;
+                    }
                 });
                 ui.separator();
                 ui.vertical(|ui| {
-                    ui.heading("Terrain");
-                    ui.checkbox(
-                        &mut config.terrain_deformation_enabled,
-                        "Enable Terrain Deformation while driving",
-                    );
-                    ui.checkbox(&mut config.tire_tracks_enabled, "Enable tire tracks");
+                    match category {
+                        ConfigurationCategory::Terrain => {
+                            ui.heading("Terrain");
+                            ui.checkbox(
+                                &mut config.terrain_deformation_enabled,
+                                "Enable Terrain Deformation while driving",
+                            );
+                            ui.checkbox(&mut config.tire_tracks_enabled, "Enable tire tracks");
+                            ui.add_space(12.0);
+                            ui.heading("Performance");
+                            ui.add(
+                                egui::Slider::new(&mut config.fps_limit, 1..=100)
+                                    .text("FPS limit")
+                                    .integer(),
+                            );
+                            ui.weak(
+                                "Limits the game to this frame rate for the current session.",
+                            );
+                        }
+                        ConfigurationCategory::SaveGames => save_menu.draw(ui),
+                    }
                 });
             });
-            ui.separator();
-            ui.heading("Performance");
-            ui.add(
-                egui::Slider::new(&mut config.fps_limit, 1..=100)
-                    .text("FPS limit")
-                    .integer(),
-            );
-            ui.weak("Limits the game to this frame rate for the current session.");
         });
+    menu.open = is_open;
+    menu.category = category;
 }
 
 fn apply_frame_limit(config: Res<GameConfiguration>, mut clock: Local<FrameLimiterClock>) {

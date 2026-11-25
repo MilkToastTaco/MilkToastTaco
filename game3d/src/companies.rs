@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use bevy::prelude::*;
+use serde_json::Value;
 
 use crate::wallet::Wallet;
 
@@ -47,6 +48,82 @@ impl CompanySystem {
     /// The non-refundable fee charged when registering a company.
     pub fn registration_fee(&self) -> f64 {
         self.registration_fee
+    }
+
+    pub(crate) fn save_state(&self) -> Value {
+        serde_json::json!({
+            "next_id": self.next_id,
+            "companies": self.companies.iter().map(|company| serde_json::json!({
+                "id": company.id,
+                "name": company.name,
+                "owner": company.owner,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    pub(crate) fn load_state(&mut self, state: &Value) -> Result<(), String> {
+        let rows = state
+            .get("companies")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "company state has no companies list".to_string())?;
+        let mut companies = Vec::new();
+        let mut ids = std::collections::HashSet::new();
+        for row in rows {
+            let Some(id) = row.get("id").and_then(Value::as_str) else {
+                crate::logging::warning("companies", "save contains a company without an id");
+                continue;
+            };
+            let Some(name) = row.get("name").and_then(Value::as_str) else {
+                crate::logging::warning(
+                    "companies",
+                    &format!("save contains company '{id}' without a name"),
+                );
+                continue;
+            };
+            let Some(owner) = row.get("owner").and_then(Value::as_str) else {
+                crate::logging::warning(
+                    "companies",
+                    &format!("save contains company '{id}' without an owner"),
+                );
+                continue;
+            };
+            let name = match validate_name(name) {
+                Ok(name) if !id.trim().is_empty() && !owner.trim().is_empty() => name,
+                _ => {
+                    crate::logging::warning(
+                        "companies",
+                        &format!("save contains invalid company '{id}', skipping"),
+                    );
+                    continue;
+                }
+            };
+            if !ids.insert(id.to_string()) {
+                crate::logging::warning(
+                    "companies",
+                    &format!("save contains duplicate company id '{id}', skipping"),
+                );
+                continue;
+            }
+            companies.push(Company {
+                id: id.to_string(),
+                name: name.to_string(),
+                owner: owner.to_string(),
+            });
+        }
+        let minimum_next_id = companies
+            .iter()
+            .filter_map(|company| company.id.strip_prefix("company_")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or_default()
+            .saturating_add(1)
+            .max(1);
+        self.next_id = state
+            .get("next_id")
+            .and_then(Value::as_u64)
+            .filter(|next_id| *next_id >= minimum_next_id)
+            .unwrap_or(minimum_next_id);
+        self.companies = companies;
+        Ok(())
     }
 
     /// Companies owned by the supplied player id.
@@ -194,6 +271,20 @@ impl Plugin for CompanyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CompanySystem>();
     }
+}
+
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    world
+        .get_resource::<CompanySystem>()
+        .map(CompanySystem::save_state)
+        .ok_or_else(|| "company system is not initialized".to_string())
+}
+
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    world
+        .get_resource_mut::<CompanySystem>()
+        .ok_or_else(|| "company system is not initialized".to_string())?
+        .load_state(state)
 }
 
 fn validate_name(name: &str) -> Result<&str, String> {
@@ -363,6 +454,24 @@ mod tests {
             600.0
         );
         assert!(companies.companies_for(owner).is_empty());
+    }
+
+    #[test]
+    fn company_records_round_trip_and_keep_the_next_id_unique() {
+        let mut original = CompanySystem::default();
+        original.companies.push(Company {
+            id: "company_000007".to_string(),
+            name: "Acme Hauling".to_string(),
+            owner: "game3d:player_1".to_string(),
+        });
+        original.next_id = 8;
+        let saved = original.save_state();
+        let mut restored = CompanySystem::default();
+
+        restored.load_state(&saved).unwrap();
+
+        assert_eq!(restored.companies, original.companies);
+        assert_eq!(restored.next_id, 8);
     }
 
     #[test]

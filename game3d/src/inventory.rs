@@ -1,4 +1,4 @@
-//! Game3D's session-only player inventory, item catalog and item menus.
+//! Game3D's player inventory, item catalog and item menus.
 
 use std::collections::{BTreeMap, HashSet};
 use std::f32::consts::{PI, TAU};
@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use serde_json::Value;
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -242,6 +243,106 @@ impl PlayerInventory {
     pub fn max_weight_kg(&self) -> f64 {
         self.max_weight_kg
     }
+
+    pub(crate) fn save_state(&self) -> Value {
+        let mut stored = serde_json::Map::new();
+        for (item_id, quantity) in &self.stored {
+            stored.insert(item_id.to_string(), Value::from(*quantity));
+        }
+        let active = self
+            .active
+            .iter()
+            .map(|stack| {
+                stack.as_ref().map_or(Value::Null, |stack| {
+                    serde_json::json!({
+                        "item_id": stack.item_id,
+                        "quantity": stack.quantity,
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({ "stored": stored, "active": active })
+    }
+
+    pub(crate) fn load_state(
+        &mut self,
+        catalog: &ItemCatalog,
+        state: &Value,
+    ) -> Result<(), String> {
+        let stored = state
+            .get("stored")
+            .and_then(Value::as_object)
+            .ok_or_else(|| "inventory state has no stored-items map".to_string())?;
+        let mut restored = Self::default();
+        for (raw_id, raw_quantity) in stored {
+            let parsed = raw_id
+                .parse::<i32>()
+                .ok()
+                .zip(raw_quantity.as_u64().and_then(|quantity| u32::try_from(quantity).ok()));
+            let Some((item_id, quantity)) = parsed.filter(|(_, quantity)| *quantity > 0) else {
+                crate::logging::warning(
+                    "inventory",
+                    &format!("save contains invalid stored item '{raw_id}', skipping"),
+                );
+                continue;
+            };
+            if catalog.get(item_id).is_none() || !restored.can_add(catalog, item_id, quantity) {
+                crate::logging::warning(
+                    "inventory",
+                    &format!("save contains unavailable or overweight item {item_id}, skipping"),
+                );
+                continue;
+            }
+            restored.stored.insert(item_id, quantity);
+        }
+
+        if let Some(active) = state.get("active").and_then(Value::as_array) {
+            for (slot, raw_stack) in active.iter().take(ACTIVE_SLOT_COUNT).enumerate() {
+                if raw_stack.is_null() {
+                    continue;
+                }
+                let parsed = raw_stack
+                    .get("item_id")
+                    .and_then(Value::as_i64)
+                    .and_then(|item_id| i32::try_from(item_id).ok())
+                    .zip(
+                        raw_stack
+                            .get("quantity")
+                            .and_then(Value::as_u64)
+                            .and_then(|quantity| u32::try_from(quantity).ok()),
+                    );
+                let Some((item_id, quantity)) = parsed.filter(|(_, quantity)| *quantity > 0)
+                else {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("save contains invalid active item in slot {slot}, skipping"),
+                    );
+                    continue;
+                };
+                let Some(item) = catalog.get(item_id) else {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("save contains unavailable active item {item_id}, skipping"),
+                    );
+                    continue;
+                };
+                let new_weight =
+                    restored.total_weight_kg(catalog) + item.weight_kg * f64::from(quantity);
+                if new_weight > restored.max_weight_kg + 1e-9 {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!(
+                            "active item {item_id} exceeds the carry-weight limit, skipping"
+                        ),
+                    );
+                    continue;
+                }
+                restored.active[slot] = Some(ActiveItemStack { item_id, quantity });
+            }
+        }
+        *self = restored;
+        Ok(())
+    }
 }
 
 #[derive(Resource, Default)]
@@ -287,6 +388,32 @@ impl Plugin for InventoryPlugin {
                     .chain(),
             );
     }
+}
+
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    let player = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<crate::player::Player>().map(|_| entity.id()))
+        .ok_or_else(|| "player is not spawned".to_string())?;
+    world
+        .get::<PlayerInventory>(player)
+        .map(PlayerInventory::save_state)
+        .ok_or_else(|| "player inventory is not initialized".to_string())
+}
+
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    let player = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<crate::player::Player>().map(|_| entity.id()))
+        .ok_or_else(|| "player is not spawned".to_string())?;
+    let catalog = world
+        .get_resource::<ItemCatalog>()
+        .cloned()
+        .ok_or_else(|| "item catalog is not initialized".to_string())?;
+    world
+        .get_mut::<PlayerInventory>(player)
+        .ok_or_else(|| "player inventory is not initialized".to_string())?
+        .load_state(&catalog, state)
 }
 
 fn load_item_catalog(mut commands: Commands) {
@@ -1128,6 +1255,29 @@ mod tests {
         assert_eq!(inventory.stored.get(&1), Some(&2));
         assert!(inventory.active[0].is_none());
         assert_eq!(inventory.total_weight_kg(&catalog), before);
+    }
+
+    #[test]
+    fn inventory_save_round_trip_preserves_storage_and_active_slots() {
+        let catalog = catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 1, 3).unwrap();
+        inventory.add(&catalog, 2, 1).unwrap();
+        assert!(inventory.move_to_active(1, 2));
+        let saved = inventory.save_state();
+        let mut restored = PlayerInventory::default();
+
+        restored.load_state(&catalog, &saved).unwrap();
+
+        assert_eq!(restored.general_items().collect::<Vec<_>>(), vec![(1, 2), (2, 1)]);
+        assert_eq!(
+            restored.active_slots()[2],
+            Some(ActiveItemStack {
+                item_id: 1,
+                quantity: 1,
+            })
+        );
+        assert_eq!(restored.total_weight_kg(&catalog), inventory.total_weight_kg(&catalog));
     }
 
     #[test]

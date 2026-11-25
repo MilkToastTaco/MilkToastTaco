@@ -1,0 +1,43 @@
+# Game3D Save System
+
+Game3D uses named `.sav` files, separate from the profile-based save system
+used by the 2D game. Open Configuration with `F3`, choose **Save Games**, enter
+a name, and choose **Save game**. Names may contain letters, numbers, spaces,
+hyphens and underscores; a second save with the same name requires explicit
+overwrite confirmation. The saved-games list discovers `.sav` files and
+provides a load button for each.
+
+On Windows, files are stored in
+`%APPDATA%\MilkToastTaco\saves3d\<name>.sav`. Other platforms use their user
+data directory under `MilkToastTaco/saves3d`. The `.sav` file is versioned XML
+using the shared save-value codec. Writes go through a temporary file before
+being published, and invalid or unreadable files remain visible in the list
+but report an error if loaded.
+
+## Provider registry
+
+Systems register a stable key and a pair of callbacks with
+`Game3dSaveRegistry`. The save callback reads the Bevy `World` and returns a
+JSON-like `serde_json::Value`; the load callback restores that value. This
+keeps file handling independent from gameplay systems and makes new saveable
+systems a single registration in `SaveSystemPlugin`:
+
+```rust,ignore
+registry.register(
+    "my_system",
+    |world| snapshot_my_system(world),
+    |world, state| restore_my_system(world, state),
+)?;
+```
+
+Current providers persist the player and camera, vehicle position and driving
+state, world clock, inventory, wallet, and companies. The wallet provider uses
+the shared bank-wallet snapshot; company balances are held in that wallet.
+Configuration toggles and the frame limit remain session-only and are tracked
+as a separate task.
+
+A provider that cannot snapshot its state blocks that save and shows an error.
+During loading, missing providers, unknown keys, and provider-specific errors
+are logged and skipped so other systems can still restore. Save files from a
+different format version are attempted with a warning; the format currently
+has no migration layer.

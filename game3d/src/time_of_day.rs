@@ -70,6 +70,22 @@ impl Plugin for TimeOfDayPlugin {
     }
 }
 
+pub(crate) fn normalize_saved_clock(clock: &mut TimeOfDay, state: &serde_json::Value) {
+    if let Some(hours) = state.get("hours").and_then(serde_json::Value::as_f64) {
+        clock.set_hours(hours as f32);
+    }
+    if let Some(running) = state.get("running").and_then(serde_json::Value::as_bool) {
+        clock.running = running;
+    }
+    if let Some(length) = state
+        .get("day_length_seconds")
+        .and_then(serde_json::Value::as_f64)
+    {
+        clock.day_length_seconds = length as f32;
+    }
+    clock.normalize();
+}
+
 fn tick_time_of_day(time: Res<Time>, mut clock: ResMut<TimeOfDay>) {
     clock.advance(time.delta_secs());
 }

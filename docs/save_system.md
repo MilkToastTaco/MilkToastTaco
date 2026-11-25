@@ -7,6 +7,11 @@ Rust port of the Python save stack (`archive/game_old/core/systems/save_manager.
 `save_registry.py`, `xml_codec.py`) with the same robustness contract, plus
 ID-free closure registration and injectable warnings.
 
+The experimental 3D game has a separate named-save manager and provider
+registry. Its `.sav` files and current provider list are documented in
+[game3d_save_system.md](game3d_save_system.md); they are not profile saves and
+are not read by the 2D manager.
+
 **One profile = one save.** There are no save slots: a profile folder holds
 exactly one save, so "which save?" never comes up (see
 [profiles_and_saves.md](profiles_and_saves.md) for the player-facing side).

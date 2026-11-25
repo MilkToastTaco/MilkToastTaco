@@ -110,21 +110,26 @@
   Inventory and the Radial Menu) before quitting. `T` regrows procedural land
   (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
-- Configuration (`F3`) currently has a Terrain category with session-only
-  switches for driving terrain deformation and tyre tracks. Both effects are
+- Configuration (`F3`) has Terrain and Save Games categories. Terrain settings
+  and the frame limit are session-only. Save Games creates named `.sav` files
+  and discovers saves to load; on Windows they are stored under
+  `%APPDATA%\MilkToastTaco\saves3d\`; see
+  `docs/game3d_save_system.md` for the provider and file details. The Terrain
+  category has session-only switches for driving terrain deformation and tyre
+  tracks. Both effects are
   enabled by default; turning one off stops new ruts or tracks from being
   created, while existing terrain changes and track marks remain for the
   session. The Performance section provides a session-only frame limit from
   1 to 100 FPS, starting at 60.
 - The wallet foundation reads bank offers from `data/banks.xml`. Gameplay
   systems can give and spend player cash, check affordability, and open
-  separate debit or credit accounts with bank-defined limits. Wallet balances
-  are currently session-only; the 3D game does not yet have profile saves.
-- The company foundation supports session-only, single-owner companies with a
-  $500 default registration fee, optional startup investment from an owner's
-  bank account, and separate company cash. The fee is configured in
-  `data/company_system.xml`; company loans, ownership shares and employee
-  management are not implemented yet.
+  separate debit or credit accounts with bank-defined limits. Wallet state
+  persists in Game3D save files.
+- The company foundation supports single-owner companies with a $500 default
+  registration fee, optional startup investment from an owner's bank account,
+  and separate company cash. Company records and balances persist in Game3D
+  saves. The fee is configured in `data/company_system.xml`; company loans,
+  ownership shares and employee management are not implemented yet.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds. Loan interest and fees use a simple finance calendar with
@@ -135,7 +140,8 @@
   and five active item slots; opening the menu releases the mouse and pauses
   walking. One item at a time can be moved between storage and active slots.
   The inventory starts empty, and the catalogue simulates pickups until
-  world item pickups are implemented. Inventory state lasts for the session.
+  world item pickups are implemented. Inventory state persists in named
+  Game3D saves.
 - Radial Menu: press `X` on foot for a centered, semi-transparent circle.
   Five active-item segments fill the top half; the selected item's option
   segments fill the bottom half. Options are listed in an item's
