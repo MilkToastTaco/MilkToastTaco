@@ -223,6 +223,11 @@ impl Game3dSaveManager {
         Ok(path)
     }
 
+    fn save_exists(&self, name: &str) -> Result<bool, String> {
+        let clean_name = validate_save_name(name)?;
+        Ok(find_existing_save(self.root()?, &clean_name)?.is_some())
+    }
+
     /// Restore a named save. Unknown or invalid individual systems are skipped
     /// with warnings so one future/old provider cannot block other systems.
     pub fn load_game(
@@ -438,52 +443,39 @@ impl SaveGameMenu {
             ui.weak("Letters, numbers, spaces, hyphens, and underscores only.");
         }
 
-        let name_exists = validate_save_name(&self.name).ok().is_some_and(|name| {
-            self.saves
-                .iter()
-                .any(|save| save.file_name.eq_ignore_ascii_case(&name))
-        });
-        if name_exists {
+        let clean_name = validate_save_name(&self.name).ok();
+        let confirmed = clean_name
+            .as_deref()
+            .is_some_and(|name| self.overwrite_confirmation.as_deref() == Some(name));
+        if confirmed {
             ui.colored_label(
                 egui::Color32::YELLOW,
-                "This name already exists. Confirm to replace that save.",
+                "A save with this name already exists. Confirm to replace it.",
             );
-            let confirmed = self.overwrite_confirmation.as_deref() == Some(self.name.trim());
-            let button = if confirmed {
-                "Confirm overwrite"
-            } else {
-                "Overwrite..."
-            };
             if ui
-                .add_enabled(
-                    validate_save_name(&self.name).is_ok(),
-                    egui::Button::new(button),
-                )
+                .add_enabled(clean_name.is_some(), egui::Button::new("Confirm overwrite"))
                 .clicked()
             {
-                if confirmed {
+                if let Some(name) = clean_name {
                     self.pending = Some(SaveOperation::Save {
-                        name: self.name.trim().to_string(),
+                        name,
                         overwrite: true,
                     });
                     self.overwrite_confirmation = None;
-                } else {
-                    self.overwrite_confirmation = Some(self.name.trim().to_string());
                 }
             }
         } else {
             self.overwrite_confirmation = None;
             if ui
-                .add_enabled(
-                    validate_save_name(&self.name).is_ok(),
-                    egui::Button::new("Save game"),
-                )
+                .add_enabled(clean_name.is_some(), egui::Button::new("Save game"))
                 .clicked()
             {
-                self.pending = Some(SaveOperation::Save {
-                    name: self.name.trim().to_string(),
-                    overwrite: false,
-                });
+                if let Some(name) = clean_name {
+                    self.pending = Some(SaveOperation::Save {
+                        name,
+                        overwrite: false,
+                    });
+                }
             }
         }
 
@@ -622,6 +614,21 @@ fn process_save_operation(world: &mut World) {
             update_save_list(&mut menu, &manager);
         }
         SaveOperation::Save { name, overwrite } => {
+            if !overwrite {
+                match manager.save_exists(&name) {
+                    Ok(true) => {
+                        let mut menu = world.resource_mut::<SaveGameMenu>();
+                        menu.overwrite_confirmation = Some(name);
+                        menu.status = None;
+                        return;
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        world.resource_mut::<SaveGameMenu>().status = Some((false, error));
+                        return;
+                    }
+                }
+            }
             let registry = world.resource::<Game3dSaveRegistry>().clone();
             let result = manager.save_game(&name, overwrite, &registry, world);
             let mut menu = world.resource_mut::<SaveGameMenu>();
@@ -737,9 +744,11 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(Counter(42));
 
+        assert!(!manager.save_exists("First Save").unwrap());
         manager
             .save_game("First Save", false, &registry, &world)
             .unwrap();
+        assert!(manager.save_exists("first save").unwrap());
         let path = root.join("First Save.sav");
         assert!(path.is_file());
         assert_eq!(manager.list_saves().unwrap()[0].display_name, "First Save");
@@ -756,6 +765,45 @@ mod tests {
         manager
             .save_game("First Save", true, &registry, &world)
             .unwrap();
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn initial_save_only_requests_overwrite_on_a_later_save_attempt() {
+        let root = temp_dir("overwrite-prompt");
+        let mut world = World::new();
+        world.insert_resource(Counter(1));
+        world.insert_resource(counter_registry());
+        world.insert_resource(Game3dSaveManager::new(&root));
+        world.insert_resource(SaveGameMenu::default());
+        world.resource_mut::<SaveGameMenu>().pending = Some(SaveOperation::Save {
+            name: "First Save".to_string(),
+            overwrite: false,
+        });
+
+        process_save_operation(&mut world);
+        assert!(world
+            .resource::<Game3dSaveManager>()
+            .save_exists("First Save")
+            .unwrap());
+        assert!(world
+            .resource::<SaveGameMenu>()
+            .overwrite_confirmation
+            .is_none());
+
+        world.resource_mut::<SaveGameMenu>().pending = Some(SaveOperation::Save {
+            name: "First Save".to_string(),
+            overwrite: false,
+        });
+        process_save_operation(&mut world);
+        assert_eq!(
+            world
+                .resource::<SaveGameMenu>()
+                .overwrite_confirmation
+                .as_deref(),
+            Some("First Save")
+        );
 
         fs::remove_dir_all(root).unwrap();
     }

@@ -3,9 +3,9 @@
 Game3D uses named `.sav` files, separate from the profile-based save system
 used by the 2D game. Open Configuration with `F3`, choose **Save Games**, enter
 a name, and choose **Save game**. Names may contain letters, numbers, spaces,
-hyphens and underscores; a second save with the same name requires explicit
-overwrite confirmation. The saved-games list discovers `.sav` files and
-provides a load button for each.
+hyphens and underscores. A new name saves immediately; trying to save again
+under an existing name asks you to confirm before replacing it. The
+saved-games list discovers `.sav` files and provides a load button for each.
 
 On Windows, files are stored in
 `%APPDATA%\MilkToastTaco\saves3d\<name>.sav`. Other platforms use their user
