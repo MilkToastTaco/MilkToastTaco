@@ -25,3 +25,7 @@ that these settings and the collider preprocessing change substantially
 reduced mesh and collider build times. Occasional slow frames also occurred
 with both terrain effects disabled; the measurements do not identify their
 cause or guarantee a minimum frame rate on other hardware.
+
+The performance monitor also writes a warning when the average frame rate
+over a completed one-second sample falls below 15 FPS. It emits one warning
+per low-performance period and rearms after the average recovers to 15 FPS.

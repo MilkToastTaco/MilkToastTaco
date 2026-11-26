@@ -164,3 +164,4 @@ Never remove existing completion log entries.
 [2:38PM/25/11/2026] - Added Game3D's shared calendar and clock for finance dates, sky lighting and named saves, plus backward-compatible timestamps in company history. Updated docs, Patch Note #36 and the to-do item. Verified 210 library tests, targeted Clippy, and headful startup to window creation.
 [2:17PM/26/11/2026] - Split the Game3D Personal Accounts panel into side-by-side existing-account and account-opening panels. Updated the finance guide and Patch Note #37. Verified 210 library tests, Game3D-only Clippy, and headful startup to window creation.
 [2:25PM/26/11/2026] - Removed the 3D vehicle HUD's righting button, added a horizontal km/h readout, and updated the vehicle guide and Patch Note #37.
+[2:31PM/26/11/2026] - Added a once-per-low-performance-period warning based on the 3D game's one-second average FPS. Updated the performance guide and Patch Note #37.

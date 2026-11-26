@@ -8,6 +8,7 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 const HISTORY_SECONDS: f64 = 60.0;
 const SAMPLE_SECONDS: f64 = 1.0;
+const LOW_FPS_THRESHOLD: f64 = 15.0;
 
 #[derive(Clone, Copy)]
 struct FpsSample {
@@ -30,9 +31,9 @@ struct PerformanceStats {
 }
 
 impl PerformanceStats {
-    fn record(&mut self, elapsed: f64, delta: f64) {
+    fn record(&mut self, elapsed: f64, delta: f64) -> bool {
         if !elapsed.is_finite() || !delta.is_finite() || delta <= 0.0 {
-            return;
+            return false;
         }
         self.frames += 1;
         self.duration += delta;
@@ -42,7 +43,8 @@ impl PerformanceStats {
         self.bucket_duration += delta;
         self.bucket_longest = self.bucket_longest.max(delta);
 
-        if elapsed - self.bucket_start >= SAMPLE_SECONDS {
+        let completed_sample = elapsed - self.bucket_start >= SAMPLE_SECONDS;
+        if completed_sample {
             self.history.push_back(FpsSample {
                 time: elapsed,
                 average: self.bucket_frames as f64 / self.bucket_duration,
@@ -60,6 +62,7 @@ impl PerformanceStats {
         {
             self.history.pop_front();
         }
+        completed_sample
     }
 
     fn average(&self) -> Option<f64> {
@@ -72,6 +75,25 @@ impl PerformanceStats {
 
     fn highest(&self) -> Option<f64> {
         self.shortest_frame.map(|delta| 1.0 / delta)
+    }
+}
+
+#[derive(Default)]
+struct LowFpsMonitor {
+    below_threshold: bool,
+}
+
+impl LowFpsMonitor {
+    fn should_warn(&mut self, average_fps: f64) -> bool {
+        if average_fps >= LOW_FPS_THRESHOLD {
+            self.below_threshold = false;
+            return false;
+        }
+        if self.below_threshold {
+            return false;
+        }
+        self.below_threshold = true;
+        true
     }
 }
 
@@ -94,8 +116,24 @@ impl Plugin for PerformancePlugin {
     }
 }
 
-fn record_frame(time: Res<Time<Real>>, mut stats: ResMut<PerformanceStats>) {
-    stats.record(time.elapsed_secs_f64(), time.delta_secs_f64());
+fn record_frame(
+    time: Res<Time<Real>>,
+    mut stats: ResMut<PerformanceStats>,
+    mut low_fps: Local<LowFpsMonitor>,
+) {
+    if stats.record(time.elapsed_secs_f64(), time.delta_secs_f64()) {
+        if let Some(sample) = stats.history.back() {
+            if low_fps.should_warn(sample.average) {
+                crate::logging::warning(
+                    "performance",
+                    &format!(
+                        "Average frame rate fell below {LOW_FPS_THRESHOLD:.0} FPS: {:.1} FPS over the previous second.",
+                        sample.average
+                    ),
+                );
+            }
+        }
+    }
 }
 
 fn toggle_panel(
@@ -269,5 +307,14 @@ mod tests {
         let sample = stats.history.back().unwrap();
         assert!((sample.average - 55.0).abs() < 1e-8);
         assert_eq!(sample.lowest, 10.0);
+    }
+
+    #[test]
+    fn low_fps_warning_is_once_per_period_and_rearms_after_recovery() {
+        let mut monitor = LowFpsMonitor::default();
+        assert!(monitor.should_warn(14.9));
+        assert!(!monitor.should_warn(10.0));
+        assert!(!monitor.should_warn(15.0));
+        assert!(monitor.should_warn(12.0));
     }
 }

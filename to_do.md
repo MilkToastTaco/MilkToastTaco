@@ -84,7 +84,7 @@
 - [x] Add so the player can change the camera in a vehicle, between 'fixed follow cam' (Currrent camera) and 'free follow cam', which allows you to freely rotate the camera around the vehicle, but it will slowly rotate to follow the vehicle from behind if you start driving.
 - [x] Remove the 'Right Vehicle' button from the vehicle HUD box. Should just have a tip for the keybind itself, not a clickable button. - done: righting is key-only; the HUD shows the R key hint without an interactive button.
 - [x] Add Km/h readout to the vehicle HUD - done: the in-vehicle HUD displays horizontal speed in km/h.
-- [ ] Add a log print out if game performance drops below a set threshold (eg. 15fps)
+- [x] Add a log print out if game performance drops below a set threshold (eg. 15fps) - done: logs one warning per low-performance period when the one-second average drops below 15 FPS.
 - [x] Add a Configuration Menu (`F3`; `C` remains the camera key) with a Terrain category and toggles for terrain deformation while driving and tyre tracks. More categories can be added later.
 - [ ] Make the Configuration Menu options save.
 - [x] Add Wallet system for game3d: multiple debit or credit accounts per player, issued by banks from `data/banks.xml`, with bank-defined debit transaction and credit-line limits. Provides the shared cash/account API for future money systems; 3D wallet state is currently session-only.
