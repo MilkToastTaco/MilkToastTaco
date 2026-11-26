@@ -1,9 +1,9 @@
 # Game3D Companies
 
-The Game3D company foundation provides session-only, single-owner companies
-with cash balances held separately from player finances. Company balances use
-the shared bank/wallet engine under a stable `company:<id>` owner key, keeping
-the balance separate while leaving room for future company-specific loans.
+Game3D companies are single-owner businesses with cash balances held separately
+from player finances. Company balances use the shared bank/wallet engine under
+a stable `company:<id>` owner key. Company records, balances, loans and loan
+history are included in named saves.
 
 ## Starting a company
 
@@ -21,11 +21,17 @@ foundation.
 
 `CompanySystem` exposes APIs to list a player's companies, inspect a balance,
 invest more money from an owner's bank account, and withdraw available company
-cash into the owner's wallet cash. Only the recorded owner can invest or
-withdraw. Invalid amounts, insufficient funds, and unknown accounts fail
-without creating a company or moving funds.
+cash into the owner's wallet cash. Only the recorded owner can manage company
+funds. Invalid amounts, insufficient funds, and unknown accounts fail without
+creating a company or moving funds.
 
-The resource and balances are currently session-only because Game3D does not
-yet have profile-save integration. Multi-owner shares, employees, company
-loans, collateral, credit ratings, and bankruptcy are not part of this
-foundation.
+## Company loans
+
+Owners can take out loans in the company's name from the Company Loans panel
+in the `B` Finances menu. The company must first open a debit account at the
+selected bank; any account membership fee comes from company funds. Loan
+proceeds and repayments use the company's separate wallet, and interest,
+minimum payments and loan terms follow the selected bank's settings and the
+shared Game3D clock. Loan disbursements and repayments appear in company
+history. Multi-owner shares, employees, collateral, credit ratings and
+bankruptcy are not implemented.

@@ -34,13 +34,17 @@ The Companies section has separate panels for starting and managing a company.
 It lists the player's companies, shows each separate company balance, and
 supports additional bank-funded investment or withdrawal of available cash to
 the player's wallet. The History panel lists company balance changes newest
-first, including opening investments, later investments and withdrawals, with
-the resulting balance and in-game date/time. Entries from older saves that
-predate timestamps display an unknown date. Company history is saved with the
-company records.
-Company loans are not available yet. The registration fee is read from
-`data/company_system.xml`.
+first, including opening investments, later investments, withdrawals, and
+company loan disbursements and repayments, with the resulting balance and
+in-game date/time. Entries from older saves that predate timestamps display an
+unknown date. Company history is saved with the company records.
 
-This menu currently covers personal accounts and loans plus the
-single-owner company foundation. Company loans, shared ownership, employee
-management, and property finance are future work.
+The Loans panel lets the owner borrow in the company's name and repay from
+company funds. A company needs its own debit account at the selected lender;
+opening it charges any membership fee to company funds. Loan terms, interest
+and minimum payments follow the selected bank and shared Game3D clock. Company
+loans and their balances are saved with the wallet. The company registration
+fee is read from `data/company_system.xml`.
+
+This menu covers personal accounts and loans plus single-owner companies.
+Shared ownership, employee management, and property finance are future work.

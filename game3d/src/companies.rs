@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use serde_json::Value;
 
 use crate::game_time::GameDateTime;
-use crate::wallet::Wallet;
+use crate::wallet::{Loan, PaySource, Wallet};
 
 const DEFAULT_REGISTRATION_FEE: f64 = 500.0;
 const MAX_MONEY: f64 = 1.0e15;
@@ -512,6 +512,65 @@ impl CompanySystem {
         Ok(new_balance)
     }
 
+    /// Borrow through the company's separate wallet and record the proceeds.
+    pub(crate) fn take_loan_at(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        bank_id: &str,
+        principal: f64,
+        timestamp: GameDateTime,
+    ) -> Result<Loan, String> {
+        let company = self.owned_company(owner, company_id)?.clone();
+        let company_wallet = company.wallet_owner();
+        let loan = wallet
+            .system_mut()
+            .take_loan(&company_wallet, bank_id, principal, None, None)?;
+        self.record_transaction(
+            company_id,
+            "Company loan",
+            &format!("Loan from {}", loan.bank_id),
+            loan.principal,
+            wallet.balance(&company_wallet),
+            Some(timestamp),
+        );
+        Ok(loan)
+    }
+
+    /// Repay a company-owned loan from company cash and record the payment.
+    pub(crate) fn repay_company_loan_at(
+        &mut self,
+        wallet: &mut Wallet,
+        owner: &str,
+        company_id: &str,
+        loan_id: &str,
+        amount: f64,
+        timestamp: GameDateTime,
+    ) -> Result<f64, String> {
+        let company = self.owned_company(owner, company_id)?.clone();
+        let company_wallet = company.wallet_owner();
+        let loan = wallet
+            .system()
+            .loan_info(loan_id)
+            .ok_or_else(|| format!("unknown loan '{loan_id}'"))?;
+        if loan.owner != company_wallet {
+            return Err("loan belongs to a different owner".to_string());
+        }
+        let paid = wallet
+            .system_mut()
+            .repay_loan(&company_wallet, loan_id, amount, PaySource::Wallet)?;
+        self.record_transaction(
+            company_id,
+            "Loan repayment",
+            &format!("Payment on loan from {}", loan.bank_id),
+            -paid,
+            wallet.balance(&company_wallet),
+            Some(timestamp),
+        );
+        Ok(paid)
+    }
+
     fn owned_company(&self, owner: &str, company_id: &str) -> Result<&Company, String> {
         let company = self
             .company(company_id)
@@ -788,6 +847,122 @@ mod tests {
                 .collect::<Vec<_>>(),
             saved_history
         );
+    }
+
+    #[test]
+    fn company_loans_use_company_cash_and_persist_separately_from_owner_loans() {
+        let owner = "game3d:player_1";
+        let timestamp = GameDateTime::default();
+        let (mut wallet, account_id) = funded_wallet(owner, 10_000.0);
+        let mut companies = CompanySystem::default();
+        let company = companies
+            .create_company_at(&mut wallet, owner, &account_id, "Acme", 5_000.0, timestamp)
+            .unwrap();
+        let company_wallet = company.wallet_owner();
+        let owner_account_balance = wallet
+            .system()
+            .find_card(owner, &account_id)
+            .unwrap()
+            .balance;
+
+        assert!(companies
+            .take_loan_at(
+                &mut wallet,
+                owner,
+                &company.id,
+                "Westbank",
+                5_000.0,
+                timestamp,
+            )
+            .is_err());
+        wallet
+            .open_account(&company_wallet, "Westbank", CardKind::Debit)
+            .unwrap();
+        let company_cash_before_loan = wallet.balance(&company_wallet);
+
+        let loan = companies
+            .take_loan_at(
+                &mut wallet,
+                owner,
+                &company.id,
+                "Westbank",
+                5_000.0,
+                timestamp,
+            )
+            .unwrap();
+        assert_eq!(
+            wallet.balance(&company_wallet),
+            company_cash_before_loan + 5_000.0
+        );
+        assert!(wallet.system().owner_loans(owner).is_empty());
+        assert_eq!(wallet.system().owner_loans(&company_wallet).len(), 1);
+        assert!(companies
+            .repay_company_loan_at(
+                &mut wallet,
+                "game3d:player_2",
+                &company.id,
+                &loan.loan_id,
+                500.0,
+                timestamp,
+            )
+            .is_err());
+        assert_eq!(
+            wallet.balance(&company_wallet),
+            company_cash_before_loan + 5_000.0
+        );
+
+        assert_eq!(
+            companies
+                .repay_company_loan_at(
+                    &mut wallet,
+                    owner,
+                    &company.id,
+                    &loan.loan_id,
+                    500.0,
+                    timestamp,
+                )
+                .unwrap(),
+            500.0
+        );
+        assert_eq!(
+            wallet.balance(&company_wallet),
+            company_cash_before_loan + 4_500.0
+        );
+        assert_eq!(
+            wallet
+                .system()
+                .find_card(owner, &account_id)
+                .unwrap()
+                .balance,
+            owner_account_balance
+        );
+        assert_eq!(
+            wallet
+                .system()
+                .loan_info(&loan.loan_id)
+                .unwrap()
+                .balance,
+            4_500.0
+        );
+
+        let history = companies.history_for(&company.id);
+        assert_eq!(history[0].category, "Loan repayment");
+        assert_eq!(history[0].amount, -500.0);
+        assert_eq!(history[1].category, "Company loan");
+        assert_eq!(history[1].amount, 5_000.0);
+        let saved_companies = companies.save_state();
+        let mut restored_companies = CompanySystem::default();
+        restored_companies.load_state(&saved_companies).unwrap();
+        let restored_history = restored_companies.history_for(&company.id);
+        assert_eq!(restored_history[0].category, "Loan repayment");
+        assert_eq!(restored_history[1].category, "Company loan");
+
+        let saved_wallet = wallet.system().save_state();
+        let mut restored_wallet = Wallet::default();
+        restored_wallet.system_mut().load_state(&saved_wallet);
+        let restored_loans = restored_wallet.system().owner_loans(&company_wallet);
+        assert_eq!(restored_loans.len(), 1);
+        assert_eq!(restored_loans[0].balance, 4_500.0);
     }
 
     #[test]

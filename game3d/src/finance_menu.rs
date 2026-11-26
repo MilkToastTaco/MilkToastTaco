@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
-use crate::companies::CompanySystem;
+use crate::companies::{Company, CompanySystem};
 use crate::game_time::{clock_label, GameDateTime, GameTime};
 use crate::wallet::{Account, BankDef, CardKind, PaySource, Wallet};
 
@@ -31,6 +31,7 @@ enum CompanyPanel {
     #[default]
     Manage,
     History,
+    Loans,
     Start,
 }
 
@@ -58,6 +59,9 @@ pub(crate) struct FinanceMenu {
     selected_company: String,
     company_investment: f64,
     company_withdrawal: f64,
+    company_loan_bank: String,
+    company_loan_principal: f64,
+    company_loan_repayment: f64,
     status: Option<MenuStatus>,
 }
 
@@ -86,6 +90,9 @@ impl Default for FinanceMenu {
             selected_company: String::new(),
             company_investment: 100.0,
             company_withdrawal: 100.0,
+            company_loan_bank: String::new(),
+            company_loan_principal: 10_000.0,
+            company_loan_repayment: 100.0,
             status: None,
         }
     }
@@ -224,6 +231,7 @@ fn finance_menu(
                         "My companies",
                     );
                     ui.selectable_value(&mut menu.company_panel, CompanyPanel::History, "History");
+                    ui.selectable_value(&mut menu.company_panel, CompanyPanel::Loans, "Loans");
                     ui.selectable_value(
                         &mut menu.company_panel,
                         CompanyPanel::Start,
@@ -254,7 +262,14 @@ fn finance_menu(
                         personal_finances_ui(ui, &mut menu, &mut wallet, &banks)
                     }
                     FinancePage::Companies => {
-                        company_finances_ui(ui, &mut menu, &mut wallet, &mut companies, date_time)
+                        company_finances_ui(
+                            ui,
+                            &mut menu,
+                            &mut wallet,
+                            &mut companies,
+                            date_time,
+                            &banks,
+                        )
                     }
                 });
         });
@@ -561,6 +576,7 @@ fn company_finances_ui(
     wallet: &mut Wallet,
     companies: &mut CompanySystem,
     timestamp: GameDateTime,
+    banks: &[BankDef],
 ) {
     let owned = companies.companies_for(PLAYER_OWNER);
     if menu.company_panel == CompanyPanel::Start {
@@ -607,12 +623,15 @@ fn company_finances_ui(
     }
 
     let showing_history = menu.company_panel == CompanyPanel::History;
+    let showing_loans = menu.company_panel == CompanyPanel::Loans;
     ui.heading(if showing_history {
         "Company history"
+    } else if showing_loans {
+        "Company loans"
     } else {
         "My companies"
     });
-    if !showing_history {
+    if !showing_history && !showing_loans {
         ui.label("Invest from a personal account or withdraw company money into your wallet.");
     }
     if owned.is_empty() {
@@ -642,6 +661,12 @@ fn company_finances_ui(
         ui.colored_label(egui::Color32::LIGHT_RED, "Company funds are unavailable.");
         return;
     };
+    if showing_loans {
+        ui.heading(&company.name);
+        ui.label(format!("Company balance: ${balance:.2}"));
+        company_loans_ui(ui, menu, wallet, companies, &company, banks, timestamp);
+        return;
+    }
     if showing_history {
         ui.heading(&company.name);
         ui.label(format!("Current company balance: ${balance:.2}"));
@@ -735,6 +760,119 @@ fn company_finances_ui(
             Ok(balance) => set_success(menu, format!("Company balance is now ${balance:.2}.")),
             Err(error) => set_error(menu, error),
         }
+    }
+}
+
+fn company_loans_ui(
+    ui: &mut egui::Ui,
+    menu: &mut FinanceMenu,
+    wallet: &mut Wallet,
+    companies: &mut CompanySystem,
+    company: &Company,
+    banks: &[BankDef],
+    timestamp: GameDateTime,
+) {
+    let company_wallet = company.wallet_owner();
+    ui.label("Company loans are separate from personal loans. Interest accrues on the bank's schedule; repayments come from company funds.");
+    ui.separator();
+    ui.heading("Borrow from a bank");
+    if let Some(bank) = bank_selector(ui, "Lender", &mut menu.company_loan_bank, banks) {
+        ui.label(format!(
+            "{}: {:.2}% APR, up to ${:.0}, repayment term {} months; interest {}.",
+            bank.display,
+            bank.loan_apr,
+            bank.loan_limit,
+            bank.loan_term_months,
+            bank.interest_schedule
+        ));
+        ui.label(format!(
+            "Late fee for a missed payment: ${:.2}.",
+            bank.late_fee
+        ));
+        let has_bank_account = wallet
+            .accounts(&company_wallet)
+            .iter()
+            .any(|account| account.bank_id == bank.id);
+        if has_bank_account {
+            ui.add(
+                egui::DragValue::new(&mut menu.company_loan_principal)
+                    .speed(100.0)
+                    .prefix("Borrow $"),
+            );
+            if ui.button("Take company loan").clicked() {
+                match companies.take_loan_at(
+                    wallet,
+                    PLAYER_OWNER,
+                    &company.id,
+                    &bank.id,
+                    menu.company_loan_principal,
+                    timestamp,
+                ) {
+                    Ok(loan) => set_success(
+                        menu,
+                        format!("Company loan of ${:.2} received.", loan.principal),
+                    ),
+                    Err(error) => set_error(menu, error),
+                }
+            }
+        } else {
+            ui.weak(
+                "Open a company debit account at this bank before borrowing. Its membership fee is charged to company funds.",
+            );
+            if ui.button("Open company debit account").clicked() {
+                match wallet.open_account(&company_wallet, &bank.id, CardKind::Debit) {
+                    Ok(_) => set_success(
+                        menu,
+                        format!("{} debit account opened for {}.", bank.display, company.name),
+                    ),
+                    Err(error) => set_error(menu, error),
+                }
+            }
+        }
+    } else {
+        ui.weak("No banks are available.");
+    }
+
+    ui.separator();
+    ui.heading("Open company loans");
+    ui.label("The minimum payment is expected each month. Missed payments can lead to late fees or default.");
+    let loans = wallet.system().owner_loans(&company_wallet);
+    if loans.iter().all(|loan| !loan.is_open()) {
+        ui.weak("This company has no open loans.");
+    }
+    for loan in loans.iter().filter(|loan| loan.is_open()) {
+        ui.push_id(&loan.loan_id, |ui| {
+            ui.separator();
+            ui.label(format!(
+                "{} - {}: ${:.2} owed, {:.2}% APR, minimum payment ${:.2} per month (interest {})",
+                loan.bank_id,
+                loan.status.label(),
+                loan.balance,
+                loan.annual_apr,
+                loan.min_payment_due(),
+                loan.schedule
+            ));
+            ui.add(
+                egui::DragValue::new(&mut menu.company_loan_repayment)
+                    .speed(10.0)
+                    .prefix("Repay $"),
+            );
+            if ui.button("Pay from company balance").clicked() {
+                match companies.repay_company_loan_at(
+                    wallet,
+                    PLAYER_OWNER,
+                    &company.id,
+                    &loan.loan_id,
+                    menu.company_loan_repayment,
+                    timestamp,
+                ) {
+                    Ok(amount) => {
+                        set_success(menu, format!("Company loan payment of ${amount:.2} made."))
+                    }
+                    Err(error) => set_error(menu, error),
+                }
+            }
+        });
     }
 }
 

@@ -129,14 +129,18 @@
   persists in Game3D save files.
 - The company foundation supports single-owner companies with a $500 default
   registration fee, optional startup investment from an owner's bank account,
-  and separate company cash. Company records and balances persist in Game3D
-  saves. The fee is configured in `data/company_system.xml`; company loans,
-  ownership shares and employee management are not implemented yet.
+  separate company cash, and loans managed independently of personal finances.
+  Company records, balances and loan history persist in Game3D saves. Company
+  loans require a company debit account at the lender; ownership shares and
+  employee management are not implemented yet. The fee is configured in
+  `data/company_system.xml`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
-  company funds. Loan interest and fees use a simple finance calendar with
-  30-day months and 12-month years; pausing the world clock pauses finance
-  time. Company loans and property finance are not available yet.
+  company funds and loans. Company loans are borrowed into and repaid from
+  company cash, and require the company to open an account at the lender. Loan
+  interest and fees use a simple finance calendar with 30-day months and
+  12-month years; pausing the world clock pauses finance time. Property
+  finance is not available yet.
 - Inventory (`src/inventory.rs`): the player carries up to 50 kg, with item
   weights loaded from `data/items.xml`. Press `I` to manage general storage
   and five active item slots; opening the menu releases the mouse and pauses

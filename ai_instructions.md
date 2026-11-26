@@ -170,3 +170,4 @@ Never remove existing completion log entries.
 [3:08PM/26/11/2026] - Added individually toggleable Time, Date, and FPS readouts to the Game3D HUD, with saved visibility settings. Updated the Game3D guide and Patch Note #37.
 [3:20PM/26/11/2026] - The on-foot Radial Menu now closes on an outside click. Updated the Game3D guide and Patch Note #37.
 [3:35PM/26/11/2026] - Verified named saves restore the Lighting panel's current time, day/night cycle state, and day length. Updated the save-system guide and Patch Note #37.
+[4:00PM/26/11/2026] - Added separate company borrowing and repayment through company funds, with lender account setup, bank terms, loan history and named-save persistence. Updated the company/finance guides, Game3D to-do list and Patch Note #37.
