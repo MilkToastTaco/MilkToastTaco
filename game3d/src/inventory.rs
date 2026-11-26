@@ -657,6 +657,10 @@ fn radial_segment_at(
     }
 }
 
+fn radial_click_is_outside(center: egui::Pos2, point: egui::Pos2, outer_radius: f32) -> bool {
+    center.distance(point) > outer_radius
+}
+
 /// Approximate one annular wedge with outer and inner arc points.
 fn radial_segment_points(
     center: egui::Pos2,
@@ -775,6 +779,7 @@ fn radial_menu(
         .unwrap_or_default();
     let option_count = options.len();
     let mut clicked_segment = None;
+    let mut clicked_outside = false;
     let mut selected_action = None;
 
     egui::Area::new("mtt_game3d_radial_menu".into())
@@ -939,7 +944,21 @@ fn radial_menu(
                     )
                 });
             }
+            let pointer_click = ui.ctx().input(|input| {
+                input
+                    .pointer
+                    .button_clicked(egui::PointerButton::Primary)
+                    .then(|| input.pointer.interact_pos())
+                    .flatten()
+            });
+            clicked_outside = pointer_click
+                .is_some_and(|point| radial_click_is_outside(center, point, outer_radius));
         });
+
+    if clicked_outside {
+        menu.open = false;
+        return;
+    }
 
     let mut selected_slot = selected_slot;
     if let Some(segment) = clicked_segment {
@@ -1349,5 +1368,13 @@ mod tests {
             radial_segment_at(center, point_at(PI / 2.0, 150.0), 80.0, 220.0, 0),
             None
         );
+    }
+
+    #[test]
+    fn radial_menu_closes_only_for_clicks_outside_the_ring() {
+        let center = egui::pos2(100.0, 100.0);
+        assert!(radial_click_is_outside(center, egui::pos2(100.0, 350.0), 242.0));
+        assert!(!radial_click_is_outside(center, egui::pos2(100.0, 342.0), 242.0));
+        assert!(!radial_click_is_outside(center, center, 242.0));
     }
 }

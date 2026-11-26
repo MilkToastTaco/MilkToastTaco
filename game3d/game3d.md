@@ -101,7 +101,7 @@
   person (first is the default), `L` opens the Lighting panel, `E` enters
   a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
   `B` opens Finances, `I` opens Inventory, and `X` opens the on-foot Radial
-  Menu. `Esc` closes the Radial Menu.
+  Menu. `Esc` or clicking outside it closes the Radial Menu.
   Typing in a UI field pauses on-foot movement and jumping.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
@@ -150,7 +150,7 @@
   `<radial_options>` element in `data/items.xml` and
   emit an `ItemRadialActionSelected` message for gameplay systems to handle;
   no items currently define options. Opening the menu releases the mouse and
-  pauses walking.
+  pauses walking; clicking outside the ring closes it.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /
