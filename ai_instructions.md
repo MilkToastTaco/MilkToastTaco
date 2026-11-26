@@ -169,3 +169,4 @@ Never remove existing completion log entries.
 [2:55PM/26/11/2026] - On-foot movement and jumping now pause while a UI captures keyboard input. Updated the Game3D guide and Patch Note #37.
 [3:08PM/26/11/2026] - Added individually toggleable Time, Date, and FPS readouts to the Game3D HUD, with saved visibility settings. Updated the Game3D guide and Patch Note #37.
 [3:20PM/26/11/2026] - The on-foot Radial Menu now closes on an outside click. Updated the Game3D guide and Patch Note #37.
+[3:35PM/26/11/2026] - Verified named saves restore the Lighting panel's current time, day/night cycle state, and day length. Updated the save-system guide and Patch Note #37.

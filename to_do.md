@@ -99,7 +99,7 @@
 - [x] Make the radial menu close if you click off of it. - done: clicking outside the ring closes it without interrupting segment selection.
 - [x] Add a dedicated `game3d/` save system. Should be very expandable for when we add more systems and features, so they can easily save also. Should save to a `[game_save_name].sav`. The user should be able to save there game via the `F3` configuration menu. Provide a savegame name and click save (dosent allow special chars etc). And you can also Load games and it will show you all .sav files it has found. (Saves saved to `C:\Users\FunnyTom7777\AppData\Roaming\MilkToastTaco\saves3d\`) — done: named XML saves with a provider registry, safe names and explicit overwrite confirmation, and an F3 Save Games page that discovers and loads saves.
 - [x] Add a 'History' tab to the Company management menu. The tab lists company balance transactions newest first, and its history is included in named saves — done for the current company transactions (opening investments, investments and withdrawals), with in-game timestamps. Company loans are not available yet.
-- [ ] Make lighting settings save to your savegame. (Eg. Enable Day/night cycle setting resets when you close/reload game)
+- [x] Make lighting settings save to your savegame. (Eg. Enable Day/night cycle setting resets when you close/reload game) - done: named saves restore the current time, cycle-running state, and day length.
 
 
 

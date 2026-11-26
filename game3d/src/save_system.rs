@@ -717,10 +717,13 @@ mod tests {
 
         let saved = save_time(&world).unwrap();
         assert_eq!(saved["total_days"], 391);
-        world.resource_mut::<GameTime>().total_days = 0;
+        world.insert_resource(GameTime::default());
         load_time(&mut world, &saved).unwrap();
-        assert_eq!(world.resource::<GameTime>().total_days, 391);
-
+        let restored = *world.resource::<GameTime>();
+        assert_eq!(restored.total_days, 391);
+        assert_eq!(restored.hours, 18.5);
+        assert!(!restored.running);
+        assert_eq!(restored.day_length_seconds, 900.0);
         load_time(&mut world, &serde_json::json!({"hours": 8.0})).unwrap();
         assert_eq!(world.resource::<GameTime>().total_days, 0);
         assert_eq!(
