@@ -1,15 +1,50 @@
 //! Session configuration menu and toggles for optional gameplay effects.
 
+use std::fs;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
-#[derive(Resource)]
+#[derive(Debug, Resource, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GameConfiguration {
     pub(crate) terrain_deformation_enabled: bool,
     pub(crate) tire_tracks_enabled: bool,
     pub(crate) fps_limit: u32,
+}
+
+impl GameConfiguration {
+    fn load() -> Self {
+        let path = match configuration_path() {
+            Ok(path) => path,
+            Err(error) => {
+                crate::logging::warning("configuration", &error);
+                return Self::default();
+            }
+        };
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(error) => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Could not read {}: {error}", path.display()),
+                );
+                return Self::default();
+            }
+        };
+        match configuration_from_xml(&contents) {
+            Ok(configuration) => configuration,
+            Err(error) => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Could not parse {}: {error}", path.display()),
+                );
+                Self::default()
+            }
+        }
+    }
 }
 
 impl Default for GameConfiguration {
@@ -21,6 +56,28 @@ impl Default for GameConfiguration {
         }
     }
 }
+
+#[derive(Resource)]
+struct ConfigurationSaveState {
+    last_observed: GameConfiguration,
+    last_saved: GameConfiguration,
+    changed_at: Option<Instant>,
+    retry_at: Option<Instant>,
+}
+
+impl ConfigurationSaveState {
+    fn new(configuration: GameConfiguration) -> Self {
+        Self {
+            last_observed: configuration,
+            last_saved: configuration,
+            changed_at: None,
+            retry_at: None,
+        }
+    }
+}
+
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
+const SAVE_RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct FrameLimiterClock {
@@ -45,13 +102,15 @@ pub(crate) struct ConfigurationPlugin;
 
 impl Plugin for ConfigurationPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GameConfiguration>()
+        let configuration = GameConfiguration::load();
+        app.insert_resource(ConfigurationSaveState::new(configuration))
+            .insert_resource(configuration)
             .init_resource::<ConfigurationMenu>()
             .add_systems(
                 EguiPrimaryContextPass,
                 (toggle_configuration_menu, configuration_menu).chain(),
             )
-            .add_systems(Last, apply_frame_limit);
+            .add_systems(Last, (apply_frame_limit, persist_configuration).chain());
     }
 }
 
@@ -93,7 +152,7 @@ fn configuration_menu(
         .default_width(510.0)
         .open(&mut is_open)
         .show(ctx, |ui| {
-            ui.label("Configuration options apply for the current game session.");
+            ui.label("Configuration options are saved for future sessions.");
             ui.separator();
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -115,33 +174,157 @@ fn configuration_menu(
                     }
                 });
                 ui.separator();
-                ui.vertical(|ui| {
-                    match category {
-                        ConfigurationCategory::Terrain => {
-                            ui.heading("Terrain");
-                            ui.checkbox(
-                                &mut config.terrain_deformation_enabled,
-                                "Enable Terrain Deformation while driving",
-                            );
-                            ui.checkbox(&mut config.tire_tracks_enabled, "Enable tire tracks");
-                            ui.add_space(12.0);
-                            ui.heading("Performance");
-                            ui.add(
-                                egui::Slider::new(&mut config.fps_limit, 1..=100)
-                                    .text("FPS limit")
-                                    .integer(),
-                            );
-                            ui.weak(
-                                "Limits the game to this frame rate for the current session.",
-                            );
-                        }
-                        ConfigurationCategory::SaveGames => save_menu.draw(ui),
+                ui.vertical(|ui| match category {
+                    ConfigurationCategory::Terrain => {
+                        ui.heading("Terrain");
+                        ui.checkbox(
+                            &mut config.terrain_deformation_enabled,
+                            "Enable Terrain Deformation while driving",
+                        );
+                        ui.checkbox(&mut config.tire_tracks_enabled, "Enable tire tracks");
+                        ui.add_space(12.0);
+                        ui.heading("Performance");
+                        ui.add(
+                            egui::Slider::new(&mut config.fps_limit, 1..=100)
+                                .text("FPS limit")
+                                .integer(),
+                        );
+                        ui.weak("Limits the game to this frame rate.");
                     }
+                    ConfigurationCategory::SaveGames => save_menu.draw(ui),
                 });
             });
         });
     menu.open = is_open;
     menu.category = category;
+}
+
+fn persist_configuration(
+    configuration: Res<GameConfiguration>,
+    mut save_state: ResMut<ConfigurationSaveState>,
+) {
+    let now = Instant::now();
+    if *configuration != save_state.last_observed {
+        save_state.last_observed = *configuration;
+        save_state.changed_at = Some(now);
+        save_state.retry_at = None;
+    }
+    if *configuration == save_state.last_saved {
+        save_state.changed_at = None;
+        save_state.retry_at = None;
+        return;
+    }
+    let Some(changed_at) = save_state.changed_at else {
+        return;
+    };
+    if now.duration_since(changed_at) < SAVE_DEBOUNCE
+        || save_state.retry_at.is_some_and(|retry_at| now < retry_at)
+    {
+        return;
+    }
+    match save_configuration(&configuration) {
+        Ok(()) => {
+            save_state.last_saved = *configuration;
+            save_state.changed_at = None;
+            save_state.retry_at = None;
+        }
+        Err(error) => {
+            crate::logging::error("configuration", &error);
+            save_state.retry_at = now.checked_add(SAVE_RETRY);
+        }
+    }
+}
+
+fn configuration_path() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    let root = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
+        std::env::var_os("USERPROFILE")
+            .map(|home| PathBuf::from(home).join("AppData").join("Roaming"))
+    });
+
+    #[cfg(not(windows))]
+    let root = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+
+    root.map(|path| path.join("MilkToastTaco").join("game3d_settings.xml"))
+        .ok_or_else(|| "No user configuration directory is available.".to_string())
+}
+
+fn save_configuration(configuration: &GameConfiguration) -> Result<(), String> {
+    let path = configuration_path()?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Game3D configuration path has no parent directory.".to_string())?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+    fs::write(&path, configuration_to_xml(configuration))
+        .map_err(|error| format!("Could not save {}: {error}", path.display()))
+}
+
+fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
+    let document = roxmltree::Document::parse(xml).map_err(|error| error.to_string())?;
+    let root = document.root_element();
+    if !root.has_tag_name("game3d_settings") {
+        return Err("unexpected root element".to_string());
+    }
+    let defaults = GameConfiguration::default();
+    let fps_limit = match root.attribute("fps_limit") {
+        None => defaults.fps_limit,
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| (1..=100).contains(value))
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid fps_limit={raw:?}; using the default."),
+                );
+                defaults.fps_limit
+            }
+        },
+    };
+    Ok(GameConfiguration {
+        terrain_deformation_enabled: bool_attribute(
+            root.attribute("terrain_deformation_enabled"),
+            "terrain_deformation_enabled",
+            defaults.terrain_deformation_enabled,
+        ),
+        tire_tracks_enabled: bool_attribute(
+            root.attribute("tire_tracks_enabled"),
+            "tire_tracks_enabled",
+            defaults.tire_tracks_enabled,
+        ),
+        fps_limit,
+    })
+}
+
+fn bool_attribute(value: Option<&str>, name: &str, default: bool) -> bool {
+    match value {
+        None => default,
+        Some("true") => true,
+        Some("false") => false,
+        Some(value) => {
+            crate::logging::warning(
+                "configuration",
+                &format!("Invalid {name}={value:?}; using the default."),
+            );
+            default
+        }
+    }
+}
+
+fn configuration_to_xml(configuration: &GameConfiguration) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
+         tire_tracks_enabled=\"{}\" fps_limit=\"{}\" />\n",
+        configuration.terrain_deformation_enabled,
+        configuration.tire_tracks_enabled,
+        configuration.fps_limit
+    )
 }
 
 fn apply_frame_limit(config: Res<GameConfiguration>, mut clock: Local<FrameLimiterClock>) {
@@ -203,5 +386,25 @@ mod tests {
             next_frame_deadline(deadline, frame_period, deadline + frame_period * 3),
             deadline + frame_period * 4
         );
+    }
+
+    #[test]
+    fn configuration_settings_round_trip_and_bad_values_fall_back() {
+        let configuration = GameConfiguration {
+            terrain_deformation_enabled: false,
+            tire_tracks_enabled: false,
+            fps_limit: 42,
+        };
+        let xml = configuration_to_xml(&configuration);
+        assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
+
+        let parsed = configuration_from_xml(
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" />"#,
+        )
+        .unwrap();
+        assert!(parsed.terrain_deformation_enabled);
+        assert!(parsed.tire_tracks_enabled);
+        assert_eq!(parsed.fps_limit, 60);
+        assert!(configuration_from_xml("<settings />").is_err());
     }
 }

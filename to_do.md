@@ -86,7 +86,7 @@
 - [x] Add Km/h readout to the vehicle HUD - done: the in-vehicle HUD displays horizontal speed in km/h.
 - [x] Add a log print out if game performance drops below a set threshold (eg. 15fps) - done: logs one warning per low-performance period when the one-second average drops below 15 FPS.
 - [x] Add a Configuration Menu (`F3`; `C` remains the camera key) with a Terrain category and toggles for terrain deformation while driving and tyre tracks. More categories can be added later.
-- [ ] Make the Configuration Menu options save.
+- [x] Make the Configuration Menu options save. - done: terrain deformation, tire tracks and frame limit settings load from and save to the user's Game3D settings file.
 - [x] Add Wallet system for game3d: multiple debit or credit accounts per player, issued by banks from `data/banks.xml`, with bank-defined debit transaction and credit-line limits. Provides the shared cash/account API for future money systems; 3D wallet state is currently session-only.
 - [x] Add a Frame lock option to the Configuration Menu. The session-only Performance setting caps the frame rate between 1 and 100 FPS (default 60).
 - [x] Add a Company System foundation: XML-configured registration fee, optional bank-funded startup investment, separate company balance, and sole-owner management. Multi-owner shares, loans/collateral, employees and credit ratings are future work (see `docs/companies.md`).

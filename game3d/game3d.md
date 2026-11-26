@@ -111,15 +111,15 @@
   (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
 - Configuration (`F3`) has Terrain and Save Games categories. Terrain settings
-  and the frame limit are session-only. Save Games creates named `.sav` files
-  and discovers saves to load; on Windows they are stored under
-  `%APPDATA%\MilkToastTaco\saves3d\`; see
+  and the frame limit persist in the user's `game3d_settings.xml` file
+  (`%APPDATA%\MilkToastTaco\game3d_settings.xml` on Windows). Save Games
+  creates named `.sav` files and discovers saves to load; on Windows they
+  are stored under `%APPDATA%\MilkToastTaco\saves3d\`; see
   `docs/game3d_save_system.md` for the provider and file details. The Terrain
-  category has session-only switches for driving terrain deformation and tyre
-  tracks. Both effects are
-  enabled by default; turning one off stops new ruts or tracks from being
+  category has switches for driving terrain deformation and tyre tracks.
+  Both effects are enabled by default; turning one off stops new ruts or tracks from being
   created, while existing terrain changes and track marks remain for the
-  session. The Performance section provides a session-only frame limit from
+  session. The Performance section provides a frame limit from
   1 to 100 FPS, starting at 60.
 - The wallet foundation reads bank offers from `data/banks.xml`. Gameplay
   systems can give and spend player cash, check affordability, and open
