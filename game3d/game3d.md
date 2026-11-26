@@ -102,6 +102,7 @@
   a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
   `B` opens Finances, `I` opens Inventory, and `X` opens the on-foot Radial
   Menu. `Esc` closes the Radial Menu.
+  Typing in a UI field pauses on-foot movement and jumping.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.

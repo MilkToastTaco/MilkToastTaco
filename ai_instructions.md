@@ -166,3 +166,4 @@ Never remove existing completion log entries.
 [2:25PM/26/11/2026] - Removed the 3D vehicle HUD's righting button, added a horizontal km/h readout, and updated the vehicle guide and Patch Note #37.
 [2:31PM/26/11/2026] - Added a once-per-low-performance-period warning based on the 3D game's one-second average FPS. Updated the performance guide and Patch Note #37.
 [2:45PM/26/11/2026] - Persisted Game3D terrain toggles and frame-rate limit in a separate user settings XML file. Updated the Game3D guide and Patch Note #37.
+[2:55PM/26/11/2026] - On-foot movement and jumping now pause while a UI captures keyboard input. Updated the Game3D guide and Patch Note #37.

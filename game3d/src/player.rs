@@ -108,7 +108,7 @@ enum VehicleCameraMode {
 }
 
 #[derive(Resource, Default)]
-struct CameraKeyboardBlocked(bool);
+struct UiKeyboardBlocked(bool);
 
 /// Vehicle view is independent of the on-foot first/third-person choice.
 #[derive(Resource)]
@@ -370,7 +370,7 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CameraMode>()
             .init_resource::<VehicleCamera>()
-            .init_resource::<CameraKeyboardBlocked>()
+            .init_resource::<UiKeyboardBlocked>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
@@ -442,7 +442,7 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-fn update_camera_keyboard(mut contexts: EguiContexts, mut blocked: ResMut<CameraKeyboardBlocked>) {
+fn update_camera_keyboard(mut contexts: EguiContexts, mut blocked: ResMut<UiKeyboardBlocked>) {
     blocked.0 = contexts
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -455,7 +455,7 @@ fn toggle_camera_mode(
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
-    blocked: Res<CameraKeyboardBlocked>,
+    blocked: Res<UiKeyboardBlocked>,
     radial: Res<RadialMenu>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
@@ -634,7 +634,7 @@ fn sweep_player(
 
 // Per-frame walker: camera-relative wish -> smoothed velocity -> clamp to
 // land -> gravity/jump -> glue to the hills when below them -> face
-// travel (third) or the look yaw (first). Frozen while the editor is open.
+// travel (third) or the look yaw (first). Frozen while UI captures the keyboard.
 #[allow(clippy::too_many_arguments)]
 fn move_player(
     time: Res<Time>,
@@ -646,6 +646,7 @@ fn move_player(
     editor: Res<EditorState>,
     inventory: Res<InventoryMenu>,
     radial: Res<RadialMenu>,
+    keyboard_blocked: Res<UiKeyboardBlocked>,
     look: Res<LookAngles>,
     driving: Res<Driving>,
     mode: Res<CameraMode>,
@@ -656,8 +657,13 @@ fn move_player(
         With<Player>,
     >,
 ) {
-    // Frozen while the editor or a vehicle owns movement.
-    if editor.open || inventory.open || radial.open || driving.vehicle.is_some() {
+    // Freeze gameplay input while a text field or another modal UI owns it.
+    if editor.open
+        || inventory.open
+        || radial.open
+        || keyboard_blocked.0
+        || driving.vehicle.is_some()
+    {
         return;
     }
     let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
@@ -879,7 +885,7 @@ mod tests {
             .init_resource::<Driving>()
             .init_resource::<CameraMode>()
             .init_resource::<VehicleCamera>()
-            .init_resource::<CameraKeyboardBlocked>()
+            .init_resource::<UiKeyboardBlocked>()
             .init_resource::<LookAngles>()
             .init_resource::<RadialMenu>()
             .add_message::<MouseMotion>()
@@ -935,10 +941,10 @@ mod tests {
         let mut app = camera_input_app();
         press_camera_key(&mut app, KeyCode::KeyV);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
-        app.world_mut().resource_mut::<CameraKeyboardBlocked>().0 = true;
+        app.world_mut().resource_mut::<UiKeyboardBlocked>().0 = true;
         press_camera_key(&mut app, KeyCode::KeyC);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
-        app.world_mut().resource_mut::<CameraKeyboardBlocked>().0 = false;
+        app.world_mut().resource_mut::<UiKeyboardBlocked>().0 = false;
         app.world_mut().resource_mut::<RadialMenu>().open = true;
         press_camera_key(&mut app, KeyCode::KeyC);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
@@ -1121,6 +1127,7 @@ mod tests {
         .init_resource::<EditorState>()
         .init_resource::<InventoryMenu>()
         .init_resource::<RadialMenu>()
+        .init_resource::<UiKeyboardBlocked>()
         .init_resource::<LookAngles>()
         .init_resource::<Driving>()
         .init_resource::<CameraMode>()
@@ -1171,6 +1178,18 @@ mod tests {
             app.update();
         }
         assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
+        app.world_mut().resource_mut::<RadialMenu>().open = false;
+        app.world_mut().resource_mut::<UiKeyboardBlocked>().0 = true;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Space);
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            before
+        );
     }
 
     #[test]
