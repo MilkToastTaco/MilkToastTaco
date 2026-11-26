@@ -7,8 +7,9 @@ steer, and the arrow keys also work. Stop before pressing **E** to exit. When yo
 it stays put and no longer presses or digs into soft ground. Enter again to
 reactivate its physics.
 An exit needs enough clear space beside the vehicle.
-While driving, press **R** or click **Right vehicle (R)** to lift the car
-upright and stop its motion. Press **Esc** first if the mouse is captured.
+While driving, press **R** to lift the car upright and stop its motion. The
+vehicle HUD shows your horizontal speed in km/h. Press **Esc** first if the
+mouse is captured.
 The previous first/third-person walking camera mode is retained.
 Press **C** while driving to switch between the fixed follow camera and a
 free follow camera. Click to capture the mouse and look around the car;

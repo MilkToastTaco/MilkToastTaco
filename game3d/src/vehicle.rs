@@ -795,6 +795,12 @@ pub(crate) fn vehicle_hint(
     if editor.open {
         return;
     }
+    let speed_kmh = driving.vehicle.and_then(|entity| {
+        vehicles
+            .get(entity)
+            .ok()
+            .map(|(_, _, velocity)| vehicle_speed_kmh(velocity.0))
+    });
     let text = if let Some(entity) = driving.vehicle {
         vehicles.get(entity).ok().map(|(_, _, velocity)| {
             if velocity.0.length() > 1.0 {
@@ -820,16 +826,20 @@ pub(crate) fn vehicle_hint(
         }
         egui::Area::new(egui::Id::new("vehicle_hint"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0])
-            .interactable(in_vehicle)
+            .interactable(false)
             .show(ctx, |ui| {
                 egui::Frame::window(ui.style()).show(ui, |ui| {
                     ui.label(text);
-                    if in_vehicle && ui.button("Right vehicle (R)").clicked() {
-                        reset.0 = true;
+                    if let Some(speed_kmh) = speed_kmh {
+                        ui.label(format!("Speed: {speed_kmh:.0} km/h"));
                     }
                 });
             });
     }
+}
+
+fn vehicle_speed_kmh(velocity: Vec3) -> f32 {
+    Vec3::new(velocity.x, 0.0, velocity.z).length() * 3.6
 }
 
 // Reset only the occupied vehicle, keeping its horizontal heading and using
@@ -905,6 +915,11 @@ mod tests {
     use bevy::asset::{AssetApp, AssetPlugin};
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
+
+    #[test]
+    fn vehicle_speed_readout_uses_horizontal_speed_in_kilometres_per_hour() {
+        assert_eq!(vehicle_speed_kmh(Vec3::new(3.0, 40.0, 4.0)), 18.0);
+    }
 
     fn driving_app(height: f32, ground: bool) -> (App, Entity) {
         let mut app = App::new();
