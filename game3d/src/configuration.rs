@@ -12,6 +12,9 @@ pub(crate) struct GameConfiguration {
     pub(crate) terrain_deformation_enabled: bool,
     pub(crate) tire_tracks_enabled: bool,
     pub(crate) fps_limit: u32,
+    pub(crate) show_time: bool,
+    pub(crate) show_date: bool,
+    pub(crate) show_fps: bool,
 }
 
 impl GameConfiguration {
@@ -53,6 +56,9 @@ impl Default for GameConfiguration {
             terrain_deformation_enabled: true,
             tire_tracks_enabled: true,
             fps_limit: 60,
+            show_time: true,
+            show_date: true,
+            show_fps: true,
         }
     }
 }
@@ -96,6 +102,7 @@ enum ConfigurationCategory {
     #[default]
     Terrain,
     SaveGames,
+    Hud,
 }
 
 pub(crate) struct ConfigurationPlugin;
@@ -172,6 +179,12 @@ fn configuration_menu(
                     {
                         category = ConfigurationCategory::SaveGames;
                     }
+                    if ui
+                        .selectable_label(category == ConfigurationCategory::Hud, "HUD")
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Hud;
+                    }
                 });
                 ui.separator();
                 ui.vertical(|ui| match category {
@@ -192,6 +205,12 @@ fn configuration_menu(
                         ui.weak("Limits the game to this frame rate.");
                     }
                     ConfigurationCategory::SaveGames => save_menu.draw(ui),
+                    ConfigurationCategory::Hud => {
+                        ui.heading("HUD");
+                        ui.checkbox(&mut config.show_time, "Show Time widget");
+                        ui.checkbox(&mut config.show_date, "Show Date widget");
+                        ui.checkbox(&mut config.show_fps, "Show FPS widget");
+                    }
                 });
             });
         });
@@ -298,6 +317,9 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             defaults.tire_tracks_enabled,
         ),
         fps_limit,
+        show_time: bool_attribute(root.attribute("show_time"), "show_time", defaults.show_time),
+        show_date: bool_attribute(root.attribute("show_date"), "show_date", defaults.show_date),
+        show_fps: bool_attribute(root.attribute("show_fps"), "show_fps", defaults.show_fps),
     })
 }
 
@@ -320,10 +342,14 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
-         tire_tracks_enabled=\"{}\" fps_limit=\"{}\" />\n",
+         tire_tracks_enabled=\"{}\" fps_limit=\"{}\" show_time=\"{}\" \
+         show_date=\"{}\" show_fps=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
-        configuration.fps_limit
+        configuration.fps_limit,
+        configuration.show_time,
+        configuration.show_date,
+        configuration.show_fps
     )
 }
 
@@ -394,17 +420,27 @@ mod tests {
             terrain_deformation_enabled: false,
             tire_tracks_enabled: false,
             fps_limit: 42,
+            show_time: false,
+            show_date: true,
+            show_fps: false,
         };
         let xml = configuration_to_xml(&configuration);
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
         assert!(parsed.tire_tracks_enabled);
         assert_eq!(parsed.fps_limit, 60);
+        assert!(parsed.show_time);
+        assert!(!parsed.show_date);
+        assert!(!parsed.show_fps);
+        let legacy = configuration_from_xml("<game3d_settings />").unwrap();
+        assert!(legacy.show_time);
+        assert!(legacy.show_date);
+        assert!(legacy.show_fps);
         assert!(configuration_from_xml("<settings />").is_err());
     }
 }

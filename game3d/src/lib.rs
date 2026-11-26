@@ -21,10 +21,10 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use std::path::{Path, PathBuf};
 
-use configuration::{ConfigurationMenu, ConfigurationPlugin};
+use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
 use editor::{EditorPlugin, EditorState};
 use finance_menu::{FinanceMenu, FinancePlugin};
-use game_time::GameTimePlugin;
+use game_time::{GameDateTime, GameTime, GameTimePlugin};
 use inventory::InventoryPlugin;
 use maps::MapsPlugin;
 use player::PlayerPlugin;
@@ -111,14 +111,38 @@ fn fps_label(fps: Option<f64>) -> String {
     }
 }
 
-fn fps_overlay(mut contexts: EguiContexts, diagnostics: Res<DiagnosticsStore>) {
+fn time_widget_label(date_time: GameDateTime) -> String {
+    format!(
+        "Time: {:02}:{:02}:{:02}",
+        date_time.hour, date_time.minute, date_time.second
+    )
+}
+
+fn date_widget_label(date_time: GameDateTime) -> String {
+    format!("Date: {}", date_time.date_label())
+}
+
+fn fps_overlay(
+    mut contexts: EguiContexts,
+    diagnostics: Res<DiagnosticsStore>,
+    configuration: Res<GameConfiguration>,
+    game_time: Res<GameTime>,
+) {
+    if !configuration.show_time && !configuration.show_date && !configuration.show_fps {
+        return;
+    }
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let fps = diagnostics
-        .get(&FrameTimeDiagnosticsPlugin::FPS)
-        .and_then(|diagnostic| diagnostic.smoothed());
-    egui::Area::new("mtt_game3d_fps".into())
+    let fps = if configuration.show_fps {
+        diagnostics
+            .get(&FrameTimeDiagnosticsPlugin::FPS)
+            .and_then(|diagnostic| diagnostic.smoothed())
+    } else {
+        None
+    };
+    let date_time = game_time.date_time();
+    egui::Area::new("mtt_game3d_hud".into())
         .anchor(egui::Align2::RIGHT_TOP, [-12.0, 12.0])
         .interactable(false)
         .show(ctx, |ui| {
@@ -127,12 +151,33 @@ fn fps_overlay(mut contexts: EguiContexts, diagnostics: Res<DiagnosticsStore>) {
                 .corner_radius(4)
                 .inner_margin(egui::Margin::symmetric(8, 4))
                 .show(ui, |ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(fps_label(fps)).color(egui::Color32::WHITE),
-                        )
-                        .extend(),
-                    );
+                    if configuration.show_time {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(time_widget_label(date_time))
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .extend(),
+                        );
+                    }
+                    if configuration.show_date {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(date_widget_label(date_time))
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .extend(),
+                        );
+                    }
+                    if configuration.show_fps {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(fps_label(fps))
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .extend(),
+                        );
+                    }
                 });
         });
 }
@@ -257,6 +302,20 @@ mod tests {
         assert_eq!(fps_label(Some(f64::NAN)), "FPS: --");
         assert_eq!(fps_label(Some(0.0)), "FPS: --");
         assert_eq!(fps_label(Some(59.6)), "FPS: 60");
+    }
+
+    #[test]
+    fn hud_time_and_date_labels_use_game_calendar_values() {
+        let date_time = GameDateTime {
+            year: 3,
+            month: 4,
+            day: 5,
+            hour: 6,
+            minute: 7,
+            second: 8,
+        };
+        assert_eq!(time_widget_label(date_time), "Time: 06:07:08");
+        assert_eq!(date_widget_label(date_time), "Date: Year 3, Month 4, Day 5");
     }
 
     #[test]
