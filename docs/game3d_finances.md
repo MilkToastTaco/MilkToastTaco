@@ -11,7 +11,9 @@ company records persist in Game3D named saves.
 The Personal section has separate Accounts, Transfers, Credit payments,
 Loans and Bank fees panels. It shows wallet cash, debit and credit accounts,
 credit payments, transfers between accounts, personal loans, and unpaid bank fees.
-Accounts can be opened individually at any bank in `data/banks.xml`. Bank
+The Accounts panel keeps existing accounts on the left and account-opening
+options on the right. Accounts can be opened individually at any bank in
+`data/banks.xml`. Bank
 limits and loan terms come from that catalog; loans require an account at the
 selected bank. The account panel explains the selected bank's limits, credit
 interest and membership fee. Credit payments cannot exceed the debt owed.

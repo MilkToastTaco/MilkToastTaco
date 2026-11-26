@@ -270,74 +270,96 @@ fn personal_finances_ui(
     let accounts = wallet.accounts(PLAYER_OWNER);
     match menu.personal_panel {
         PersonalPanel::Accounts => {
-            ui.heading("Your bank accounts");
             ui.label("Debit accounts hold your money. Credit accounts let you borrow up to a limit; borrowed money becomes debt.");
-            if accounts.is_empty() {
-                ui.weak("You do not have any bank accounts yet.");
-            } else {
-                egui::Grid::new("mtt_finance_accounts")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        ui.strong("Bank");
-                        ui.strong("Type");
-                        ui.strong("Balance / debt");
-                        ui.strong("Limit");
-                        ui.end_row();
+            ui.columns(2, |columns| {
+                columns[0].group(|ui| {
+                    ui.heading(format!("Your accounts ({})", accounts.len()));
+                    if accounts.is_empty() {
+                        ui.weak("You do not have any bank accounts yet.");
+                    } else {
                         for account in &accounts {
-                            ui.label(&account.bank_id);
-                            ui.label(account.kind.to_string());
-                            match account.kind {
-                                CardKind::Debit => {
-                                    ui.label(format!("${:.2}", account.balance));
-                                    ui.label(format!("${:.2} / transaction", account.debit_limit));
+                            ui.group(|ui| {
+                                ui.strong(format!("{} {}", account.bank_id, account.kind));
+                                match account.kind {
+                                    CardKind::Debit => {
+                                        ui.label(format!("Balance: ${:.2}", account.balance));
+                                        ui.label(format!(
+                                            "Transaction limit: ${:.2}",
+                                            account.debit_limit
+                                        ));
+                                    }
+                                    CardKind::Credit => {
+                                        ui.label(format!("Debt: ${:.2}", account.debt));
+                                        ui.label(format!(
+                                            "Credit limit: ${:.2}",
+                                            account.credit_limit
+                                        ));
+                                    }
                                 }
-                                CardKind::Credit => {
-                                    ui.label(format!("${:.2} owed", account.debt));
-                                    ui.label(format!("${:.2} credit", account.credit_limit));
-                                }
-                            }
-                            ui.end_row();
+                            });
                         }
-                    });
-            }
-
-            ui.separator();
-            ui.heading("Open an account");
-            ui.label("Choose a bank and account type. You can have one of each type at each bank.");
-            if let Some(bank) = bank_selector(ui, "Choose a bank", &mut menu.selected_bank, banks) {
-                if !bank.description.is_empty() {
-                    ui.label(&bank.description);
-                }
-                ui.label(format!(
-                    "Bank membership fee: ${:.2} per month.",
-                    bank.subscription_fee
-                ));
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut menu.account_kind, CardKind::Debit, "Debit");
-                    ui.selectable_value(&mut menu.account_kind, CardKind::Credit, "Credit");
-                });
-                ui.label(match menu.account_kind {
-                    CardKind::Debit => format!(
-                        "Debit: spend your own balance, up to ${:.2} per transaction.",
-                        bank.debit_limit
-                    ),
-                    CardKind::Credit => format!(
-                        "Credit: borrow up to ${:.2}; debt is charged {:.2}% yearly interest (APR).",
-                        bank.credit_limit, bank.apr
-                    ),
-                });
-                if ui.button("Open account").clicked() {
-                    match wallet.open_account(PLAYER_OWNER, &bank.id, menu.account_kind) {
-                        Ok(account) => set_success(
-                            menu,
-                            format!("{} {} account is ready.", account.bank_id, account.kind),
-                        ),
-                        Err(error) => set_error(menu, error),
                     }
-                }
-            } else {
-                ui.weak("No banks are available.");
-            }
+                });
+
+                columns[1].group(|ui| {
+                    ui.heading("Open a new account");
+                    ui.label("You can have one debit and one credit account at each bank.");
+                    if banks.is_empty() {
+                        ui.weak("No banks are available.");
+                        return;
+                    }
+                    if !banks.iter().any(|bank| bank.id == menu.selected_bank) {
+                        menu.selected_bank = banks[0].id.clone();
+                    }
+                    let selected_bank = banks.iter().find(|bank| bank.id == menu.selected_bank);
+                    egui::ComboBox::from_id_salt("mtt_finance_open_account_bank")
+                        .selected_text(selected_bank.map_or("Choose a bank", |bank| &bank.display))
+                        .show_ui(ui, |ui| {
+                            for bank in banks {
+                                ui.selectable_value(
+                                    &mut menu.selected_bank,
+                                    bank.id.clone(),
+                                    &bank.display,
+                                );
+                            }
+                        });
+                    if let Some(bank) = banks.iter().find(|bank| bank.id == menu.selected_bank) {
+                        if !bank.description.is_empty() {
+                            ui.label(&bank.description);
+                        }
+                        ui.label(format!(
+                            "Membership fee: ${:.2} per month.",
+                            bank.subscription_fee
+                        ));
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut menu.account_kind, CardKind::Debit, "Debit");
+                            ui.selectable_value(&mut menu.account_kind, CardKind::Credit, "Credit");
+                        });
+                        ui.label(match menu.account_kind {
+                            CardKind::Debit => format!(
+                                "Spend your balance, up to ${:.2} per transaction.",
+                                bank.debit_limit
+                            ),
+                            CardKind::Credit => format!(
+                                "Borrow up to ${:.2}; debt has {:.2}% yearly interest (APR).",
+                                bank.credit_limit, bank.apr
+                            ),
+                        });
+                        if ui.button("Open account").clicked() {
+                            match wallet.open_account(PLAYER_OWNER, &bank.id, menu.account_kind) {
+                                Ok(account) => set_success(
+                                    menu,
+                                    format!(
+                                        "{} {} account is ready.",
+                                        account.bank_id, account.kind
+                                    ),
+                                ),
+                                Err(error) => set_error(menu, error),
+                            }
+                        }
+                    }
+                });
+            });
         }
         PersonalPanel::Transfers => {
             ui.heading("Transfer between accounts");
