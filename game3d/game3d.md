@@ -118,10 +118,11 @@
   creates named `.sav` files and discovers saves to load; on Windows they
   are stored under `%APPDATA%\MilkToastTaco\saves3d\`; see
   `docs/game3d_save_system.md` for the provider and file details. The Terrain
-  category has switches for driving terrain deformation and tyre tracks.
-  Both effects are enabled by default; turning one off stops new ruts or tracks from being
-  created, while existing terrain changes and track marks remain for the
-  session. The Performance section provides a frame limit from
+  category has switches for driving terrain deformation, tyre tracks, and dirt
+  particles. All three are enabled by default. Turning deformation or tracks
+  off stops new ruts or marks from being created, while existing changes
+  remain for the session; turning particles off clears the current puffs.
+  The Performance section provides a frame limit from
   1 to 100 FPS, starting at 60.
 - The wallet foundation reads bank offers from `data/banks.xml`. Gameplay
   systems can give and spend player cash, check affordability, and open
@@ -202,6 +203,9 @@
   when stopped.
   Driving on soft terrain leaves temporary dirt-textured tyre tracks that
   become more prominent with repeated passes, without deforming the ground.
+  Wheelspin also creates short-lived dirt and dust puffs on soft ground; the
+  effect is capped and batched for rendering, and can be disabled in F3 →
+  Terrain.
   The on-foot capsule collides with vehicles and props; exiting the car
   requires a clear space.
   The car starts above the terrain and settles onto its suspension; `R` or

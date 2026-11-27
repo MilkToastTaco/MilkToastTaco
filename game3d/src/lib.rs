@@ -18,10 +18,11 @@ use avian3d::prelude::PhysicsPlugins;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use std::path::{Path, PathBuf};
 
 use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
+use dirt_particles::DirtParticlePlugin;
 use editor::{EditorPlugin, EditorState};
 use finance_menu::{FinanceMenu, FinancePlugin};
 use game_time::{GameDateTime, GameTime, GameTimePlugin};
@@ -41,6 +42,7 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 mod benchmark;
 pub mod companies;
 mod configuration;
+mod dirt_particles;
 pub mod editor;
 mod finance_menu;
 pub mod game_time;
@@ -172,8 +174,7 @@ fn fps_overlay(
                     if configuration.show_fps {
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(fps_label(fps))
-                                    .color(egui::Color32::WHITE),
+                                egui::RichText::new(fps_label(fps)).color(egui::Color32::WHITE),
                             )
                             .extend(),
                         );
@@ -264,6 +265,7 @@ pub fn run() {
             physics::TerrainPhysicsPlugin,
             VehiclePlugin,
             tire_tracks::TireTrackPlugin,
+            DirtParticlePlugin,
             terrain_deformation::TerrainDeformationPlugin,
             SaveSystemPlugin,
             ConfigurationPlugin,
@@ -323,8 +325,13 @@ mod tests {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = manifest.parent().unwrap();
         let missing = root.join("nonexistent-asset-test-location");
-        assert_eq!(resolve_assets_dir(&missing, &missing, manifest), root.join("assets"));
-        assert_eq!(resolve_assets_dir(manifest, &missing, manifest), root.join("assets"));
+        assert_eq!(
+            resolve_assets_dir(&missing, &missing, manifest),
+            root.join("assets")
+        );
+        assert_eq!(
+            resolve_assets_dir(manifest, &missing, manifest),
+            root.join("assets")
+        );
     }
-
 }

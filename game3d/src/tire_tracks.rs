@@ -391,6 +391,9 @@ impl TrackState {
 
 pub struct TireTrackPlugin;
 
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct TireTrackSet;
+
 impl Plugin for TireTrackPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(TrackConfig::load())
@@ -401,6 +404,7 @@ impl Plugin for TireTrackPlugin {
             .add_systems(
                 FixedPostUpdate,
                 record_contacts
+                    .in_set(TireTrackSet)
                     .after(drive_vehicles)
                     .before(PhysicsSystems::StepSimulation),
             )

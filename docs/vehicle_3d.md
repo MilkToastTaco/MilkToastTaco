@@ -46,6 +46,13 @@ Track projection uses a cached terrain spatial index so wheel contacts and
 mesh updates only examine nearby triangles. The index is rebuilt when terrain
 meshes change. Index and track-page rebuilds run in the background; the last
 available index remains in use until its replacement is ready.
+Wheelspin also kicks up short-lived dust and soil puffs on soft ground; the
+effect responds to wheel slip and load, skips rocky ground, and works on loaded
+world chunks. The **Enable dirt particles** switch is in **F3 → Terrain** and
+is saved with the other Game3D settings. The puffs are session-only and share
+one capped, batched render mesh. `data/dirt_particles3d.xml` tunes their slip
+threshold, emission, lifetime, size and maximum count; invalid values fall
+back to defaults.
 
 On regular maps the wheels also deform soft ground: their load and travel
 create ruts, while wheelspin digs deeper. Soft ground has less grip; roads

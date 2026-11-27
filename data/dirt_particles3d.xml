@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bounded visual dust from slipping wheels on soft natural ground. -->
+<dirt_particles minimum_slip_speed="0.35" full_emission_slip_speed="4.0"
+                particles_per_second="58" max_particles="192"
+                lifetime="0.75" size="0.35" />

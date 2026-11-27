@@ -172,3 +172,4 @@ Never remove existing completion log entries.
 [3:35PM/26/11/2026] - Verified named saves restore the Lighting panel's current time, day/night cycle state, and day length. Updated the save-system guide and Patch Note #37.
 [4:00PM/26/11/2026] - Added separate company borrowing and repayment through company funds, with lender account setup, bank terms, loan history and named-save persistence. Updated the company/finance guides, Game3D to-do list and Patch Note #37.
 [3:24PM/26/11/2026] - Created a low-poly Daihatsu Hijet pickup model with individually selectable wheels.
+[4:12PM/26/11/2026] - Added capped, batched 3D dirt particles driven by wheel slip and soft-ground contact, with a saved F3 toggle and XML tuning. Updated the Game3D and vehicle guides and Patch Note #37.

@@ -11,6 +11,7 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 pub(crate) struct GameConfiguration {
     pub(crate) terrain_deformation_enabled: bool,
     pub(crate) tire_tracks_enabled: bool,
+    pub(crate) dirt_particles_enabled: bool,
     pub(crate) fps_limit: u32,
     pub(crate) show_time: bool,
     pub(crate) show_date: bool,
@@ -55,6 +56,7 @@ impl Default for GameConfiguration {
         Self {
             terrain_deformation_enabled: true,
             tire_tracks_enabled: true,
+            dirt_particles_enabled: true,
             fps_limit: 60,
             show_time: true,
             show_date: true,
@@ -195,6 +197,7 @@ fn configuration_menu(
                             "Enable Terrain Deformation while driving",
                         );
                         ui.checkbox(&mut config.tire_tracks_enabled, "Enable tire tracks");
+                        ui.checkbox(&mut config.dirt_particles_enabled, "Enable dirt particles");
                         ui.add_space(12.0);
                         ui.heading("Performance");
                         ui.add(
@@ -316,6 +319,11 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "tire_tracks_enabled",
             defaults.tire_tracks_enabled,
         ),
+        dirt_particles_enabled: bool_attribute(
+            root.attribute("dirt_particles_enabled"),
+            "dirt_particles_enabled",
+            defaults.dirt_particles_enabled,
+        ),
         fps_limit,
         show_time: bool_attribute(root.attribute("show_time"), "show_time", defaults.show_time),
         show_date: bool_attribute(root.attribute("show_date"), "show_date", defaults.show_date),
@@ -342,10 +350,11 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
-         tire_tracks_enabled=\"{}\" fps_limit=\"{}\" show_time=\"{}\" \
-         show_date=\"{}\" show_fps=\"{}\" />\n",
+         tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
+         show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
+        configuration.dirt_particles_enabled,
         configuration.fps_limit,
         configuration.show_time,
         configuration.show_date,
@@ -419,6 +428,7 @@ mod tests {
         let configuration = GameConfiguration {
             terrain_deformation_enabled: false,
             tire_tracks_enabled: false,
+            dirt_particles_enabled: false,
             fps_limit: 42,
             show_time: false,
             show_date: true,
@@ -433,6 +443,7 @@ mod tests {
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
         assert!(parsed.tire_tracks_enabled);
+        assert!(parsed.dirt_particles_enabled);
         assert_eq!(parsed.fps_limit, 60);
         assert!(parsed.show_time);
         assert!(!parsed.show_date);
@@ -441,6 +452,7 @@ mod tests {
         assert!(legacy.show_time);
         assert!(legacy.show_date);
         assert!(legacy.show_fps);
+        assert!(legacy.dirt_particles_enabled);
         assert!(configuration_from_xml("<settings />").is_err());
     }
 }
