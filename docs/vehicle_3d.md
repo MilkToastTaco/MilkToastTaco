@@ -10,6 +10,9 @@ An exit needs enough clear space beside the vehicle.
 While driving, press **R** to lift the car upright and stop its motion. The
 vehicle HUD shows your horizontal speed in km/h. Press **Esc** first if the
 mouse is captured.
+The low-poly kei truck model uses its own body, cab, tray and four named
+wheels. Its wheels steer, spin and follow the suspension without becoming
+separate rigid bodies.
 The previous first/third-person walking camera mode is retained.
 Press **C** while driving to switch between the fixed follow camera and a
 free follow camera. Click to capture the mouse and look around the car;

@@ -5,6 +5,7 @@ use std::fs;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
+use bevy::world_serialization::WorldInstanceReady;
 use bevy_egui::{egui, EguiContexts};
 use serde_json::Value;
 
@@ -19,8 +20,10 @@ const ENTRY_DISTANCE: f32 = 3.2;
 const REST_HEIGHT: f32 = 0.85;
 const SUSPENSION_TRAVEL: f32 = 0.35;
 const SPAWN_EXTRA_CLEARANCE: f32 = 0.25;
-const WHEEL_MODEL: &str = "3D/vehicles/parts/mtt_wheel1.glb";
-// The authored wheel's radius is approximately 0.9513 m; its axle is Z.
+const VEHICLE_MODEL: &str = "3D/vehicles/kei_truck_generic1.glb";
+const MODEL_WHEELBASE: f32 = 5.315_353;
+const MODEL_TRACK: f32 = 4.0;
+// The authored wheel node's effective radius is approximately 0.9513 m.
 const WHEEL_MODEL_RADIUS: f32 = 0.9513;
 
 #[derive(Resource, Default)]
@@ -298,7 +301,10 @@ pub(crate) struct WheelContact {
 
 #[derive(Component)]
 struct Wheel {
+    vehicle: Entity,
     index: usize,
+    base_rotation: Quat,
+    base_scale: Vec3,
 }
 
 pub struct VehiclePlugin;
@@ -335,9 +341,23 @@ fn wheel_offset(config: &VehicleConfig, index: usize) -> Vec3 {
     )
 }
 
-fn wheel_model_transform(radius: f32) -> Transform {
-    Transform::from_rotation(Quat::from_rotation_y(FRAC_PI_2))
-        .with_scale(Vec3::splat(radius / WHEEL_MODEL_RADIUS))
+fn vehicle_model_transform(config: &VehicleConfig) -> Transform {
+    // The model's length is on X and track on Z; gameplay vehicles face -Z.
+    Transform::from_rotation(Quat::from_rotation_y(-FRAC_PI_2)).with_scale(Vec3::new(
+        config.wheelbase / MODEL_WHEELBASE,
+        config.wheel_radius / WHEEL_MODEL_RADIUS,
+        config.track / MODEL_TRACK,
+    ))
+}
+
+fn wheel_index_from_name(name: &str) -> Option<usize> {
+    match name {
+        "wheel_fl" => Some(0),
+        "wheel_fr" => Some(1),
+        "wheel_rl" => Some(2),
+        "wheel_rr" => Some(3),
+        _ => None,
+    }
 }
 
 // Sample the chassis footprint so the parked vehicle starts at suspension rest.
@@ -359,8 +379,6 @@ fn vehicle_spawn_height(
 #[allow(clippy::too_many_arguments)]
 fn spawn_vehicle(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     config: Res<VehicleConfig>,
     terrain: Res<TerrainConfig>,
@@ -383,14 +401,8 @@ fn spawn_vehicle(
                     .clamp(-terrain.size.y * 0.5, terrain.size.y * 0.5),
             )
         };
-        ground_at(
-            position,
-            &terrain,
-            &heights,
-            world_mode,
-            chunks.as_deref(),
-        )
-        .or_else(|| (!world_mode).then(|| heights.height(position.x, position.z)))
+        ground_at(position, &terrain, &heights, world_mode, chunks.as_deref())
+            .or_else(|| (!world_mode).then(|| heights.height(position.x, position.z)))
     }) else {
         crate::logging::warning(
             "vehicle",
@@ -398,18 +410,7 @@ fn spawn_vehicle(
         );
         return;
     };
-    let body_material = materials.add(Color::srgb(0.75, 0.12, 0.08));
-    let body_mesh = meshes.add(Cuboid::new(
-        config.track + 0.25,
-        0.65,
-        config.wheelbase + 1.0,
-    ));
-    let cabin_mesh = meshes.add(Cuboid::new(
-        config.track * 0.85,
-        0.7,
-        config.wheelbase * 0.48,
-    ));
-    let wheel_scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(WHEEL_MODEL));
+    let vehicle_scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(VEHICLE_MODEL));
     commands
         .spawn((
             Vehicle,
@@ -434,31 +435,77 @@ fn spawn_vehicle(
             Visibility::default(),
         ))
         .with_children(|parent| {
-            parent.spawn((
-                Mesh3d(body_mesh),
-                MeshMaterial3d(body_material.clone()),
-                Transform::default(),
-            ));
-            parent.spawn((
-                Mesh3d(cabin_mesh),
-                MeshMaterial3d(body_material),
-                Transform::from_xyz(0.0, 0.65, 0.15),
-            ));
-            for index in 0..4 {
-                parent
-                    .spawn((
-                        Wheel { index },
-                        Transform::from_translation(wheel_offset(&config, index) - Vec3::Y * 0.45),
-                        Visibility::default(),
-                    ))
-                    .with_children(|wheel| {
-                        wheel.spawn((
-                            WorldAssetRoot(wheel_scene.clone()),
-                            wheel_model_transform(config.wheel_radius),
-                        ));
-                    });
-            }
+            parent
+                .spawn((
+                    WorldAssetRoot(vehicle_scene.clone()),
+                    vehicle_model_transform(&config),
+                ))
+                .observe(bind_vehicle_wheels);
         });
+}
+
+fn bind_vehicle_wheels(
+    scene_ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    names: Query<(&Name, &Transform)>,
+    parents: Query<&ChildOf>,
+    vehicles: Query<(), With<Vehicle>>,
+    model_transforms: Query<&Transform>,
+    config: Res<VehicleConfig>,
+) {
+    let Ok(parent) = parents.get(scene_ready.entity) else {
+        warn!("Vehicle model instance has no parent vehicle");
+        return;
+    };
+    let vehicle = parent.parent();
+    if vehicles.get(vehicle).is_err() {
+        warn!("Vehicle model instance is not attached to a vehicle");
+        return;
+    }
+    let Ok(model_transform) = model_transforms.get(scene_ready.entity) else {
+        warn!("Vehicle model instance has no transform");
+        return;
+    };
+
+    let mut found = [false; 4];
+    for descendant in children.iter_descendants(scene_ready.entity) {
+        let Ok((name, transform)) = names.get(descendant) else {
+            continue;
+        };
+        let Some(index) = wheel_index_from_name(name.as_str()) else {
+            continue;
+        };
+        found[index] = true;
+        // Move wheel meshes out from under the body's non-uniform scale so
+        // their round tyre profiles stay round while steering and spinning.
+        commands.entity(vehicle).add_child(descendant);
+        commands.entity(descendant).insert((
+            Wheel {
+                vehicle,
+                index,
+                base_rotation: model_transform.rotation * transform.rotation,
+                base_scale: transform.scale * Vec3::splat(config.wheel_radius / WHEEL_MODEL_RADIUS),
+            },
+            Transform::from_translation(
+                wheel_offset(&config, index) - Vec3::Y * (REST_HEIGHT - config.wheel_radius),
+            )
+            .with_rotation(model_transform.rotation * transform.rotation)
+            .with_scale(transform.scale * Vec3::splat(config.wheel_radius / WHEEL_MODEL_RADIUS)),
+        ));
+    }
+
+    let missing = ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
+        .into_iter()
+        .zip(found)
+        .filter_map(|(name, found)| (!found).then_some(name))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        warn!(
+            "Vehicle model is missing wheel nodes: {}",
+            missing.join(", ")
+        );
+    }
 }
 
 /// Shared surface lookup follows the walker's loaded-map/world policy.
@@ -631,17 +678,19 @@ pub(crate) fn drive_vehicles(
 fn animate_wheels(
     config: Res<VehicleConfig>,
     vehicles: Query<&VehicleState, With<Vehicle>>,
-    mut wheels: Query<(&Wheel, &ChildOf, &mut Transform), Without<Vehicle>>,
+    mut wheels: Query<(&Wheel, &mut Transform), Without<Vehicle>>,
 ) {
-    for (wheel, parent, mut transform) in &mut wheels {
-        let Ok(state) = vehicles.get(parent.parent()) else {
+    for (wheel, mut transform) in &mut wheels {
+        let Ok(state) = vehicles.get(wheel.vehicle) else {
             continue;
         };
-        let offset = wheel_offset(&config, wheel.index);
-        transform.translation = offset - Vec3::Y * state.wheel_lengths[wheel.index];
+        transform.translation =
+            wheel_offset(&config, wheel.index) - Vec3::Y * state.wheel_lengths[wheel.index];
         let steer = if wheel.index < 2 { state.steering } else { 0.0 };
-        transform.rotation =
-            Quat::from_rotation_y(steer) * Quat::from_rotation_x(-state.wheel_spin[wheel.index]);
+        transform.rotation = Quat::from_rotation_y(steer)
+            * wheel.base_rotation
+            * Quat::from_rotation_y(-state.wheel_spin[wheel.index]);
+        transform.scale = wheel.base_scale;
     }
 }
 
@@ -736,25 +785,23 @@ pub(crate) fn interact_vehicle(
         let exit = [vehicle.translation + side, vehicle.translation - side]
             .into_iter()
             .find_map(|candidate| {
-                ground_at(
-                    candidate,
-                    &terrain,
-                    &heights,
-                    world_mode,
-                    chunks.as_deref(),
+                ground_at(candidate, &terrain, &heights, world_mode, chunks.as_deref()).and_then(
+                    |ground| {
+                        let position =
+                            Vec3::new(candidate.x, ground + STAND_OFFSET + 0.02, candidate.z);
+                        let filter = SpatialQueryFilter::from_excluded_entities([player_entity]);
+                        let blocked = spatial.shape_intersections(
+                            &Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+                            position,
+                            Quat::IDENTITY,
+                            &filter,
+                        );
+                        blocked
+                            .iter()
+                            .all(|entity| terrain_colliders.get(*entity).is_ok())
+                            .then_some((candidate, ground))
+                    },
                 )
-                .and_then(|ground| {
-                    let position = Vec3::new(candidate.x, ground + STAND_OFFSET + 0.02, candidate.z);
-                    let filter = SpatialQueryFilter::from_excluded_entities([player_entity]);
-                    let blocked = spatial.shape_intersections(
-                        &Collider::capsule(BODY_RADIUS, BODY_LENGTH),
-                        position,
-                        Quat::IDENTITY,
-                        &filter,
-                    );
-                    blocked.iter().all(|entity| terrain_colliders.get(*entity).is_ok())
-                        .then_some((candidate, ground))
-                })
             });
         if let Some((candidate, ground)) = exit {
             player.translation = Vec3::new(candidate.x, ground + STAND_OFFSET, candidate.z);
@@ -1027,7 +1074,10 @@ mod tests {
             Vec3::new(5.0, 0.0, 0.0)
         );
         assert_eq!(world.resource::<Driving>().vehicle, Some(vehicle));
-        assert_eq!(*world.get::<RigidBody>(vehicle).unwrap(), RigidBody::Dynamic);
+        assert_eq!(
+            *world.get::<RigidBody>(vehicle).unwrap(),
+            RigidBody::Dynamic
+        );
     }
 
     fn frames(app: &mut App, count: usize) {
@@ -1373,16 +1423,44 @@ mod tests {
     }
 
     #[test]
-    fn wheel_model_axle_and_radius_match_physics() {
-        let radius = VehicleConfig::default().wheel_radius;
-        let transform = wheel_model_transform(radius);
-        assert!((transform.rotation * Vec3::Z - Vec3::X).length() < 1e-5);
-        assert!((transform.scale.x * WHEEL_MODEL_RADIUS - radius).abs() < 1e-6);
+    fn vehicle_model_orientation_and_dimensions_match_physics() {
+        let config = VehicleConfig::default();
+        let transform = vehicle_model_transform(&config);
+        assert!((transform.rotation * -Vec3::X + Vec3::Z).length() < 1e-5);
+        assert!((transform.rotation * Vec3::Z + Vec3::X).length() < 1e-5);
+        assert!((transform.scale.x * MODEL_WHEELBASE - config.wheelbase).abs() < 1e-5);
+        assert!((transform.scale.z * MODEL_TRACK - config.track).abs() < 1e-5);
+        assert!((transform.scale.y * WHEEL_MODEL_RADIUS - config.wheel_radius).abs() < 1e-6);
         let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .join("assets")
-            .join(WHEEL_MODEL);
-        assert!(model.is_file(), "missing wheel model: {}", model.display());
+            .join(VEHICLE_MODEL);
+        assert!(
+            model.is_file(),
+            "missing vehicle model: {}",
+            model.display()
+        );
+    }
+
+    #[test]
+    fn vehicle_model_wheel_names_map_to_physics_corners() {
+        assert_eq!(wheel_index_from_name("wheel_fl"), Some(0));
+        assert_eq!(wheel_index_from_name("wheel_fr"), Some(1));
+        assert_eq!(wheel_index_from_name("wheel_rl"), Some(2));
+        assert_eq!(wheel_index_from_name("wheel_rr"), Some(3));
+        assert_eq!(wheel_index_from_name("cab"), None);
+        assert_eq!(wheel_index_from_name("tray"), None);
+    }
+
+    #[test]
+    fn detached_wheel_scale_preserves_round_tyres() {
+        let config = VehicleConfig::default();
+        let base_scale = Vec3::new(0.620746, 0.170532, 0.620746);
+        let wheel_scale = base_scale * (config.wheel_radius / WHEEL_MODEL_RADIUS);
+        assert!((wheel_scale.x - wheel_scale.z).abs() < 1e-6);
+        assert!(
+            (wheel_scale.x * WHEEL_MODEL_RADIUS - config.wheel_radius * base_scale.x).abs() < 1e-6
+        );
     }
 }

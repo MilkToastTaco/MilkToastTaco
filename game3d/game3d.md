@@ -189,7 +189,7 @@
   camera-relative. All the math (wish dir, camera-relative steering,
   acceleration, gravity/landing, look angles, bounds, turning with wrap,
   camera damping) is pure + tested.
-- Vehicle (`src/vehicle.rs`): a starter shape-based car spawns near the
+- Vehicle (`src/vehicle.rs`): a low-poly kei truck model spawns near the
   walker. Entering hides the walker and eases the camera behind the car;
   `C` switches between fixed and free follow; free orbit holds at rest and
   eases behind the car in forward or reverse. Leaving restores the previous
@@ -210,8 +210,9 @@
   requires a clear space.
   The car starts above the terrain and settles onto its suspension; `R` or
   the on-screen button lifts it upright if it overturns.
-  Visible wheels are animated rather than independent rigid bodies. See
-  `docs/vehicle_3d.md` and `docs/physics_3d.md` for tuning and limitations.
+  The truck's named wheels steer, spin and follow the suspension; they are
+  animated rather than independent rigid bodies. See `docs/vehicle_3d.md`
+  and `docs/physics_3d.md` for tuning and limitations.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Diagnostics from game3d systems and Bevy are timestamped and appended to
