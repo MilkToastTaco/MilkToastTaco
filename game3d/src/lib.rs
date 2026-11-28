@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
 use dirt_particles::DirtParticlePlugin;
 use editor::{EditorPlugin, EditorState};
+use excavator::ExcavatorPlugin;
 use finance_menu::{FinanceMenu, FinancePlugin};
 use game_time::{GameDateTime, GameTime, GameTimePlugin};
 use inventory::InventoryPlugin;
@@ -44,6 +45,7 @@ pub mod companies;
 mod configuration;
 mod dirt_particles;
 pub mod editor;
+mod excavator;
 mod finance_menu;
 pub mod game_time;
 pub mod inventory;
@@ -276,6 +278,7 @@ pub fn run() {
         .add_plugins((
             wallet::WalletPlugin,
             companies::CompanyPlugin,
+            ExcavatorPlugin,
             FinancePlugin,
             InventoryPlugin,
         ))

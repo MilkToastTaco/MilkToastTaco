@@ -17,7 +17,7 @@ use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
 const ENTRY_DISTANCE: f32 = 3.2;
-const REST_HEIGHT: f32 = 0.85;
+pub(crate) const REST_HEIGHT: f32 = 0.85;
 const SUSPENSION_TRAVEL: f32 = 0.35;
 const SPAWN_EXTRA_CLEARANCE: f32 = 0.25;
 const VEHICLE_MODEL: &str = "3D/vehicles/kei_truck_generic1.glb";
@@ -37,9 +37,9 @@ pub(crate) struct VehicleResetRequest(bool);
 
 #[derive(Resource, Clone)]
 pub(crate) struct VehicleConfig {
-    wheelbase: f32,
-    track: f32,
-    wheel_radius: f32,
+    pub(crate) wheelbase: f32,
+    pub(crate) track: f32,
+    pub(crate) wheel_radius: f32,
     acceleration: f32,
     braking: f32,
     reverse_speed: f32,
@@ -150,6 +150,9 @@ impl VehicleConfig {
 pub struct Vehicle;
 
 #[derive(Component)]
+struct KeiTruck;
+
+#[derive(Component)]
 pub struct VehicleState {
     pub yaw: f32,
     speed: f32,
@@ -161,11 +164,26 @@ pub struct VehicleState {
     pub(crate) contacts: [Option<WheelContact>; 4],
 }
 
+impl VehicleState {
+    pub(crate) fn new(config: &VehicleConfig) -> Self {
+        Self {
+            yaw: 0.0,
+            speed: 0.0,
+            wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
+            wheel_spin: [0.0; 4],
+            wheel_slip: [0.0; 4],
+            grip: [1.0; 4],
+            contacts: [None; 4],
+            steering: 0.0,
+        }
+    }
+}
+
 pub(crate) fn save_state(world: &World) -> Result<Value, String> {
     let vehicle = world
         .iter_entities()
-        .find_map(|entity| entity.get::<Vehicle>().map(|_| entity.id()))
-        .ok_or_else(|| "vehicle is not spawned".to_string())?;
+        .find_map(|entity| entity.get::<KeiTruck>().map(|_| entity.id()))
+        .ok_or_else(|| "kei truck is not spawned".to_string())?;
     let transform = world
         .get::<Transform>(vehicle)
         .ok_or_else(|| "vehicle has no transform".to_string())?;
@@ -215,8 +233,8 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         .unwrap_or(false);
     let vehicle = world
         .iter_entities()
-        .find_map(|entity| entity.get::<Vehicle>().map(|_| entity.id()))
-        .ok_or_else(|| "vehicle is not spawned".to_string())?;
+        .find_map(|entity| entity.get::<KeiTruck>().map(|_| entity.id()))
+        .ok_or_else(|| "kei truck is not spawned".to_string())?;
     if world.get::<Transform>(vehicle).is_none()
         || world.get::<LinearVelocity>(vehicle).is_none()
         || world.get::<AngularVelocity>(vehicle).is_none()
@@ -361,7 +379,7 @@ fn wheel_index_from_name(name: &str) -> Option<usize> {
 }
 
 // Sample the chassis footprint so the parked vehicle starts at suspension rest.
-fn vehicle_spawn_height(
+pub(crate) fn vehicle_spawn_height(
     config: &VehicleConfig,
     mut ground_at: impl FnMut(Vec3) -> Option<f32>,
 ) -> Option<f32> {
@@ -413,17 +431,9 @@ fn spawn_vehicle(
     let vehicle_scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(VEHICLE_MODEL));
     commands
         .spawn((
+            KeiTruck,
             Vehicle,
-            VehicleState {
-                yaw: 0.0,
-                speed: 0.0,
-                wheel_lengths: [REST_HEIGHT - config.wheel_radius; 4],
-                contacts: [None; 4],
-                wheel_spin: [0.0; 4],
-                wheel_slip: [0.0; 4],
-                grip: [1.0; 4],
-                steering: 0.0,
-            },
+            VehicleState::new(&config),
             RigidBody::Static,
             Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
             ColliderDensity(
@@ -509,7 +519,7 @@ fn bind_vehicle_wheels(
 }
 
 /// Shared surface lookup follows the walker's loaded-map/world policy.
-fn ground_at(
+pub(crate) fn ground_at(
     position: Vec3,
     config: &TerrainConfig,
     heights: &TerrainHeights,
@@ -749,6 +759,7 @@ pub(crate) fn interact_vehicle(
     mut look: ResMut<LookAngles>,
     spatial: SpatialQuery,
     terrain_colliders: Query<Entity, Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
+    excavators: Query<(), With<crate::excavator::Excavator>>,
     vehicles: Query<
         (Entity, &Transform, &VehicleState, &LinearVelocity),
         (With<Vehicle>, Without<Player>),
@@ -759,8 +770,12 @@ pub(crate) fn interact_vehicle(
     >,
 ) {
     driving.interaction_handled = false;
+    let interaction_pressed = match driving.vehicle {
+        Some(entity) if excavators.get(entity).is_ok() => keys.just_pressed(KeyCode::KeyF),
+        _ => keys.just_pressed(KeyCode::KeyE),
+    };
     if editor.open
-        || !keys.just_pressed(KeyCode::KeyE)
+        || !interaction_pressed
         || contexts
             .ctx_mut()
             .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -830,6 +845,7 @@ pub(crate) fn interact_vehicle(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn vehicle_hint(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
@@ -837,6 +853,7 @@ pub(crate) fn vehicle_hint(
     driving: Res<Driving>,
     mut reset: ResMut<VehicleResetRequest>,
     vehicles: Query<(Entity, &Transform, &LinearVelocity), With<Vehicle>>,
+    excavators: Query<(), With<crate::excavator::Excavator>>,
     players: Query<&Transform, (With<Player>, Without<Vehicle>)>,
 ) {
     if editor.open {
@@ -850,7 +867,9 @@ pub(crate) fn vehicle_hint(
     });
     let text = if let Some(entity) = driving.vehicle {
         vehicles.get(entity).ok().map(|(_, _, velocity)| {
-            if velocity.0.length() > 1.0 {
+            if excavators.get(entity).is_ok() {
+                "W/S: drive  |  A/D: steer  |  C: camera  |  Q/E: body  |  Num 8/2: boom  |  Num 6/4: stick  |  Num 9/7: bucket  |  F: exit"
+            } else if velocity.0.length() > 1.0 {
                 "W/S: drive and brake  |  A/D: steer  |  C: camera  |  Stop to exit (E)"
             } else {
                 "W/S: drive and brake  |  A/D: steer  |  C: camera  |  E: exit"
@@ -1035,8 +1054,14 @@ mod tests {
     #[test]
     fn vehicle_save_round_trip_restores_transform_motion_and_occupancy() {
         let mut world = World::new();
+        world.spawn((
+            crate::excavator::Excavator,
+            Vehicle,
+            Transform::from_xyz(8.0, 1.0, 0.0),
+        ));
         let vehicle = world
             .spawn((
+                KeiTruck,
                 Vehicle,
                 VehicleState {
                     yaw: 0.0,

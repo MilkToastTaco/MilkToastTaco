@@ -175,3 +175,6 @@ Never remove existing completion log entries.
 [4:12PM/26/11/2026] - Added capped, batched 3D dirt particles driven by wheel slip and soft-ground contact, with a saved F3 toggle and XML tuning. Updated the Game3D and vehicle guides and Patch Note #37.
 [4:57PM/27/11/2026] - Replaced the Game3D placeholder vehicle meshes with the low-poly kei truck model. Its named wheels now animate with suspension, steering and spin, fitted to the existing vehicle physics. Updated the Game3D and vehicle guides and Patch Note #38.
 [5:40PM/27/11/2026] - Kept the kei truck's wheels round by moving their animated meshes out from under the body's non-uniform scale.
+[12:19PM/28/11/2026] - Added a separate, drivable Game3D test excavator with a swinging upper body, controllable boom, stick and supplied bucket model. Kept kei truck saves isolated, updated the Game3D guide and Patch Note #39.
+[12:36PM/28/11/2026] - Moved excavator boom, stick and bucket controls to the numpad to avoid existing key bindings, and rotated the bucket model 90 degrees to correct its orientation.
+[12:40PM/28/11/2026] - Reversed the excavator bucket's 90-degree rotation to match its intended facing direction.

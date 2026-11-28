@@ -106,6 +106,10 @@
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
+  The test excavator is parked near the kei truck; while driving it, `Q`/`E`
+  swing the upper body, Numpad `8`/`2` raise and lower the boom, Numpad `6`/`4`
+  move the stick, and Numpad `9`/`7` curl and uncurl the bucket. Stop and press
+  `F` to exit the excavator.
   The free vehicle view uses captured mouse look and slowly turns behind the
   moving car. `Esc` frees the mouse first, then closes any open menu (including
   Inventory and the Radial Menu) before quitting. `T` regrows procedural land
@@ -213,6 +217,11 @@
   The truck's named wheels steer, spin and follow the suspension; they are
   animated rather than independent rigid bodies. See `docs/vehicle_3d.md`
   and `docs/physics_3d.md` for tuning and limitations.
+- Excavator (`src/excavator.rs`): a second, separately drivable test vehicle
+  spawns beside the kei truck. Its upper body swings independently from the
+  tracked chassis, and the boom, stick and supplied bucket model articulate
+  through keyboard controls. The prototype uses simple box meshes for its
+  body and arm; it shares the existing vehicle suspension and driving physics.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Diagnostics from game3d systems and Bevy are timestamped and appended to
