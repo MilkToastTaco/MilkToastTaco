@@ -219,9 +219,11 @@
   and `docs/physics_3d.md` for tuning and limitations.
 - Excavator (`src/excavator.rs`): a second, separately drivable test vehicle
   spawns beside the kei truck. Its upper body swings independently from the
-  tracked chassis, and the boom, stick and supplied bucket model articulate
-  through keyboard controls. The prototype uses simple box meshes for its
-  body and arm; it shares the existing vehicle suspension and driving physics.
+  tracked chassis, and the boom, stick and bucket articulate through keyboard
+  controls. Its named model parts are arranged around the excavator's pivots;
+  hydraulic cylinders follow their attachment points, and the bucket's
+  two-link dog-bone linkage stays connected while it curls. It shares the
+  existing vehicle suspension and driving physics.
 - Like `mtt_game`, the binary keeps its console visible during early
   bring-up so Bevy/wgpu errors stay readable.
 - Diagnostics from game3d systems and Bevy are timestamped and appended to
