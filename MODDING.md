@@ -63,6 +63,21 @@ Creations can be uploaded to the MTT repository by the push of a button.
 
 
 
+
+## MTT Modding Toolkit (MMT)
+
+The MTT Modding Toolkit will be the **ULTIMATE** (ooh, sounds fancy >:D) tool for creating MTT Mods. (Not creations though. im unsure so far, but id say that will be a seperate, more user freindly tool elsewhere). Think VS code kind of editor application, but alot simpler of course (Or even more complex... who knows 😈)
+In the MTT Toolkit application, you will have a few tools:
+- `.mml` Editor - a Visual, UE5 Blueprint-style editor for creating `.mml` scripts visually. 
+- Data Editor - Easy way to edit MTT Mod data files (`.xml` and `.csv`)
+
+And thats mostly it for now (Maybe eventually we'll have a 3D editor and stuff, but thats for much later.)
+
+
+So when you first open MMT, you will get to pick a mod folder to open, and once you open that you can see all the scripts and data files within that mod, and begin editing away!
+
+
+
 ## Mod Compatibility + Performance
 
 MTT is designed to support 1000+ mods installed at all times, or more.
