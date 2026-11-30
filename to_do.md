@@ -114,6 +114,7 @@
 - [x] Universal MTT Log tool. All mildly important errors, or anything detected by MTT that does not seem right should print to a `\AppData\Roaming\MilkToastTaco\log.md`. And report any game crashes or anything. it should also be formatted, with diffrent error categories (eg. Note, Warning, Error, Fatal etc), and timestamps. — done: launcher and game share timestamped, categorized `log.md` entries; panics append Fatal diagnostics and still run the standard panic hook.
 - [ ] Migrate `ai_instructions.md` to `AGENTS.md`. (and move completion log to its own `COMPLETION.md`)
 - [ ] Remove the old python - Rust bridge (The one that errors all the time...) (Its unused anyway)
+- [ ] Move the root `saves/` folder to `C:\Users\FunnyTom7777\AppData\Roaming\MilkToastTaco`, alongside `saves3d/` and `mods/` which is already located there.
 
 
 
