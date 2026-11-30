@@ -7,6 +7,7 @@
 #   minimal egui overlay via bevy_egui).
 # - `game3d/`    — mtt_game3d, the experimental 3D renderer
 #   (Bevy 3D proof-of-concept: spinning-cube lighting demo).
+# - `modding/`   — mtt_modding, game-independent mod discovery and metadata.
 #
 # The eframe/egui game UI era is archived under `archive/game_eframe/`
 # (systems, configurator, detached-renderer protocol and all).
@@ -21,7 +22,7 @@
 # Run the 3D demo:    `cargo run -p mtt_game3d`
 
 [workspace]
-members = ["launcher", "game", "game3d", "logging"]
+members = ["launcher", "game", "game3d", "logging", "modding"]
 # Bare `cargo run` / `cargo build` / `cargo test` target the launcher,
 # which is the main entry point (it spawns the game itself).
 default-members = ["launcher"]

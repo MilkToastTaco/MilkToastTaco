@@ -1,8 +1,9 @@
-//! Local mod discovery for the launcher.
+//! Game-independent local mod discovery and manifest parsing.
 //!
-//! Mods are kept in the user's Milk Toast Taco data directory. This scanner
+//! Mods are kept in the user's Milk Toast Taco data directory. This library
 //! reads `moddata.xml` from folders and ZIP archives without extracting or
-//! executing mod contents.
+//! executing mod contents, so it can be used by the launcher or future
+//! framework components without depending on the game runtime.
 
 use std::fs;
 use std::io::{self, Read};
@@ -46,8 +47,10 @@ pub struct InstalledMod {
     pub source: ModInstallSource,
 }
 
-/// Resolve the per-user mod directory. On Windows, `APPDATA` is the
-/// `%APPDATA%` (Roaming) directory used by the launcher.
+/// Resolve the per-user mod directory.
+///
+/// On Windows, this uses `%APPDATA%` (Roaming), falling back to the standard
+/// Roaming path under `%USERPROFILE%` when the variable is unavailable.
 pub fn mods_dir() -> io::Result<PathBuf> {
     #[cfg(windows)]
     let data_root = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
@@ -76,6 +79,10 @@ pub fn mods_dir() -> io::Result<PathBuf> {
 }
 
 /// Scan direct child folders and ZIP files, skipping invalid entries with a warning.
+///
+/// Folder mods are recognized by a direct-child `moddata.xml`; ZIP files are
+/// inspected in place. Invalid or unreadable mods are reported individually
+/// and do not prevent other entries from being discovered.
 pub fn scan_mods(mods_dir: &Path) -> (Vec<InstalledMod>, Vec<String>) {
     let mut mods = Vec::new();
     let mut warnings = Vec::new();

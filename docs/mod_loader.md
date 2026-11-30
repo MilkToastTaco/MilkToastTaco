@@ -4,12 +4,18 @@ The launcher's MTT Repo view currently provides a local inventory; it does not
 connect to an online catalogue or download content. On Windows, local mods live
 in `%APPDATA%\MilkToastTaco\mods\`.
 
+The discovery and metadata-reading code is provided by the standalone Rust
+library in `modding/`. The library is independent of the game and can be
+reused by future framework components. Its current public API resolves the
+user mods directory and scans it into `InstalledMod` entries with parsed
+`ModManifest` data and per-entry warnings.
+
 The launcher creates this directory when scanning or opening it. Each direct
 child folder with a `moddata.xml` is listed as a folder mod. Each direct-child
 `.zip` archive is inspected for a `moddata.xml` and listed as a ZIP mod. ZIP
 contents are read in place and never extracted or executed by this discovery
-step. A ZIP with a root-level manifest is preferred; otherwise it must contain
-exactly one manifest.
+step. A manifest is limited to 1 MiB. A ZIP with a root-level manifest is
+preferred; otherwise it must contain exactly one manifest.
 
 The manifest is XML. Metadata fields can be attributes on its root element or
 direct child elements: `id`, `name`, `version`, `author`, `description`,

@@ -10,8 +10,8 @@ mod bridge;
 mod patch_notes;
 // Plugin system backend (data/plugins/<official|community>/*/plugin.xml).
 mod plugins;
-// Local mod discovery (per-user mods/ folders and ZIP archives).
-mod modding;
+// Shared, game-independent mod discovery (per-user folders and ZIP archives).
+use mtt_modding as modding;
 mod tools;
 
 const MAX_PROFILES: usize = 20;

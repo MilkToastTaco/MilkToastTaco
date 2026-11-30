@@ -6,6 +6,11 @@ The launcher's `MTT Repo` section currently lists manually installed mods; there
 is no online database/service for downloading mods yet. Mods can be installed
 as ZIP archives or as folders, as long as they contain a `moddata.xml`.
 
+The first reusable Rust foundation is in the standalone `modding/` crate. It
+resolves the user's mods directory and reads local folder or ZIP metadata for
+the launcher. This is discovery only: mods are not activated, and their
+contents are not executed.
+
 
 ## Definition of a Milk Toast Taco Mod
 Milk Toast Taco has 3 categories of user created content.

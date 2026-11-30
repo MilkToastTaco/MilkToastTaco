@@ -11,4 +11,4 @@ roxmltree = { workspace = true } # Lenient plugin.xml parsing (src/plugins.rs)
 serde = { workspace = true } # Bridge protocol types
 serde_json = { workspace = true } # Python <-> Rust JSONL bridge (src/bridge.rs)
 mtt_logging = { path = "../logging" }
-zip = { version = "2", default-features = false, features = ["deflate"] }
+mtt_modding = { path = "../modding" }

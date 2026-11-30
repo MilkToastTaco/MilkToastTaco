@@ -5107,10 +5107,10 @@ dependencies = [
  "eframe",
  "image 0.24.9",
  "mtt_logging",
+ "mtt_modding",
  "roxmltree",
  "serde",
  "serde_json",
- "zip",
 ]
 
 [[package]]
@@ -5121,6 +5121,14 @@ dependencies = [
  "tracing",
  "tracing-log",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mtt_modding"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "zip",
 ]
 
 [[package]]
