@@ -28,6 +28,9 @@ is started or a supported file is loaded, preventing an accidental overwrite.
   Enter to add the first matching node at that spot, or Escape to close.
 - Opening an MTT Mod shows its file layout in **Project Explorer**. Click any
   detected `.mml` script to switch the editor to that file.
+- Use the **+** menu in Project Explorer to create a named MML script in the
+  mod's `scripts/` folder. The editor adds the `.mml` extension, prevents
+  overwriting an existing script, and opens the new file.
 - Drag between compatible pins to connect them, or click each pin in turn.
   Start from either end. Click empty canvas or press Escape to cancel.
   Pin colours identify execution, string, number, boolean and object types.

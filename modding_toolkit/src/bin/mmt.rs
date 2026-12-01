@@ -6,7 +6,7 @@ use mtt_modding_toolkit::mml::{
     NodePosition, PinDefinition, PinDirection, PinType, NODE_DEFINITIONS_XML,
 };
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
 const NODE_WIDTH: f32 = 230.0;
@@ -135,6 +135,10 @@ struct MmtApp {
     show_welcome: bool,
     project_root: Option<PathBuf>,
     project_entries: Vec<ProjectEntry>,
+    new_script_dialog_open: bool,
+    new_script_needs_focus: bool,
+    new_script_name: String,
+    new_script_error: Option<String>,
     save_blocked: bool,
     status: String,
     source_preview: String,
@@ -163,6 +167,10 @@ impl MmtApp {
             show_welcome: initial_path.is_none(),
             project_root: None,
             project_entries: Vec::new(),
+            new_script_dialog_open: false,
+            new_script_needs_focus: false,
+            new_script_name: "new_script".to_string(),
+            new_script_error: None,
             save_blocked: false,
             status: std::mem::take(&mut status),
             source_preview: String::new(),
@@ -297,6 +305,136 @@ impl MmtApp {
         }
         if !notices.is_empty() {
             self.status = format!("{} Project Explorer: {}", self.status, notices.join("; "));
+        }
+    }
+
+    fn begin_new_script_dialog(&mut self) {
+        self.new_script_name = "new_script".to_string();
+        self.new_script_error = None;
+        self.new_script_dialog_open = true;
+        self.new_script_needs_focus = true;
+    }
+
+    fn create_project_script(&mut self) {
+        let Some(project_root) = self.project_root.clone() else {
+            self.new_script_error = Some("Open an MTT Mod before creating a script.".to_string());
+            return;
+        };
+        let file_name = match mml_script_file_name(&self.new_script_name) {
+            Ok(file_name) => file_name,
+            Err(error) => {
+                self.status = error.clone();
+                self.new_script_error = Some(error);
+                return;
+            }
+        };
+        let scripts_folder = project_root.join("scripts");
+        if let Err(error) = fs::create_dir_all(&scripts_folder) {
+            let message = format!(
+                "Could not create the mod's scripts folder '{}': {error}",
+                scripts_folder.display()
+            );
+            self.status = message.clone();
+            self.new_script_error = Some(message);
+            return;
+        }
+        let path = scripts_folder.join(file_name);
+        let file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let message = format!("A script named '{}' already exists.", path.display());
+                self.status = message.clone();
+                self.new_script_error = Some(message);
+                return;
+            }
+            Err(error) => {
+                let message = format!("Could not create '{}': {error}", path.display());
+                self.status = message.clone();
+                self.new_script_error = Some(message);
+                return;
+            }
+        };
+        drop(file);
+        self.new_script_dialog_open = false;
+        self.new_script_needs_focus = false;
+        self.new_script_error = None;
+        self.open_project_script(path.clone());
+        if self.save_blocked {
+            return;
+        }
+        match self.refresh_project_explorer() {
+            Ok(()) => self.status = format!("Created and opened '{}'.", path.display()),
+            Err(error) => {
+                self.status = format!(
+                    "Created and opened '{}', but could not refresh Project Explorer: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    fn refresh_project_explorer(&mut self) -> Result<(), String> {
+        let Some(root) = self.project_root.clone() else {
+            return Ok(());
+        };
+        let scan = scan_mod_project(&root)?;
+        self.project_root = Some(scan.root.clone());
+        self.project_entries = scan.entries;
+        self.append_project_scan_warnings(&scan.warnings, scan.truncated);
+        Ok(())
+    }
+
+    fn show_new_script_dialog(&mut self, ctx: &egui::Context) {
+        if !self.new_script_dialog_open {
+            return;
+        }
+        let mut open = true;
+        let mut create = false;
+        let mut cancel = false;
+        let mut request_focus = self.new_script_needs_focus;
+        egui::Window::new("New MML Script")
+            .id(egui::Id::new("new_mml_script_dialog"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label("The script will be created in this mod's scripts folder.");
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let name = ui.add(
+                        egui::TextEdit::singleline(&mut self.new_script_name)
+                            .desired_width(220.0)
+                            .hint_text("my_script"),
+                    );
+                    if request_focus {
+                        name.request_focus();
+                        request_focus = false;
+                    }
+                    if !self
+                        .new_script_name
+                        .trim()
+                        .to_ascii_lowercase()
+                        .ends_with(".mml")
+                    {
+                        ui.label(".mml");
+                    }
+                    if name.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                        create = true;
+                    }
+                });
+                if let Some(error) = &self.new_script_error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                }
+                ui.horizontal(|ui| {
+                    create |= ui.button("Create").clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        self.new_script_dialog_open = open && !cancel;
+        self.new_script_needs_focus = request_focus;
+        if create && self.new_script_dialog_open {
+            self.create_project_script();
         }
     }
 
@@ -1008,12 +1146,21 @@ impl eframe::App for MmtApp {
         let graph = &mut self.graph;
         let selected_node = self.selected_node;
         let mut open_project_script = None;
+        let mut start_new_script = false;
         egui::SidePanel::right("node_properties")
             .resizable(true)
             .default_width(225.0)
             .show(ctx, |ui| {
                 if let Some(root) = project_root {
-                    ui.heading("Project Explorer");
+                    ui.horizontal(|ui| {
+                        ui.heading("Project Explorer");
+                        ui.menu_button("+", |ui| {
+                            if ui.button("New MML Script").clicked() {
+                                start_new_script = true;
+                                ui.close_menu();
+                            }
+                        });
+                    });
                     ui.small(root.display().to_string());
                     ui.separator();
                     if project_entries.is_empty() {
@@ -1090,11 +1237,15 @@ impl eframe::App for MmtApp {
         if let Some(path) = open_project_script {
             self.open_project_script(path);
         }
+        if start_new_script {
+            self.begin_new_script_dialog();
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             self.draw_canvas(ui);
         });
         self.show_quick_add(ctx);
+        self.show_new_script_dialog(ctx);
     }
 }
 
@@ -1379,6 +1530,61 @@ fn scan_project_directory(
         }
     }
     Ok(())
+}
+
+fn mml_script_file_name(input: &str) -> Result<String, String> {
+    let name = input.trim();
+    if name.is_empty() {
+        return Err("Enter a name for the new MML script.".to_string());
+    }
+    if name == "." || name == ".." {
+        return Err("Choose a valid script name.".to_string());
+    }
+    if name.chars().any(|character| {
+        character.is_control()
+            || matches!(
+                character,
+                '<' | '>' | '"' | ':' | '|' | '?' | '*' | '/' | '\\'
+            )
+    }) {
+        return Err(
+            "Use a file name without folder separators or reserved characters.".to_string(),
+        );
+    }
+    if name.ends_with('.') {
+        return Err("A script name cannot end with a period.".to_string());
+    }
+    let file_name = if name.to_ascii_lowercase().ends_with(".mml") {
+        name.to_string()
+    } else {
+        format!("{name}.mml")
+    };
+    let stem = file_name
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(&file_name);
+    if stem.is_empty() {
+        return Err("Enter a name for the new MML script.".to_string());
+    }
+    if stem.ends_with('.') || stem.ends_with(' ') {
+        return Err("A script name cannot end with a period or space.".to_string());
+    }
+    let device_name = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let numbered_device = ["COM", "LPT"].iter().any(|prefix| {
+        device_name
+            .strip_prefix(prefix)
+            .and_then(|number| number.parse::<u8>().ok())
+            .map(|number| (1..=9).contains(&number))
+            .unwrap_or(false)
+    });
+    if ["CON", "PRN", "AUX", "NUL"].contains(&device_name.as_str()) || numbered_device {
+        return Err("That name is reserved by Windows.".to_string());
+    }
+    Ok(file_name)
 }
 
 #[cfg(test)]
@@ -1823,5 +2029,55 @@ mod tests {
         assert!(app.graph.nodes.is_empty());
         assert!(app.file_path.is_empty());
         assert!(app.status.contains("No MML scripts"));
+    }
+
+    #[test]
+    fn new_script_creation_creates_opens_and_lists_the_script() {
+        let project = TempProject::new();
+        let root = fs::canonicalize(&project.0).unwrap();
+        let mut app = MmtApp::new(None);
+        app.project_root = Some(root.clone());
+        app.new_script_name = "starter".to_string();
+
+        app.create_project_script();
+
+        let script = root.join("scripts").join("starter.mml");
+        assert!(script.is_file());
+        assert_eq!(PathBuf::from(&app.file_path), script);
+        assert!(app.graph.nodes.is_empty());
+        assert!(app.project_entries.iter().any(|entry| {
+            entry.relative_path == Path::new("scripts").join("starter.mml") && entry.is_mml_script
+        }));
+        assert!(!app.new_script_dialog_open);
+        assert!(app.status.contains("Created and opened"));
+    }
+
+    #[test]
+    fn new_script_creation_never_overwrites_an_existing_file() {
+        let project = TempProject::new();
+        let scripts = project.0.join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        let existing = scripts.join("occupied.mml");
+        fs::write(&existing, "keep this script").unwrap();
+        let mut app = MmtApp::new(None);
+        app.project_root = Some(fs::canonicalize(&project.0).unwrap());
+        app.new_script_name = "occupied".to_string();
+        app.new_script_dialog_open = true;
+
+        app.create_project_script();
+
+        assert_eq!(fs::read_to_string(existing).unwrap(), "keep this script");
+        assert!(app.new_script_dialog_open);
+        assert!(app.new_script_error.is_some());
+    }
+
+    #[test]
+    fn new_script_names_get_an_extension_and_reject_invalid_paths() {
+        assert_eq!(mml_script_file_name("  starter  ").unwrap(), "starter.mml");
+        assert_eq!(mml_script_file_name("starter.MML").unwrap(), "starter.MML");
+        assert!(mml_script_file_name("").is_err());
+        assert!(mml_script_file_name("..\\outside").is_err());
+        assert!(mml_script_file_name("bad:name").is_err());
+        assert!(mml_script_file_name("CON").is_err());
     }
 }
