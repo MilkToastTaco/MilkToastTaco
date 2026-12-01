@@ -56,59 +56,11 @@ Got an idea? [Open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues
 > [!NOTE]
 > This guide is for **Windows only**. On Mac or Linux you'll have to work it out yourself... for now.
 
-### Option A: Download a ready-to-play release (when available)
-
-If a Windows ZIP is available in GitHub Releases, download and extract it, then
-double-click `mtt-launcher.exe`. Keep the extracted files together. You do not
-need Rust or any development tools to play.
-
-### Option B: Build from the source ZIP (no Git needed)
-
-1. At the top of this page, click the big green **Code** button.
-
-   <a href="#"><img width="586" alt="The green Code button" src="https://github.com/user-attachments/assets/443f9e5e-37e4-483b-8061-1ae7b51591f6" /></a>
-
-2. At the bottom of the dropdown, click **Download ZIP**.
-
-   <a href="#"><img width="515" alt="Download ZIP option" src="https://github.com/user-attachments/assets/fdbe6fb8-83ad-4eb4-a098-db6a039768e4" /></a>
-
-3. Save it somewhere you'll remember (Desktop or Documents is fine). It'll be named something like `MilkToastTaco-main.zip`.
-4. In File Explorer, right-click the ZIP and choose **Extract All**, then open the new folder.
-5. Right-click an empty space inside the folder and choose **Open in Terminal**.
-
-   <a href="#"><img width="340" alt="Open in Terminal" src="https://github.com/user-attachments/assets/be93958b-20d6-417c-9ae6-729bc9bd85ee" /></a>
-
-6. Build it (this downloads dependencies and can take a while):
-
-   ```text
-   cargo build
-   ```
-
-7. Run it:
-
-   ```text
-   cargo run
-   ```
-
-The MTT launcher should pop up. **You're all done! 🎉**
-
-**You'll need:** [Rust](https://rustup.rs/). Check if you already have it by running `cargo --version` in a terminal.
-
-### Option C: Git
-
-```text
-git clone https://github.com/FunnyTom777/MilkToastTaco.git
-cd MilkToastTaco
-cargo run
-```
+**To install Milk Toast Taco on Windows, go to the [Releases](https://github.com/MilkToastTaco/MilkToastTaco/releases) tab of this Repo, and download the latest Milk Toast Taco `.zip`.
+Put it somewhere you like, extract it, and run the `mtt-launcher.exe`.**
 
 Maintainers preparing a Windows release can follow the
 [release-folder build guide](docs/windows_release_build.md).
-
-### Something went wrong?
-
-- `cargo` isn't recognised: close and reopen your terminal after installing Rust.
-- Build errors: [open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues/new) and include the full error text.
 
 ## Contributing
 
