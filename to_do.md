@@ -1,6 +1,6 @@
 # Current To-Do:
 
-## 2D related:
+## 2D related: (DEVELOPMENT PAUSED)
 - [x] make the configration (settings.json) in `APPDATA` use `.xml` instead of json. — done: `settings.xml` (hand-editable, lenient), legacy `settings.json` still read + migrated once.
 - [x] Replace old Arcade vehicle handeling system with a new, much more realistic vehicle handeling/physics system(s) — done: the Advanced model now has tyre-force limits, load transfer (braking loads the front, the tail steps out), mass-based yaw inertia, and surface grip (sealed/gravel/dirt/off-road from `data/surfaces.xml`). Arcade stays as the simple model.
 - [x] Add distant object culling. Objects (Road sections, Trees, Props, etc) dont render when off screen. Adjustable LOD distance in config menu? — done: new `View` config tab (hide distant objects + view distance slider), distance-based culling of roads/props/terrain with zoom-scaled radius + hysteresis.

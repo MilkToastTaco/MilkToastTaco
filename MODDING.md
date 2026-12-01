@@ -76,7 +76,22 @@ And thats mostly it for now (Maybe eventually we'll have a 3D editor and stuff, 
 
 So when you first open MMT, you will get to pick a mod folder to open, and once you open that you can see all the scripts and data files within that mod, and begin editing away!
 
+And in the mml editor, you can drag and drop diffrent nodes, connect execution and data wires, etc. and then when you save the file, the MML generator (built into MMT) will generate the coresponding `.mml` file.
 
+And `.mml` scripts themselves will be a Python-like lanquage (or.. extremly simmilar to python, probably). So you can pretty easily manually edit them, or use the visual mml editor in MMT.
+
+And Nodes in the MML editor will be defined by `.xml` (`data/mmt/mml_editor/nodes.xml`), and nodes can have all sorts of diffrent pins on them, like Execution pins, string pins, number pins, boolean pins, object pins, etc.
+
+And each node in `nodes.xml` will define how many pins it has, input/output pins, what sorts those pins are, the name of the node, a short description and `.mml` code it will generate.
+
+And also the MML editor should also be able to read manually edited mml code and display it for visual editing too.
+
+The first editor prototype is a standalone window in the `modding_toolkit/`
+crate (`mtt_modding_toolkit`), separate from the `modding/` framework crate.
+It currently supports an `On Start` event, a connected `Print` statement and
+editable `Text` values. It imports and exports that small Python-like MML
+subset; unsupported source is rejected rather than silently discarded. See
+`docs/mmt_editor.md` for how to run it and what is not supported yet.
 
 ## Mod Compatibility + Performance
 

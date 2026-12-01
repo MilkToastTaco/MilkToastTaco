@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mml_nodes version="1">
+  <node id="event.on_start" title="On Start" category="Events" role="event"
+        description="Runs when the mod starts." code="on_start:">
+    <pin id="then" label="Then" direction="output" type="exec" />
+  </node>
+  <node id="flow.print" title="Print" category="Flow" role="statement"
+        description="Writes a message to the mod output." code="print({{pin:message}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="message" label="Message" direction="input" type="string"
+         default="Hello from MTT!" />
+  </node>
+  <node id="value.text" title="Text" category="Values" role="value"
+        description="Provides a text value." code="{{property:value}}">
+    <property id="value" label="Value" type="string" default="Hello from MTT!" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+</mml_nodes>

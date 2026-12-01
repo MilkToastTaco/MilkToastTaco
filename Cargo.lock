@@ -5132,6 +5132,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mtt_modding_toolkit"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "roxmltree",
+]
+
+[[package]]
 name = "naga"
 version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

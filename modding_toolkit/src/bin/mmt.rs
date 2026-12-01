@@ -1,0 +1,884 @@
+//! Standalone visual MML editor prototype.
+
+use eframe::egui;
+use mtt_modding_toolkit::mml::{
+    generate_mml, parse_mml, starter_graph, Connection, MmlGraph, NodeDefinition, NodeLibrary,
+    NodePosition, PinDefinition, PinDirection, PinType, NODE_DEFINITIONS_XML,
+};
+use std::fs;
+use std::path::PathBuf;
+
+const NODE_WIDTH: f32 = 230.0;
+const NODE_HEADER: f32 = 38.0;
+const PIN_ROW: f32 = 23.0;
+
+fn main() -> eframe::Result<()> {
+    let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([900.0, 620.0])
+            .with_title("Milk Toast Taco Modding Toolkit"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Milk Toast Taco Modding Toolkit",
+        options,
+        Box::new(move |_cc| Box::new(MmtApp::new(initial_path))),
+    )
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PinReference {
+    node_id: u64,
+    pin_id: String,
+    direction: PinDirection,
+    label: String,
+}
+
+struct PinGesture {
+    pin: PinReference,
+    origin: egui::Pos2,
+    dragged: bool,
+}
+
+struct NodeDrag {
+    node_id: u64,
+    origin: egui::Pos2,
+    position: NodePosition,
+}
+
+enum CanvasHit {
+    Pin(PinReference),
+    Node(u64, NodePosition),
+}
+
+struct MmtApp {
+    library: Option<NodeLibrary>,
+    graph: MmlGraph,
+    selected_node: Option<u64>,
+    connecting_from: Option<PinReference>,
+    pin_gesture: Option<PinGesture>,
+    node_drag: Option<NodeDrag>,
+    file_path: String,
+    save_blocked: bool,
+    status: String,
+    source_preview: String,
+}
+
+impl MmtApp {
+    fn new(initial_path: Option<PathBuf>) -> Self {
+        let (library, graph, mut status) = match NodeLibrary::from_xml(NODE_DEFINITIONS_XML) {
+            Ok(library) => match starter_graph(&library) {
+                Ok(graph) => (Some(library), graph, "Sample graph ready.".to_string()),
+                Err(error) => (Some(library), MmlGraph::default(), error),
+            },
+            Err(error) => (None, MmlGraph::default(), error),
+        };
+        let mut app = Self {
+            library,
+            graph,
+            selected_node: None,
+            connecting_from: None,
+            pin_gesture: None,
+            node_drag: None,
+            file_path: String::new(),
+            save_blocked: false,
+            status: std::mem::take(&mut status),
+            source_preview: String::new(),
+        };
+        if let Some(path) = initial_path {
+            app.file_path = path.display().to_string();
+            app.load_script();
+        }
+        app
+    }
+
+    fn load_script(&mut self) {
+        let path = PathBuf::from(self.file_path.trim());
+        if self.file_path.trim().is_empty() {
+            self.status = "Enter the path to an .mml file first.".to_string();
+            return;
+        }
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(error) => {
+                self.save_blocked = true;
+                self.status = format!("Could not read '{}': {error}", path.display());
+                return;
+            }
+        };
+        let Some(library) = self.library.as_ref() else {
+            self.status = "Node definitions could not be loaded.".to_string();
+            return;
+        };
+        match parse_mml(&source, library) {
+            Ok(graph) => {
+                self.graph = graph;
+                self.selected_node = None;
+                self.connecting_from = None;
+                self.pin_gesture = None;
+                self.node_drag = None;
+                self.save_blocked = false;
+                self.status = format!("Loaded '{}'.", path.display());
+            }
+            Err(error) => {
+                self.save_blocked = true;
+                self.status = format!("Could not import '{}': {error}", path.display());
+            }
+        }
+    }
+
+    fn save_script(&mut self) {
+        let path = PathBuf::from(self.file_path.trim());
+        if self.file_path.trim().is_empty() {
+            self.status = "Enter a destination .mml path first.".to_string();
+            return;
+        }
+        if self.save_blocked {
+            self.status =
+                "This file could not be imported. Start a new graph or load a supported file before saving."
+                    .to_string();
+            return;
+        }
+        let Some(library) = self.library.as_ref() else {
+            self.status = "Node definitions could not be loaded.".to_string();
+            return;
+        };
+        let source = match generate_mml(&self.graph, library) {
+            Ok(source) => source,
+            Err(error) => {
+                self.status = format!("Cannot save yet: {error}");
+                return;
+            }
+        };
+        match fs::write(&path, source.as_bytes()) {
+            Ok(()) => self.status = format!("Saved '{}'.", path.display()),
+            Err(error) => {
+                self.status = format!("Could not write '{}': {error}", path.display());
+            }
+        }
+    }
+
+    fn add_node(&mut self, definition_id: &str) {
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        let index = self.graph.nodes.len();
+        let position = NodePosition {
+            x: 45.0 + (index % 3) as f32 * 55.0,
+            y: 45.0 + (index / 3) as f32 * 125.0,
+        };
+        match self.graph.add_node(library, definition_id, position) {
+            Ok(id) => {
+                self.selected_node = Some(id);
+                self.status = "Node added. Drag it into place and connect its pins.".to_string();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn connect_pins(&mut self, first: &PinReference, second: &PinReference) {
+        let (source, target) = match (first.direction, second.direction) {
+            (PinDirection::Output, PinDirection::Input) => (first, second),
+            (PinDirection::Input, PinDirection::Output) => (second, first),
+            _ => {
+                self.status = "Wires must connect an output pin to an input pin.".to_string();
+                return;
+            }
+        };
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        match self.graph.connect(
+            library,
+            source.node_id,
+            &source.pin_id,
+            target.node_id,
+            &target.pin_id,
+        ) {
+            Ok(()) => self.status = format!("Connected to '{}'.", target.label),
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn canvas_hit(&self, canvas_rect: egui::Rect, pos: egui::Pos2) -> Option<CanvasHit> {
+        if !canvas_rect.contains(pos) {
+            return None;
+        }
+        let library = self.library.as_ref()?;
+        // Reverse paint order so an overlapping node obscures the nodes underneath.
+        for node in self.graph.nodes.iter().rev() {
+            let Some(definition) = library.get(&node.definition_id) else {
+                continue;
+            };
+            let node_min = canvas_rect.min + egui::vec2(node.position.x, node.position.y);
+            for pin in &definition.pins {
+                let center = pin_screen_position(node_min, definition, pin);
+                if egui::Rect::from_center_size(center, egui::vec2(22.0, 22.0)).contains(pos) {
+                    return Some(CanvasHit::Pin(PinReference {
+                        node_id: node.instance_id,
+                        pin_id: pin.id.clone(),
+                        direction: pin.direction,
+                        label: pin.label.clone(),
+                    }));
+                }
+            }
+            if egui::Rect::from_min_size(node_min, node_size(definition)).contains(pos) {
+                return Some(CanvasHit::Node(node.instance_id, node.position));
+            }
+        }
+        None
+    }
+
+    fn handle_canvas_input(&mut self, ui: &egui::Ui, canvas_rect: egui::Rect) {
+        let (pos, pressed, released, down) = ui.input(|input| {
+            (
+                input.pointer.interact_pos(),
+                input.pointer.button_pressed(egui::PointerButton::Primary),
+                input.pointer.button_released(egui::PointerButton::Primary),
+                input.pointer.primary_down(),
+            )
+        });
+        if pressed {
+            if let Some(pos) = pos {
+                if canvas_rect.contains(pos) {
+                    match self.canvas_hit(canvas_rect, pos) {
+                        Some(CanvasHit::Pin(pin)) => {
+                            self.selected_node = Some(pin.node_id);
+                            self.pin_gesture = Some(PinGesture {
+                                pin,
+                                origin: pos,
+                                dragged: false,
+                            });
+                        }
+                        Some(CanvasHit::Node(node_id, position)) => {
+                            self.selected_node = Some(node_id);
+                            self.node_drag = Some(NodeDrag {
+                                node_id,
+                                origin: pos,
+                                position,
+                            });
+                        }
+                        None => {
+                            self.selected_node = None;
+                            self.connecting_from = None;
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(pos) = pos {
+            if let Some(gesture) = &mut self.pin_gesture {
+                gesture.dragged |= gesture.origin.distance(pos) > 4.0;
+            }
+            if let Some(drag) = &self.node_drag {
+                if let Some(node) = self.graph.node_mut(drag.node_id) {
+                    let delta = pos - drag.origin;
+                    node.position.x = (drag.position.x + delta.x).max(0.0);
+                    node.position.y = (drag.position.y + delta.y).max(0.0);
+                }
+            }
+        }
+        if released {
+            if let Some(gesture) = self.pin_gesture.take() {
+                if gesture.dragged {
+                    self.connecting_from = None;
+                    match pos.and_then(|pos| self.canvas_hit(canvas_rect, pos)) {
+                        Some(CanvasHit::Pin(target)) => self.connect_pins(&gesture.pin, &target),
+                        _ => {
+                            self.status = "Wire cancelled; release on a pin to connect.".to_string()
+                        }
+                    }
+                } else if let Some(first) = self.connecting_from.take() {
+                    if first == gesture.pin {
+                        self.status = "Wire cancelled.".to_string();
+                    } else {
+                        self.connect_pins(&first, &gesture.pin);
+                    }
+                } else {
+                    self.status = format!("Choose a compatible pin for '{}'.", gesture.pin.label);
+                    self.connecting_from = Some(gesture.pin);
+                }
+            }
+            self.node_drag = None;
+        } else if !down {
+            self.pin_gesture = None;
+            self.node_drag = None;
+        }
+    }
+
+    fn draw_canvas(&mut self, ui: &mut egui::Ui) {
+        let (canvas_rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+        self.handle_canvas_input(ui, canvas_rect);
+        let Some(library) = self.library.as_ref() else {
+            ui.painter_at(canvas_rect).text(
+                canvas_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                &self.status,
+                egui::FontId::proportional(14.0),
+                egui::Color32::LIGHT_RED,
+            );
+            return;
+        };
+
+        let painter = ui.painter_at(canvas_rect);
+        painter.rect_filled(canvas_rect, 0.0, egui::Color32::from_rgb(24, 27, 34));
+        draw_grid(&painter, canvas_rect);
+
+        for wire in &self.graph.connections {
+            draw_connection(&painter, canvas_rect.min, &self.graph, library, wire);
+        }
+
+        for node in &self.graph.nodes {
+            let Some(definition) = library.get(&node.definition_id) else {
+                continue;
+            };
+            let size = node_size(definition);
+            let node_rect = egui::Rect::from_min_size(
+                canvas_rect.min + egui::vec2(node.position.x, node.position.y),
+                size,
+            );
+            let is_selected = self.selected_node == Some(node.instance_id);
+            painter.rect_filled(
+                node_rect,
+                7.0,
+                if is_selected {
+                    egui::Color32::from_rgb(51, 60, 76)
+                } else {
+                    egui::Color32::from_rgb(39, 44, 54)
+                },
+            );
+            painter.rect_stroke(
+                node_rect,
+                7.0,
+                egui::Stroke::new(
+                    if is_selected { 2.0_f32 } else { 1.0_f32 },
+                    if is_selected {
+                        egui::Color32::from_rgb(92, 161, 255)
+                    } else {
+                        egui::Color32::from_rgb(82, 91, 106)
+                    },
+                ),
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_size(node_rect.min, egui::vec2(size.x, NODE_HEADER)),
+                7.0,
+                category_color(&definition.category),
+            );
+            painter.text(
+                node_rect.min + egui::vec2(12.0, NODE_HEADER / 2.0),
+                egui::Align2::LEFT_CENTER,
+                &definition.title,
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+            );
+
+            for pin in &definition.pins {
+                let pin_position = pin_screen_position(node_rect.min, definition, pin);
+                let color = pin_color(pin.pin_type);
+                painter.circle_filled(pin_position, 6.0, color);
+                painter.circle_stroke(
+                    pin_position,
+                    6.0,
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(19, 21, 26)),
+                );
+                let (label_position, alignment) = match pin.direction {
+                    PinDirection::Input => (
+                        pin_position + egui::vec2(12.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                    ),
+                    PinDirection::Output => (
+                        pin_position - egui::vec2(12.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                    ),
+                };
+                painter.text(
+                    label_position,
+                    alignment,
+                    &pin.label,
+                    egui::FontId::proportional(12.0),
+                    egui::Color32::from_rgb(219, 224, 232),
+                );
+            }
+        }
+
+        let pending_pin = self
+            .pin_gesture
+            .as_ref()
+            .map(|gesture| &gesture.pin)
+            .or(self.connecting_from.as_ref());
+        if let Some(source) = pending_pin {
+            if let Some(node) = self
+                .graph
+                .nodes
+                .iter()
+                .find(|node| node.instance_id == source.node_id)
+            {
+                if let Some(definition) = library.get(&node.definition_id) {
+                    if let Some(pin) = definition.pins.iter().find(|pin| pin.id == source.pin_id) {
+                        let start = pin_screen_position(
+                            canvas_rect.min + egui::vec2(node.position.x, node.position.y),
+                            definition,
+                            pin,
+                        );
+                        if let Some(pointer) = ui.ctx().pointer_hover_pos() {
+                            painter.line_segment(
+                                [start, pointer],
+                                egui::Stroke::new(2.0_f32, pin_color(pin.pin_type)),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for MmtApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            self.connecting_from = None;
+            self.pin_gesture = None;
+            self.node_drag = None;
+            self.status = "Wire cancelled.".to_string();
+        }
+        if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Delete)) {
+            if let Some(id) = self.selected_node.take() {
+                self.graph.remove_node(id);
+                self.connecting_from = None;
+                self.pin_gesture = None;
+                self.node_drag = None;
+                self.status = "Node removed.".to_string();
+            }
+        }
+
+        let mut load = false;
+        let mut save = false;
+        let mut new_graph = false;
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("MTT Modding Toolkit");
+                ui.separator();
+                ui.label("MML file");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.file_path)
+                        .desired_width(450.0)
+                        .hint_text("path/to/script.mml"),
+                );
+                load = ui.button("Load").clicked();
+                save = ui.button("Save").clicked();
+                new_graph = ui.button("New").clicked();
+            });
+            ui.label(&self.status);
+        });
+        if load {
+            self.load_script();
+        }
+        if save {
+            self.save_script();
+        }
+        if new_graph {
+            self.graph = MmlGraph::default();
+            self.selected_node = None;
+            self.connecting_from = None;
+            self.pin_gesture = None;
+            self.node_drag = None;
+            self.file_path.clear();
+            self.save_blocked = false;
+            self.status = "New graph. Add an event node to begin.".to_string();
+        }
+
+        self.source_preview = self
+            .library
+            .as_ref()
+            .map(|library| match generate_mml(&self.graph, library) {
+                Ok(source) => source,
+                Err(error) => format!("# Cannot generate yet: {error}"),
+            })
+            .unwrap_or_default();
+        egui::TopBottomPanel::bottom("source_preview")
+            .resizable(true)
+            .default_height(150.0)
+            .show(ctx, |ui| {
+                ui.label("Generated MML preview");
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.source_preview)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_rows(5)
+                        .interactive(false)
+                        .desired_width(f32::INFINITY),
+                );
+            });
+
+        let mut add_definition = None;
+        egui::SidePanel::left("node_palette")
+            .resizable(true)
+            .default_width(175.0)
+            .show(ctx, |ui| {
+                ui.heading("Nodes");
+                ui.label("Drag nodes to arrange.");
+                ui.separator();
+                if let Some(library) = &self.library {
+                    let mut category = "";
+                    for definition in &library.definitions {
+                        if category != definition.category {
+                            category = &definition.category;
+                            ui.add_space(5.0);
+                            ui.strong(category);
+                        }
+                        if ui.button(format!("+ {}", definition.title)).clicked() {
+                            add_definition = Some(definition.id.clone());
+                        }
+                    }
+                }
+                ui.separator();
+                ui.label("Drag between matching pins, or click each pin to connect.");
+                ui.label("Press Escape or click empty space to cancel a wire.");
+                ui.label("Select a node and press Delete to remove it.");
+            });
+        if let Some(definition_id) = add_definition {
+            self.add_node(&definition_id);
+        }
+
+        let library = self.library.as_ref();
+        let graph = &mut self.graph;
+        let selected_node = self.selected_node;
+        egui::SidePanel::right("node_properties")
+            .resizable(true)
+            .default_width(225.0)
+            .show(ctx, |ui| {
+                ui.heading("Details");
+                ui.separator();
+                let Some(id) = selected_node else {
+                    ui.label("Select a node to edit its values.");
+                    return;
+                };
+                let Some(library) = library else {
+                    return;
+                };
+                let Some(node) = graph.node_mut(id) else {
+                    return;
+                };
+                let Some(definition) = library.get(&node.definition_id) else {
+                    return;
+                };
+                ui.strong(&definition.title);
+                ui.label(&definition.description);
+                for property in &definition.properties {
+                    ui.add_space(8.0);
+                    ui.label(&property.label);
+                    let value = node
+                        .properties
+                        .entry(property.id.clone())
+                        .or_insert_with(|| property.default.clone());
+                    ui.text_edit_singleline(value);
+                }
+            });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            self.draw_canvas(ui);
+        });
+    }
+}
+
+fn node_size(definition: &NodeDefinition) -> egui::Vec2 {
+    let input_count = definition
+        .pins
+        .iter()
+        .filter(|pin| pin.direction == PinDirection::Input)
+        .count();
+    let output_count = definition
+        .pins
+        .iter()
+        .filter(|pin| pin.direction == PinDirection::Output)
+        .count();
+    let rows = input_count.max(output_count);
+    egui::vec2(NODE_WIDTH, NODE_HEADER + rows as f32 * PIN_ROW + 12.0)
+}
+
+fn pin_screen_position(
+    node_min: egui::Pos2,
+    definition: &NodeDefinition,
+    pin: &PinDefinition,
+) -> egui::Pos2 {
+    let index = definition
+        .pins
+        .iter()
+        .filter(|candidate| candidate.direction == pin.direction)
+        .position(|candidate| candidate.id == pin.id)
+        .unwrap_or_default();
+    let x = match pin.direction {
+        PinDirection::Input => node_min.x,
+        PinDirection::Output => node_min.x + NODE_WIDTH,
+    };
+    egui::pos2(x, node_min.y + NODE_HEADER + 10.0 + index as f32 * PIN_ROW)
+}
+
+fn draw_grid(painter: &egui::Painter, rect: egui::Rect) {
+    let grid_color = egui::Color32::from_rgb(39, 44, 52);
+    let spacing = 24.0;
+    let mut x = rect.left() + spacing;
+    while x < rect.right() {
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(1.0_f32, grid_color),
+        );
+        x += spacing;
+    }
+    let mut y = rect.top() + spacing;
+    while y < rect.bottom() {
+        painter.line_segment(
+            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+            egui::Stroke::new(1.0_f32, grid_color),
+        );
+        y += spacing;
+    }
+}
+
+fn draw_connection(
+    painter: &egui::Painter,
+    canvas_min: egui::Pos2,
+    graph: &MmlGraph,
+    library: &NodeLibrary,
+    wire: &Connection,
+) {
+    let Some(from_node) = graph
+        .nodes
+        .iter()
+        .find(|node| node.instance_id == wire.from_node)
+    else {
+        return;
+    };
+    let Some(to_node) = graph
+        .nodes
+        .iter()
+        .find(|node| node.instance_id == wire.to_node)
+    else {
+        return;
+    };
+    let Some(from_definition) = library.get(&from_node.definition_id) else {
+        return;
+    };
+    let Some(to_definition) = library.get(&to_node.definition_id) else {
+        return;
+    };
+    let Some(from_pin) = from_definition
+        .pins
+        .iter()
+        .find(|pin| pin.id == wire.from_pin)
+    else {
+        return;
+    };
+    let Some(to_pin) = to_definition.pins.iter().find(|pin| pin.id == wire.to_pin) else {
+        return;
+    };
+    let start = pin_screen_position(
+        canvas_min + egui::vec2(from_node.position.x, from_node.position.y),
+        from_definition,
+        from_pin,
+    );
+    let end = pin_screen_position(
+        canvas_min + egui::vec2(to_node.position.x, to_node.position.y),
+        to_definition,
+        to_pin,
+    );
+    let middle_x = (start.x + end.x) * 0.5;
+    painter.add(egui::Shape::line(
+        vec![
+            start,
+            egui::pos2(middle_x, start.y),
+            egui::pos2(middle_x, end.y),
+            end,
+        ],
+        egui::Stroke::new(2.5_f32, pin_color(from_pin.pin_type)),
+    ));
+}
+
+fn pin_color(pin_type: PinType) -> egui::Color32 {
+    match pin_type {
+        PinType::Exec => egui::Color32::from_rgb(225, 228, 233),
+        PinType::String => egui::Color32::from_rgb(92, 190, 128),
+        PinType::Number => egui::Color32::from_rgb(91, 159, 235),
+        PinType::Boolean => egui::Color32::from_rgb(215, 91, 125),
+        PinType::Object => egui::Color32::from_rgb(190, 139, 227),
+    }
+}
+
+fn category_color(category: &str) -> egui::Color32 {
+    match category {
+        "Events" => egui::Color32::from_rgb(72, 101, 142),
+        "Flow" => egui::Color32::from_rgb(142, 93, 69),
+        "Values" => egui::Color32::from_rgb(57, 118, 91),
+        _ => egui::Color32::from_rgb(75, 82, 96),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, app: &mut MmtApp, events: Vec<egui::Event>) -> egui::Pos2 {
+        let mut canvas_min = egui::Pos2::ZERO;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                canvas_min = ui.cursor().min;
+                app.draw_canvas(ui);
+            });
+        });
+        canvas_min
+    }
+
+    fn pointer(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    fn click(ctx: &egui::Context, app: &mut MmtApp, pos: egui::Pos2) {
+        frame(ctx, app, pointer(pos, true));
+        frame(ctx, app, pointer(pos, false));
+    }
+
+    fn drag(ctx: &egui::Context, app: &mut MmtApp, from: egui::Pos2, to: egui::Pos2) {
+        frame(ctx, app, pointer(from, true));
+        frame(ctx, app, vec![egui::Event::PointerMoved(to)]);
+        frame(ctx, app, pointer(to, false));
+    }
+
+    fn pin_pos(app: &MmtApp, canvas_min: egui::Pos2, node_id: u64, pin_id: &str) -> egui::Pos2 {
+        let node = app
+            .graph
+            .nodes
+            .iter()
+            .find(|node| node.instance_id == node_id)
+            .unwrap();
+        let definition = app
+            .library
+            .as_ref()
+            .unwrap()
+            .get(&node.definition_id)
+            .unwrap();
+        let pin = definition.pins.iter().find(|pin| pin.id == pin_id).unwrap();
+        pin_screen_position(
+            canvas_min + egui::vec2(node.position.x, node.position.y),
+            definition,
+            pin,
+        )
+    }
+
+    #[test]
+    fn drag_connects_execution_and_data_in_either_direction() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        app.graph.connections.clear();
+        let canvas = frame(&ctx, &mut app, vec![]);
+        let event = pin_pos(&app, canvas, 0, "then");
+        let exec = pin_pos(&app, canvas, 1, "exec_in");
+        drag(&ctx, &mut app, event, exec);
+        let message = pin_pos(&app, canvas, 1, "message");
+        let text = pin_pos(&app, canvas, 2, "value");
+        drag(&ctx, &mut app, message, text);
+
+        assert_eq!(app.graph.connections.len(), 2);
+        assert_eq!(app.graph.connections[0].from_node, 0);
+        assert_eq!(app.graph.connections[0].to_pin, "exec_in");
+        assert_eq!(app.graph.connections[1].from_node, 2);
+        assert_eq!(app.graph.connections[1].to_pin, "message");
+        assert_eq!(
+            generate_mml(&app.graph, app.library.as_ref().unwrap()).unwrap(),
+            "on_start:\n    print(\"Hello from MTT!\")"
+        );
+    }
+
+    #[test]
+    fn clicks_connect_and_cancel_without_moving_nodes() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        app.graph.connections.clear();
+        let canvas = frame(&ctx, &mut app, vec![]);
+        let event = pin_pos(&app, canvas, 0, "then");
+        let exec = pin_pos(&app, canvas, 1, "exec_in");
+        let original = app.graph.nodes[0].position;
+        click(&ctx, &mut app, event);
+        assert!(app.connecting_from.is_some());
+        click(&ctx, &mut app, exec);
+        assert_eq!(app.graph.connections.len(), 1);
+        assert_eq!(app.graph.nodes[0].position, original);
+        click(&ctx, &mut app, event);
+        click(&ctx, &mut app, canvas + egui::vec2(700.0, 400.0));
+        assert!(app.connecting_from.is_none());
+    }
+
+    #[test]
+    fn invalid_or_abandoned_drags_preserve_existing_connections() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        let canvas = frame(&ctx, &mut app, vec![]);
+        let before = app.graph.connections.clone();
+        let event = pin_pos(&app, canvas, 0, "then");
+        let message = pin_pos(&app, canvas, 1, "message");
+        drag(&ctx, &mut app, event, message);
+        assert_eq!(app.graph.connections, before);
+        assert!(app.status.contains("cannot connect"));
+        drag(&ctx, &mut app, event, canvas + egui::vec2(700.0, 400.0));
+        assert_eq!(app.graph.connections, before);
+        assert!(app.connecting_from.is_none());
+        assert!(app.status.contains("cancelled"));
+    }
+
+    #[test]
+    fn dragging_to_connected_input_replaces_its_wire() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        let id = app
+            .graph
+            .add_node(
+                app.library.as_ref().unwrap(),
+                "value.text",
+                NodePosition { x: 40.0, y: 300.0 },
+            )
+            .unwrap();
+        let canvas = frame(&ctx, &mut app, vec![]);
+        let new_text = pin_pos(&app, canvas, id, "value");
+        let message = pin_pos(&app, canvas, 1, "message");
+        drag(&ctx, &mut app, new_text, message);
+        assert_eq!(app.graph.connections.len(), 2);
+        assert!(app
+            .graph
+            .connections
+            .iter()
+            .any(|wire| wire.from_node == id && wire.to_node == 1 && wire.to_pin == "message"));
+        assert!(!app.graph.connections.iter().any(|wire| wire.from_node == 2));
+    }
+
+    #[test]
+    fn dragging_node_body_moves_node_not_wire() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        let canvas = frame(&ctx, &mut app, vec![]);
+        let before = app.graph.connections.clone();
+        let start = canvas + egui::vec2(60.0, 65.0);
+        drag(&ctx, &mut app, start, start + egui::vec2(25.0, 40.0));
+        assert_eq!(
+            app.graph.nodes[0].position,
+            NodePosition { x: 65.0, y: 95.0 }
+        );
+        assert_eq!(app.graph.connections, before);
+        assert!(app.connecting_from.is_none());
+    }
+}

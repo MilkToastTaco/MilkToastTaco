@@ -1,0 +1,8 @@
+[package]
+name = "mtt_modding_toolkit"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = { workspace = true }
+roxmltree = { workspace = true }
