@@ -7,12 +7,14 @@ use mtt_modding_toolkit::mml::{
 };
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const NODE_WIDTH: f32 = 230.0;
 const NODE_HEADER: f32 = 38.0;
 const PIN_ROW: f32 = 23.0;
 const GRAPH_HISTORY_LIMIT: usize = 100;
+const MAX_PROJECT_ENTRIES: usize = 5000;
+const MAX_PROJECT_DEPTH: usize = 24;
 
 fn main() -> eframe::Result<()> {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
@@ -56,6 +58,22 @@ struct QuickAddPopup {
     graph_position: NodePosition,
     search: String,
     needs_focus: bool,
+}
+
+struct ProjectEntry {
+    relative_path: PathBuf,
+    depth: usize,
+    is_directory: bool,
+    is_mml_script: bool,
+}
+
+#[derive(Default)]
+struct ProjectScan {
+    root: PathBuf,
+    entries: Vec<ProjectEntry>,
+    scripts: Vec<PathBuf>,
+    warnings: Vec<String>,
+    truncated: bool,
 }
 
 #[derive(Default)]
@@ -114,6 +132,9 @@ struct MmtApp {
     history: GraphHistory,
     node_search: String,
     file_path: String,
+    show_welcome: bool,
+    project_root: Option<PathBuf>,
+    project_entries: Vec<ProjectEntry>,
     save_blocked: bool,
     status: String,
     source_preview: String,
@@ -139,15 +160,144 @@ impl MmtApp {
             history: GraphHistory::default(),
             node_search: String::new(),
             file_path: String::new(),
+            show_welcome: initial_path.is_none(),
+            project_root: None,
+            project_entries: Vec::new(),
             save_blocked: false,
             status: std::mem::take(&mut status),
             source_preview: String::new(),
         };
         if let Some(path) = initial_path {
-            app.file_path = path.display().to_string();
-            app.load_script();
+            if path.is_dir() {
+                app.open_mod_project(path);
+            } else {
+                app.open_script_file(path);
+            }
         }
         app
+    }
+
+    fn show_startup_screen(&mut self, ctx: &egui::Context) {
+        let mut open_file = false;
+        let mut open_mod = false;
+        let mut new_graph = false;
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(70.0);
+                ui.heading("Welcome to the MTT Modding Toolkit");
+                ui.add_space(10.0);
+                ui.label("Open a script or start exploring an MTT mod.");
+                ui.add_space(24.0);
+                open_file = ui
+                    .add_sized(
+                        [280.0, 40.0],
+                        egui::Button::new("Open an individual MML file"),
+                    )
+                    .clicked();
+                ui.add_space(8.0);
+                open_mod = ui
+                    .add_sized([280.0, 40.0], egui::Button::new("Open an MTT Mod folder"))
+                    .clicked();
+                ui.add_space(8.0);
+                new_graph = ui.button("Start with a blank graph").clicked();
+                ui.add_space(20.0);
+                ui.label(&self.status);
+            });
+        });
+        if open_file {
+            self.choose_script_file();
+        }
+        if open_mod {
+            self.choose_mod_folder();
+        }
+        if new_graph {
+            self.show_welcome = false;
+            self.graph = MmlGraph::default();
+            self.history.clear();
+            self.save_blocked = false;
+            self.status = "New graph. Add an event node to begin.".to_string();
+        }
+    }
+
+    fn open_script_file(&mut self, path: PathBuf) {
+        self.show_welcome = false;
+        self.project_root = None;
+        self.project_entries.clear();
+        self.file_path = path.display().to_string();
+        self.load_script();
+    }
+
+    fn open_project_script(&mut self, path: PathBuf) {
+        self.show_welcome = false;
+        self.file_path = path.display().to_string();
+        self.load_script();
+    }
+
+    fn choose_script_file(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("MML scripts", &["mml"])
+            .pick_file()
+        {
+            self.open_script_file(path);
+        }
+    }
+
+    fn choose_mod_folder(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Open MTT Mod Folder")
+            .pick_folder()
+        {
+            self.open_mod_project(path);
+        }
+    }
+
+    fn open_mod_project(&mut self, folder: PathBuf) {
+        let scan = match scan_mod_project(&folder) {
+            Ok(scan) => scan,
+            Err(error) => {
+                self.status = error;
+                return;
+            }
+        };
+        let project_root = scan.root.clone();
+        let first_script = scan.scripts.first().map(|path| project_root.join(path));
+        let scan_warnings = scan.warnings.clone();
+        let scan_truncated = scan.truncated;
+        self.project_root = Some(project_root);
+        self.project_entries = scan.entries;
+        self.show_welcome = false;
+        if let Some(path) = first_script {
+            self.open_project_script(path);
+        } else {
+            self.file_path.clear();
+            self.graph = MmlGraph::default();
+            self.history.clear();
+            self.selected_node = None;
+            self.connecting_from = None;
+            self.pin_gesture = None;
+            self.node_drag = None;
+            self.save_blocked = false;
+            self.status = "Mod opened. No MML scripts were found.".to_string();
+        }
+        self.append_project_scan_warnings(&scan_warnings, scan_truncated);
+    }
+
+    fn append_project_scan_warnings(&mut self, warnings: &[String], truncated: bool) {
+        let mut notices: Vec<String> = warnings.iter().take(3).cloned().collect();
+        if warnings.len() > notices.len() {
+            notices.push(format!(
+                "{} additional project entries could not be read",
+                warnings.len() - notices.len()
+            ));
+        }
+        if truncated {
+            notices.push(format!(
+                "file listing was limited to {MAX_PROJECT_ENTRIES} entries or {MAX_PROJECT_DEPTH} folder levels"
+            ));
+        }
+        if !notices.is_empty() {
+            self.status = format!("{} Project Explorer: {}", self.status, notices.join("; "));
+        }
     }
 
     fn load_script(&mut self) {
@@ -187,17 +337,25 @@ impl MmtApp {
     }
 
     fn save_script(&mut self) {
-        let path = PathBuf::from(self.file_path.trim());
-        if self.file_path.trim().is_empty() {
-            self.status = "Enter a destination .mml path first.".to_string();
-            return;
-        }
         if self.save_blocked {
             self.status =
                 "This file could not be imported. Start a new graph or load a supported file before saving."
                     .to_string();
             return;
         }
+        let path = if self.file_path.trim().is_empty() {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("MML scripts", &["mml"])
+                .set_file_name("new_script.mml")
+                .save_file()
+            else {
+                return;
+            };
+            self.file_path = path.display().to_string();
+            path
+        } else {
+            PathBuf::from(self.file_path.trim())
+        };
         let Some(library) = self.library.as_ref() else {
             self.status = "Node definitions could not be loaded.".to_string();
             return;
@@ -664,6 +822,10 @@ impl MmtApp {
 
 impl eframe::App for MmtApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.show_welcome {
+            self.show_startup_screen(ctx);
+            return;
+        }
         self.apply_history_shortcuts(ctx);
         if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.quick_add.take().is_some() {
@@ -690,14 +852,19 @@ impl eframe::App for MmtApp {
         let mut load = false;
         let mut save = false;
         let mut new_graph = false;
+        let mut open_file = false;
+        let mut open_mod = false;
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("MTT Modding Toolkit");
                 ui.separator();
+                open_file = ui.button("Open File").clicked();
+                open_mod = ui.button("Open Mod").clicked();
+                ui.separator();
                 ui.label("MML file");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.file_path)
-                        .desired_width(450.0)
+                        .desired_width(350.0)
                         .hint_text("path/to/script.mml"),
                 );
                 load = ui.button("Load").clicked();
@@ -706,6 +873,12 @@ impl eframe::App for MmtApp {
             });
             ui.label(&self.status);
         });
+        if open_file {
+            self.choose_script_file();
+        }
+        if open_mod {
+            self.choose_mod_folder();
+        }
         if load {
             self.load_script();
         }
@@ -828,13 +1001,64 @@ impl eframe::App for MmtApp {
         }
 
         let library = self.library.as_ref();
+        let project_root = self.project_root.as_ref();
+        let project_entries = &self.project_entries;
+        let current_path = PathBuf::from(self.file_path.trim());
         let graph_before_properties = self.graph.clone();
         let graph = &mut self.graph;
         let selected_node = self.selected_node;
+        let mut open_project_script = None;
         egui::SidePanel::right("node_properties")
             .resizable(true)
             .default_width(225.0)
             .show(ctx, |ui| {
+                if let Some(root) = project_root {
+                    ui.heading("Project Explorer");
+                    ui.small(root.display().to_string());
+                    ui.separator();
+                    if project_entries.is_empty() {
+                        ui.weak("This mod folder is empty.");
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_source("mod-project-files")
+                            .max_height(280.0)
+                            .show(ui, |ui| {
+                                for entry in project_entries {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(entry.depth as f32 * 12.0);
+                                        let name = entry
+                                            .relative_path
+                                            .file_name()
+                                            .unwrap_or_default()
+                                            .to_string_lossy();
+                                        let prefix = if entry.is_directory {
+                                            "[Folder]"
+                                        } else if entry.is_mml_script {
+                                            "[MML]"
+                                        } else {
+                                            "[File]"
+                                        };
+                                        if entry.is_mml_script {
+                                            let path = root.join(&entry.relative_path);
+                                            let selected = path == current_path;
+                                            if ui
+                                                .selectable_label(
+                                                    selected,
+                                                    format!("{prefix} {name}"),
+                                                )
+                                                .clicked()
+                                            {
+                                                open_project_script = Some(path);
+                                            }
+                                        } else {
+                                            ui.label(format!("{prefix} {name}"));
+                                        }
+                                    });
+                                }
+                            });
+                    }
+                    ui.separator();
+                }
                 ui.heading("Details");
                 ui.separator();
                 let Some(id) = selected_node else {
@@ -863,6 +1087,9 @@ impl eframe::App for MmtApp {
                 }
             });
         self.record_graph_change(graph_before_properties);
+        if let Some(path) = open_project_script {
+            self.open_project_script(path);
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             self.draw_canvas(ui);
@@ -1039,9 +1266,146 @@ fn filtered_node_definitions<'a>(library: &'a NodeLibrary, query: &str) -> Vec<&
     definitions
 }
 
+fn scan_mod_project(folder: &Path) -> Result<ProjectScan, String> {
+    let root = folder
+        .canonicalize()
+        .map_err(|error| format!("Could not open mod folder '{}': {error}", folder.display()))?;
+    if !root.is_dir() {
+        return Err(format!("'{}' is not a mod folder.", root.display()));
+    }
+    let mut scan = ProjectScan {
+        root: root.clone(),
+        ..Default::default()
+    };
+    scan_project_directory(&root, &root, 0, true, &mut scan)?;
+    Ok(scan)
+}
+
+fn scan_project_directory(
+    root: &Path,
+    directory: &Path,
+    depth: usize,
+    is_root: bool,
+    scan: &mut ProjectScan,
+) -> Result<(), String> {
+    if scan.entries.len() >= MAX_PROJECT_ENTRIES {
+        scan.truncated = true;
+        return Ok(());
+    }
+    if depth >= MAX_PROJECT_DEPTH {
+        scan.truncated = true;
+        return Ok(());
+    }
+    let contents = match fs::read_dir(directory) {
+        Ok(contents) => contents,
+        Err(error) if is_root => {
+            return Err(format!(
+                "Could not read mod folder '{}': {error}",
+                directory.display()
+            ))
+        }
+        Err(error) => {
+            scan.warnings.push(format!(
+                "Could not read folder '{}': {error}",
+                directory.display()
+            ));
+            return Ok(());
+        }
+    };
+    let mut children = Vec::new();
+    for child in contents {
+        match child {
+            Ok(child) => children.push(child),
+            Err(error) => scan.warnings.push(format!(
+                "Could not read an entry in '{}': {error}",
+                directory.display()
+            )),
+        }
+    }
+    children.sort_by(|left, right| {
+        left.file_name()
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .cmp(&right.file_name().to_string_lossy().to_ascii_lowercase())
+    });
+
+    for child in children {
+        if scan.entries.len() >= MAX_PROJECT_ENTRIES {
+            scan.truncated = true;
+            break;
+        }
+        let name = child.file_name();
+        if name.to_string_lossy().eq_ignore_ascii_case(".git") {
+            continue;
+        }
+        let child_path = child.path();
+        let file_type = match child.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                scan.warnings.push(format!(
+                    "Could not inspect '{}': {error}",
+                    child_path.display()
+                ));
+                continue;
+            }
+        };
+        let relative_path = child_path
+            .strip_prefix(root)
+            .unwrap_or(&child_path)
+            .to_path_buf();
+        let is_directory = file_type.is_dir();
+        // Do not follow symlinks, so project browsing stays inside the chosen mod folder.
+        let is_mml_script = !file_type.is_symlink()
+            && file_type.is_file()
+            && child_path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.eq_ignore_ascii_case("mml"))
+                .unwrap_or(false);
+        scan.entries.push(ProjectEntry {
+            relative_path: relative_path.clone(),
+            depth,
+            is_directory,
+            is_mml_script,
+        });
+        if is_mml_script {
+            scan.scripts.push(relative_path);
+        }
+        if is_directory {
+            scan_project_directory(root, &child_path, depth + 1, false, scan)?;
+        }
+        if scan.truncated {
+            break;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempProject(PathBuf);
+
+    impl TempProject {
+        fn new() -> Self {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir()
+                .join(format!("mtt-mmt-project-{}-{unique}", std::process::id()));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempProject {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     fn frame(ctx: &egui::Context, app: &mut MmtApp, events: Vec<egui::Event>) -> egui::Pos2 {
         let mut canvas_min = egui::Pos2::ZERO;
@@ -1384,5 +1748,80 @@ mod tests {
         assert_eq!(added.definition_id, "value.text_upper");
         assert_eq!(added.position, NodePosition { x: 420.0, y: 240.0 });
         assert!(app.quick_add.is_none());
+    }
+
+    #[test]
+    fn project_scan_lists_files_and_finds_nested_mml_scripts_case_insensitively() {
+        let project = TempProject::new();
+        let scripts = project.0.join("scripts");
+        fs::create_dir_all(scripts.join("Nested")).unwrap();
+        fs::create_dir_all(project.0.join(".git")).unwrap();
+        fs::write(project.0.join("moddata.xml"), "<mod />").unwrap();
+        fs::write(project.0.join("README.md"), "A mod").unwrap();
+        fs::write(scripts.join("zeta.MML"), "on mod.load {}").unwrap();
+        fs::write(scripts.join("alpha.mml"), "on mod.load {}").unwrap();
+        fs::write(scripts.join("Nested").join("inside.mml"), "on mod.load {}").unwrap();
+        fs::write(project.0.join(".git").join("HEAD"), "internal").unwrap();
+
+        let scan = scan_mod_project(&project.0).unwrap();
+        let expected_scripts = vec![
+            Path::new("scripts").join("alpha.mml"),
+            Path::new("scripts").join("Nested").join("inside.mml"),
+            Path::new("scripts").join("zeta.MML"),
+        ];
+        assert_eq!(scan.scripts, expected_scripts);
+        assert!(scan.entries.iter().any(|entry| {
+            entry.relative_path == Path::new("README.md") && !entry.is_mml_script
+        }));
+        assert!(!scan
+            .entries
+            .iter()
+            .any(|entry| entry.relative_path.starts_with(".git")));
+    }
+
+    #[test]
+    fn opening_a_mod_loads_its_first_script_and_keeps_project_context() {
+        let project = TempProject::new();
+        let scripts = project.0.join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        fs::write(
+            scripts.join("first.mml"),
+            "on mod.load {\n    print(\"First script\")\n}",
+        )
+        .unwrap();
+        fs::write(
+            scripts.join("second.mml"),
+            "on mod.load {\n    print(\"Second script\")\n}",
+        )
+        .unwrap();
+
+        let mut app = MmtApp::new(None);
+        assert!(app.show_welcome);
+        app.open_mod_project(project.0.clone());
+
+        let root = fs::canonicalize(&project.0).unwrap();
+        assert!(!app.show_welcome);
+        assert_eq!(app.project_root.as_ref(), Some(&root));
+        assert_eq!(
+            PathBuf::from(&app.file_path),
+            root.join("scripts").join("first.mml")
+        );
+        let source = generate_mml(&app.graph, app.library.as_ref().unwrap()).unwrap();
+        assert!(source.contains("First script"));
+        assert!(!source.contains("Second script"));
+    }
+
+    #[test]
+    fn opening_a_mod_without_scripts_starts_an_empty_project_graph() {
+        let project = TempProject::new();
+        fs::write(project.0.join("moddata.xml"), "<mod />").unwrap();
+        let mut app = MmtApp::new(None);
+
+        app.open_mod_project(project.0.clone());
+
+        assert!(app.project_root.is_some());
+        assert!(app.graph.nodes.is_empty());
+        assert!(app.file_path.is_empty());
+        assert!(app.status.contains("No MML scripts"));
     }
 }

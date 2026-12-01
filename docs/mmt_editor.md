@@ -8,8 +8,12 @@ repository root, start it with:
 cargo run -p mtt_modding_toolkit --bin mmt
 ```
 
-You can optionally pass an `.mml` file path as the first argument. In the
-window, enter a file path in the top bar and choose **Load** or **Save**.
+On first launch, choose **Open an individual MML file** or **Open an MTT Mod
+folder** to browse for a script or mod. You can also pass an `.mml` file path
+or mod folder as the first command-line argument. In the editor, use **Open
+File** or **Open Mod** to switch projects. Enter a path in the top bar and
+choose **Load** or **Save**, or use **Save** with an empty path to choose a
+destination.
 Loading only accepts source that the current graph editor can represent.
 Failed imports leave the graph unchanged and disable saving until a new graph
 is started or a supported file is loaded, preventing an accidental overwrite.
@@ -22,6 +26,8 @@ is started or a supported file is loaded, preventing an accidental overwrite.
   each category; click a row to add it.
 - Right-click an empty spot on the canvas to open a node search there. Press
   Enter to add the first matching node at that spot, or Escape to close.
+- Opening an MTT Mod shows its file layout in **Project Explorer**. Click any
+  detected `.mml` script to switch the editor to that file.
 - Drag between compatible pins to connect them, or click each pin in turn.
   Start from either end. Click empty canvas or press Escape to cancel.
   Pin colours identify execution, string, number, boolean and object types.
