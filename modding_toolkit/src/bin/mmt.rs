@@ -5,6 +5,7 @@ use mtt_modding_toolkit::mml::{
     generate_mml, parse_mml, starter_graph, Connection, MmlGraph, NodeDefinition, NodeLibrary,
     NodePosition, PinDefinition, PinDirection, PinType, NODE_DEFINITIONS_XML,
 };
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -60,6 +61,7 @@ struct MmtApp {
     connecting_from: Option<PinReference>,
     pin_gesture: Option<PinGesture>,
     node_drag: Option<NodeDrag>,
+    node_search: String,
     file_path: String,
     save_blocked: bool,
     status: String,
@@ -82,6 +84,7 @@ impl MmtApp {
             connecting_from: None,
             pin_gesture: None,
             node_drag: None,
+            node_search: String::new(),
             file_path: String::new(),
             save_blocked: false,
             status: std::mem::take(&mut status),
@@ -514,25 +517,75 @@ impl eframe::App for MmtApp {
         let mut add_definition = None;
         egui::SidePanel::left("node_palette")
             .resizable(true)
-            .default_width(175.0)
+            .default_width(245.0)
             .show(ctx, |ui| {
-                ui.heading("Nodes");
-                ui.label("Drag nodes to arrange.");
+                ui.heading("Node Library");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.node_search)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Search nodes..."),
+                );
                 ui.separator();
                 if let Some(library) = &self.library {
-                    let mut category = "";
-                    for definition in &library.definitions {
-                        if category != definition.category {
-                            category = &definition.category;
-                            ui.add_space(5.0);
-                            ui.strong(category);
-                        }
-                        if ui.button(format!("+ {}", definition.title)).clicked() {
-                            add_definition = Some(definition.id.clone());
-                        }
-                    }
+                    let definitions = filtered_node_definitions(library, &self.node_search);
+                    ui.label(format!(
+                        "{} of {} nodes",
+                        definitions.len(),
+                        library.definitions.len()
+                    ));
+                    egui::ScrollArea::vertical()
+                        .id_source("node-library-list")
+                        .show(ui, |ui| {
+                            let mut categories = BTreeMap::new();
+                            for definition in definitions {
+                                categories
+                                    .entry(definition.category.clone())
+                                    .or_insert_with(Vec::new)
+                                    .push(definition);
+                            }
+                            if categories.is_empty() {
+                                ui.weak("No nodes match that search.");
+                            }
+                            for (category, definitions) in categories {
+                                let color = category_color(&category);
+                                egui::CollapsingHeader::new(
+                                    egui::RichText::new(format!(
+                                        "{}  ({})",
+                                        category,
+                                        definitions.len()
+                                    ))
+                                    .color(color),
+                                )
+                                .id_source(("node-category", &category))
+                                .default_open(true)
+                                .show(ui, |ui| {
+                                    for definition in definitions {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new("●").color(color).size(12.0),
+                                            );
+                                            let width = (ui.available_width() - 2.0).max(0.0);
+                                            let response = ui.add_sized(
+                                                [width, 28.0],
+                                                egui::Button::new(&definition.title)
+                                                    .fill(color.gamma_multiply(0.18))
+                                                    .stroke(egui::Stroke::new(
+                                                        1.0_f32,
+                                                        color.gamma_multiply(0.45),
+                                                    )),
+                                            );
+                                            if response.clicked() {
+                                                add_definition = Some(definition.id.clone());
+                                            }
+                                            response.on_hover_text(&definition.description);
+                                        });
+                                    }
+                                });
+                            }
+                        });
                 }
                 ui.separator();
+                ui.label("Click a node to add it, then drag it into place.");
                 ui.label("Drag between matching pins, or click each pin to connect.");
                 ui.label("Press Escape or click empty space to cancel a wire.");
                 ui.label("Select a node and press Delete to remove it.");
@@ -707,11 +760,47 @@ fn pin_color(pin_type: PinType) -> egui::Color32 {
 
 fn category_color(category: &str) -> egui::Color32 {
     match category {
-        "Events" => egui::Color32::from_rgb(72, 101, 142),
-        "Flow" => egui::Color32::from_rgb(142, 93, 69),
-        "Values" => egui::Color32::from_rgb(57, 118, 91),
+        "Collections" => egui::Color32::from_rgb(179, 145, 67),
+        "Events" => egui::Color32::from_rgb(78, 123, 190),
+        "Flow" => egui::Color32::from_rgb(204, 130, 61),
+        "Logic" => egui::Color32::from_rgb(215, 91, 125),
+        "Math" => egui::Color32::from_rgb(57, 140, 196),
+        "Strings" => egui::Color32::from_rgb(70, 161, 165),
+        "Values" => egui::Color32::from_rgb(68, 160, 119),
+        "Variables" => egui::Color32::from_rgb(160, 105, 193),
         _ => egui::Color32::from_rgb(75, 82, 96),
     }
+}
+
+fn filtered_node_definitions<'a>(library: &'a NodeLibrary, query: &str) -> Vec<&'a NodeDefinition> {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut definitions: Vec<&NodeDefinition> = library
+        .definitions
+        .iter()
+        .filter(|definition| {
+            let searchable = format!(
+                "{} {} {} {}",
+                definition.id, definition.title, definition.category, definition.description
+            )
+            .to_ascii_lowercase();
+            terms.iter().all(|term| searchable.contains(term))
+        })
+        .collect();
+    definitions.sort_by(|left, right| {
+        left.category
+            .to_ascii_lowercase()
+            .cmp(&right.category.to_ascii_lowercase())
+            .then_with(|| {
+                left.title
+                    .to_ascii_lowercase()
+                    .cmp(&right.title.to_ascii_lowercase())
+            })
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    definitions
 }
 
 #[cfg(test)]
@@ -801,7 +890,7 @@ mod tests {
         assert_eq!(app.graph.connections[1].to_pin, "message");
         assert_eq!(
             generate_mml(&app.graph, app.library.as_ref().unwrap()).unwrap(),
-            "on_start:\n    print(\"Hello from MTT!\")"
+            "on mod.load {\n    print(\"Hello from MTT!\")\n}"
         );
     }
 
@@ -880,5 +969,46 @@ mod tests {
         );
         assert_eq!(app.graph.connections, before);
         assert!(app.connecting_from.is_none());
+    }
+
+    #[test]
+    fn node_library_search_is_case_insensitive_and_alphabetically_grouped() {
+        let app = MmtApp::new(None);
+        let library = app.library.as_ref().unwrap();
+        let all = filtered_node_definitions(library, "");
+        assert!(all.len() >= 60);
+        assert!(all.windows(2).all(|pair| {
+            (
+                pair[0].category.to_ascii_lowercase(),
+                pair[0].title.to_ascii_lowercase(),
+            ) <= (
+                pair[1].category.to_ascii_lowercase(),
+                pair[1].title.to_ascii_lowercase(),
+            )
+        }));
+
+        let matching = filtered_node_definitions(library, "TEXT UPPER");
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].id, "value.text_upper");
+        assert!(filtered_node_definitions(library, "no matching nodes").is_empty());
+    }
+
+    #[test]
+    fn node_categories_have_distinct_browser_colors() {
+        let categories = [
+            "Collections",
+            "Events",
+            "Flow",
+            "Logic",
+            "Math",
+            "Strings",
+            "Values",
+            "Variables",
+        ];
+        let colors: std::collections::HashSet<_> = categories
+            .iter()
+            .map(|category| category_color(category))
+            .collect();
+        assert_eq!(colors.len(), categories.len());
     }
 }

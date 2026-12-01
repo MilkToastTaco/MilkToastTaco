@@ -1,19 +1,361 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <mml_nodes version="1">
-  <node id="event.on_start" title="On Start" category="Events" role="event"
-        description="Runs when the mod starts." code="on_start:">
+  <node id="event.on_start" title="On Mod Load" category="Events" role="event"
+        description="Runs when this mod is loaded." code="on mod.load {">
     <pin id="then" label="Then" direction="output" type="exec" />
   </node>
+  <node id="event.on_enable" title="On Mod Enable" category="Events" role="event"
+        description="Runs when this mod is enabled." code="on mod.enable {">
+    <pin id="then" label="Then" direction="output" type="exec" />
+  </node>
+  <node id="event.on_disable" title="On Mod Disable" category="Events" role="event"
+        description="Runs when this mod is disabled." code="on mod.disable {">
+    <pin id="then" label="Then" direction="output" type="exec" />
+  </node>
+  <node id="event.on_unload" title="On Mod Unload" category="Events" role="event"
+        description="Runs when this mod is unloaded." code="on mod.unload {">
+    <pin id="then" label="Then" direction="output" type="exec" />
+  </node>
+  <node id="event.game_ready" title="On Game Ready" category="Events" role="event"
+        description="Runs when the host reports that the game is ready." code="on game.ready {">
+    <pin id="then" label="Then" direction="output" type="exec" />
+  </node>
+
   <node id="flow.print" title="Print" category="Flow" role="statement"
         description="Writes a message to the mod output." code="print({{pin:message}})">
     <pin id="exec_in" label="Exec" direction="input" type="exec" />
     <pin id="then" label="Then" direction="output" type="exec" />
-    <pin id="message" label="Message" direction="input" type="string"
-         default="Hello from MTT!" />
+    <pin id="message" label="Message" direction="input" type="string" default="Hello from MTT!" />
   </node>
+  <node id="flow.log_trace" title="Log Trace" category="Flow" role="statement"
+        description="Writes a detailed trace message." code="log.trace({{pin:message}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="message" label="Message" direction="input" type="string" default="Trace message" />
+  </node>
+  <node id="flow.log_debug" title="Log Debug" category="Flow" role="statement"
+        description="Writes a debugging message." code="log.debug({{pin:message}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="message" label="Message" direction="input" type="string" default="Debug message" />
+  </node>
+  <node id="flow.log_info" title="Log Info" category="Flow" role="statement"
+        description="Writes an informational message." code="log.info({{pin:message}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="message" label="Message" direction="input" type="string" default="Information" />
+  </node>
+  <node id="flow.log_warn" title="Log Warning" category="Flow" role="statement"
+        description="Writes a warning message." code="log.warn({{pin:message}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="message" label="Message" direction="input" type="string" default="Warning" />
+  </node>
+  <node id="flow.log_error" title="Log Error" category="Flow" role="statement"
+        description="Writes an error message." code="log.error({{pin:message}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="message" label="Message" direction="input" type="string" default="Something went wrong" />
+  </node>
+  <node id="flow.let_text" title="Create Text Variable" category="Flow" role="statement"
+        description="Creates a text variable for this event." code="let {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="string" default="Hello" />
+    <property id="name" label="Variable name" type="string" default="text_value" />
+  </node>
+  <node id="flow.let_number" title="Create Number Variable" category="Flow" role="statement"
+        description="Creates a number variable for this event." code="let {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="number" default="0" />
+    <property id="name" label="Variable name" type="string" default="number_value" />
+  </node>
+  <node id="flow.let_boolean" title="Create Boolean Variable" category="Flow" role="statement"
+        description="Creates a true/false variable for this event." code="let {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="boolean" default="true" />
+    <property id="name" label="Variable name" type="string" default="is_ready" />
+  </node>
+  <node id="flow.let_object" title="Create Object Variable" category="Flow" role="statement"
+        description="Creates an object variable. Connect an array, map, or value to initialize it." code="let {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="object" default="nil" />
+    <property id="name" label="Variable name" type="string" default="items" />
+  </node>
+  <node id="flow.set_text" title="Set Text Variable" category="Flow" role="statement"
+        description="Changes the value of an existing text variable." code="set {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="string" default="Updated text" />
+    <property id="name" label="Variable name" type="string" default="text_value" />
+  </node>
+  <node id="flow.set_number" title="Set Number Variable" category="Flow" role="statement"
+        description="Changes the value of an existing number variable." code="set {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="number" default="0" />
+    <property id="name" label="Variable name" type="string" default="number_value" />
+  </node>
+  <node id="flow.set_boolean" title="Set Boolean Variable" category="Flow" role="statement"
+        description="Changes the value of an existing true/false variable." code="set {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="boolean" default="false" />
+    <property id="name" label="Variable name" type="string" default="is_ready" />
+  </node>
+  <node id="flow.set_object" title="Set Object Variable" category="Flow" role="statement"
+        description="Changes an existing object variable." code="set {{identifier:name}} = {{pin:value}}">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="value" label="Value" direction="input" type="object" default="nil" />
+    <property id="name" label="Variable name" type="string" default="items" />
+  </node>
+  <node id="flow.array_push_text" title="Add Text to Array" category="Collections" role="statement"
+        description="Adds text to an existing array." code="array.push({{pin:array}}, {{pin:value}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="array" label="Array" direction="input" type="object" default="items" />
+    <pin id="value" label="Text" direction="input" type="string" default="New item" />
+  </node>
+  <node id="flow.array_push_number" title="Add Number to Array" category="Collections" role="statement"
+        description="Adds a number to an existing array." code="array.push({{pin:array}}, {{pin:value}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="array" label="Array" direction="input" type="object" default="items" />
+    <pin id="value" label="Number" direction="input" type="number" default="0" />
+  </node>
+  <node id="flow.array_push_boolean" title="Add Boolean to Array" category="Collections" role="statement"
+        description="Adds a true/false value to an existing array." code="array.push({{pin:array}}, {{pin:value}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="array" label="Array" direction="input" type="object" default="items" />
+    <pin id="value" label="Boolean" direction="input" type="boolean" default="true" />
+  </node>
+  <node id="flow.map_set_text" title="Set Text Map Entry" category="Collections" role="statement"
+        description="Stores a text value under a key in an existing map." code="map.set({{pin:map}}, {{pin:key}}, {{pin:value}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="map" label="Map" direction="input" type="object" default="record" />
+    <pin id="key" label="Key" direction="input" type="string" default="name" />
+    <pin id="value" label="Value" direction="input" type="string" default="Taco" />
+  </node>
+  <node id="flow.map_set_number" title="Set Number Map Entry" category="Collections" role="statement"
+        description="Stores a number under a key in an existing map." code="map.set({{pin:map}}, {{pin:key}}, {{pin:value}})">
+    <pin id="exec_in" label="Exec" direction="input" type="exec" />
+    <pin id="then" label="Then" direction="output" type="exec" />
+    <pin id="map" label="Map" direction="input" type="object" default="record" />
+    <pin id="key" label="Key" direction="input" type="string" default="score" />
+    <pin id="value" label="Value" direction="input" type="number" default="0" />
+  </node>
+
   <node id="value.text" title="Text" category="Values" role="value"
         description="Provides a text value." code="{{property:value}}">
     <property id="value" label="Value" type="string" default="Hello from MTT!" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.number" title="Number" category="Values" role="value"
+        description="Provides a number value." code="{{property:value}}">
+    <property id="value" label="Value" type="number" default="0" />
+    <pin id="value" label="Number" direction="output" type="number" />
+  </node>
+  <node id="value.boolean" title="Boolean" category="Values" role="value"
+        description="Provides a true or false value." code="{{property:value}}">
+    <property id="value" label="Value" type="boolean" default="true" />
+    <pin id="value" label="Boolean" direction="output" type="boolean" />
+  </node>
+  <node id="value.nil" title="Nothing (nil)" category="Values" role="value"
+        description="Provides the absence of a value." code="nil">
+    <pin id="value" label="Nothing" direction="output" type="object" />
+  </node>
+  <node id="value.empty_array" title="Empty Array" category="Collections" role="value"
+        description="Creates an empty array." code="[]">
+    <pin id="value" label="Array" direction="output" type="object" />
+  </node>
+  <node id="value.empty_map" title="Empty Map" category="Collections" role="value"
+        description="Creates an empty map." code="{}">
+    <pin id="value" label="Map" direction="output" type="object" />
+  </node>
+
+  <node id="value.variable_text" title="Text Variable" category="Variables" role="value"
+        description="Reads a text variable by name." code="{{identifier:name}}">
+    <property id="name" label="Variable name" type="string" default="text_value" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.variable_number" title="Number Variable" category="Variables" role="value"
+        description="Reads a number variable by name." code="{{identifier:name}}">
+    <property id="name" label="Variable name" type="string" default="number_value" />
+    <pin id="value" label="Number" direction="output" type="number" />
+  </node>
+  <node id="value.variable_boolean" title="Boolean Variable" category="Variables" role="value"
+        description="Reads a true/false variable by name." code="{{identifier:name}}">
+    <property id="name" label="Variable name" type="string" default="is_ready" />
+    <pin id="value" label="Boolean" direction="output" type="boolean" />
+  </node>
+  <node id="value.variable_object" title="Object Variable" category="Variables" role="value"
+        description="Reads an array, map, or other value by name." code="{{identifier:name}}">
+    <property id="name" label="Variable name" type="string" default="items" />
+    <pin id="value" label="Object" direction="output" type="object" />
+  </node>
+
+  <node id="value.add" title="Add" category="Math" role="value"
+        description="Adds two numbers." code="({{pin:left}} + {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="number" default="0" />
+    <pin id="right" label="B" direction="input" type="number" default="0" />
+    <pin id="value" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.subtract" title="Subtract" category="Math" role="value"
+        description="Subtracts the second number from the first." code="({{pin:left}} - {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="number" default="0" />
+    <pin id="right" label="B" direction="input" type="number" default="0" />
+    <pin id="value" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.multiply" title="Multiply" category="Math" role="value"
+        description="Multiplies two numbers." code="({{pin:left}} * {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="number" default="1" />
+    <pin id="right" label="B" direction="input" type="number" default="1" />
+    <pin id="value" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.divide" title="Divide" category="Math" role="value"
+        description="Divides the first number by the second." code="({{pin:left}} / {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="number" default="0" />
+    <pin id="right" label="B" direction="input" type="number" default="1" />
+    <pin id="value" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.remainder" title="Remainder" category="Math" role="value"
+        description="Returns the remainder after division." code="({{pin:left}} % {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="number" default="0" />
+    <pin id="right" label="B" direction="input" type="number" default="1" />
+    <pin id="value" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.negate" title="Negate" category="Math" role="value"
+        description="Reverses a number's sign." code="(-{{pin:value}})">
+    <pin id="value" label="Number" direction="input" type="number" default="0" />
+    <pin id="result" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.math_abs" title="Absolute" category="Math" role="value"
+        description="Returns the distance from zero." code="math.abs({{pin:value}})">
+    <pin id="value" label="Number" direction="input" type="number" default="0" />
+    <pin id="result" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.math_round" title="Round" category="Math" role="value"
+        description="Rounds a number to the nearest whole number." code="math.round({{pin:value}})">
+    <pin id="value" label="Number" direction="input" type="number" default="0" />
+    <pin id="result" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.math_sqrt" title="Square Root" category="Math" role="value"
+        description="Returns the square root of a number." code="math.sqrt({{pin:value}})">
+    <pin id="value" label="Number" direction="input" type="number" default="0" />
+    <pin id="result" label="Result" direction="output" type="number" />
+  </node>
+  <node id="value.math_clamp" title="Clamp" category="Math" role="value"
+        description="Keeps a number between a minimum and maximum." code="math.clamp({{pin:value}}, {{pin:min}}, {{pin:max}})">
+    <pin id="value" label="Value" direction="input" type="number" default="0" />
+    <pin id="min" label="Minimum" direction="input" type="number" default="0" />
+    <pin id="max" label="Maximum" direction="input" type="number" default="1" />
+    <pin id="result" label="Result" direction="output" type="number" />
+  </node>
+
+  <node id="value.equal" title="Equal" category="Logic" role="value"
+        description="Checks whether two values are equal." code="({{pin:left}} == {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="object" default="nil" />
+    <pin id="right" label="B" direction="input" type="object" default="nil" />
+    <pin id="value" label="True?" direction="output" type="boolean" />
+  </node>
+  <node id="value.not_equal" title="Not Equal" category="Logic" role="value"
+        description="Checks whether two values are different." code="({{pin:left}} != {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="object" default="nil" />
+    <pin id="right" label="B" direction="input" type="object" default="nil" />
+    <pin id="value" label="True?" direction="output" type="boolean" />
+  </node>
+  <node id="value.greater" title="Greater Than" category="Logic" role="value"
+        description="Checks whether the first number is greater than the second." code="({{pin:left}} > {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="number" default="0" />
+    <pin id="right" label="B" direction="input" type="number" default="0" />
+    <pin id="value" label="True?" direction="output" type="boolean" />
+  </node>
+  <node id="value.less" title="Less Than" category="Logic" role="value"
+        description="Checks whether the first number is less than the second." code="({{pin:left}} &lt; {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="number" default="0" />
+    <pin id="right" label="B" direction="input" type="number" default="0" />
+    <pin id="value" label="True?" direction="output" type="boolean" />
+  </node>
+  <node id="value.and" title="And" category="Logic" role="value"
+        description="True only when both inputs are true." code="({{pin:left}} and {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="boolean" default="true" />
+    <pin id="right" label="B" direction="input" type="boolean" default="true" />
+    <pin id="value" label="True?" direction="output" type="boolean" />
+  </node>
+  <node id="value.or" title="Or" category="Logic" role="value"
+        description="True when either input is true." code="({{pin:left}} or {{pin:right}})">
+    <pin id="left" label="A" direction="input" type="boolean" default="false" />
+    <pin id="right" label="B" direction="input" type="boolean" default="false" />
+    <pin id="value" label="True?" direction="output" type="boolean" />
+  </node>
+  <node id="value.not" title="Not" category="Logic" role="value"
+        description="Reverses a true/false value." code="(not {{pin:value}})">
+    <pin id="value" label="Boolean" direction="input" type="boolean" default="false" />
+    <pin id="result" label="Result" direction="output" type="boolean" />
+  </node>
+
+  <node id="value.join_text" title="Join Text" category="Strings" role="value"
+        description="Joins two pieces of text together." code="({{pin:left}} + {{pin:right}})">
+    <pin id="left" label="First" direction="input" type="string" default="" />
+    <pin id="right" label="Second" direction="input" type="string" default="" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.to_text" title="To Text" category="Strings" role="value"
+        description="Converts a value to text." code="string({{pin:value}})">
+    <pin id="value" label="Value" direction="input" type="object" default="nil" />
+    <pin id="text" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.text_upper" title="Uppercase" category="Strings" role="value"
+        description="Changes text to uppercase." code="string.upper({{pin:text}})">
+    <pin id="text" label="Text" direction="input" type="string" default="" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.text_lower" title="Lowercase" category="Strings" role="value"
+        description="Changes text to lowercase." code="string.lower({{pin:text}})">
+    <pin id="text" label="Text" direction="input" type="string" default="" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.text_trim" title="Trim Text" category="Strings" role="value"
+        description="Removes whitespace from the beginning and end of text." code="string.trim({{pin:text}})">
+    <pin id="text" label="Text" direction="input" type="string" default="" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.text_length" title="Text Length" category="Strings" role="value"
+        description="Counts the characters in a piece of text." code="string.length({{pin:text}})">
+    <pin id="text" label="Text" direction="input" type="string" default="" />
+    <pin id="value" label="Length" direction="output" type="number" />
+  </node>
+  <node id="value.text_contains" title="Text Contains" category="Strings" role="value"
+        description="Checks whether text contains another piece of text." code="string.contains({{pin:text}}, {{pin:search}})">
+    <pin id="text" label="Text" direction="input" type="string" default="" />
+    <pin id="search" label="Search for" direction="input" type="string" default="" />
+    <pin id="value" label="Found?" direction="output" type="boolean" />
+  </node>
+  <node id="value.text_replace" title="Replace Text" category="Strings" role="value"
+        description="Replaces matching text with new text." code="string.replace({{pin:text}}, {{pin:search}}, {{pin:replacement}})">
+    <pin id="text" label="Text" direction="input" type="string" default="" />
+    <pin id="search" label="Replace" direction="input" type="string" default="" />
+    <pin id="replacement" label="With" direction="input" type="string" default="" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.text_substring" title="Text Slice" category="Strings" role="value"
+        description="Gets a portion of text using start and end character positions." code="string.substring({{pin:text}}, {{pin:start}}, {{pin:end}})">
+    <pin id="text" label="Text" direction="input" type="string" default="" />
+    <pin id="start" label="Start" direction="input" type="number" default="0" />
+    <pin id="end" label="End" direction="input" type="number" default="1" />
+    <pin id="value" label="Text" direction="output" type="string" />
+  </node>
+  <node id="value.text_format" title="Format Text" category="Strings" role="value"
+        description="Replaces {0} and {1} placeholders with supplied values." code="string.format({{pin:format}}, {{pin:first}}, {{pin:second}})">
+    <pin id="format" label="Format" direction="input" type="string" default="Hello, {0}!" />
+    <pin id="first" label="Value 0" direction="input" type="object" default="nil" />
+    <pin id="second" label="Value 1" direction="input" type="object" default="nil" />
     <pin id="value" label="Text" direction="output" type="string" />
   </node>
 </mml_nodes>

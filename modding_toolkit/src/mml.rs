@@ -403,6 +403,7 @@ pub fn generate_mml(graph: &MmlGraph, library: &NodeLibrary) -> Result<String, S
                 definition.title
             ));
         }
+        let closes_block = header.trim_end().ends_with('{');
         output.push(header);
 
         let exec_outputs = pins_of_type(definition, PinDirection::Output, PinType::Exec);
@@ -413,6 +414,9 @@ pub fn generate_mml(graph: &MmlGraph, library: &NodeLibrary) -> Result<String, S
             ));
         }
         let Some(exec_output) = exec_outputs.first() else {
+            if closes_block {
+                output.push("}".to_string());
+            }
             continue;
         };
         let mut current = graph
@@ -466,6 +470,9 @@ pub fn generate_mml(graph: &MmlGraph, library: &NodeLibrary) -> Result<String, S
                     .iter()
                     .find(|next| next.from_node == statement.instance_id && next.from_pin == pin.id)
             });
+        }
+        if closes_block {
+            output.push("}".to_string());
         }
     }
 
@@ -586,6 +593,8 @@ fn expand_template(
             )?
         } else if let Some(property_id) = token.strip_prefix("property:") {
             resolve_property(node, definition, property_id)?
+        } else if let Some(property_id) = token.strip_prefix("identifier:") {
+            resolve_identifier(node, definition, property_id)?
         } else {
             return Err(format!(
                 "node '{}' uses unknown code token '{{{{{token}}}}}'",
@@ -689,6 +698,67 @@ fn resolve_property(
     encode_value(property.value_type, value)
 }
 
+fn resolve_identifier(
+    node: &GraphNode,
+    definition: &NodeDefinition,
+    property_id: &str,
+) -> Result<String, String> {
+    let property = definition
+        .properties
+        .iter()
+        .find(|property| property.id == property_id)
+        .ok_or_else(|| {
+            format!(
+                "node '{}' has no property '{property_id}'",
+                definition.title
+            )
+        })?;
+    let value = node
+        .properties
+        .get(property_id)
+        .unwrap_or(&property.default)
+        .trim();
+    if is_valid_mml_identifier(value) {
+        Ok(value.to_string())
+    } else {
+        Err(format!("'{value}' is not a valid MML variable name"))
+    }
+}
+
+fn is_valid_mml_identifier(value: &str) -> bool {
+    let mut characters = value.chars();
+    let Some(first) = characters.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_')
+        || !characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return false;
+    }
+    !matches!(
+        value,
+        "let"
+            | "set"
+            | "const"
+            | "function"
+            | "if"
+            | "else"
+            | "while"
+            | "for"
+            | "in"
+            | "return"
+            | "break"
+            | "continue"
+            | "on"
+            | "true"
+            | "false"
+            | "nil"
+            | "and"
+            | "or"
+            | "not"
+    )
+}
+
 fn encode_value(value_type: PinType, value: &str) -> Result<String, String> {
     match value_type {
         PinType::Exec => Err("execution pins do not carry values".to_string()),
@@ -749,9 +819,17 @@ pub fn parse_mml(source: &str, library: &NodeLibrary) -> Result<MmlGraph, String
         if raw_line.trim().is_empty() {
             continue;
         }
+        if raw_line.trim() == "}" {
+            if current_event.take().is_none() {
+                return Err(format!("line {line_number}: unexpected closing brace"));
+            }
+            continue;
+        }
         if !raw_line.starts_with(char::is_whitespace) {
             let event_definition = library.definitions.iter().find(|definition| {
-                definition.role == NodeRole::Event && definition.code_template == raw_line.trim()
+                definition.role == NodeRole::Event
+                    && (definition.code_template == raw_line.trim()
+                        || (definition.id == "event.on_start" && raw_line.trim() == "on_start:"))
             });
             let definition = event_definition.ok_or_else(|| {
                 format!("line {line_number}: unsupported MML event or top-level statement")
@@ -980,12 +1058,144 @@ mod tests {
     #[test]
     fn loads_xml_node_definitions_and_starter_graph() {
         let library = library();
-        assert_eq!(library.definitions.len(), 3);
+        assert!(library.definitions.len() >= 60);
         let graph = starter_graph(&library).unwrap();
         assert_eq!(
             generate_mml(&graph, &library).unwrap(),
-            "on_start:\n    print(\"Hello from MTT!\")"
+            "on mod.load {\n    print(\"Hello from MTT!\")\n}"
         );
+    }
+
+    #[test]
+    fn generates_typed_nodes_and_imports_brace_style_events() {
+        let library = library();
+        let mut graph = MmlGraph::default();
+        let event = graph
+            .add_node(&library, "event.on_start", NodePosition::default())
+            .unwrap();
+        let define = graph
+            .add_node(&library, "flow.let_number", NodePosition::default())
+            .unwrap();
+        graph
+            .node_mut(define)
+            .unwrap()
+            .properties
+            .insert("name".to_string(), "score_1".to_string());
+        graph
+            .connect(&library, event, "then", define, "exec_in")
+            .unwrap();
+        let add = graph
+            .add_node(&library, "value.add", NodePosition::default())
+            .unwrap();
+        graph
+            .connect(&library, add, "value", define, "value")
+            .unwrap();
+        assert_eq!(
+            generate_mml(&graph, &library).unwrap(),
+            "on mod.load {\n    let score_1 = (0 + 0)\n}"
+        );
+
+        let imported = parse_mml("on mod.load {\n    print(\"Ready\")\n}\n", &library).unwrap();
+        assert_eq!(
+            generate_mml(&imported, &library).unwrap(),
+            "on mod.load {\n    print(\"Ready\")\n}"
+        );
+    }
+
+    #[test]
+    fn imports_legacy_event_header() {
+        let library = library();
+        let graph = parse_mml("on_start:\n    print(\"Old script\")\n", &library).unwrap();
+        assert_eq!(
+            generate_mml(&graph, &library).unwrap(),
+            "on mod.load {\n    print(\"Old script\")\n}"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_variable_names_in_node_properties() {
+        let library = library();
+        let mut graph = MmlGraph::default();
+        let event = graph
+            .add_node(&library, "event.on_start", NodePosition::default())
+            .unwrap();
+        let define = graph
+            .add_node(&library, "flow.let_number", NodePosition::default())
+            .unwrap();
+        graph
+            .node_mut(define)
+            .unwrap()
+            .properties
+            .insert("name".to_string(), "not a name".to_string());
+        graph
+            .connect(&library, event, "then", define, "exec_in")
+            .unwrap();
+        assert!(generate_mml(&graph, &library)
+            .unwrap_err()
+            .contains("not a valid MML variable name"));
+    }
+
+    #[test]
+    fn every_catalogue_node_has_a_valid_default_template() {
+        let library = library();
+        for definition in &library.definitions {
+            match definition.role {
+                NodeRole::Event => {
+                    let mut graph = MmlGraph::default();
+                    graph
+                        .add_node(&library, &definition.id, NodePosition::default())
+                        .unwrap();
+                    let source = generate_mml(&graph, &library).unwrap();
+                    assert!(
+                        source.starts_with("on ") && source.ends_with("\n}"),
+                        "event '{}' generated invalid block: {source}",
+                        definition.id
+                    );
+                }
+                NodeRole::Statement => {
+                    let mut graph = MmlGraph::default();
+                    let event = graph
+                        .add_node(&library, "event.on_start", NodePosition::default())
+                        .unwrap();
+                    let statement = graph
+                        .add_node(&library, &definition.id, NodePosition::default())
+                        .unwrap();
+                    graph
+                        .connect(&library, event, "then", statement, "exec_in")
+                        .unwrap();
+                    let source = generate_mml(&graph, &library).unwrap();
+                    assert!(
+                        !source.contains("{{") && source.starts_with("on "),
+                        "statement '{}' generated invalid source: {source}",
+                        definition.id
+                    );
+                }
+                NodeRole::Value => {
+                    let mut graph = MmlGraph::default();
+                    let node_id = graph
+                        .add_node(&library, &definition.id, NodePosition::default())
+                        .unwrap();
+                    let node = graph
+                        .nodes
+                        .iter()
+                        .find(|node| node.instance_id == node_id)
+                        .unwrap();
+                    let source = expand_template(
+                        node,
+                        definition,
+                        &definition.code_template,
+                        &graph,
+                        &library,
+                    )
+                    .unwrap();
+                    assert!(
+                        !source.is_empty(),
+                        "value '{}' generated no source",
+                        definition.id
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -993,7 +1203,10 @@ mod tests {
         let library = library();
         let source = "on_start:\n    print(\"Hello, \\\\\\\"taco\\\\\\\"!\\\\n\")";
         let graph = parse_mml(source, &library).unwrap();
-        assert_eq!(generate_mml(&graph, &library).unwrap(), source);
+        assert_eq!(
+            generate_mml(&graph, &library).unwrap(),
+            "on mod.load {\n    print(\"Hello, \\\\\\\"taco\\\\\\\"!\\\\n\")\n}"
+        );
     }
 
     #[test]

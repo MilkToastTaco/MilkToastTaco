@@ -17,6 +17,9 @@ is started or a supported file is loaded, preventing an accidental overwrite.
 ## Current graph editor
 
 - Add nodes from the left-hand palette and drag them around the canvas.
+- Search the node library by name, category, description or ID. Nodes are
+  alphabetized within collapsible categories, with a different colour for
+  each category; click a row to add it.
 - Drag between compatible pins to connect them, or click each pin in turn.
   Start from either end. Click empty canvas or press Escape to cancel.
   Pin colours identify execution, string, number, boolean and object types.
@@ -31,22 +34,30 @@ reference input pins as `{{pin:pin_id}}` and node properties as
 `{{property:property_id}}`. The definitions are embedded at build time, so
 changes to the XML require rebuilding the toolkit.
 
-## MML subset
+## MML nodes and generated scripts
 
-The first supported source form is an `on_start` block containing connected
-`print` statements with double-quoted string values:
+The catalogue includes lifecycle events; print and log statements; typed
+variables and collection updates; text, number, boolean and empty
+array/map values; variable reads; math and comparison operators; boolean
+logic; and text helpers.
+
+Generated event blocks use the brace-style MML syntax:
 
 ```text
-on_start:
+on mod.load {
     print("Hello from MTT!")
+}
 ```
 
 String values preserve quotes, backslashes, tabs and line breaks through
-escaping. Statements must be indented with exactly four spaces. Other event
-blocks, statements, expressions, comments, branches, loops and arbitrary
-Python-like code are not supported yet; the importer reports the first
-unsupported line rather than dropping it. The editor generates source only:
-there is no MML runtime or game integration in this prototype.
+escaping. The importer supports event blocks and single-argument string print
+or log statements; it also recognizes the earlier `on_start:` event header.
+Unsupported statements or expressions are rejected rather than silently
+dropped. Other generated nodes can be edited in the graph and exported, but
+their source cannot yet be imported back into the graph.
+
+The MML interpreter is in the separate `modding/` crate. The editor itself is
+not connected to a running game or its event APIs.
 
 Graph layout is not stored in `.mml`. Imported source is automatically arranged
 on the canvas, and re-saving produces equivalent supported source.
