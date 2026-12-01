@@ -30,33 +30,6 @@ const LEGACY_PROFILES_REL_PATH: &str = "saves/configuration/launcher_profiles.xm
 const ACTIVE_PROFILE_REL_PATH: &str = "saves/active_profile.xml";
 const PROFILE_FILE_NAME: &str = "profile.xml";
 
-// Other MTT tools launchable from the Tools view. These remain placeholders;
-// the creator tools have dedicated working windows below.
-const MTT_TOOLS: &[(&str, &str)] = &[
-    (
-        "World Editor",
-        "World editor for editing the Milk Toast Taco world.",
-    ),
-    (
-        "Save Verifier Tool",
-        "Verifies all your saves, with tools for attempting to fix corrupted saves or restoring from backups.",
-    ),
-    (
-        "Multiplayer Dedicated Server Creation Tool",
-        "Create dedicated MTT servers.",
-    ),
-    ("Mod Editor", "Create or edit mods."),
-    (
-        "Bug/Security Reporter Tool",
-        "Report bugs or security problems related to Milk Toast Taco.",
-    ),
-    (
-        "Mod Checker Tool",
-        "Scans all mods and reports any errors, warnings or potential issues.",
-    ),
-    ("Development Console", "Open the MTT development console."),
-];
-
 /// Flags that keep the Windows terminal attached (e.g. `mtt_launcher --dev`).
 /// Checked before the GUI starts so there is no extra parsing dependency.
 fn console_flag_present(args: impl IntoIterator<Item = String>) -> bool {
@@ -468,10 +441,35 @@ impl LauncherApp {
         self.patch_notes_error = error.unwrap_or_default();
     }
 
-    /// Placeholder for Tools-view launches. Posts a status message for now;
-    /// real tool spawning gets wired in here later.
-    fn launch_tool(&mut self, name: &str) {
-        self.status_message = format!("{} is coming soon — not implemented yet!", name);
+    /// Open the standalone MML editor, building it through Cargo if needed.
+    fn launch_modding_toolkit(&mut self) {
+        let root = game_root();
+        let mut command = if let Some(executable) = find_modding_toolkit_binary(&root) {
+            Command::new(executable)
+        } else {
+            let manifest = root.join("Cargo.toml");
+            if !manifest.is_file() {
+                self.status_message = format!(
+                    "Could not find the Modding Toolkit executable or workspace manifest at '{}'.",
+                    manifest.display()
+                );
+                return;
+            }
+            let mut command = Command::new("cargo");
+            command
+                .arg("run")
+                .arg("--manifest-path")
+                .arg(manifest)
+                .args(["-p", "mtt_modding_toolkit", "--bin", "mmt"]);
+            command
+        };
+        command.current_dir(&root);
+        match command.spawn() {
+            Ok(_) => self.status_message = "Modding Toolkit launched.".to_string(),
+            Err(error) => {
+                self.status_message = format!("Could not launch the Modding Toolkit: {error}");
+            }
+        }
     }
 
     /// Spawn the 2D game for a profile. There is no save slot any more —
@@ -782,6 +780,59 @@ fn find_game_root(start: &Path) -> Option<PathBuf> {
         }
         if !cur.pop() {
             break;
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+const MMT_EXECUTABLE_NAME: &str = "mmt.exe";
+#[cfg(not(windows))]
+const MMT_EXECUTABLE_NAME: &str = "mmt";
+
+fn find_modding_toolkit_binary(root: &Path) -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok();
+    let cargo_target_dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    find_modding_toolkit_binary_in(root, executable.as_deref(), cargo_target_dir.as_deref())
+}
+
+fn find_modding_toolkit_binary_in(
+    root: &Path,
+    current_executable: Option<&Path>,
+    cargo_target_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut target_dirs = Vec::new();
+    if let Some(target_dir) = cargo_target_dir {
+        target_dirs.push(if target_dir.is_absolute() {
+            target_dir.to_path_buf()
+        } else {
+            root.join(target_dir)
+        });
+    }
+    target_dirs.extend([
+        root.join("target"),
+        root.join("modding_toolkit").join("target"),
+        root.join("launcher").join("target"),
+    ]);
+
+    if let Some(executable) = current_executable {
+        if let Some(executable_dir) = executable.parent() {
+            let adjacent = executable_dir.join(MMT_EXECUTABLE_NAME);
+            if adjacent.is_file() {
+                return Some(adjacent);
+            }
+            if let Some(target_dir) = executable_dir.parent() {
+                target_dirs.push(target_dir.to_path_buf());
+            }
+        }
+    }
+
+    for target_dir in target_dirs {
+        for profile in ["debug", "release"] {
+            let candidate = target_dir.join(profile).join(MMT_EXECUTABLE_NAME);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     None
@@ -2791,42 +2842,19 @@ impl eframe::App for LauncherApp {
                         ActiveView::Tools => {
                             ui.heading("Tools");
                             ui.separator();
-                            ui.label("Build vehicle definitions and original game artwork.");
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_sized(
-                                        [210.0, 68.0],
-                                        egui::Button::new("🚙 Vehicle Creator\nAuthor and preview vehicles"),
-                                    )
-                                    .clicked()
-                                {
-                                    self.show_vehicle_creator = true;
-                                }
-                                if ui
-                                    .add_sized(
-                                        [210.0, 68.0],
-                                        egui::Button::new("✒ Vector Art Studio\nDraw layered game art"),
-                                    )
-                                    .clicked()
-                                {
-                                    self.show_vector_art = true;
-                                }
-                            });
-                            ui.separator();
-                            ui.label("Other tools:");
-                            egui::ScrollArea::vertical().show(ui, |ui| {
-                                for (name, description) in MTT_TOOLS {
-                                    ui.label(egui::RichText::new(*name).strong());
-                                    ui.label(
-                                        egui::RichText::new(*description).small().weak(),
-                                    );
-                                    if ui.small_button(format!("Launch {}", name)).clicked() {
-                                        self.launch_tool(name);
-                                    }
-                                    ui.separator();
-                                }
-                            });
+                            ui.label("Create and edit MTT mod scripts.");
+                            ui.add_space(8.0);
+                            if ui
+                                .add_sized(
+                                    [260.0, 72.0],
+                                    egui::Button::new(
+                                        "Modding Toolkit\nCreate and edit MML scripts",
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                self.launch_modding_toolkit();
+                            }
                         }
                         ActiveView::Options => {
                             ui.heading("Launcher & Game Options");
@@ -3393,6 +3421,48 @@ mod profile_tests {
         assert!(console_flag_present(args(&["mtt_launcher", "-d"])));
         assert!(!console_flag_present(args(&["mtt_launcher"])));
         assert!(!console_flag_present(args(&["mtt_launcher", "--mode=career"])));
+    }
+
+    fn temp_tool_workspace() -> PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("mtt-launcher-tool-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("temporary workspace");
+        root
+    }
+
+    #[test]
+    fn finds_mmt_in_the_cargo_target_directory() {
+        let root = temp_tool_workspace();
+        let custom_target = root.join("custom-target");
+        let expected = custom_target.join("debug").join(MMT_EXECUTABLE_NAME);
+        std::fs::create_dir_all(expected.parent().unwrap()).expect("target directory");
+        std::fs::write(&expected, []).expect("fake toolkit executable");
+
+        assert_eq!(
+            find_modding_toolkit_binary_in(&root, None, Some(&custom_target)),
+            Some(expected)
+        );
+        std::fs::remove_dir_all(root).expect("remove temporary workspace");
+    }
+
+    #[test]
+    fn finds_the_modding_toolkit_next_to_the_launcher_executable() {
+        let root = temp_tool_workspace();
+        let launcher_dir = root.join("installed");
+        std::fs::create_dir_all(&launcher_dir).expect("launcher directory");
+        let launcher = launcher_dir.join("mtt_launcher.exe");
+        let expected = launcher_dir.join(MMT_EXECUTABLE_NAME);
+        std::fs::write(&expected, []).expect("fake toolkit executable");
+
+        assert_eq!(
+            find_modding_toolkit_binary_in(&root, Some(&launcher), None),
+            Some(expected)
+        );
+        std::fs::remove_dir_all(root).expect("remove temporary workspace");
     }
 
     #[test]
