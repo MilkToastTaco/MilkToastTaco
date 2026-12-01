@@ -1,0 +1,769 @@
+# MML BASELINE SCRIPT
+# Milk Toast Taco - proposed MML language/runtime baseline
+#
+# PURPOSE
+# This file is a reference script for implementing the MML parser, validator,
+# runtime, standard library, and visual-node code generation.
+#
+# STATUS
+# This is a PROPOSED BASELINE, not a claim that every function is already
+# implemented by MTT. Treat names marked [CORE] as language/runtime primitives
+# and names marked [API] as proposed host functions that the official framework
+# must implement or explicitly report as unavailable.
+#
+# DESIGN RULES
+# 1. MML is a text language. The visual node editor generates this language.
+# 2. Nodes do not implement behaviour. They generate valid MML expressions,
+#    statements, declarations, or event registrations.
+# 3. The parser must understand syntax; the runtime resolves function names.
+# 4. Unknown functions must produce a useful error, never silently do nothing.
+# 5. Game-facing APIs are host-provided and must be permission-checked.
+# 6. This file is illustrative and intentionally exercises many language forms.
+#
+# PROPOSED SYNTAX SUMMARY
+#   let name = expression
+#   set name = expression
+#   const NAME = expression
+#   function name(arg1, arg2) { ... }
+#   if condition { ... } else { ... }
+#   while condition { ... }
+#   for item in collection { ... }
+#   return expression
+#   on event.name { ... }
+#   namespace.function(arg1, arg2)
+#
+# Strings use double quotes. Comments start with #. Blocks use braces.
+# Semicolons are optional and newlines separate statements.
+# Arrays use [a, b, c]. Maps use { key: value }.
+# Boolean values are true/false; absence is nil.
+#
+# IMPORTANT FOR THE IMPLEMENTER
+# The parser should produce an AST (or bytecode) before execution. Do not
+# implement MML by searching for strings and executing text fragments.
+# Suggested execution model: event callbacks + cooperative script tasks.
+# A wait() call suspends the current task; it must not block the game thread.
+
+# ============================================================================
+# 00 - MOD METADATA AND LIFECYCLE
+# ============================================================================
+
+mod.info({
+    id: "example.baseline",
+    name: "MML Baseline Example",
+    version: "1.0.0",
+    author: "MTT Modding Team",
+    description: "Exercises the proposed MML language baseline.",
+    mml_version: "1",
+    game_api: "1",
+    entry: "main.mml"
+})
+
+on mod.load {
+    log.info("Baseline mod is being loaded.")
+}
+
+on mod.enable {
+    log.info("Baseline mod has been enabled.")
+}
+
+on mod.disable {
+    log.info("Baseline mod has been disabled.")
+}
+
+on mod.unload {
+    log.info("Baseline mod is being unloaded.")
+}
+
+# ============================================================================
+# 01 - VALUES, VARIABLES, AND CONSTANTS
+# ============================================================================
+
+let display_name = "Example Driver"
+let player_level = 1
+let engine_running = false
+let current_vehicle = nil
+
+const MOD_ID = "example.baseline"
+const MAX_TEST_SPEED = 120.0
+const DEFAULT_GREETING = "Hello from MTT!"
+
+set player_level = player_level + 1
+set display_name = "New Driver"
+
+# Variable scope is lexical. A block-local variable is not visible outside it.
+if player_level > 1 {
+    let temporary_message = "Level increased."
+    log.info(temporary_message)
+}
+
+# ============================================================================
+# 02 - DATA TYPES AND CONVERSIONS
+# ============================================================================
+
+let text_value = "MTT"
+let integer_value = 42
+let decimal_value = 3.14159
+let boolean_value = true
+let empty_value = nil
+
+let text_from_number = string(integer_value)
+let number_from_text = number("123")
+let integer_from_decimal = int(12.9)
+let decimal_from_integer = float(12)
+let is_text = type_of(text_value)
+let is_missing = is_nil(empty_value)
+
+# Proposed primitive types:
+# nil, boolean, integer, number, string, array, map, function, handle.
+# Game objects should normally be represented by opaque handles, not raw
+# pointers or direct access to Bevy ECS internals.
+
+# ============================================================================
+# 03 - OPERATORS AND EXPRESSIONS
+# ============================================================================
+
+let sum = 10 + 5
+let difference = 10 - 5
+let product = 10 * 5
+let quotient = 10 / 5
+let remainder = 10 % 3
+let negative = -12
+
+let is_equal = (sum == 15)
+let is_not_equal = (sum != 12)
+let is_greater = (sum > 10)
+let is_less_or_equal = (sum <= 15)
+
+let both_true = true and false
+let either_true = true or false
+let inverted = not false
+
+let combined_text = "Milk " + "Toast " + "Taco"
+let fallback_name = display_name ?? "Unknown Driver"
+
+# Ternary expressions are intentionally not part of baseline v1.
+# Use if/else expressions only if a later language version explicitly adds them.
+
+# ============================================================================
+# 04 - STRINGS
+# ============================================================================
+
+let greeting = "Hello, " + display_name + "!"
+let upper_name = string.upper(display_name)
+let lower_name = string.lower(display_name)
+let trimmed_name = string.trim("  MTT  ")
+let name_length = string.length(display_name)
+let contains_mtt = string.contains("Milk Toast Taco", "Toast")
+let replaced_text = string.replace("red truck", "red", "blue")
+let first_character = string.substring("MTT", 0, 1)
+let formatted_text = string.format("Player {0}, level {1}", display_name, player_level)
+
+# ============================================================================
+# 05 - ARRAYS AND MAPS
+# ============================================================================
+
+let vehicle_ids = [
+    "mtt:pickup",
+    "mtt:kamaz_8x8",
+    "mtt:tractor"
+]
+
+let player_record = {
+    name: "Example Driver",
+    level: 3,
+    money: 1250.50,
+    is_online: true
+}
+
+let first_vehicle_id = vehicle_ids[0]
+set vehicle_ids[1] = "mtt:kamaz_4310"
+array.push(vehicle_ids, "mtt:excavator")
+let vehicle_count = array.length(vehicle_ids)
+let removed_vehicle = array.remove_at(vehicle_ids, 0)
+let has_pickup = array.contains(vehicle_ids, "mtt:pickup")
+
+let record_name = player_record.name
+set player_record.level = 4
+let record_keys = map.keys(player_record)
+let record_values = map.values(player_record)
+let has_money = map.contains(player_record, "money")
+map.set(player_record, "money", 2000)
+
+# ============================================================================
+# 06 - CONTROL FLOW
+# ============================================================================
+
+if player_level >= 10 {
+    log.info("Experienced driver.")
+} else if player_level >= 5 {
+    log.info("Getting experienced.")
+} else {
+    log.info("New driver.")
+}
+
+let counter = 0
+while counter < 3 {
+    log.debug("Counter: " + string(counter))
+    set counter = counter + 1
+}
+
+for vehicle_id in vehicle_ids {
+    log.info("Available vehicle: " + vehicle_id)
+}
+
+for index in range(0, 5) {
+    log.debug("Index: " + string(index))
+}
+
+# break and continue apply to the nearest loop.
+for number_value in range(0, 10) {
+    if number_value == 2 {
+        continue
+    }
+    if number_value == 7 {
+        break
+    }
+    log.debug(string(number_value))
+}
+
+# ============================================================================
+# 07 - FUNCTIONS
+# ============================================================================
+
+function add_numbers(a, b) {
+    return a + b
+}
+
+function make_greeting(name) {
+    return "Hello, " + name + "!"
+}
+
+function calculate_vehicle_score(speed, condition) {
+    let safe_speed = math.clamp(speed, 0, MAX_TEST_SPEED)
+    return safe_speed * condition
+}
+
+let added_value = add_numbers(10, 20)
+let personal_greeting = make_greeting(display_name)
+
+# Functions are first-class values only if the implementation explicitly
+# supports them. Closures and captured mutable state should be specified
+# carefully before being enabled in untrusted mods.
+
+# ============================================================================
+# 08 - ERROR HANDLING
+# ============================================================================
+
+let parse_result = result.ok("ready")
+
+if result.is_ok(parse_result) {
+    log.info(result.unwrap(parse_result))
+} else {
+    log.error(result.error(parse_result))
+}
+
+# Proposed structured error handling:
+#
+# try {
+#     let data = json.parse("{ invalid }")
+# } catch error {
+#     log.error("Could not parse data: " + error.message)
+# }
+#
+# The parser/runtime team must decide whether try/catch is in v1. If omitted,
+# host functions should return Result-like values and scripts should inspect
+# them. A runtime fault should stop the affected task and report source location.
+
+# ============================================================================
+# 09 - LOGGING AND MOD OUTPUT
+# ============================================================================
+
+print("Hello from MTT!")
+log.trace("Very detailed diagnostic.")
+log.debug("Debug message.")
+log.info("Informational message.")
+log.warn("Warning message.")
+log.error("Error message.")
+
+# print() is a convenient alias for log.info() in the official framework.
+# Log calls should include mod ID and script source location automatically.
+
+# ============================================================================
+# 10 - EVENTS AND CALLBACKS
+# ============================================================================
+
+on game.ready {
+    log.info("The game is ready.")
+}
+
+on player.joined(player) {
+    log.info(player.name + " joined the game.")
+}
+
+on player.left(player_id) {
+    log.info("Player left: " + string(player_id))
+}
+
+on world.chunk_loaded(chunk) {
+    log.debug("Chunk loaded: " + chunk.id)
+}
+
+on vehicle.spawned(vehicle) {
+    log.info("Vehicle spawned: " + vehicle.id)
+}
+
+on vehicle.destroyed(vehicle_id) {
+    log.info("Vehicle destroyed: " + vehicle_id)
+}
+
+# Custom event registration and emission.
+event.define("example.baseline.custom_event")
+event.on("example.baseline.custom_event", function(payload) {
+    log.info("Custom event received: " + string(payload.message))
+})
+event.emit("example.baseline.custom_event", {
+    message: "Hello from a custom event!"
+})
+
+# Event handlers should be registered during load/initialization and removed
+# automatically when the owning mod is disabled or unloaded.
+
+# ============================================================================
+# 11 - TASKS, WAITING, AND TIMERS
+# ============================================================================
+
+task.start(function() {
+    log.info("Task started.")
+    wait(1.0)
+    log.info("One second later.")
+})
+
+let timer_id = timer.after(2.0, function() {
+    log.info("Two-second timer fired.")
+})
+
+let repeating_timer_id = timer.every(5.0, function() {
+    log.debug("Repeating timer.")
+})
+
+timer.cancel(repeating_timer_id)
+
+# wait(seconds) suspends only the current MML task. It must never sleep/block
+# the Bevy main thread. Time units are seconds unless a function says otherwise.
+
+# ============================================================================
+# 12 - MATH
+# ============================================================================
+
+let absolute_value = math.abs(-5)
+let rounded_value = math.round(3.7)
+let floor_value = math.floor(3.7)
+let ceiling_value = math.ceil(3.2)
+let minimum_value = math.min(10, 20)
+let maximum_value = math.max(10, 20)
+let clamped_value = math.clamp(150, 0, 100)
+let square_root = math.sqrt(81)
+let power_value = math.pow(2, 8)
+let random_integer = random.integer(1, 6)
+let random_decimal = random.float(0.0, 1.0)
+
+# ============================================================================
+# 13 - VECTORS, ROTATIONS, AND TRANSFORMS
+# ============================================================================
+
+let origin = vector3(0, 0, 0)
+let position = vector3(10, 2, 5)
+let direction = vector3(0, 0, 1)
+
+let vector_sum = vector.add(origin, position)
+let vector_difference = vector.subtract(position, origin)
+let vector_scaled = vector.multiply(position, 2)
+let vector_length = vector.length(position)
+let vector_normalized = vector.normalize(direction)
+let vector_dot = vector.dot(position, direction)
+let vector_cross = vector.cross(position, direction)
+let distance = vector.distance(origin, position)
+let rotation = rotation.euler(0, 90, 0)
+let transform = transform.create(position, rotation, vector3(1, 1, 1))
+
+# Vector coordinate units are metres in world space unless otherwise specified.
+# Angle units must be consistent and documented; proposed public API uses degrees
+# for Euler helper functions and radians for low-level trig functions.
+
+# ============================================================================
+# 14 - PLAYER API [HOST API]
+# ============================================================================
+
+let local_player = player.get_local()
+let player_id = player.get_id(local_player)
+let player_name = player.get_name(local_player)
+let player_position = player.get_position(local_player)
+let player_rotation = player.get_rotation(local_player)
+let player_is_valid = player.is_valid(local_player)
+
+player.send_message(local_player, "Welcome to the server!")
+player.set_position(local_player, vector3(0, 5, 0))
+player.teleport(local_player, vector3(100, 2, 100))
+player.give_money(local_player, 100)
+let player_money = player.get_money(local_player)
+
+# Multiplayer-sensitive operations must be authority-checked by the host.
+# Clients must not be allowed to grant themselves money or teleport if the
+# server has not authorized that operation.
+
+# ============================================================================
+# 15 - VEHICLE API [HOST API]
+# ============================================================================
+
+let spawned_vehicle = vehicle.spawn("mtt:pickup", vector3(10, 1, 10))
+let all_vehicles = vehicle.get_all()
+let nearest_vehicle = vehicle.get_nearest(vector3(0, 0, 0), 50)
+let vehicle_id = vehicle.get_id(spawned_vehicle)
+let vehicle_definition = vehicle.get_definition(spawned_vehicle)
+let vehicle_position = vehicle.get_position(spawned_vehicle)
+let vehicle_velocity = vehicle.get_velocity(spawned_vehicle)
+let vehicle_speed = vehicle.get_speed(spawned_vehicle)
+let vehicle_health = vehicle.get_health(spawned_vehicle)
+let vehicle_exists = vehicle.is_valid(spawned_vehicle)
+
+vehicle.set_position(spawned_vehicle, vector3(20, 1, 20))
+vehicle.set_velocity(spawned_vehicle, vector3(0, 0, 10))
+vehicle.set_engine_enabled(spawned_vehicle, true)
+vehicle.set_lights_enabled(spawned_vehicle, true)
+vehicle.repair(spawned_vehicle)
+vehicle.destroy(spawned_vehicle)
+
+# Vehicle definition registration is a separate content-registration API.
+# A script should not be able to invent arbitrary physics internals through
+# these simple runtime calls.
+
+# ============================================================================
+# 16 - WORLD API [HOST API]
+# ============================================================================
+
+let current_world = world.get_current()
+let world_id = world.get_id(current_world)
+let world_time = world.get_time()
+let world_weather = world.get_weather()
+let terrain_height = world.get_height_at(vector3(10, 0, 10))
+let chunk = world.get_chunk_at(vector3(10, 0, 10))
+let nearby_objects = world.get_objects_in_radius(vector3(0, 0, 0), 25)
+
+world.set_time(12, 30)
+world.set_weather("rain")
+world.spawn_object("mtt:barrel", vector3(5, 0, 5))
+world.remove_object("object_handle")
+
+# Terrain deformation is privileged and may be restricted to server authority.
+world.terrain.deform(vector3(0, 0, 0), 2.0, -0.25)
+
+# ============================================================================
+# 17 - ITEMS AND INVENTORY [HOST API]
+# ============================================================================
+
+let inventory = player.get_inventory(local_player)
+let item_count = inventory.count("mtt:repair_kit")
+let has_repair_kit = inventory.has("mtt:repair_kit", 1)
+
+inventory.add("mtt:repair_kit", 2)
+inventory.remove("mtt:repair_kit", 1)
+inventory.clear()
+
+item.register({
+    id: "example.baseline:example_item",
+    name: "Example Item",
+    description: "An item registered by an MML mod.",
+    stack_size: 16,
+    icon: "textures/example_item.png"
+})
+
+# Content registration normally happens during a dedicated registration phase,
+# not at arbitrary runtime moments.
+
+# ============================================================================
+# 18 - AUDIO [HOST API]
+# ============================================================================
+
+let sound_id = audio.play("sounds/example.ogg")
+audio.play_at("sounds/example.ogg", vector3(0, 0, 0))
+audio.stop(sound_id)
+audio.set_volume(sound_id, 0.5)
+audio.set_master_volume(0.8)
+
+# ============================================================================
+# 19 - UI [HOST API]
+# ============================================================================
+
+let window_id = ui.create_window({
+    id: "example.baseline:window",
+    title: "Example MML Window",
+    width: 480,
+    height: 320
+})
+
+ui.add_text(window_id, "Welcome to MTT!")
+ui.add_button(window_id, "Close", function() {
+    ui.close_window(window_id)
+})
+ui.show_window(window_id)
+ui.close_window(window_id)
+
+# UI callbacks execute as MML tasks. UI creation and interaction must be
+# mediated by the host rather than exposing raw engine UI objects.
+
+# ============================================================================
+# 20 - NETWORKING [HOST API]
+# ============================================================================
+
+# These calls are proposals. The host must enforce server/client permissions.
+network.is_server()
+network.is_client()
+network.send_to_server("example.baseline:request", { value: 1 })
+network.send_to_player("player_handle", "example.baseline:notice", {
+    message: "Hello!"
+})
+network.broadcast("example.baseline:announcement", {
+    message: "A new event is starting."
+})
+
+on network.message("example.baseline:announcement", function(payload, sender) {
+    log.info("Announcement: " + payload.message)
+})
+
+# Network message schemas, rate limits, payload size limits and authority rules
+# belong to the framework/game API contract, not to arbitrary mod code.
+
+# ============================================================================
+# 21 - FILES, CONFIGURATION, AND SERIALIZATION
+# ============================================================================
+
+let config = config.load("config.xml", {
+    enabled: true,
+    greeting: "Hello!"
+})
+
+let enabled = config.get(config, "enabled")
+config.set(config, "enabled", false)
+config.save(config, "config.xml")
+
+let json_text = json.stringify({
+    name: display_name,
+    level: player_level
+})
+let parsed_json = json.parse(json_text)
+
+let xml_text = xml.stringify({
+    settings: {
+        enabled: true,
+        volume: 0.75
+    }
+})
+let parsed_xml = xml.parse(xml_text)
+
+# File access must be sandboxed to the mod's own data directory by default.
+# Do not expose arbitrary absolute filesystem paths to untrusted scripts.
+
+# ============================================================================
+# 22 - REGISTRIES AND CONTENT DEFINITIONS [HOST API]
+# ============================================================================
+
+registry.register_vehicle({
+    id: "example.baseline:utility_truck",
+    display_name: "Example Utility Truck",
+    model: "models/utility_truck.glb",
+    mass: 4500
+})
+
+registry.register_item({
+    id: "example.baseline:spare_part",
+    display_name: "Spare Part",
+    stack_size: 32
+})
+
+registry.register_recipe({
+    id: "example.baseline:repair_kit_recipe",
+    output: "mtt:repair_kit",
+    ingredients: [
+        { id: "mtt:metal", count: 2 },
+        { id: "mtt:rubber", count: 1 }
+    ]
+})
+
+# Registries should validate identifiers, references, assets and duplicate IDs.
+# Registration order and freeze/finalize points must be defined by the host.
+
+# ============================================================================
+# 23 - PERMISSIONS AND CAPABILITIES
+# ============================================================================
+
+let can_modify_world = permissions.has("world.modify")
+let can_spawn_vehicles = permissions.has("vehicle.spawn")
+let can_access_network = permissions.has("network.send")
+
+if can_spawn_vehicles {
+    log.info("Vehicle spawning permission is available.")
+} else {
+    log.warn("This mod cannot spawn vehicles.")
+}
+
+# A permission declaration in mod metadata is a request, not automatic consent.
+# The framework/server decides which capabilities are granted.
+
+# ============================================================================
+# 24 - DEBUGGING AND INTROSPECTION
+# ============================================================================
+
+debug.breakpoint()
+debug.inspect(player_position)
+debug.dump_variables()
+debug.trace("Reached vehicle initialization.")
+
+let runtime_version = mml.runtime_version()
+let language_version = mml.language_version()
+let game_api_version = mtt.api_version()
+
+# Debug functions may be disabled in release builds or restricted by policy.
+
+# ============================================================================
+# 25 - COMPLETE EXAMPLE: STARTUP GREETING
+# ============================================================================
+
+on mod.enable {
+    let player = player.get_local()
+
+    if player.is_valid(player) {
+        player.send_message(player, DEFAULT_GREETING)
+    }
+
+    print("Example mod enabled successfully.")
+}
+
+# ============================================================================
+# 26 - COMPLETE EXAMPLE: PERIODIC VEHICLE CHECK
+# ============================================================================
+
+task.start(function() {
+    while true {
+        let vehicles = vehicle.get_all()
+
+        for current in vehicles {
+            let speed = vehicle.get_speed(current)
+
+            if speed > MAX_TEST_SPEED {
+                log.warn("Vehicle exceeded the example speed threshold.")
+            }
+        }
+
+        wait(1.0)
+    }
+})
+
+# ============================================================================
+# 27 - COMPLETE EXAMPLE: CUSTOM EVENT AND FUNCTION
+# ============================================================================
+
+function announce_to_players(message) {
+    network.broadcast("example.baseline:announcement", {
+        message: message
+    })
+}
+
+on game.ready {
+    announce_to_players("The example mod is ready.")
+}
+
+# ============================================================================
+# 28 - COMPLETE EXAMPLE: VEHICLE SPAWN REQUEST
+# ============================================================================
+
+function spawn_example_vehicle(position) {
+    if not permissions.has("vehicle.spawn") {
+        log.warn("Missing vehicle.spawn permission.")
+        return nil
+    }
+
+    let result = vehicle.spawn("mtt:pickup", position)
+
+    if is_nil(result) {
+        log.error("Vehicle spawn failed.")
+        return nil
+    }
+
+    log.info("Example vehicle spawned.")
+    return result
+}
+
+# ============================================================================
+# 29 - NODE GENERATION CONTRACT
+# ============================================================================
+#
+# The node editor's nodes.xml should generate only syntax defined by the MML
+# language and functions provided by the selected runtime/API.
+#
+# Examples:
+#
+# Node: event.on_start
+# Generated MML:
+#   on mod.enable {
+#       ...
+#   }
+#
+# Node: flow.print
+# Generated MML:
+#   print("Hello from MTT!")
+#
+# Node: value.text
+# Generated MML expression:
+#   "Hello from MTT!"
+#
+# Node: vehicle.spawn
+# Generated MML:
+#   vehicle.spawn("mtt:pickup", vector3(0, 0, 0))
+#
+# A node definition should declare:
+#   - stable node ID
+#   - display title/category/description
+#   - node role (event, statement, value, function, etc.)
+#   - typed input/output pins
+#   - code-generation template
+#   - required language/API version (if needed)
+#   - required capabilities (if needed)
+#
+# The node editor should validate that templates are syntactically valid and
+# that referenced pins/properties exist. The runtime does not load nodes.xml
+# to execute a script.
+#
+# ============================================================================
+# 30 - REQUIRED BASELINE RUNTIME BEHAVIOUR
+# ============================================================================
+#
+# The first parser/runner implementation should define and test:
+#
+# [CORE] comments and source locations
+# [CORE] literals: nil, booleans, numbers, strings
+# [CORE] identifiers and lexical scopes
+# [CORE] arrays and maps
+# [CORE] unary and binary operators with precedence
+# [CORE] variable declaration and assignment
+# [CORE] function calls and return values
+# [CORE] if / else
+# [CORE] while and for loops
+# [CORE] function declarations
+# [CORE] event handler syntax or an equivalent registration form
+# [CORE] AST validation and useful diagnostics
+# [CORE] execution limits (instruction/time/memory budgets)
+# [CORE] cancellation when a mod is disabled/unloaded
+# [CORE] host function registry with typed argument validation
+#
+# [API] logging
+# [API] timers/tasks
+# [API] player, vehicle, world, inventory, audio, UI, networking
+# [API] configuration and safe mod-scoped file access
+#
+# Do not claim a host API function is supported until the official framework
+# registers an implementation for it. The parser can parse a function call
+# without knowing its implementation; the runtime resolves it at execution.
+#
+# ============================================================================
+# END OF MML BASELINE
+# ============================================================================
