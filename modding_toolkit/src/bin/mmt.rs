@@ -7,6 +7,7 @@ use mtt_modding_toolkit::mml::{
 };
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const NODE_WIDTH: f32 = 230.0;
@@ -77,6 +78,18 @@ struct ProjectScan {
 }
 
 #[derive(Default)]
+struct NewModDraft {
+    name: String,
+    author: String,
+    version: String,
+    description: String,
+    required_mtt_version: String,
+    release_date: String,
+    license: String,
+    error: Option<String>,
+}
+
+#[derive(Default)]
 struct GraphHistory {
     undo: Vec<MmlGraph>,
     redo: Vec<MmlGraph>,
@@ -139,6 +152,9 @@ struct MmtApp {
     new_script_needs_focus: bool,
     new_script_name: String,
     new_script_error: Option<String>,
+    new_mod_dialog_open: bool,
+    new_mod_needs_focus: bool,
+    new_mod_draft: NewModDraft,
     save_blocked: bool,
     status: String,
     source_preview: String,
@@ -171,6 +187,12 @@ impl MmtApp {
             new_script_needs_focus: false,
             new_script_name: "new_script".to_string(),
             new_script_error: None,
+            new_mod_dialog_open: false,
+            new_mod_needs_focus: false,
+            new_mod_draft: NewModDraft {
+                version: "1.0.0".to_string(),
+                ..Default::default()
+            },
             save_blocked: false,
             status: std::mem::take(&mut status),
             source_preview: String::new(),
@@ -189,6 +211,7 @@ impl MmtApp {
         let mut open_file = false;
         let mut open_mod = false;
         let mut new_graph = false;
+        let mut new_mod = false;
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(70.0);
@@ -207,6 +230,10 @@ impl MmtApp {
                     .add_sized([280.0, 40.0], egui::Button::new("Open an MTT Mod folder"))
                     .clicked();
                 ui.add_space(8.0);
+                new_mod = ui
+                    .add_sized([280.0, 40.0], egui::Button::new("Create new Mod"))
+                    .clicked();
+                ui.add_space(8.0);
                 new_graph = ui.button("Start with a blank graph").clicked();
                 ui.add_space(20.0);
                 ui.label(&self.status);
@@ -218,6 +245,9 @@ impl MmtApp {
         if open_mod {
             self.choose_mod_folder();
         }
+        if new_mod {
+            self.begin_new_mod_dialog();
+        }
         if new_graph {
             self.show_welcome = false;
             self.graph = MmlGraph::default();
@@ -225,6 +255,7 @@ impl MmtApp {
             self.save_blocked = false;
             self.status = "New graph. Add an event node to begin.".to_string();
         }
+        self.show_new_mod_dialog(ctx);
     }
 
     fn open_script_file(&mut self, path: PathBuf) {
@@ -435,6 +466,120 @@ impl MmtApp {
         self.new_script_needs_focus = request_focus;
         if create && self.new_script_dialog_open {
             self.create_project_script();
+        }
+    }
+
+    fn begin_new_mod_dialog(&mut self) {
+        self.new_mod_draft = NewModDraft {
+            version: "1.0.0".to_string(),
+            ..Default::default()
+        };
+        self.new_mod_dialog_open = true;
+        self.new_mod_needs_focus = true;
+    }
+
+    fn create_new_mod(&mut self) {
+        let mods_root = match mtt_modding::mods_dir() {
+            Ok(path) => path,
+            Err(error) => {
+                self.new_mod_draft.error =
+                    Some(format!("Could not find the user mods folder: {error}"));
+                return;
+            }
+        };
+        let folder = match create_mod_project(&mods_root, &self.new_mod_draft) {
+            Ok(folder) => folder,
+            Err(error) => {
+                self.status = error.clone();
+                self.new_mod_draft.error = Some(error);
+                return;
+            }
+        };
+        let name = self.new_mod_draft.name.trim().to_string();
+        self.new_mod_dialog_open = false;
+        self.new_mod_needs_focus = false;
+        self.open_mod_project(folder.clone());
+        self.status = format!("Created '{name}' in '{}'.", folder.display());
+    }
+
+    fn show_new_mod_dialog(&mut self, ctx: &egui::Context) {
+        if !self.new_mod_dialog_open {
+            return;
+        }
+        let mut open = true;
+        let mut create = false;
+        let mut cancel = false;
+        egui::Window::new("Create New Mod")
+            .id(egui::Id::new("new_mod_dialog"))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(460.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label("The mod will be created in your Milk Toast Taco mods folder.");
+                if let Ok(path) = mtt_modding::mods_dir() {
+                    ui.small(path.display().to_string());
+                }
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(500.0)
+                    .show(ui, |ui| {
+                        ui.label("Name *");
+                        let name = ui.add(
+                            egui::TextEdit::singleline(&mut self.new_mod_draft.name)
+                                .desired_width(f32::INFINITY)
+                                .hint_text("My Mod"),
+                        );
+                        if self.new_mod_needs_focus {
+                            name.request_focus();
+                            self.new_mod_needs_focus = false;
+                        }
+                        if let Ok(folder_name) = mod_folder_name(&self.new_mod_draft.name) {
+                            ui.small(format!("Folder and mod ID: {folder_name}"));
+                        }
+
+                        ui.add_space(8.0);
+                        ui.label("Author *");
+                        ui.text_edit_singleline(&mut self.new_mod_draft.author);
+
+                        ui.add_space(8.0);
+                        ui.label("Version *");
+                        ui.text_edit_singleline(&mut self.new_mod_draft.version);
+
+                        ui.add_space(8.0);
+                        ui.label("Description");
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.new_mod_draft.description)
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
+                        );
+
+                        ui.add_space(8.0);
+                        ui.label("Required MTT version (optional)");
+                        ui.text_edit_singleline(&mut self.new_mod_draft.required_mtt_version);
+
+                        ui.add_space(8.0);
+                        ui.label("Release date (optional)");
+                        ui.text_edit_singleline(&mut self.new_mod_draft.release_date);
+
+                        ui.add_space(8.0);
+                        ui.label("Licence (optional)");
+                        ui.text_edit_singleline(&mut self.new_mod_draft.license);
+                    });
+                if let Some(error) = &self.new_mod_draft.error {
+                    ui.add_space(8.0);
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    create = ui.button("Create Mod").clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        self.new_mod_dialog_open = open && !cancel;
+        if create && self.new_mod_dialog_open {
+            self.create_new_mod();
         }
     }
 
@@ -1587,6 +1732,183 @@ fn mml_script_file_name(input: &str) -> Result<String, String> {
     Ok(file_name)
 }
 
+fn create_mod_project(mods_root: &Path, draft: &NewModDraft) -> Result<PathBuf, String> {
+    let name = draft.name.trim();
+    let author = draft.author.trim();
+    let version = draft.version.trim();
+    for (label, value, required) in [
+        ("mod name", name, true),
+        ("mod author", author, true),
+        ("mod version", version, true),
+        ("description", draft.description.trim(), false),
+        (
+            "required MTT version",
+            draft.required_mtt_version.trim(),
+            false,
+        ),
+        ("release date", draft.release_date.trim(), false),
+        ("licence", draft.license.trim(), false),
+    ] {
+        validate_manifest_text(label, value, required)?;
+    }
+
+    let folder_name = mod_folder_name(name)?;
+    fs::create_dir_all(mods_root).map_err(|error| {
+        format!(
+            "Could not create the user mods folder '{}': {error}",
+            mods_root.display()
+        )
+    })?;
+    let project_root = mods_root.join(&folder_name);
+    fs::create_dir(&project_root).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            format!(
+                "A mod folder named '{folder_name}' already exists in '{}'. Choose a different name.",
+                mods_root.display()
+            )
+        } else {
+            format!(
+                "Could not create mod folder '{}': {error}",
+                project_root.display()
+            )
+        }
+    })?;
+
+    let create_contents = || -> Result<(), String> {
+        for directory in ["assets", "data", "scripts"] {
+            fs::create_dir(project_root.join(directory)).map_err(|error| {
+                format!("Could not create the mod's '{directory}' folder: {error}")
+            })?;
+        }
+
+        let mut manifest = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<moddata>\n");
+        append_manifest_element(&mut manifest, "id", &folder_name);
+        append_manifest_element(&mut manifest, "name", name);
+        append_manifest_element(&mut manifest, "version", version);
+        append_manifest_element(&mut manifest, "author", author);
+        append_manifest_element(&mut manifest, "description", draft.description.trim());
+        append_manifest_element(
+            &mut manifest,
+            "required_mtt_version",
+            draft.required_mtt_version.trim(),
+        );
+        append_manifest_element(&mut manifest, "release_date", draft.release_date.trim());
+        append_manifest_element(&mut manifest, "license", draft.license.trim());
+        manifest.push_str("</moddata>\n");
+
+        let manifest_path = project_root.join("moddata.xml");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&manifest_path)
+            .map_err(|error| {
+                format!(
+                    "Could not create mod manifest '{}': {error}",
+                    manifest_path.display()
+                )
+            })?;
+        file.write_all(manifest.as_bytes()).map_err(|error| {
+            format!(
+                "Could not write mod manifest '{}': {error}",
+                manifest_path.display()
+            )
+        })?;
+        Ok(())
+    };
+
+    if let Err(error) = create_contents() {
+        return match fs::remove_dir_all(&project_root) {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(format!(
+                "{error}; could not remove the incomplete mod folder '{}': {cleanup_error}",
+                project_root.display()
+            )),
+        };
+    }
+
+    Ok(project_root)
+}
+
+fn validate_manifest_text(label: &str, value: &str, required: bool) -> Result<(), String> {
+    if required && value.is_empty() {
+        return Err(format!("Enter a {label} for the new mod."));
+    }
+    if value
+        .chars()
+        .any(|character| !is_valid_xml_character(character))
+    {
+        return Err(format!(
+            "The {label} contains a character that XML cannot store."
+        ));
+    }
+    Ok(())
+}
+
+fn is_valid_xml_character(character: char) -> bool {
+    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
+        || ('\u{20}'..='\u{D7FF}').contains(&character)
+        || ('\u{E000}'..='\u{FFFD}').contains(&character)
+        || ('\u{10000}'..='\u{10FFFF}').contains(&character)
+}
+
+fn mod_folder_name(name: &str) -> Result<String, String> {
+    let mut folder_name = String::new();
+    let mut pending_separator = false;
+    for character in name.trim().chars() {
+        if character.is_alphanumeric() {
+            if pending_separator && !folder_name.is_empty() {
+                folder_name.push('_');
+            }
+            folder_name.extend(character.to_lowercase());
+            pending_separator = false;
+        } else {
+            pending_separator = true;
+        }
+    }
+    if folder_name.is_empty() {
+        return Err(
+            "The mod name must include a letter or number for its folder name.".to_string(),
+        );
+    }
+    let device_name = folder_name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let numbered_device = ["COM", "LPT"].iter().any(|prefix| {
+        device_name
+            .strip_prefix(prefix)
+            .and_then(|number| number.parse::<u8>().ok())
+            .map(|number| (1..=9).contains(&number))
+            .unwrap_or(false)
+    });
+    if ["CON", "PRN", "AUX", "NUL"].contains(&device_name.as_str()) || numbered_device {
+        return Err("That mod name would use a folder name reserved by Windows.".to_string());
+    }
+    Ok(folder_name)
+}
+
+fn append_manifest_element(manifest: &mut String, tag: &str, value: &str) {
+    if !value.is_empty() {
+        manifest.push_str("  <");
+        manifest.push_str(tag);
+        manifest.push('>');
+        manifest.push_str(&escape_xml_text(value));
+        manifest.push_str("</");
+        manifest.push_str(tag);
+        manifest.push_str(">\n");
+    }
+}
+
+fn escape_xml_text(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2079,5 +2401,97 @@ mod tests {
         assert!(mml_script_file_name("..\\outside").is_err());
         assert!(mml_script_file_name("bad:name").is_err());
         assert!(mml_script_file_name("CON").is_err());
+    }
+
+    #[test]
+    fn new_mod_creation_writes_manifest_and_standard_folders() {
+        let mods_root = TempProject::new();
+        let draft = NewModDraft {
+            name: "  Cozy & Useful  ".to_string(),
+            author: "Taco <Maker>".to_string(),
+            version: "1.2.0".to_string(),
+            description: "Adds <things> & fun.".to_string(),
+            required_mtt_version: "0.2.0".to_string(),
+            release_date: "02/12/2026".to_string(),
+            license: "MIT".to_string(),
+            error: None,
+        };
+
+        let project_root = create_mod_project(&mods_root.0, &draft).unwrap();
+        assert_eq!(project_root.file_name().unwrap(), "cozy_useful");
+        for directory in ["assets", "data", "scripts"] {
+            assert!(project_root.join(directory).is_dir());
+        }
+        let manifest = fs::read_to_string(project_root.join("moddata.xml")).unwrap();
+        assert!(manifest.contains("<id>cozy_useful</id>"));
+        assert!(manifest.contains("<name>Cozy &amp; Useful</name>"));
+        assert!(manifest.contains("<author>Taco &lt;Maker&gt;</author>"));
+        assert!(manifest.contains("<description>Adds &lt;things&gt; &amp; fun.</description>"));
+
+        let (mods, warnings) = mtt_modding::scan_mods(&mods_root.0);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(mods.len(), 1);
+        assert_eq!(mods[0].manifest.name, "Cozy & Useful");
+        assert_eq!(mods[0].manifest.author, "Taco <Maker>");
+        assert_eq!(mods[0].manifest.required_mtt_version, "0.2.0");
+    }
+
+    #[test]
+    fn new_mod_creation_requires_name_author_and_version() {
+        let mods_root = TempProject::new();
+        let mut draft = NewModDraft::default();
+
+        assert!(create_mod_project(&mods_root.0, &draft)
+            .unwrap_err()
+            .contains("Enter a mod name"));
+        draft.name = "Mod".to_string();
+        assert!(create_mod_project(&mods_root.0, &draft)
+            .unwrap_err()
+            .contains("Enter a mod author"));
+        draft.author = "Taco".to_string();
+        assert!(create_mod_project(&mods_root.0, &draft)
+            .unwrap_err()
+            .contains("Enter a mod version"));
+        assert!(fs::read_dir(&mods_root.0).unwrap().next().is_none());
+        assert!(mod_folder_name("CON").is_err());
+        assert!(mod_folder_name("***").is_err());
+    }
+
+    #[test]
+    fn new_mod_creation_rejects_characters_that_make_invalid_xml() {
+        let mods_root = TempProject::new();
+        let draft = NewModDraft {
+            name: "Mod".to_string(),
+            author: "Taco".to_string(),
+            version: "1.0.0".to_string(),
+            description: "Invalid \u{FFFE} character".to_string(),
+            ..Default::default()
+        };
+
+        assert!(create_mod_project(&mods_root.0, &draft)
+            .unwrap_err()
+            .contains("XML cannot store"));
+        assert!(fs::read_dir(&mods_root.0).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn new_mod_creation_never_overwrites_an_existing_folder() {
+        let mods_root = TempProject::new();
+        let existing = mods_root.0.join("sample_mod");
+        fs::create_dir(&existing).unwrap();
+        fs::write(existing.join("keep.txt"), "keep this").unwrap();
+        let draft = NewModDraft {
+            name: "Sample Mod".to_string(),
+            author: "Taco".to_string(),
+            version: "1.0.0".to_string(),
+            ..Default::default()
+        };
+
+        let error = create_mod_project(&mods_root.0, &draft).unwrap_err();
+        assert!(error.contains("already exists"));
+        assert_eq!(
+            fs::read_to_string(existing.join("keep.txt")).unwrap(),
+            "keep this"
+        );
     }
 }

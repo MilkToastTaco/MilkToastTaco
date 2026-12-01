@@ -9,12 +9,17 @@ can also start it with:
 cargo run -p mtt_modding_toolkit --bin mmt
 ```
 
-On first launch, choose **Open an individual MML file** or **Open an MTT Mod
-folder** to browse for a script or mod. You can also pass an `.mml` file path
-or mod folder as the first command-line argument. In the editor, use **Open
-File** or **Open Mod** to switch projects. Enter a path in the top bar and
-choose **Load** or **Save**, or use **Save** with an empty path to choose a
-destination.
+On first launch, choose **Open an individual MML file**, **Open an MTT Mod
+folder**, or **Create new Mod**. Creating a mod asks for its name, author and
+version, with optional description, MTT version requirement, release date and
+licence. The folder and mod ID are generated from its name. MMT creates it in
+the user's Milk Toast Taco mods folder with `moddata.xml` and starter
+`assets/`, `data/` and `scripts/` folders, then opens it in Project Explorer.
+An existing mod folder is never overwritten. You can also pass an `.mml` file
+path or mod folder as the first command-line argument. In the editor, use
+**Open File** or **Open Mod** to switch projects. Enter a path in the top bar
+and choose **Load** or **Save**, or use **Save** with an empty path to choose
+a destination.
 Loading only accepts source that the current graph editor can represent.
 Failed imports leave the graph unchanged and disable saving until a new graph
 is started or a supported file is loaded, preventing an accidental overwrite.

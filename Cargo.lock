@@ -5189,6 +5189,7 @@ name = "mtt_modding_toolkit"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "mtt_modding",
  "rfd",
  "roxmltree",
 ]

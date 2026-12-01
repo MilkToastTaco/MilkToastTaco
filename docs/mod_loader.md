@@ -17,6 +17,11 @@ contents are read in place and never extracted or executed by this discovery
 step. A manifest is limited to 1 MiB. A ZIP with a root-level manifest is
 preferred; otherwise it must contain exactly one manifest.
 
+The Modding Toolkit can create a new mod in this same user folder. It generates
+a folder and ID from the mod name, writes the supplied metadata to
+`moddata.xml`, and creates starter `assets/`, `data/` and `scripts/` folders.
+It refuses to replace an existing folder.
+
 The manifest is XML. Metadata fields can be attributes on its root element or
 direct child elements: `id`, `name`, `version`, `author`, `description`,
 `required_mtt_version` (also `required_mtt` or `mtt_version`), `release_date`
