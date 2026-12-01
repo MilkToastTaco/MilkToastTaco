@@ -115,9 +115,14 @@
   Inventory and the Radial Menu) before quitting. `T` regrows procedural land
   (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
-- Configuration (`F3`) has Terrain, HUD, and Save Games categories. HUD
+- Configuration (`F3`) has Terrain, HUD, Notifications, and Save Games
+  categories. Notifications appear in the top-right corner, newest first,
+  fade out automatically, and can be given a custom lifetime by gameplay
+  systems. The Notifications category sets their default display time from
+  1 to 15 seconds. HUD
   toggles show or hide the Time, Date, and FPS readouts independently. Terrain,
-  HUD, and frame-limit settings persist in the user's `game3d_settings.xml` file
+  HUD, notification, and frame-limit settings persist in the user's
+  `game3d_settings.xml` file
   (`%APPDATA%\MilkToastTaco\game3d_settings.xml` on Windows). Save Games
   creates named `.sav` files and discovers saves to load; on Windows they
   are stored under `%APPDATA%\MilkToastTaco\saves3d\`; see

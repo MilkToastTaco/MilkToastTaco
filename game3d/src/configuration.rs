@@ -16,6 +16,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) show_time: bool,
     pub(crate) show_date: bool,
     pub(crate) show_fps: bool,
+    pub(crate) notification_duration_seconds: u32,
 }
 
 impl GameConfiguration {
@@ -61,6 +62,7 @@ impl Default for GameConfiguration {
             show_time: true,
             show_date: true,
             show_fps: true,
+            notification_duration_seconds: 5,
         }
     }
 }
@@ -105,6 +107,7 @@ enum ConfigurationCategory {
     Terrain,
     SaveGames,
     Hud,
+    Notifications,
 }
 
 pub(crate) struct ConfigurationPlugin;
@@ -187,6 +190,15 @@ fn configuration_menu(
                     {
                         category = ConfigurationCategory::Hud;
                     }
+                    if ui
+                        .selectable_label(
+                            category == ConfigurationCategory::Notifications,
+                            "Notifications",
+                        )
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Notifications;
+                    }
                 });
                 ui.separator();
                 ui.vertical(|ui| match category {
@@ -213,6 +225,15 @@ fn configuration_menu(
                         ui.checkbox(&mut config.show_time, "Show Time widget");
                         ui.checkbox(&mut config.show_date, "Show Date widget");
                         ui.checkbox(&mut config.show_fps, "Show FPS widget");
+                    }
+                    ConfigurationCategory::Notifications => {
+                        ui.heading("Notifications");
+                        ui.add(
+                            egui::Slider::new(&mut config.notification_duration_seconds, 1..=15)
+                                .text("Display time (seconds)")
+                                .integer(),
+                        );
+                        ui.weak("Notifications fade out before they disappear.");
                     }
                 });
             });
@@ -308,6 +329,23 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
+    let notification_duration_seconds = match root.attribute("notification_duration_seconds") {
+        None => defaults.notification_duration_seconds,
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| (1..=15).contains(value))
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid notification_duration_seconds={raw:?}; using the default."),
+                );
+                defaults.notification_duration_seconds
+            }
+        },
+    };
     Ok(GameConfiguration {
         terrain_deformation_enabled: bool_attribute(
             root.attribute("terrain_deformation_enabled"),
@@ -328,6 +366,7 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         show_time: bool_attribute(root.attribute("show_time"), "show_time", defaults.show_time),
         show_date: bool_attribute(root.attribute("show_date"), "show_date", defaults.show_date),
         show_fps: bool_attribute(root.attribute("show_fps"), "show_fps", defaults.show_fps),
+        notification_duration_seconds,
     })
 }
 
@@ -351,14 +390,16 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
          tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
-         show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" />\n",
+         show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
+         notification_duration_seconds=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
         configuration.dirt_particles_enabled,
         configuration.fps_limit,
         configuration.show_time,
         configuration.show_date,
-        configuration.show_fps
+        configuration.show_fps,
+        configuration.notification_duration_seconds
     )
 }
 
@@ -433,12 +474,13 @@ mod tests {
             show_time: false,
             show_date: true,
             show_fps: false,
+            notification_duration_seconds: 9,
         };
         let xml = configuration_to_xml(&configuration);
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -448,11 +490,13 @@ mod tests {
         assert!(parsed.show_time);
         assert!(!parsed.show_date);
         assert!(!parsed.show_fps);
+        assert_eq!(parsed.notification_duration_seconds, 5);
         let legacy = configuration_from_xml("<game3d_settings />").unwrap();
         assert!(legacy.show_time);
         assert!(legacy.show_date);
         assert!(legacy.show_fps);
         assert!(legacy.dirt_particles_enabled);
+        assert_eq!(legacy.notification_duration_seconds, 5);
         assert!(configuration_from_xml("<settings />").is_err());
     }
 }

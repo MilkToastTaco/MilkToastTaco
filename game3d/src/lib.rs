@@ -29,6 +29,7 @@ use finance_menu::{FinanceMenu, FinancePlugin};
 use game_time::{GameDateTime, GameTime, GameTimePlugin};
 use inventory::InventoryPlugin;
 use maps::MapsPlugin;
+use notifications::NotificationPlugin;
 use player::PlayerPlugin;
 use save_system::SaveSystemPlugin;
 use sky::SkyPlugin;
@@ -51,6 +52,7 @@ pub mod game_time;
 pub mod inventory;
 pub mod logging;
 pub mod maps;
+pub mod notifications;
 mod performance;
 pub mod physics;
 pub mod player;
@@ -285,6 +287,7 @@ pub fn run() {
         .add_plugins((
             EguiPlugin::default(),
             EditorPlugin,
+            NotificationPlugin,
             FrameTimeDiagnosticsPlugin::default(),
         ))
         .add_systems(EguiPrimaryContextPass, fps_overlay)
