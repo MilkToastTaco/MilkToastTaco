@@ -6,6 +6,8 @@ scan_reports/
 main_config.xml
 plugins_state.xml
 assets/3D/blend/
+combine_patch_notes.py
+combined.md
 
 # AI
 .kiro/
