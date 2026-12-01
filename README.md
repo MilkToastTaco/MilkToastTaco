@@ -56,9 +56,13 @@ Got an idea? [Open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues
 > [!NOTE]
 > This guide is for **Windows only**. On Mac or Linux you'll have to work it out yourself... for now.
 
-**You'll need:** [Rust](https://rustup.rs/). Check if you already have it by running `cargo --version` in a terminal.
+### Option A: Download a ready-to-play release (when available)
 
-### Option A: Download the ZIP (no Git needed)
+If a Windows ZIP is available in GitHub Releases, download and extract it, then
+double-click `mtt-launcher.exe`. Keep the extracted files together. You do not
+need Rust or any development tools to play.
+
+### Option B: Build from the source ZIP (no Git needed)
 
 1. At the top of this page, click the big green **Code** button.
 
@@ -88,13 +92,18 @@ Got an idea? [Open an issue](https://github.com/FunnyTom777/MilkToastTaco/issues
 
 The MTT launcher should pop up. **You're all done! 🎉**
 
-### Option B: Git
+**You'll need:** [Rust](https://rustup.rs/). Check if you already have it by running `cargo --version` in a terminal.
+
+### Option C: Git
 
 ```text
 git clone https://github.com/FunnyTom777/MilkToastTaco.git
 cd MilkToastTaco
 cargo run
 ```
+
+Maintainers preparing a Windows release can follow the
+[release-folder build guide](docs/windows_release_build.md).
 
 ### Something went wrong?
 

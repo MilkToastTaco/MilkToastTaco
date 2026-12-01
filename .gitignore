@@ -248,3 +248,5 @@ xmbsettings.xml
 dist/
 *.whl
 *.tar.gz
+mtt-release/
+mtt-release-staging-*/

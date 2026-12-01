@@ -57,6 +57,21 @@ extern "system" {
     fn FreeConsole() -> i32;
 }
 
+fn prepare_child_process(command: &mut Command) {
+    #[cfg(windows)]
+    if !console_flag_present(std::env::args()) {
+        // FreeConsole invalidates inherited console handles; do not pass them
+        // to children unless the launcher kept its developer console.
+        use std::process::Stdio;
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 fn main() -> eframe::Result<()> {
     if let Err(error) = mtt_logging::init_tracing("Launcher") {
         let detail = format!("Could not initialize diagnostic logging: {error}");
@@ -148,6 +163,7 @@ struct ProfileSaveInfo {
 struct LauncherApp {
     active_view: ActiveView,
     status_message: String,
+    status_details: Option<String>,
     // --- Game options (backed by main_config.xml) ---
     has_numpad: bool,
     mods_enabled: bool,
@@ -201,6 +217,7 @@ impl Default for LauncherApp {
         Self {
             active_view: ActiveView::Home,
             status_message: "Ready to launch!".to_string(),
+            status_details: None,
             has_numpad: true,
             mods_enabled: true,
             multiplayer_enabled: true,
@@ -359,11 +376,14 @@ impl LauncherApp {
             return;
         }
         #[cfg(target_os = "windows")]
-        let result = Command::new("explorer").arg(&directory).spawn();
+        let mut command = Command::new("explorer");
         #[cfg(target_os = "macos")]
-        let result = Command::new("open").arg(&directory).spawn();
+        let mut command = Command::new("open");
         #[cfg(all(unix, not(target_os = "macos")))]
-        let result = Command::new("xdg-open").arg(&directory).spawn();
+        let mut command = Command::new("xdg-open");
+        command.arg(&directory);
+        prepare_child_process(&mut command);
+        let result = command.spawn();
         match result {
             Ok(_) => self.status_message = "Opened the MTT mods folder.".to_string(),
             Err(error) => {
@@ -444,7 +464,8 @@ impl LauncherApp {
     /// Open the standalone MML editor, building it through Cargo if needed.
     fn launch_modding_toolkit(&mut self) {
         let root = game_root();
-        let mut command = if let Some(executable) = find_modding_toolkit_binary(&root) {
+        let toolkit_binary = find_modding_toolkit_binary(&root);
+        let mut command = if let Some(executable) = toolkit_binary.as_ref() {
             Command::new(executable)
         } else {
             let manifest = root.join("Cargo.toml");
@@ -464,10 +485,25 @@ impl LauncherApp {
             command
         };
         command.current_dir(&root);
+        prepare_child_process(&mut command);
         match command.spawn() {
             Ok(_) => self.status_message = "Modding Toolkit launched.".to_string(),
             Err(error) => {
-                self.status_message = format!("Could not launch the Modding Toolkit: {error}");
+                let program = toolkit_binary
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "cargo".to_string());
+                self.status_details = Some(format!(
+                    "Executable: {}\nWorking directory: {}\nError: {}",
+                    toolkit_binary
+                        .as_deref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| "cargo".to_string()),
+                    root.display(),
+                    error
+                ));
+                self.status_message = format!("Could not launch {program}: {error}");
             }
         }
     }
@@ -487,10 +523,8 @@ impl LauncherApp {
             }
         }
 
-        // game/ is the Rust egui game instance. Prefer its built binary
-        // (debug first, then release); fall back to the legacy
-        // ./milk_toast_taco entry point so old checkouts still launch.
-        let game_exe = find_game_binary();
+        let root = game_root();
+        let game_exe = find_game_binary_in(&root);
         let mut cmd = Command::new(&game_exe);
         cmd.arg(format!("--mode={}", mode_arg));
         if let Some(pid) = profile_id {
@@ -498,7 +532,8 @@ impl LauncherApp {
         }
         // Run from the game root so the game's data/ auto-discovery works
         // no matter where the launcher binary lives.
-        cmd.current_dir(game_root());
+        cmd.current_dir(&root);
+        prepare_child_process(&mut cmd);
         let result = cmd.spawn();
 
         match result {
@@ -514,7 +549,17 @@ impl LauncherApp {
                 self.quit_after_launch = true;
             }
             Err(e) => {
-                self.status_message = format!("Failed to launch game executable: {}", e);
+                let program = game_exe
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| game_exe.display().to_string());
+                self.status_details = Some(format!(
+                    "Executable: {}\nWorking directory: {}\nError: {}",
+                    game_exe.display(),
+                    root.display(),
+                    e
+                ));
+                self.status_message = format!("Failed to launch {program}: {e}");
             }
         }
     }
@@ -747,21 +792,36 @@ fn active_profile_path() -> PathBuf {
 
 /// Locate the game root (the dir containing main_config.xml + saves/ + launcher/).
 fn game_root() -> PathBuf {
-    if let Ok(cwd) = std::env::current_dir() {
-        if let Some(root) = find_game_root(&cwd) {
-            return root;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
+    let executable = std::env::current_exe().ok();
+    let current_directory = std::env::current_dir().ok();
+    game_root_from(
+        executable.as_deref(),
+        current_directory.as_deref(),
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+    )
+}
+
+fn game_root_from(
+    executable: Option<&Path>,
+    current_directory: Option<&Path>,
+    manifest_directory: &Path,
+) -> PathBuf {
+    // Prefer the install/workspace containing the running launcher. The
+    // process working directory can belong to another project or shell.
+    if let Some(executable) = executable {
+        if let Some(dir) = executable.parent() {
             if let Some(root) = find_game_root(dir) {
                 return root;
             }
         }
     }
+    if let Some(current_directory) = current_directory {
+        if let Some(root) = find_game_root(current_directory) {
+            return root;
+        }
+    }
     // Compile-time fallback: CARGO_MANIFEST_DIR is <root>/launcher.
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if let Some(parent) = manifest.parent() {
+    if let Some(parent) = manifest_directory.parent() {
         return parent.to_path_buf();
     }
     PathBuf::from(".")
@@ -838,13 +898,7 @@ fn find_modding_toolkit_binary_in(
     None
 }
 
-/// Locate the mtt_game executable the launcher should spawn.
-///
-/// Prefers `game/target/debug/mtt_game(.exe)`, then the release build,
-/// so a plain `cargo build -p mtt_game` is enough during development.
-/// Falls back to the pre-rename `game_new` binary and then the legacy
-/// `./milk_toast_taco` entry point when neither exists yet.
-fn find_game_binary() -> PathBuf {
+fn find_game_binary_in(root: &Path) -> PathBuf {
     #[cfg(windows)]
     const EXE: &str = "mtt_game.exe";
     #[cfg(not(windows))]
@@ -855,10 +909,10 @@ fn find_game_binary() -> PathBuf {
     const LEGACY_EXE: &str = "game_new.exe";
     #[cfg(not(windows))]
     const LEGACY_EXE: &str = "game_new";
-    let root = game_root();
     // Workspace builds land in <root>/target/... (the workspace target dir).
     // Per-crate <root>/game/target/... paths are pre-workspace leftovers,
-    // kept as fallbacks so old dev builds still launch.
+    // kept as fallbacks so old dev builds still launch. Packaged releases put
+    // the game binary next to the launcher.
     for rel in [
         format!("target/debug/{}", EXE),
         format!("target/release/{}", EXE),
@@ -866,6 +920,7 @@ fn find_game_binary() -> PathBuf {
         format!("game/target/release/{}", EXE),
         format!("game/target/debug/{}", LEGACY_EXE),
         format!("game/target/release/{}", LEGACY_EXE),
+        EXE.to_string(),
     ] {
         let candidate = root.join(&rel);
         if candidate.is_file() {
@@ -891,6 +946,100 @@ fn find_game_binary() -> PathBuf {
         }
     }
     PathBuf::from("./milk_toast_taco")
+}
+
+#[cfg(test)]
+mod release_bundle_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn child_process_starts_after_console_detachment() {
+        const CHILD_MARKER: &str = "MTT_TEST_DETACHED_CONSOLE_CHILD";
+        if std::env::var_os(CHILD_MARKER).is_some() {
+            extern "system" {
+                fn AllocConsole() -> i32;
+            }
+            // Isolate console changes in this test process, not the test runner.
+            unsafe {
+                FreeConsole();
+                assert_ne!(AllocConsole(), 0, "allocate a test console");
+                assert_ne!(FreeConsole(), 0, "detach the test console");
+            }
+            let mut command = Command::new("cmd.exe");
+            command.args(["/c", "exit", "0"]);
+            prepare_child_process(&mut command);
+            assert!(command.status().expect("spawn child").success());
+            return;
+        }
+
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "release_bundle_tests::child_process_starts_after_console_detachment",
+            ])
+            .env(CHILD_MARKER, "1")
+            .output()
+            .expect("start isolated test process");
+        assert!(
+            output.status.success(),
+            "isolated test failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn finds_game_binary_next_to_the_launcher_in_a_release_bundle() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "mtt-launcher-release-bundle-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("temporary release bundle");
+        let expected = root.join(if cfg!(windows) {
+            "mtt_game.exe"
+        } else {
+            "mtt_game"
+        });
+        std::fs::write(&expected, []).expect("fake game executable");
+
+        assert_eq!(find_game_binary_in(&root), expected);
+
+        std::fs::remove_dir_all(root).expect("remove temporary release bundle");
+    }
+
+    #[test]
+    fn game_root_prefers_the_install_location_over_the_callers_working_directory() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let temp = std::env::temp_dir().join(format!(
+            "mtt-launcher-root-resolution-{}-{nonce}",
+            std::process::id()
+        ));
+        let install = temp.join("release");
+        let working_directory = temp.join("other-project");
+        std::fs::create_dir_all(&install).expect("release directory");
+        std::fs::create_dir_all(&working_directory).expect("other project directory");
+        std::fs::write(install.join("main_config.xml"), "<main_config />")
+            .expect("release root marker");
+        std::fs::write(working_directory.join("main_config.xml"), "<main_config />")
+            .expect("other project root marker");
+        let launcher = install.join("mtt-launcher.exe");
+        let manifest = temp.join("source").join("launcher");
+
+        assert_eq!(
+            game_root_from(Some(&launcher), Some(&working_directory), &manifest),
+            install
+        );
+
+        std::fs::remove_dir_all(temp).expect("remove temporary roots");
+    }
 }
 
 fn load_launcher_profiles() -> (Vec<LauncherProfile>, Option<u8>) {
@@ -2517,7 +2666,13 @@ impl eframe::App for LauncherApp {
         egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Status:").strong());
-                ui.label(&self.status_message);
+                let response = ui.label(&self.status_message);
+                if let Some(details) = self.status_details.as_ref().filter(|_| {
+                    self.status_message.starts_with("Could not launch ")
+                        || self.status_message.starts_with("Failed to launch ")
+                }) {
+                    response.on_hover_text(details);
+                }
             });
         });
 
