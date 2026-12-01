@@ -101,7 +101,15 @@
 - [x] Add a 'History' tab to the Company management menu. The tab lists company balance transactions newest first, and its history is included in named saves — done for opening investments, later investments and withdrawals, plus company loan disbursements and repayments, with in-game timestamps.
 - [x] Make lighting settings save to your savegame. (Eg. Enable Day/night cycle setting resets when you close/reload game) - done: named saves restore the current time, cycle-running state, and day length.
 - [x] Add company loans so owners can borrow separately from personal loans, with proceeds and repayments handled through company funds and bank-defined terms.
+- [ ] Add nice little Notification system to `game3d/`. So the game can display little notification boxs in the top right corner of the screen, that pop up and fade out after a set time (Configurable in the `F3` menu?).
 
+
+
+
+
+
+## Official Modding Framework
+- [ ] Add the official modding framework's MML reader/execution system. Should follow the proposed lanquage style/formatting outlined in `modding_toolkit/templates/mml_baseline.mml`.
 
 
 
