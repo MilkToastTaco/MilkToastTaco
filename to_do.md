@@ -110,7 +110,7 @@
 
 ## Official Modding Framework
 - [x] Add the official modding framework's MML reader/execution system. Follows the core syntax in `modding_toolkit/templates/mml_baseline.mml`; reads scripts only from recognized installed mods' `scripts/` folders, parses before running, and exposes explicit host-function/event APIs. `game3d/` integration remains separate.
-- [ ] Need to devide `mml.rs` into a few smaller files. right now its at 3000+ lines, and getting hard to work on beause of its large size.
+- [ ] Need to devide `mml.rs` into a few smaller files. right now its at 3000+ lines, and getting hard to work on because of its large size.
 
 
 
