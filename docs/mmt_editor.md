@@ -25,6 +25,8 @@ is started or a supported file is loaded, preventing an accidental overwrite.
   Pin colours identify execution, string, number, boolean and object types.
 - Select a `Text` node to edit its value in the right-hand panel.
 - Select any node and press Delete to remove it and its wires.
+- Press Ctrl+Z to undo, or Ctrl+Shift+Z to redo, graph edits such as adding,
+  removing, moving or connecting nodes and changing node values.
 - Review the generated source in the bottom panel.
 
 Node definitions are loaded from

@@ -12,6 +12,7 @@ use std::path::PathBuf;
 const NODE_WIDTH: f32 = 230.0;
 const NODE_HEADER: f32 = 38.0;
 const PIN_ROW: f32 = 23.0;
+const GRAPH_HISTORY_LIMIT: usize = 100;
 
 fn main() -> eframe::Result<()> {
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
@@ -47,6 +48,47 @@ struct NodeDrag {
     node_id: u64,
     origin: egui::Pos2,
     position: NodePosition,
+    graph_before: MmlGraph,
+}
+
+#[derive(Default)]
+struct GraphHistory {
+    undo: Vec<MmlGraph>,
+    redo: Vec<MmlGraph>,
+}
+
+impl GraphHistory {
+    fn record_change(&mut self, before: MmlGraph, after: &MmlGraph) {
+        if before == *after {
+            return;
+        }
+        self.undo.push(before);
+        if self.undo.len() > GRAPH_HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    fn undo(&mut self, graph: &mut MmlGraph) -> bool {
+        let Some(previous) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(std::mem::replace(graph, previous));
+        true
+    }
+
+    fn redo(&mut self, graph: &mut MmlGraph) -> bool {
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(std::mem::replace(graph, next));
+        true
+    }
+
+    fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
 }
 
 enum CanvasHit {
@@ -61,6 +103,7 @@ struct MmtApp {
     connecting_from: Option<PinReference>,
     pin_gesture: Option<PinGesture>,
     node_drag: Option<NodeDrag>,
+    history: GraphHistory,
     node_search: String,
     file_path: String,
     save_blocked: bool,
@@ -84,6 +127,7 @@ impl MmtApp {
             connecting_from: None,
             pin_gesture: None,
             node_drag: None,
+            history: GraphHistory::default(),
             node_search: String::new(),
             file_path: String::new(),
             save_blocked: false,
@@ -118,6 +162,7 @@ impl MmtApp {
         match parse_mml(&source, library) {
             Ok(graph) => {
                 self.graph = graph;
+                self.history.clear();
                 self.selected_node = None;
                 self.connecting_from = None;
                 self.pin_gesture = None;
@@ -164,6 +209,7 @@ impl MmtApp {
     }
 
     fn add_node(&mut self, definition_id: &str) {
+        let before = self.graph.clone();
         let Some(library) = self.library.as_ref() else {
             return;
         };
@@ -174,6 +220,7 @@ impl MmtApp {
         };
         match self.graph.add_node(library, definition_id, position) {
             Ok(id) => {
+                self.record_graph_change(before);
                 self.selected_node = Some(id);
                 self.status = "Node added. Drag it into place and connect its pins.".to_string();
             }
@@ -193,6 +240,7 @@ impl MmtApp {
         let Some(library) = self.library.as_ref() else {
             return;
         };
+        let before = self.graph.clone();
         match self.graph.connect(
             library,
             source.node_id,
@@ -200,8 +248,54 @@ impl MmtApp {
             target.node_id,
             &target.pin_id,
         ) {
-            Ok(()) => self.status = format!("Connected to '{}'.", target.label),
+            Ok(()) => {
+                self.record_graph_change(before);
+                self.status = format!("Connected to '{}'.", target.label);
+            }
             Err(error) => self.status = error,
+        }
+    }
+
+    fn record_graph_change(&mut self, before: MmlGraph) {
+        self.history.record_change(before, &self.graph);
+    }
+
+    fn undo_graph_change(&mut self) {
+        if self.history.undo(&mut self.graph) {
+            self.selected_node = None;
+            self.connecting_from = None;
+            self.pin_gesture = None;
+            self.node_drag = None;
+            self.status = "Undid the last change.".to_string();
+        }
+    }
+
+    fn redo_graph_change(&mut self) {
+        if self.history.redo(&mut self.graph) {
+            self.selected_node = None;
+            self.connecting_from = None;
+            self.pin_gesture = None;
+            self.node_drag = None;
+            self.status = "Redid the last change.".to_string();
+        }
+    }
+
+    fn apply_history_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let action = ctx.input_mut(|input| {
+            let modifiers = input.modifiers;
+            if !input.key_pressed(egui::Key::Z) || !(modifiers.ctrl || modifiers.mac_cmd) {
+                return None;
+            }
+            input.consume_key(egui::Modifiers::NONE, egui::Key::Z);
+            Some(modifiers.shift)
+        });
+        match action {
+            Some(true) => self.redo_graph_change(),
+            Some(false) => self.undo_graph_change(),
+            None => {}
         }
     }
 
@@ -261,6 +355,7 @@ impl MmtApp {
                                 node_id,
                                 origin: pos,
                                 position,
+                                graph_before: self.graph.clone(),
                             });
                         }
                         None => {
@@ -283,6 +378,11 @@ impl MmtApp {
                 }
             }
         }
+        let completed_drag = if released || !down {
+            self.node_drag.take()
+        } else {
+            None
+        };
         if released {
             if let Some(gesture) = self.pin_gesture.take() {
                 if gesture.dragged {
@@ -304,10 +404,11 @@ impl MmtApp {
                     self.connecting_from = Some(gesture.pin);
                 }
             }
-            self.node_drag = None;
         } else if !down {
             self.pin_gesture = None;
-            self.node_drag = None;
+        }
+        if let Some(drag) = completed_drag {
+            self.record_graph_change(drag.graph_before);
         }
     }
 
@@ -440,6 +541,7 @@ impl MmtApp {
 
 impl eframe::App for MmtApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.apply_history_shortcuts(ctx);
         if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.connecting_from = None;
             self.pin_gesture = None;
@@ -448,7 +550,9 @@ impl eframe::App for MmtApp {
         }
         if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Delete)) {
             if let Some(id) = self.selected_node.take() {
+                let before = self.graph.clone();
                 self.graph.remove_node(id);
+                self.record_graph_change(before);
                 self.connecting_from = None;
                 self.pin_gesture = None;
                 self.node_drag = None;
@@ -482,7 +586,9 @@ impl eframe::App for MmtApp {
             self.save_script();
         }
         if new_graph {
+            let before = self.graph.clone();
             self.graph = MmlGraph::default();
+            self.record_graph_change(before);
             self.selected_node = None;
             self.connecting_from = None;
             self.pin_gesture = None;
@@ -595,6 +701,7 @@ impl eframe::App for MmtApp {
         }
 
         let library = self.library.as_ref();
+        let graph_before_properties = self.graph.clone();
         let graph = &mut self.graph;
         let selected_node = self.selected_node;
         egui::SidePanel::right("node_properties")
@@ -628,6 +735,7 @@ impl eframe::App for MmtApp {
                     ui.text_edit_singleline(value);
                 }
             });
+        self.record_graph_change(graph_before_properties);
 
         egui::CentralPanel::default().show(ctx, |ui| {
             self.draw_canvas(ui);
@@ -1010,5 +1118,69 @@ mod tests {
             .map(|category| category_color(category))
             .collect();
         assert_eq!(colors.len(), categories.len());
+    }
+
+    #[test]
+    fn undo_redo_shortcuts_restore_graph_edits() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        let starter = app.graph.clone();
+        app.add_node("value.number");
+        let edited = app.graph.clone();
+
+        let undo_input = egui::RawInput {
+            modifiers: egui::Modifiers::CTRL,
+            events: vec![egui::Event::Key {
+                key: egui::Key::Z,
+                physical_key: Some(egui::Key::Z),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(undo_input, |ctx| app.apply_history_shortcuts(ctx));
+        assert_eq!(app.graph, starter);
+
+        let release_input = egui::RawInput {
+            modifiers: egui::Modifiers::CTRL,
+            events: vec![egui::Event::Key {
+                key: egui::Key::Z,
+                physical_key: Some(egui::Key::Z),
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(release_input, |_| {});
+
+        let redo_input = egui::RawInput {
+            modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+            events: vec![egui::Event::Key {
+                key: egui::Key::Z,
+                physical_key: Some(egui::Key::Z),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(redo_input, |ctx| app.apply_history_shortcuts(ctx));
+        assert_eq!(app.graph, edited);
+    }
+
+    #[test]
+    fn new_graph_edit_after_undo_clears_redo_history() {
+        let mut app = MmtApp::new(None);
+        app.add_node("value.number");
+        app.undo_graph_change();
+        app.add_node("value.boolean");
+
+        assert!(!app.history.redo(&mut app.graph));
+        assert_eq!(
+            app.graph.nodes.last().unwrap().definition_id,
+            "value.boolean"
+        );
     }
 }
