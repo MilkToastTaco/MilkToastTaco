@@ -25,6 +25,7 @@ them or link players to them.)
 - Group a whole day's work into the one note for that date, even if it
   covers several features (e.g. multiplayer + controller fixes + new roads
   all went in one 05/10 note).
+- Make sure if you append new items to a patch note, and you have completed more work, update the patch notes entry text. Say for example at first it was a quick hotfix, and your title said 'just a small hot fix today!', and then later you did alot more work (maybe major features), and appended it to the patch note, but did not update that intro text. it would be odd.
 
 # Example:
 
