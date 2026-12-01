@@ -131,7 +131,7 @@
 - [ ] Remove the old python - Rust bridge (The one that errors all the time...) (Its unused anyway)
 - [ ] Move the root `saves/` folder to `C:\Users\FunnyTom7777\AppData\Roaming\MilkToastTaco`, alongside `saves3d/` and `mods/` which is already located there.
 - [ ] fix RANDOMEXTENDEDDESCRIPTION.md (It references `.lua` scripts for mods, but they should be `.mml` scripts, as defined in MODDING.md)
-
+- [ ] Remove the rust-python bridge systems (as python has been archived completely, and it just causes errors now as it cant find `bridge.py`...)
 
 
 
