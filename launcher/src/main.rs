@@ -564,6 +564,48 @@ impl LauncherApp {
         }
     }
 
+    /// Spawn the experimental 3D game without selecting a classic profile.
+    fn launch_experimental_3d(&mut self) {
+        let root = game_root();
+        let Some(game_exe) = find_game3d_binary(&root) else {
+            let manifest = root.join("game3d").join("Cargo.toml");
+            self.status_details = Some(format!(
+                "Could not find the Game3D executable beside the launcher or in a Cargo target directory.\nBuild it with: cargo build --manifest-path \"{}\"",
+                manifest.display()
+            ));
+            self.status_message =
+                "Could not launch Play 3D (Experimental): the game has not been built.".to_string();
+            return;
+        };
+
+        self.status_message = "Launching Milk Toast Taco (experimental 3D)...".to_string();
+        self.status_details = None;
+        let mut command = Command::new(&game_exe);
+        // Game3D resolves maps and assets from the repository root.
+        command.current_dir(&root);
+        prepare_child_process(&mut command);
+
+        match command.spawn() {
+            Ok(_) => {
+                self.status_message = "Experimental 3D game launched!".to_string();
+                self.quit_after_launch = true;
+            }
+            Err(error) => {
+                self.status_details = Some(format!(
+                    "Executable: {}\nWorking directory: {}\nError: {}",
+                    game_exe.display(),
+                    root.display(),
+                    error
+                ));
+                let program = game_exe
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| game_exe.display().to_string());
+                self.status_message = format!("Failed to launch {program}: {error}");
+            }
+        }
+    }
+
     fn active_profile_name(&self) -> Option<String> {
         self.active_profile_id.and_then(|id| {
             self.profiles
@@ -948,6 +990,59 @@ fn find_game_binary_in(root: &Path) -> PathBuf {
     PathBuf::from("./milk_toast_taco")
 }
 
+#[cfg(windows)]
+const GAME3D_EXECUTABLE_NAME: &str = "mtt_game3d.exe";
+#[cfg(not(windows))]
+const GAME3D_EXECUTABLE_NAME: &str = "mtt_game3d";
+
+fn find_game3d_binary(root: &Path) -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok();
+    let cargo_target_dir = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
+    find_game3d_binary_in(root, executable.as_deref(), cargo_target_dir.as_deref())
+}
+
+fn find_game3d_binary_in(
+    root: &Path,
+    current_executable: Option<&Path>,
+    cargo_target_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    let mut target_dirs = Vec::new();
+    if let Some(target_dir) = cargo_target_dir {
+        target_dirs.push(if target_dir.is_absolute() {
+            target_dir.to_path_buf()
+        } else {
+            root.join(target_dir)
+        });
+    }
+    target_dirs.extend([
+        root.join("target"),
+        root.join("game3d").join("target"),
+        root.join("launcher").join("target"),
+    ]);
+
+    if let Some(executable) = current_executable {
+        if let Some(executable_dir) = executable.parent() {
+            let adjacent = executable_dir.join(GAME3D_EXECUTABLE_NAME);
+            if adjacent.is_file() {
+                return Some(adjacent);
+            }
+            if let Some(target_dir) = executable_dir.parent() {
+                target_dirs.push(target_dir.to_path_buf());
+            }
+        }
+    }
+
+    for target_dir in target_dirs {
+        for profile in ["debug", "release"] {
+            let candidate = target_dir.join(profile).join(GAME3D_EXECUTABLE_NAME);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod release_bundle_tests {
     use super::*;
@@ -1008,6 +1103,76 @@ mod release_bundle_tests {
         std::fs::write(&expected, []).expect("fake game executable");
 
         assert_eq!(find_game_binary_in(&root), expected);
+
+        std::fs::remove_dir_all(root).expect("remove temporary release bundle");
+    }
+
+    #[test]
+    fn finds_game3d_binary_in_a_custom_cargo_target_directory() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "mtt-launcher-game3d-target-{}-{nonce}",
+            std::process::id()
+        ));
+        let custom_target = root.join("custom-target");
+        let expected = custom_target.join("debug").join(GAME3D_EXECUTABLE_NAME);
+        std::fs::create_dir_all(expected.parent().unwrap()).expect("target directory");
+        std::fs::write(&expected, []).expect("fake Game3D executable");
+
+        assert_eq!(
+            find_game3d_binary_in(&root, None, Some(&custom_target)),
+            Some(expected)
+        );
+
+        std::fs::remove_dir_all(root).expect("remove temporary workspace");
+    }
+
+    #[test]
+    fn finds_game3d_binary_in_its_crate_target_directory() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "mtt-launcher-game3d-crate-target-{}-{nonce}",
+            std::process::id()
+        ));
+        let expected = root
+            .join("game3d")
+            .join("target")
+            .join("release")
+            .join(GAME3D_EXECUTABLE_NAME);
+        std::fs::create_dir_all(expected.parent().unwrap()).expect("crate target directory");
+        std::fs::write(&expected, []).expect("fake Game3D executable");
+
+        assert_eq!(find_game3d_binary_in(&root, None, None), Some(expected));
+
+        std::fs::remove_dir_all(root).expect("remove temporary workspace");
+    }
+
+    #[test]
+    fn finds_game3d_binary_next_to_the_launcher_in_a_release_bundle() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "mtt-launcher-game3d-bundle-{}-{nonce}",
+            std::process::id()
+        ));
+        let launcher_dir = root.join("installed");
+        let launcher = launcher_dir.join("mtt_launcher.exe");
+        let expected = launcher_dir.join(GAME3D_EXECUTABLE_NAME);
+        std::fs::create_dir_all(&launcher_dir).expect("release directory");
+        std::fs::write(&expected, []).expect("fake Game3D executable");
+
+        assert_eq!(
+            find_game3d_binary_in(&root, Some(&launcher), None),
+            Some(expected)
+        );
 
         std::fs::remove_dir_all(root).expect("remove temporary release bundle");
     }
@@ -2685,6 +2850,16 @@ impl eframe::App for LauncherApp {
                     ui.label(egui::RichText::new("GAME MODES").heading().small());
                     ui.separator();
 
+                    if ui
+                        .add_sized(
+                            [220.0, 32.0],
+                            egui::Button::new("Play 3D (Experimental)"),
+                        )
+                        .clicked()
+                    {
+                        self.launch_experimental_3d();
+                    }
+                    ui.add_space(6.0);
                     if ui
                         .add_sized([220.0, 32.0], egui::Button::new("Play (Classic)"))
                         .clicked()

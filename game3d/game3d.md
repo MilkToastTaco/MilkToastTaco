@@ -1,6 +1,6 @@
 # This is the experimental 3D renderer (`mtt_game3d`, Bevy 3D).
 
-- Launched from the Launcher (`launcher/`) — the "Play (Experimental 3D)"
+- Launched from the Launcher (`launcher/`) — the "Play 3D (Experimental)"
   button spawns `target/{debug,release}/mtt_game3d(.exe)` with no args
   (it takes none yet; shows a friendly status if the binary isn't built).
 - Or run directly: `cargo run -p mtt_game3d`
