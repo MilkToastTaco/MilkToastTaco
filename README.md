@@ -41,7 +41,7 @@ I don't really have a hard goal like "done by X date". The aim isn't to beat Far
 
 
 ## Current Status
-**⏸️ 2D** - `Development ` *(This is the most complete instance of Milk Toast Taco currently, with 3D following closely behind.)*
+**⏸️ 2D** - `Development Paused` *(This is the most complete instance of Milk Toast Taco currently, with 3D following closely behind.)*
 
 **🚩 3D** - `Under Active Development`
 
