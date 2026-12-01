@@ -51,6 +51,13 @@ struct NodeDrag {
     graph_before: MmlGraph,
 }
 
+struct QuickAddPopup {
+    screen_position: egui::Pos2,
+    graph_position: NodePosition,
+    search: String,
+    needs_focus: bool,
+}
+
 #[derive(Default)]
 struct GraphHistory {
     undo: Vec<MmlGraph>,
@@ -103,6 +110,7 @@ struct MmtApp {
     connecting_from: Option<PinReference>,
     pin_gesture: Option<PinGesture>,
     node_drag: Option<NodeDrag>,
+    quick_add: Option<QuickAddPopup>,
     history: GraphHistory,
     node_search: String,
     file_path: String,
@@ -127,6 +135,7 @@ impl MmtApp {
             connecting_from: None,
             pin_gesture: None,
             node_drag: None,
+            quick_add: None,
             history: GraphHistory::default(),
             node_search: String::new(),
             file_path: String::new(),
@@ -209,14 +218,18 @@ impl MmtApp {
     }
 
     fn add_node(&mut self, definition_id: &str) {
-        let before = self.graph.clone();
-        let Some(library) = self.library.as_ref() else {
-            return;
-        };
         let index = self.graph.nodes.len();
         let position = NodePosition {
             x: 45.0 + (index % 3) as f32 * 55.0,
             y: 45.0 + (index / 3) as f32 * 125.0,
+        };
+        self.add_node_at(definition_id, position);
+    }
+
+    fn add_node_at(&mut self, definition_id: &str, position: NodePosition) {
+        let before = self.graph.clone();
+        let Some(library) = self.library.as_ref() else {
+            return;
         };
         match self.graph.add_node(library, definition_id, position) {
             Ok(id) => {
@@ -225,6 +238,97 @@ impl MmtApp {
                 self.status = "Node added. Drag it into place and connect its pins.".to_string();
             }
             Err(error) => self.status = error,
+        }
+    }
+
+    fn confirm_quick_add(&mut self) {
+        let Some(popup) = self.quick_add.as_ref() else {
+            return;
+        };
+        let Some(library) = self.library.as_ref() else {
+            return;
+        };
+        let Some(definition_id) = filtered_node_definitions(library, &popup.search)
+            .first()
+            .map(|definition| definition.id.clone())
+        else {
+            self.status = "No nodes match that search.".to_string();
+            return;
+        };
+        let position = popup.graph_position;
+        self.quick_add = None;
+        self.add_node_at(&definition_id, position);
+    }
+
+    fn show_quick_add(&mut self, ctx: &egui::Context) {
+        let Some(mut popup) = self.quick_add.take() else {
+            return;
+        };
+        let mut selected_definition = None;
+        let mut enter_requested = false;
+        let library = self.library.as_ref();
+        egui::Area::new(egui::Id::new("quick_add_popup"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(popup.screen_position)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(260.0);
+                    ui.label("Add a node");
+                    let search = ui.add(
+                        egui::TextEdit::singleline(&mut popup.search)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("Search nodes..."),
+                    );
+                    if popup.needs_focus {
+                        search.request_focus();
+                        popup.needs_focus = false;
+                    }
+                    ui.separator();
+
+                    let definitions = library
+                        .map(|library| filtered_node_definitions(library, &popup.search))
+                        .unwrap_or_default();
+                    if definitions.is_empty() {
+                        ui.weak("No nodes match that search.");
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .max_height(280.0)
+                            .show(ui, |ui| {
+                                for definition in definitions {
+                                    let color = category_color(&definition.category);
+                                    let response = ui.add_sized(
+                                        [ui.available_width(), 26.0],
+                                        egui::Button::new(
+                                            egui::RichText::new(format!(
+                                                "{}  ·  {}",
+                                                definition.title, definition.category
+                                            ))
+                                            .color(color),
+                                        )
+                                        .fill(color.gamma_multiply(0.16)),
+                                    );
+                                    if response.clicked() {
+                                        selected_definition = Some(definition.id.clone());
+                                    }
+                                    response.on_hover_text(&definition.description);
+                                }
+                            });
+                        if selected_definition.is_none()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                        {
+                            enter_requested = true;
+                        }
+                    }
+                });
+            });
+        if enter_requested {
+            self.quick_add = Some(popup);
+            self.confirm_quick_add();
+        } else if let Some(definition_id) = selected_definition {
+            let position = popup.graph_position;
+            self.add_node_at(&definition_id, position);
+        } else {
+            self.quick_add = Some(popup);
         }
     }
 
@@ -329,14 +433,33 @@ impl MmtApp {
     }
 
     fn handle_canvas_input(&mut self, ui: &egui::Ui, canvas_rect: egui::Rect) {
-        let (pos, pressed, released, down) = ui.input(|input| {
+        let (pos, pressed, released, down, secondary_pressed) = ui.input(|input| {
             (
                 input.pointer.interact_pos(),
                 input.pointer.button_pressed(egui::PointerButton::Primary),
                 input.pointer.button_released(egui::PointerButton::Primary),
                 input.pointer.primary_down(),
+                input.pointer.button_pressed(egui::PointerButton::Secondary),
             )
         });
+        if secondary_pressed {
+            if let Some(pos) = pos {
+                if canvas_rect.contains(pos) && self.canvas_hit(canvas_rect, pos).is_none() {
+                    let graph_position = pos - canvas_rect.min;
+                    self.quick_add = Some(QuickAddPopup {
+                        screen_position: pos,
+                        graph_position: NodePosition {
+                            x: graph_position.x.max(0.0),
+                            y: graph_position.y.max(0.0),
+                        },
+                        search: String::new(),
+                        needs_focus: true,
+                    });
+                    self.connecting_from = None;
+                    self.selected_node = None;
+                }
+            }
+        }
         if pressed {
             if let Some(pos) = pos {
                 if canvas_rect.contains(pos) {
@@ -543,10 +666,14 @@ impl eframe::App for MmtApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_history_shortcuts(ctx);
         if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-            self.connecting_from = None;
-            self.pin_gesture = None;
-            self.node_drag = None;
-            self.status = "Wire cancelled.".to_string();
+            if self.quick_add.take().is_some() {
+                self.status = "Node search closed.".to_string();
+            } else {
+                self.connecting_from = None;
+                self.pin_gesture = None;
+                self.node_drag = None;
+                self.status = "Wire cancelled.".to_string();
+            }
         }
         if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Delete)) {
             if let Some(id) = self.selected_node.take() {
@@ -740,6 +867,7 @@ impl eframe::App for MmtApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             self.draw_canvas(ui);
         });
+        self.show_quick_add(ctx);
     }
 }
 
@@ -955,6 +1083,22 @@ mod tests {
         frame(ctx, app, pointer(from, true));
         frame(ctx, app, vec![egui::Event::PointerMoved(to)]);
         frame(ctx, app, pointer(to, false));
+    }
+
+    fn secondary_click(ctx: &egui::Context, app: &mut MmtApp, pos: egui::Pos2) {
+        frame(
+            ctx,
+            app,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
     }
 
     fn pin_pos(app: &MmtApp, canvas_min: egui::Pos2, node_id: u64, pin_id: &str) -> egui::Pos2 {
@@ -1182,5 +1326,63 @@ mod tests {
             app.graph.nodes.last().unwrap().definition_id,
             "value.boolean"
         );
+    }
+
+    #[test]
+    fn right_click_search_adds_first_match_at_pointer_position() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        let canvas = frame(&ctx, &mut app, vec![]);
+        let click_position = canvas + egui::vec2(700.0, 400.0);
+        secondary_click(&ctx, &mut app, click_position);
+
+        let popup = app.quick_add.as_mut().unwrap();
+        assert_eq!(popup.graph_position, NodePosition { x: 700.0, y: 400.0 });
+        popup.search = "TEXT UPPER".to_string();
+        app.confirm_quick_add();
+
+        let added = app.graph.nodes.last().unwrap();
+        assert_eq!(added.definition_id, "value.text_upper");
+        assert_eq!(added.position, NodePosition { x: 700.0, y: 400.0 });
+        assert!(app.quick_add.is_none());
+    }
+
+    #[test]
+    fn quick_add_enter_adds_the_top_search_result() {
+        let ctx = egui::Context::default();
+        let mut app = MmtApp::new(None);
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0));
+        app.quick_add = Some(QuickAddPopup {
+            screen_position: egui::pos2(200.0, 180.0),
+            graph_position: NodePosition { x: 420.0, y: 240.0 },
+            search: "TEXT UPPER".to_string(),
+            needs_focus: true,
+        });
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen_rect),
+                ..Default::default()
+            },
+            |ctx| app.show_quick_add(ctx),
+        );
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen_rect),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: Some(egui::Key::Enter),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| app.show_quick_add(ctx),
+        );
+
+        let added = app.graph.nodes.last().unwrap();
+        assert_eq!(added.definition_id, "value.text_upper");
+        assert_eq!(added.position, NodePosition { x: 420.0, y: 240.0 });
+        assert!(app.quick_add.is_none());
     }
 }

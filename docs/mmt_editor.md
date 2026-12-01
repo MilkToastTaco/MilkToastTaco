@@ -20,6 +20,8 @@ is started or a supported file is loaded, preventing an accidental overwrite.
 - Search the node library by name, category, description or ID. Nodes are
   alphabetized within collapsible categories, with a different colour for
   each category; click a row to add it.
+- Right-click an empty spot on the canvas to open a node search there. Press
+  Enter to add the first matching node at that spot, or Escape to close.
 - Drag between compatible pins to connect them, or click each pin in turn.
   Start from either end. Click empty canvas or press Escape to cancel.
   Pin colours identify execution, string, number, boolean and object types.

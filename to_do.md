@@ -115,7 +115,7 @@
 
 # Modding Toolkit:
 - [x] Add Undo/Redo (Ctrl-z, Ctrl + shift + z) to the MML editor.
-- [ ] Add so you can right click anywhere empty in the MML editor workspace and a small search box will pop up where you clicked, you can search for a node by name, and if you click enter, the top one that pops up will be added to the workspace where you right clicked.
+- [x] Add so you can right click anywhere empty in the MML editor workspace and a small search box will pop up where you clicked, you can search for a node by name, and if you click enter, the top one that pops up will be added to the workspace where you right clicked.
 - [ ] Add when you first open the MML editor, it will ask you to either open a individual MML file, OR a MTT Mod. if you click either, it will open a file browser where you can select the individual mml file / mod folder. If you open a mod folder, a new 'Project Explorer' panel will be in the MML editor, where you can see the file layout of your opened MTT mod, and you can switch between any detected .mml scripts within that mod project.
 
 
