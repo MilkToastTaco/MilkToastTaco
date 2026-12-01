@@ -109,7 +109,7 @@
 
 
 ## Official Modding Framework
-- [ ] Add the official modding framework's MML reader/execution system. Should follow the proposed lanquage style/formatting outlined in `modding_toolkit/templates/mml_baseline.mml`.
+- [x] Add the official modding framework's MML reader/execution system. Follows the core syntax in `modding_toolkit/templates/mml_baseline.mml`; reads scripts only from recognized installed mods' `scripts/` folders, parses before running, and exposes explicit host-function/event APIs. `game3d/` integration remains separate.
 
 
 

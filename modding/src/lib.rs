@@ -1,14 +1,16 @@
-//! Game-independent local mod discovery and manifest parsing.
+//! Game-independent local mod discovery, manifest parsing, and MML runtime.
 //!
 //! Mods are kept in the user's Milk Toast Taco data directory. This library
-//! reads `moddata.xml` from folders and ZIP archives without extracting or
-//! executing mod contents, so it can be used by the launcher or future
-//! framework components without depending on the game runtime.
+//! reads `moddata.xml` from folders and ZIP archives without extraction.
+//! Its optional MML runtime reads scripts only when explicitly asked and
+//! exposes no game-facing APIs unless the host registers them.
 
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use zip::ZipArchive;
+
+pub mod mml;
 
 const MOD_MANIFEST: &str = "moddata.xml";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;

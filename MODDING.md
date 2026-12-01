@@ -6,10 +6,13 @@ The launcher's `MTT Repo` section currently lists manually installed mods; there
 is no online database/service for downloading mods yet. Mods can be installed
 as ZIP archives or as folders, as long as they contain a `moddata.xml`.
 
-The first reusable Rust foundation is in the standalone `modding/` crate. It
-resolves the user's mods directory and reads local folder or ZIP metadata for
-the launcher. This is discovery only: mods are not activated, and their
-contents are not executed.
+The reusable Rust foundation is in the standalone `modding/` crate. It
+resolves the user's mods directory and reads local folder or ZIP metadata.
+Its MML runtime reads scripts only from valid installed mods' `scripts/`
+folders, parses them before execution, and can dispatch declared events.
+Game-facing functions must be explicitly registered by the host; the launcher
+and `game3d/` do not yet activate mods or wire in game APIs. See
+`docs/mml_runtime.md` for the supported language slice and runtime boundary.
 
 
 ## Definition of a Milk Toast Taco Mod
