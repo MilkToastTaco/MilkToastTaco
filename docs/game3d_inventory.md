@@ -1,25 +1,27 @@
 # Game3D Inventory
 
-Press `I` to open the Game3D Inventory menu, or `Esc` to close it. The menu has
-two side-by-side panels: your inventory on the left and nearby inventories on
-the right. Opening the menu releases the mouse and pauses walking.
+Press `I` to open or close the Game3D Inventory menu when you're not typing in
+a text field; while searching, `I` is entered as text instead. Press `Esc` or
+use the window's close button to close it. The menu has two side-by-side
+panels: your inventory on the left and nearby inventories on the right.
+Opening the menu releases the mouse and pauses walking.
 
 The player can carry up to 50 kg; weights come from `data/items.xml`. Items in
 general storage and all five active slots count toward that limit. Search by
 item name or type in the left panel. Items are colour-coded by their catalogue
-category, including green food, orange tools and red weapons. Drag items from
-general storage onto an active slot, or drag an active item to general storage
-or another compatible active slot. Each drag moves one item; a slot won't
-replace a different item type. **Activate 1** and **To inventory** are button
-alternatives, and **Drop 1** discards one item.
+category, including green food, orange tools and red weapons. Press the **X**
+beside the search box to clear the filter. Drag items from general storage
+onto an active slot, or drag an active item to general storage or another
+compatible active slot. Each drag moves one item; a slot won't replace a
+different item type. **Drop 1** still discards one item.
 
 The right panel currently provides simulated item pickups from the catalogue,
 plus a temporary nearby stash. Drag an item from the catalogue or stash onto
 general storage to pick it up, or drop it directly onto an active slot. Stash
 transfers still obey the 50 kg carry limit. Drag an item from general storage
 or an active slot onto the stash to put it down. Valid drop areas highlight
-while dragging; **Pick up 1** and **Take 1** remain as button alternatives.
-Real world pickups and storage props are not connected yet.
+while dragging. All inventory transfers use drag and drop; real world pickups
+and storage props are not connected yet.
 
 The inventory window can be resized, and long item lists scroll inside each
 panel instead of forcing the window to fill the screen.

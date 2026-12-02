@@ -423,7 +423,6 @@ impl PlayerInventory {
 #[derive(Resource, Default)]
 pub(crate) struct InventoryMenu {
     pub(crate) open: bool,
-    target_slot: usize,
     search: String,
     status: Option<String>,
 }
@@ -1324,7 +1323,7 @@ fn toggle_inventory_menu(
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(true);
-    if inventory_toggle_requested(&keys, typing, menu.open) {
+    if inventory_toggle_requested(&keys, typing) {
         menu.open = !menu.open;
         if menu.open {
             radial_menu.open = false;
@@ -1332,8 +1331,8 @@ fn toggle_inventory_menu(
     }
 }
 
-fn inventory_toggle_requested(keys: &ButtonInput<KeyCode>, typing: bool, is_open: bool) -> bool {
-    keys.just_pressed(KeyCode::KeyI) && (!typing || is_open)
+fn inventory_toggle_requested(keys: &ButtonInput<KeyCode>, typing: bool) -> bool {
+    keys.just_pressed(KeyCode::KeyI) && !typing
 }
 
 fn inventory_menu(
@@ -1384,11 +1383,23 @@ fn inventory_menu(
                         ui.heading("Your inventory");
                         ui.horizontal(|ui| {
                             ui.label("Search");
+                            let clear_button_width = ui.spacing().interact_size.x;
+                            let search_width = (ui.available_width()
+                                - clear_button_width
+                                - ui.spacing().item_spacing.x)
+                                .max(64.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut menu.search)
-                                    .desired_width(f32::INFINITY)
+                                    .desired_width(search_width)
                                     .hint_text("Name or item type..."),
                             );
+                            if ui
+                                .small_button("X")
+                                .on_hover_text("Clear search")
+                                .clicked()
+                            {
+                                menu.search.clear();
+                            }
                         });
                         ui.separator();
                         egui::ScrollArea::vertical()
@@ -1436,11 +1447,6 @@ fn inventory_menu(
                                                             )
                                                         },
                                                     );
-                                                    if ui.small_button("To inventory").clicked() {
-                                                        action = Some(
-                                                            InventoryAction::MoveToStorage(slot),
-                                                        );
-                                                    }
                                                     if ui.small_button("Drop 1").clicked() {
                                                         action = Some(
                                                             InventoryAction::DropFromActive(slot),
@@ -1471,87 +1477,60 @@ fn inventory_menu(
                                 }
                                 ui.separator();
                                 let storage_response = egui::Frame::NONE.show(ui, |ui| {
-                                        ui.heading("General inventory");
-                                        ui.horizontal(|ui| {
-                                            ui.label("Activate into:");
-                                            egui::ComboBox::from_id_salt(
-                                                "mtt_game3d_inventory_target_slot",
-                                            )
-                                            .selected_text(format!(
-                                                "Slot {}",
-                                                menu.target_slot + 1
-                                            ))
-                                            .show_ui(ui, |ui| {
-                                                for slot in 0..ACTIVE_SLOT_COUNT {
-                                                    ui.selectable_value(
-                                                        &mut menu.target_slot,
-                                                        slot,
-                                                        format!("Slot {}", slot + 1),
-                                                    );
-                                                }
-                                            });
-                                        });
-                                        let mut items = inventory
-                                            .stored
-                                            .iter()
-                                            .filter_map(|(item_id, quantity)| {
-                                                let item = catalog
-                                                    .as_deref()
-                                                    .and_then(|catalog| catalog.get(*item_id))?;
-                                                item_matches_search(item, &menu.search)
-                                                    .then_some((item, *quantity))
-                                            })
-                                            .collect::<Vec<_>>();
-                                        items.sort_by(|left, right| {
-                                            left.0
-                                                .name
-                                                .to_lowercase()
-                                                .cmp(&right.0.name.to_lowercase())
-                                        });
-                                        if items.is_empty() {
-                                            ui.weak(if inventory.stored.is_empty() {
-                                                "Nothing in general storage."
-                                            } else {
-                                                "No items match your search."
-                                            });
-                                        }
-                                        for (item, quantity) in items {
-                                            ui.horizontal(|ui| {
-                                                ui.dnd_drag_source(
-                                                    egui::Id::new((
-                                                        "mtt_game3d_player_stored_item",
-                                                        item.id,
-                                                    )),
-                                                    InventoryDragSource::PlayerStored(item.id),
-                                                    |ui| {
-                                                        ui.label(
-                                                            egui::RichText::new(format!(
-                                                                "{} x{} ({:.1} kg)",
-                                                                item.name,
-                                                                quantity,
-                                                                item.weight_kg
-                                                                    * f64::from(quantity)
-                                                            ))
-                                                            .color(item_category_color(
-                                                                &item.category,
-                                                            )),
-                                                        )
-                                                    },
-                                                );
-                                                if ui.small_button("Activate 1").clicked() {
-                                                    action = Some(InventoryAction::MoveToActive(
-                                                        item.id,
-                                                        menu.target_slot,
-                                                    ));
-                                                }
-                                                if ui.small_button("Drop 1").clicked() {
-                                                    action = Some(
-                                                        InventoryAction::DropFromStorage(item.id),
-                                                    );
-                                                }
-                                            });
-                                        }
+                                    ui.heading("General inventory");
+                                    let mut items = inventory
+                                        .stored
+                                        .iter()
+                                        .filter_map(|(item_id, quantity)| {
+                                            let item = catalog
+                                                .as_deref()
+                                                .and_then(|catalog| catalog.get(*item_id))?;
+                                            item_matches_search(item, &menu.search)
+                                                .then_some((item, *quantity))
+                                        })
+                                        .collect::<Vec<_>>();
+                                    items.sort_by(|left, right| {
+                                        left.0
+                                            .name
+                                            .to_lowercase()
+                                            .cmp(&right.0.name.to_lowercase())
                                     });
+                                    if items.is_empty() {
+                                        ui.weak(if inventory.stored.is_empty() {
+                                            "Nothing in general storage."
+                                        } else {
+                                            "No items match your search."
+                                        });
+                                    }
+                                    for (item, quantity) in items {
+                                        ui.horizontal(|ui| {
+                                            ui.dnd_drag_source(
+                                                egui::Id::new((
+                                                    "mtt_game3d_player_stored_item",
+                                                    item.id,
+                                                )),
+                                                InventoryDragSource::PlayerStored(item.id),
+                                                |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "{} x{} ({:.1} kg)",
+                                                            item.name,
+                                                            quantity,
+                                                            item.weight_kg
+                                                                * f64::from(quantity)
+                                                        ))
+                                                        .color(item_category_color(&item.category)),
+                                                    )
+                                                },
+                                            );
+                                            if ui.small_button("Drop 1").clicked() {
+                                                action = Some(
+                                                    InventoryAction::DropFromStorage(item.id),
+                                                );
+                                            }
+                                        });
+                                    }
+                                });
                                 if let Some(source) = storage_response
                                     .response
                                     .dnd_release_payload::<InventoryDragSource>()
@@ -1621,24 +1600,6 @@ fn inventory_menu(
                                                         )
                                                     },
                                                 );
-                                                let can_add = catalog
-                                                    .as_deref()
-                                                    .is_some_and(|catalog| {
-                                                        inventory.can_add(catalog, item.id, 1)
-                                                    });
-                                                if ui
-                                                    .add_enabled(
-                                                        can_add,
-                                                        egui::Button::new("Take 1"),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    action = Some(
-                                                        InventoryAction::TransferFromNearby(
-                                                            item.id,
-                                                        ),
-                                                    );
-                                                }
                                             });
                                         }
                                     }
@@ -1687,21 +1648,6 @@ fn inventory_menu(
                                                 )
                                             },
                                         );
-                                        let can_add = inventory.can_add(catalog, item.id, 1);
-                                        if ui
-                                            .add_enabled(
-                                                can_add,
-                                                egui::Button::new("Pick up 1"),
-                                            )
-                                            .on_hover_text(if can_add {
-                                                "Add one item to general inventory"
-                                            } else {
-                                                "Too heavy — drop something first"
-                                            })
-                                            .clicked()
-                                        {
-                                            action = Some(InventoryAction::PickUp(item.id));
-                                        }
                                     });
                                 }
                             } else {
@@ -2156,12 +2102,11 @@ mod tests {
     }
 
     #[test]
-    fn inventory_menu_uses_i_without_toggling_while_typing_unless_already_open() {
+    fn inventory_menu_ignores_i_while_typing() {
         let mut keys = ButtonInput::default();
         keys.press(KeyCode::KeyI);
-        assert!(inventory_toggle_requested(&keys, false, false));
-        assert!(!inventory_toggle_requested(&keys, true, false));
-        assert!(inventory_toggle_requested(&keys, true, true));
+        assert!(inventory_toggle_requested(&keys, false));
+        assert!(!inventory_toggle_requested(&keys, true));
     }
 
     #[test]
