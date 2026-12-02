@@ -30,14 +30,21 @@ explains APR, minimum payments and the consequences of missed payments.
 
 ## Companies
 
-The Companies section has separate panels for starting and managing a company.
-It lists the player's companies, shows each separate company balance, and
-supports additional bank-funded investment or withdrawal of available cash to
-the player's wallet. The History panel lists company balance changes newest
-first, including opening investments, later investments, withdrawals, and
-company loan disbursements and repayments, with the resulting balance and
-in-game date/time. Entries from older saves that predate timestamps display an
-unknown date. Company history is saved with the company records.
+The Companies section starts with an Overview panel showing a selected
+company's current balance, outstanding debt, cash after debt, and all-time
+recorded operating revenue and expenses. Graphs show monthly revenue and
+expenses for the last six game months and recent company cash balances. These
+operating totals exclude owner investments, loan proceeds, withdrawals, and
+loan repayments. See [Game3D Companies](companies.md) for what is included in
+the totals.
+
+The My companies panel lists the player's companies and supports additional
+bank-funded investment or withdrawal of available cash to the player's wallet.
+The History panel lists company balance changes newest first, including
+opening investments, later investments, withdrawals, and company loan
+disbursements and repayments, with the resulting balance and in-game
+date/time. Entries from older saves that predate timestamps display an unknown
+date. Company history is saved with the company records.
 
 The Loans panel lets the owner borrow in the company's name and repay from
 company funds. A company needs its own debit account at the selected lender;

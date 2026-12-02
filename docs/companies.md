@@ -25,6 +25,18 @@ cash into the owner's wallet cash. Only the recorded owner can manage company
 funds. Invalid amounts, insufficient funds, and unknown accounts fail without
 creating a company or moving funds.
 
+## Company overview
+
+The Overview panel is the first tab in the `B` Finances menu's Companies
+section. It shows the company's current wallet balance, debt from open loans,
+credit-card balances and fee arrears, and the balance remaining after debt.
+All-time and six-month revenue/expense figures come from recorded operating
+transactions; investments and loan proceeds are not revenue, and withdrawals
+or loan repayments are not operating expenses. The charts show monthly
+operating results and up to 60 recent balance points, including current cash.
+Operating totals will remain empty until gameplay systems record company
+revenue and expenses.
+
 ## Company loans
 
 Owners can take out loans in the company's name from the Company Loans panel

@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
-use crate::companies::{Company, CompanySystem};
+use crate::companies::{Company, CompanyMonthlyCashflow, CompanyOverview, CompanySystem};
 use crate::game_time::{clock_label, GameDateTime, GameTime};
 use crate::wallet::{Account, BankDef, CardKind, PaySource, Wallet};
 
@@ -29,6 +29,7 @@ enum PersonalPanel {
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
 enum CompanyPanel {
     #[default]
+    Overview,
     Manage,
     History,
     Loans,
@@ -227,6 +228,11 @@ fn finance_menu(
                 FinancePage::Companies => ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(
                         &mut menu.company_panel,
+                        CompanyPanel::Overview,
+                        "Overview",
+                    );
+                    ui.selectable_value(
+                        &mut menu.company_panel,
                         CompanyPanel::Manage,
                         "My companies",
                     );
@@ -261,16 +267,14 @@ fn finance_menu(
                     FinancePage::Personal => {
                         personal_finances_ui(ui, &mut menu, &mut wallet, &banks)
                     }
-                    FinancePage::Companies => {
-                        company_finances_ui(
-                            ui,
-                            &mut menu,
-                            &mut wallet,
-                            &mut companies,
-                            date_time,
-                            &banks,
-                        )
-                    }
+                    FinancePage::Companies => company_finances_ui(
+                        ui,
+                        &mut menu,
+                        &mut wallet,
+                        &mut companies,
+                        date_time,
+                        &banks,
+                    ),
                 });
         });
     menu.open = open;
@@ -624,14 +628,17 @@ fn company_finances_ui(
 
     let showing_history = menu.company_panel == CompanyPanel::History;
     let showing_loans = menu.company_panel == CompanyPanel::Loans;
-    ui.heading(if showing_history {
+    let showing_overview = menu.company_panel == CompanyPanel::Overview;
+    ui.heading(if showing_overview {
+        "Company overview"
+    } else if showing_history {
         "Company history"
     } else if showing_loans {
         "Company loans"
     } else {
         "My companies"
     });
-    if !showing_history && !showing_loans {
+    if !showing_overview && !showing_history && !showing_loans {
         ui.label("Invest from a personal account or withdraw company money into your wallet.");
     }
     if owned.is_empty() {
@@ -661,6 +668,14 @@ fn company_finances_ui(
         ui.colored_label(egui::Color32::LIGHT_RED, "Company funds are unavailable.");
         return;
     };
+    if showing_overview {
+        let Some(overview) = companies.overview_for(wallet, &company.id, timestamp) else {
+            ui.colored_label(egui::Color32::LIGHT_RED, "Company overview is unavailable.");
+            return;
+        };
+        company_overview_ui(ui, &company, &overview);
+        return;
+    }
     if showing_loans {
         ui.heading(&company.name);
         ui.label(format!("Company balance: ${balance:.2}"));
@@ -763,6 +778,256 @@ fn company_finances_ui(
     }
 }
 
+fn company_overview_ui(ui: &mut egui::Ui, company: &Company, overview: &CompanyOverview) {
+    ui.heading(&company.name);
+    ui.label("A quick look at your company's cash, debts and recorded business activity.");
+    ui.columns(3, |columns| {
+        overview_stat(
+            &mut columns[0],
+            "Current balance",
+            format!("${:.2}", overview.current_balance),
+            "Company wallet cash",
+            egui::Color32::LIGHT_GREEN,
+        );
+        overview_stat(
+            &mut columns[1],
+            "Total debt",
+            format!("${:.2}", overview.total_debt),
+            "Loans, credit and fee arrears",
+            egui::Color32::LIGHT_RED,
+        );
+        overview_stat(
+            &mut columns[2],
+            "Cash after debt",
+            format!("${:.2}", overview.current_balance - overview.total_debt),
+            "Balance minus current debt",
+            egui::Color32::LIGHT_BLUE,
+        );
+    });
+    ui.add_space(6.0);
+    ui.columns(2, |columns| {
+        overview_stat(
+            &mut columns[0],
+            "All-time revenue",
+            format!("${:.2}", overview.all_time_revenue),
+            "Recorded sales and income",
+            egui::Color32::LIGHT_GREEN,
+        );
+        overview_stat(
+            &mut columns[1],
+            "All-time expenses",
+            format!("${:.2}", overview.all_time_expenses),
+            "Recorded operating costs",
+            egui::Color32::LIGHT_RED,
+        );
+    });
+
+    ui.add_space(10.0);
+    ui.separator();
+    ui.label(egui::RichText::new("Revenue and expenses · last 6 months").strong());
+    ui.horizontal(|ui| {
+        ui.colored_label(egui::Color32::LIGHT_GREEN, "Revenue");
+        ui.colored_label(egui::Color32::LIGHT_RED, "Expenses");
+    });
+    ui.weak("Owner investments and loans are funding, not revenue; loan repayments are not operating expenses.");
+    if overview.all_time_revenue == 0.0 && overview.all_time_expenses == 0.0 {
+        ui.weak("No operating revenue or expenses have been recorded yet.");
+    }
+    company_cashflow_graph(ui, &overview.monthly_cashflow);
+
+    ui.separator();
+    ui.label(egui::RichText::new("Company cash balance history").strong());
+    if overview.transaction_count == 0 {
+        ui.weak("Company cash activity will appear here as it is recorded.");
+    } else {
+        ui.weak("Recent recorded balance changes, up to 60 entries.");
+    }
+    company_balance_graph(ui, &overview.balance_history);
+}
+
+fn overview_stat(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: String,
+    detail: &str,
+    color: egui::Color32,
+) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_height(64.0);
+        ui.weak(label);
+        ui.colored_label(color, egui::RichText::new(value).strong().size(17.0));
+        ui.weak(detail);
+    });
+}
+
+fn company_cashflow_graph(ui: &mut egui::Ui, months: &[CompanyMonthlyCashflow]) {
+    let size = egui::vec2(ui.available_width().max(180.0), 180.0);
+    let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
+    let graph = egui::Rect::from_min_max(
+        response.rect.min + egui::vec2(54.0, 8.0),
+        response.rect.max - egui::vec2(8.0, 28.0),
+    );
+    let maximum = months
+        .iter()
+        .map(|month| month.revenue.max(month.expenses))
+        .fold(0.0_f64, f64::max);
+    let scale = chart_scale(maximum);
+    for fraction in [0.0_f32, 0.5, 1.0] {
+        let y = graph.bottom() - graph.height() * fraction;
+        painter.line_segment(
+            [egui::pos2(graph.left(), y), egui::pos2(graph.right(), y)],
+            egui::Stroke::new(1.0, egui::Color32::from_gray(70)),
+        );
+        painter.text(
+            egui::pos2(graph.left() - 6.0, y),
+            egui::Align2::RIGHT_CENTER,
+            compact_currency(scale * f64::from(fraction)),
+            egui::FontId::proportional(10.0),
+            egui::Color32::GRAY,
+        );
+    }
+    if months.is_empty() {
+        return;
+    }
+    let slot_width = graph.width() / months.len() as f32;
+    let bar_width = (slot_width * 0.25).clamp(2.0, 22.0);
+    let gap = (slot_width * 0.06).min(5.0);
+    for (index, month) in months.iter().enumerate() {
+        let center_x = graph.left() + slot_width * (index as f32 + 0.5);
+        for (offset, amount, color) in [
+            (
+                -bar_width / 2.0 - gap / 2.0,
+                month.revenue,
+                egui::Color32::LIGHT_GREEN,
+            ),
+            (
+                bar_width / 2.0 + gap / 2.0,
+                month.expenses,
+                egui::Color32::LIGHT_RED,
+            ),
+        ] {
+            let height = (amount / scale * f64::from(graph.height()))
+                .clamp(0.0, f64::from(graph.height())) as f32;
+            let left = center_x + offset - bar_width / 2.0;
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(left, graph.bottom() - height),
+                    egui::pos2(left + bar_width, graph.bottom()),
+                ),
+                2.0,
+                color,
+            );
+        }
+        painter.text(
+            egui::pos2(center_x, graph.bottom() + 6.0),
+            egui::Align2::CENTER_TOP,
+            &month.label,
+            egui::FontId::proportional(9.0),
+            egui::Color32::GRAY,
+        );
+    }
+}
+
+fn company_balance_graph(ui: &mut egui::Ui, history: &[f64]) {
+    let size = egui::vec2(ui.available_width().max(180.0), 160.0);
+    let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
+    let graph = egui::Rect::from_min_max(
+        response.rect.min + egui::vec2(54.0, 8.0),
+        response.rect.max - egui::vec2(8.0, 26.0),
+    );
+    let maximum = history.iter().copied().fold(0.0_f64, f64::max);
+    let scale = chart_scale(maximum);
+    for fraction in [0.0_f32, 0.5, 1.0] {
+        let y = graph.bottom() - graph.height() * fraction;
+        painter.line_segment(
+            [egui::pos2(graph.left(), y), egui::pos2(graph.right(), y)],
+            egui::Stroke::new(1.0, egui::Color32::from_gray(70)),
+        );
+        painter.text(
+            egui::pos2(graph.left() - 6.0, y),
+            egui::Align2::RIGHT_CENTER,
+            compact_currency(scale * f64::from(fraction)),
+            egui::FontId::proportional(10.0),
+            egui::Color32::GRAY,
+        );
+    }
+    if history.is_empty() {
+        return;
+    }
+    let position = |index: usize, balance: f64| {
+        let fraction = if history.len() <= 1 {
+            1.0
+        } else {
+            index as f32 / (history.len() - 1) as f32
+        };
+        egui::pos2(
+            graph.left() + graph.width() * fraction,
+            graph.bottom() - graph.height() * (balance / scale).clamp(0.0, 1.0) as f32,
+        )
+    };
+    let mut previous = None;
+    for (index, balance) in history.iter().enumerate() {
+        let point = position(index, *balance);
+        if let Some(previous) = previous {
+            painter.line_segment(
+                [previous, point],
+                egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE),
+            );
+        }
+        painter.circle_filled(point, 3.0, egui::Color32::LIGHT_BLUE);
+        previous = Some(point);
+    }
+    painter.text(
+        egui::pos2(graph.left(), graph.bottom() + 5.0),
+        egui::Align2::LEFT_TOP,
+        "Oldest",
+        egui::FontId::proportional(10.0),
+        egui::Color32::GRAY,
+    );
+    painter.text(
+        egui::pos2(graph.right(), graph.bottom() + 5.0),
+        egui::Align2::RIGHT_TOP,
+        "Now",
+        egui::FontId::proportional(10.0),
+        egui::Color32::GRAY,
+    );
+}
+
+fn chart_scale(maximum: f64) -> f64 {
+    if !maximum.is_finite() || maximum <= 0.0 {
+        return 1.0;
+    }
+    let magnitude = 10.0_f64.powf(maximum.log10().floor());
+    let factor = maximum / magnitude;
+    let step = if factor <= 1.0 {
+        1.0
+    } else if factor <= 2.0 {
+        2.0
+    } else if factor <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    let scale = magnitude * step;
+    if scale.is_finite() {
+        scale
+    } else {
+        maximum
+    }
+}
+
+fn compact_currency(amount: f64) -> String {
+    if amount.abs() >= 1_000_000_000.0 {
+        format!("${:.1}B", amount / 1_000_000_000.0)
+    } else if amount.abs() >= 1_000_000.0 {
+        format!("${:.1}M", amount / 1_000_000.0)
+    } else if amount.abs() >= 1_000.0 {
+        format!("${:.1}K", amount / 1_000.0)
+    } else {
+        format!("${amount:.0}")
+    }
+}
+
 fn company_loans_ui(
     ui: &mut egui::Ui,
     menu: &mut FinanceMenu,
@@ -823,7 +1088,10 @@ fn company_loans_ui(
                 match wallet.open_account(&company_wallet, &bank.id, CardKind::Debit) {
                     Ok(_) => set_success(
                         menu,
-                        format!("{} debit account opened for {}.", bank.display, company.name),
+                        format!(
+                            "{} debit account opened for {}.",
+                            bank.display, company.name
+                        ),
                     ),
                     Err(error) => set_error(menu, error),
                 }

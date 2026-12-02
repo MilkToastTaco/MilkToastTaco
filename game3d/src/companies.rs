@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use serde_json::Value;
 
 use crate::game_time::GameDateTime;
-use crate::wallet::{Loan, PaySource, Wallet};
+use crate::wallet::{CardKind, Loan, PaySource, Wallet};
 
 const DEFAULT_REGISTRATION_FEE: f64 = 500.0;
 const MAX_MONEY: f64 = 1.0e15;
@@ -36,6 +36,24 @@ pub(crate) struct CompanyTransaction {
     pub(crate) amount: f64,
     pub(crate) balance_after: f64,
     pub(crate) timestamp: Option<GameDateTime>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct CompanyOverview {
+    pub(crate) current_balance: f64,
+    pub(crate) total_debt: f64,
+    pub(crate) all_time_revenue: f64,
+    pub(crate) all_time_expenses: f64,
+    pub(crate) transaction_count: usize,
+    pub(crate) balance_history: Vec<f64>,
+    pub(crate) monthly_cashflow: Vec<CompanyMonthlyCashflow>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct CompanyMonthlyCashflow {
+    pub(crate) label: String,
+    pub(crate) revenue: f64,
+    pub(crate) expenses: f64,
 }
 
 #[derive(Resource)]
@@ -286,6 +304,163 @@ impl CompanySystem {
             .map(|company| wallet.balance(&company.wallet_owner()))
     }
 
+    /// Summarise recorded operating results, cash history and current debts.
+    pub(crate) fn overview_for(
+        &self,
+        wallet: &Wallet,
+        company_id: &str,
+        current_date: GameDateTime,
+    ) -> Option<CompanyOverview> {
+        let company = self.company(company_id)?;
+        let company_wallet = company.wallet_owner();
+        let current_balance = wallet.balance(&company_wallet);
+        let cards = wallet.accounts(&company_wallet);
+        let card_debt: f64 = cards
+            .iter()
+            .filter(|card| card.kind == CardKind::Credit)
+            .map(|card| card.debt)
+            .sum();
+        let loan_debt: f64 = wallet
+            .system()
+            .owner_loans(&company_wallet)
+            .iter()
+            .filter(|loan| loan.is_open())
+            .map(|loan| loan.balance)
+            .sum();
+        let fee_arrears: f64 = wallet
+            .system()
+            .fee_arrears(&company_wallet)
+            .values()
+            .copied()
+            .sum();
+        let mut overview = CompanyOverview {
+            current_balance,
+            total_debt: card_debt + loan_debt + fee_arrears,
+            ..CompanyOverview::default()
+        };
+        let current_month = month_index(current_date);
+        let first_month = current_month.saturating_sub(5);
+        for month in first_month..=current_month {
+            overview.monthly_cashflow.push(CompanyMonthlyCashflow {
+                label: month_label(month),
+                ..CompanyMonthlyCashflow::default()
+            });
+        }
+
+        let history: Vec<_> = self
+            .history
+            .iter()
+            .filter(|transaction| transaction.company_id == company_id)
+            .collect();
+        overview.transaction_count = history.len();
+        for transaction in &history {
+            match transaction.category.as_str() {
+                "Revenue" if transaction.amount > 0.0 => {
+                    overview.all_time_revenue += transaction.amount;
+                }
+                "Expense" if transaction.amount < 0.0 => {
+                    overview.all_time_expenses += transaction.amount.abs();
+                }
+                _ => {}
+            }
+            if let Some(timestamp) = transaction.timestamp {
+                let month = month_index(timestamp);
+                if (first_month..=current_month).contains(&month) {
+                    let index = (month - first_month) as usize;
+                    match transaction.category.as_str() {
+                        "Revenue" if transaction.amount > 0.0 => {
+                            overview.monthly_cashflow[index].revenue += transaction.amount;
+                        }
+                        "Expense" if transaction.amount < 0.0 => {
+                            overview.monthly_cashflow[index].expenses += transaction.amount.abs();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        overview.balance_history = history
+            .iter()
+            .map(|transaction| transaction.balance_after)
+            .collect();
+        if overview.balance_history.len() > 60 {
+            let remove_count = overview.balance_history.len() - 60;
+            overview.balance_history.drain(..remove_count);
+        }
+        if overview
+            .balance_history
+            .last()
+            .is_none_or(|balance| (balance - current_balance).abs() > 0.005)
+        {
+            if overview.balance_history.len() >= 60 {
+                overview.balance_history.remove(0);
+            }
+            overview.balance_history.push(current_balance);
+        }
+        Some(overview)
+    }
+
+    /// Credit company cash and classify it as operating revenue for reports.
+    pub fn record_revenue_at(
+        &mut self,
+        wallet: &mut Wallet,
+        company_id: &str,
+        amount: f64,
+        description: &str,
+        timestamp: GameDateTime,
+    ) -> Result<f64, String> {
+        validate_money(amount, false)?;
+        let description = validate_transaction_description(description)?;
+        let company = self
+            .company(company_id)
+            .ok_or_else(|| format!("company '{company_id}' not found"))?;
+        let company_wallet = company.wallet_owner();
+        ensure_company_balance_can_grow(wallet, &company_wallet, amount)?;
+        let balance = wallet.credit(&company_wallet, amount)?;
+        self.record_transaction(
+            company_id,
+            "Revenue",
+            description,
+            amount,
+            balance,
+            Some(timestamp),
+        );
+        Ok(balance)
+    }
+
+    /// Pay an operating expense from company cash and add it to reports.
+    pub fn record_expense_at(
+        &mut self,
+        wallet: &mut Wallet,
+        company_id: &str,
+        amount: f64,
+        description: &str,
+        timestamp: GameDateTime,
+    ) -> Result<f64, String> {
+        validate_money(amount, false)?;
+        let description = validate_transaction_description(description)?;
+        let company = self
+            .company(company_id)
+            .ok_or_else(|| format!("company '{company_id}' not found"))?;
+        let company_wallet = company.wallet_owner();
+        if !wallet.debit(&company_wallet, amount)? {
+            return Err(format!(
+                "company balance ${:.2} cannot cover expense ${amount:.2}",
+                wallet.balance(&company_wallet)
+            ));
+        }
+        let balance = wallet.balance(&company_wallet);
+        self.record_transaction(
+            company_id,
+            "Expense",
+            description,
+            -amount,
+            balance,
+            Some(timestamp),
+        );
+        Ok(balance)
+    }
+
     /// Register a company by charging its fee and initial investment to one
     /// of the player's active bank accounts.
     pub fn create_company(
@@ -524,9 +699,10 @@ impl CompanySystem {
     ) -> Result<Loan, String> {
         let company = self.owned_company(owner, company_id)?.clone();
         let company_wallet = company.wallet_owner();
-        let loan = wallet
-            .system_mut()
-            .take_loan(&company_wallet, bank_id, principal, None, None)?;
+        let loan =
+            wallet
+                .system_mut()
+                .take_loan(&company_wallet, bank_id, principal, None, None)?;
         self.record_transaction(
             company_id,
             "Company loan",
@@ -557,9 +733,10 @@ impl CompanySystem {
         if loan.owner != company_wallet {
             return Err("loan belongs to a different owner".to_string());
         }
-        let paid = wallet
-            .system_mut()
-            .repay_loan(&company_wallet, loan_id, amount, PaySource::Wallet)?;
+        let paid =
+            wallet
+                .system_mut()
+                .repay_loan(&company_wallet, loan_id, amount, PaySource::Wallet)?;
         self.record_transaction(
             company_id,
             "Loan repayment",
@@ -617,6 +794,26 @@ fn validate_name(name: &str) -> Result<&str, String> {
         return Err("company name cannot contain control characters".to_string());
     }
     Ok(name)
+}
+
+fn validate_transaction_description(description: &str) -> Result<&str, String> {
+    let description = description.trim();
+    if description.is_empty() || description.chars().any(char::is_control) {
+        return Err(
+            "transaction description must be non-empty and contain no control characters"
+                .to_string(),
+        );
+    }
+    Ok(description)
+}
+
+fn month_index(timestamp: GameDateTime) -> u128 {
+    u128::from(timestamp.year.saturating_sub(1)) * 12
+        + u128::from(timestamp.month.saturating_sub(1))
+}
+
+fn month_label(index: u128) -> String {
+    format!("Y{} M{}", index / 12 + 1, index % 12 + 1)
 }
 
 fn validate_money(amount: f64, allow_zero: bool) -> Result<(), String> {
@@ -794,6 +991,92 @@ mod tests {
     }
 
     #[test]
+    fn overview_separates_operating_results_from_funding_and_tracks_debt() {
+        let owner = "game3d:player_1";
+        let (mut wallet, account_id) = funded_wallet(owner, 10_000.0);
+        let mut companies = CompanySystem::default();
+        let at = |month| GameDateTime {
+            year: 1,
+            month,
+            day: 1,
+            hour: 10,
+            minute: 0,
+            second: 0,
+        };
+        let company = companies
+            .create_company_at(&mut wallet, owner, &account_id, "Acme", 200.0, at(1))
+            .unwrap();
+        companies
+            .record_revenue_at(&mut wallet, &company.id, 900.0, "Contract", at(2))
+            .unwrap();
+        companies
+            .record_expense_at(&mut wallet, &company.id, 300.0, "Fuel", at(3))
+            .unwrap();
+        let company_wallet = company.wallet_owner();
+        wallet
+            .open_account(&company_wallet, "Westbank", CardKind::Debit)
+            .unwrap();
+        let loan = companies
+            .take_loan_at(&mut wallet, owner, &company.id, "Westbank", 5_000.0, at(3))
+            .unwrap();
+
+        let overview = companies.overview_for(&wallet, &company.id, at(3)).unwrap();
+
+        assert_eq!(overview.current_balance, wallet.balance(&company_wallet));
+        assert_eq!(overview.total_debt, loan.balance);
+        assert_eq!(overview.all_time_revenue, 900.0);
+        assert_eq!(overview.all_time_expenses, 300.0);
+        assert_eq!(overview.transaction_count, 4);
+        assert_eq!(overview.monthly_cashflow.len(), 3);
+        assert_eq!(overview.monthly_cashflow[1].revenue, 900.0);
+        assert_eq!(overview.monthly_cashflow[2].expenses, 300.0);
+        assert_eq!(
+            overview.balance_history.last(),
+            Some(&overview.current_balance)
+        );
+    }
+
+    #[test]
+    fn overview_limits_balance_history_and_keeps_current_cash_visible() {
+        let owner = "game3d:player_1";
+        let (mut wallet, account_id) = funded_wallet(owner, 10_000.0);
+        let mut companies = CompanySystem::default();
+        let timestamp = GameDateTime {
+            year: 1,
+            month: 1,
+            day: 1,
+            hour: 10,
+            minute: 0,
+            second: 0,
+        };
+        let company = companies
+            .create_company_at(&mut wallet, owner, &account_id, "Acme", 0.0, timestamp)
+            .unwrap();
+        for index in 0..65 {
+            companies
+                .record_revenue_at(
+                    &mut wallet,
+                    &company.id,
+                    1.0,
+                    &format!("Sale {index}"),
+                    timestamp,
+                )
+                .unwrap();
+        }
+        wallet
+            .credit(&company.wallet_owner(), 1.0)
+            .expect("company wallet accepts the cash change");
+
+        let overview = companies
+            .overview_for(&wallet, &company.id, timestamp)
+            .unwrap();
+
+        assert_eq!(overview.balance_history.len(), 60);
+        assert_eq!(overview.balance_history.first(), Some(&7.0));
+        assert_eq!(overview.balance_history.last(), Some(&66.0));
+    }
+
+    #[test]
     fn company_transaction_history_tracks_balance_changes_and_round_trips() {
         let owner = "game3d:player_1";
         let (mut wallet, account_id) = funded_wallet(owner, 3_000.0);
@@ -937,11 +1220,7 @@ mod tests {
             owner_account_balance
         );
         assert_eq!(
-            wallet
-                .system()
-                .loan_info(&loan.loan_id)
-                .unwrap()
-                .balance,
+            wallet.system().loan_info(&loan.loan_id).unwrap().balance,
             4_500.0
         );
 

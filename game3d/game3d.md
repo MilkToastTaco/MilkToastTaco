@@ -144,8 +144,10 @@
   separate company cash, and loans managed independently of personal finances.
   Company records, balances and loan history persist in Game3D saves. Company
   loans require a company debit account at the lender; ownership shares and
-  employee management are not implemented yet. The fee is configured in
-  `data/company_system.xml`.
+  employee management are not implemented yet. The `B` Company Overview shows
+  company cash, current debt, recorded lifetime operating results, and graphs
+  of monthly operating results and recent cash balances. The fee is configured
+  in `data/company_system.xml`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds and loans. Company loans are borrowed into and repaid from
