@@ -11,8 +11,11 @@ use serde_json::Value;
 
 use crate::editor::EditorState;
 use crate::maps::{find_maps_dir, TerrainHeights};
-use crate::player::{LookAngles, Player, PlayerVelocity, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET};
+use crate::player::{
+    LookAngles, Player, PlayerVelocity, UiKeyboardBlocked, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET,
+};
 use crate::terrain::{HeightSource, TerrainChunk, TerrainConfig};
+use crate::vehicle_menu::{VehicleKind, VehicleMenu, VehicleSpawnRequested};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
@@ -34,6 +37,18 @@ pub struct Driving {
 
 #[derive(Resource, Default)]
 pub(crate) struct VehicleResetRequest(bool);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SavedVehicle {
+    position: Vec3,
+    rotation: Quat,
+    linear_velocity: Vec3,
+    angular_velocity: Vec3,
+    is_driving: bool,
+}
+
+#[derive(Resource, Default)]
+struct PendingVehicleRestore(Option<SavedVehicle>);
 
 #[derive(Resource, Clone)]
 pub(crate) struct VehicleConfig {
@@ -180,10 +195,12 @@ impl VehicleState {
 }
 
 pub(crate) fn save_state(world: &World) -> Result<Value, String> {
-    let vehicle = world
+    let Some(vehicle) = world
         .iter_entities()
         .find_map(|entity| entity.get::<KeiTruck>().map(|_| entity.id()))
-        .ok_or_else(|| "kei truck is not spawned".to_string())?;
+    else {
+        return Ok(serde_json::json!({"spawned": false}));
+    };
     let transform = world
         .get::<Transform>(vehicle)
         .ok_or_else(|| "vehicle has no transform".to_string())?;
@@ -197,6 +214,7 @@ pub(crate) fn save_state(world: &World) -> Result<Value, String> {
         .get_resource::<Driving>()
         .ok_or_else(|| "vehicle driving state is not initialized".to_string())?;
     Ok(serde_json::json!({
+        "spawned": true,
         "position": transform.translation.to_array(),
         "rotation": transform.rotation.to_array(),
         "linear_velocity": linear.0.to_array(),
@@ -206,6 +224,50 @@ pub(crate) fn save_state(world: &World) -> Result<Value, String> {
 }
 
 pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    if state.get("spawned").and_then(Value::as_bool) == Some(false) {
+        let vehicles: Vec<Entity> = world
+            .iter_entities()
+            .filter_map(|entity| entity.get::<KeiTruck>().map(|_| entity.id()))
+            .collect();
+        let active_vehicle = world.get_resource::<Driving>().and_then(|driving| driving.vehicle);
+        let was_driving = active_vehicle.is_some_and(|active| vehicles.contains(&active));
+        for vehicle in &vehicles {
+            world.despawn(*vehicle);
+        }
+        if was_driving {
+            if let Some(mut driving) = world.get_resource_mut::<Driving>() {
+                driving.vehicle = None;
+                driving.interaction_handled = false;
+            }
+            let player = world
+                .iter_entities()
+                .find_map(|entity| entity.get::<Player>().map(|_| entity.id()));
+            if let Some(player) = player {
+                world.entity_mut(player).remove::<ColliderDisabled>();
+            }
+        }
+        if let Some(mut pending) = world.get_resource_mut::<PendingVehicleRestore>() {
+            pending.0 = None;
+        }
+        return Ok(());
+    }
+
+    let saved = parse_saved_vehicle(state)?;
+    let vehicle = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<KeiTruck>().map(|_| entity.id()));
+    if let Some(vehicle) = vehicle {
+        apply_saved_vehicle_state(world, vehicle, saved)?;
+    } else {
+        let Some(mut pending) = world.get_resource_mut::<PendingVehicleRestore>() else {
+            return Err("vehicle restore queue is not initialized".to_string());
+        };
+        pending.0 = Some(saved);
+    }
+    Ok(())
+}
+
+fn parse_saved_vehicle(state: &Value) -> Result<SavedVehicle, String> {
     let position = saved_vec3(state, "position")?;
     let linear_velocity = saved_vec3(state, "linear_velocity")?;
     let angular_velocity = saved_vec3(state, "angular_velocity")?;
@@ -226,15 +288,23 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
     if rotation.length_squared() < 1e-8 {
         return Err("saved vehicle rotation is invalid".to_string());
     }
-    let rotation = rotation.normalize();
-    let is_driving = state
-        .get("driving")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let vehicle = world
-        .iter_entities()
-        .find_map(|entity| entity.get::<KeiTruck>().map(|_| entity.id()))
-        .ok_or_else(|| "kei truck is not spawned".to_string())?;
+    Ok(SavedVehicle {
+        position,
+        rotation: rotation.normalize(),
+        linear_velocity,
+        angular_velocity,
+        is_driving: state
+            .get("driving")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+fn apply_saved_vehicle_state(
+    world: &mut World,
+    vehicle: Entity,
+    saved: SavedVehicle,
+) -> Result<(), String> {
     if world.get::<Transform>(vehicle).is_none()
         || world.get::<LinearVelocity>(vehicle).is_none()
         || world.get::<AngularVelocity>(vehicle).is_none()
@@ -246,35 +316,37 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
     let Some(mut transform) = world.get_mut::<Transform>(vehicle) else {
         return Err("vehicle has no transform".to_string());
     };
-    transform.translation = position;
-    transform.rotation = rotation;
+    transform.translation = saved.position;
+    transform.rotation = saved.rotation;
     let Some(mut velocity) = world.get_mut::<LinearVelocity>(vehicle) else {
         return Err("vehicle has no linear velocity".to_string());
     };
-    velocity.0 = linear_velocity;
+    velocity.0 = saved.linear_velocity;
     let Some(mut velocity) = world.get_mut::<AngularVelocity>(vehicle) else {
         return Err("vehicle has no angular velocity".to_string());
     };
-    velocity.0 = angular_velocity;
+    velocity.0 = saved.angular_velocity;
     {
         let Some(mut vehicle_state) = world.get_mut::<VehicleState>(vehicle) else {
             return Err("vehicle has no runtime state".to_string());
         };
-        vehicle_state.yaw = rotation.to_euler(EulerRot::YXZ).0;
-        vehicle_state.speed = linear_velocity.dot(rotation * -Vec3::Z);
+        vehicle_state.yaw = saved.rotation.to_euler(EulerRot::YXZ).0;
+        vehicle_state.speed = saved
+            .linear_velocity
+            .dot(saved.rotation * -Vec3::Z);
         vehicle_state.wheel_spin = [0.0; 4];
         vehicle_state.wheel_slip = [0.0; 4];
         vehicle_state.contacts = [None; 4];
         vehicle_state.grip = [1.0; 4];
         vehicle_state.steering = 0.0;
     }
-    world.entity_mut(vehicle).insert(if is_driving {
+    world.entity_mut(vehicle).insert(if saved.is_driving {
         RigidBody::Dynamic
     } else {
         RigidBody::Static
     });
     if let Some(mut driving) = world.get_resource_mut::<Driving>() {
-        driving.vehicle = is_driving.then_some(vehicle);
+        driving.vehicle = saved.is_driving.then_some(vehicle);
         driving.interaction_handled = false;
     }
     let player = world
@@ -282,7 +354,7 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         .find_map(|entity| entity.get::<Player>().map(|_| entity.id()));
     if let Some(player) = player {
         let mut entity = world.entity_mut(player);
-        if is_driving {
+        if saved.is_driving {
             entity.insert(ColliderDisabled);
         } else {
             entity.remove::<ColliderDisabled>();
@@ -331,15 +403,15 @@ impl Plugin for VehiclePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Driving>()
             .init_resource::<VehicleResetRequest>()
+            .init_resource::<PendingVehicleRestore>()
             .insert_resource(VehicleConfig::load())
-            .add_systems(Startup, spawn_vehicle)
             .add_systems(
                 FixedPostUpdate,
                 drive_vehicles
                     .after(PhysicsSystems::Prepare)
                     .before(PhysicsSystems::StepSimulation),
             )
-            .add_systems(Update, animate_wheels);
+            .add_systems(Update, (spawn_vehicle, animate_wheels));
     }
 }
 
@@ -403,9 +475,30 @@ fn spawn_vehicle(
     heights: Res<TerrainHeights>,
     world: Option<Res<WorldTerrainSettings>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
+    mut requests: MessageReader<VehicleSpawnRequested>,
+    mut pending_restore: ResMut<PendingVehicleRestore>,
+    existing: Query<(), With<KeiTruck>>,
+    mut driving: ResMut<Driving>,
+    players: Query<Entity, With<Player>>,
 ) {
+    let requested = requests
+        .read()
+        .any(|request| request.0 == VehicleKind::KeiTruck);
+    if !existing.is_empty() {
+        if pending_restore.0.take().is_some() {
+            crate::logging::warning(
+                "vehicle",
+                "Skipped a saved Kei Truck restore because one is already spawned",
+            );
+        }
+        return;
+    }
+    let restore = pending_restore.0.take();
+    if restore.is_none() && !requested {
+        return;
+    }
     let world_mode = world.as_ref().is_some_and(|w| w.enabled);
-    let Some(spawn_height) = vehicle_spawn_height(&config, |position| {
+    let spawn_height = vehicle_spawn_height(&config, |position| {
         let position = if world_mode {
             position
         } else {
@@ -421,30 +514,52 @@ fn spawn_vehicle(
         };
         ground_at(position, &terrain, &heights, world_mode, chunks.as_deref())
             .or_else(|| (!world_mode).then(|| heights.height(position.x, position.z)))
-    }) else {
+    });
+    let Some(spawn_height) = spawn_height.or_else(|| restore.map(|saved| saved.position.y)) else {
         crate::logging::warning(
             "vehicle",
             "No loaded terrain under the vehicle spawn footprint",
         );
         return;
     };
+    let position = restore
+        .map(|saved| saved.position)
+        .unwrap_or(Vec3::new(0.0, spawn_height, 0.0));
+    let rotation = restore.map(|saved| saved.rotation).unwrap_or(Quat::IDENTITY);
+    let linear_velocity = restore
+        .map(|saved| saved.linear_velocity)
+        .unwrap_or(Vec3::ZERO);
+    let angular_velocity = restore
+        .map(|saved| saved.angular_velocity)
+        .unwrap_or(Vec3::ZERO);
+    let is_driving = restore.is_some_and(|saved| saved.is_driving);
+    let mut state = VehicleState::new(&config);
+    state.yaw = rotation.to_euler(EulerRot::YXZ).0;
+    state.speed = linear_velocity.dot(rotation * Vec3::NEG_Z);
     let vehicle_scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(VEHICLE_MODEL));
-    commands
+    let chassis = commands
         .spawn((
             KeiTruck,
             Vehicle,
-            VehicleState::new(&config),
-            RigidBody::Static,
+            state,
+            if is_driving {
+                RigidBody::Dynamic
+            } else {
+                RigidBody::Static
+            },
             Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
             ColliderDensity(
                 config.mass / ((config.track + 0.25) * 0.65 * (config.wheelbase + 1.0)),
             ),
             AngularDamping(0.8),
             LinearDamping(0.03),
-            Transform::from_xyz(0.0, spawn_height, 0.0),
+            LinearVelocity(linear_velocity),
+            AngularVelocity(angular_velocity),
+            Transform::from_translation(position).with_rotation(rotation),
             Visibility::default(),
         ))
-        .with_children(|parent| {
+        .id();
+    commands.entity(chassis).with_children(|parent| {
             parent
                 .spawn((
                     WorldAssetRoot(vehicle_scene.clone()),
@@ -452,6 +567,30 @@ fn spawn_vehicle(
                 ))
                 .observe(bind_vehicle_wheels);
         });
+    if let Some(saved) = restore {
+        driving.vehicle = saved.is_driving.then_some(chassis);
+        driving.interaction_handled = false;
+        if let Ok(player) = players.single() {
+            if saved.is_driving {
+                commands.entity(player).insert(ColliderDisabled);
+            } else {
+                commands.entity(player).remove::<ColliderDisabled>();
+            }
+        } else {
+            crate::logging::warning(
+                "vehicle",
+                "Restored the Kei Truck without finding the player entity",
+            );
+        }
+    }
+    crate::logging::note(
+        "vehicle",
+        if restore.is_some() {
+            "Kei Truck restored from save"
+        } else {
+            "Kei Truck spawned from the Vehicles menu"
+        },
+    );
 }
 
 fn bind_vehicle_wheels(
@@ -557,11 +696,13 @@ fn steering_step(angle: f32, input: f32, speed: f32, dt: f32, config: &VehicleCo
     (angle + (target - angle).clamp(-step, step)).clamp(-lock, lock)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_vehicles(
     time: Res<Time<Fixed>>,
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
+    vehicle_menu: Res<VehicleMenu>,
     config: Res<VehicleConfig>,
     spatial: SpatialQuery,
     mut vehicles: Query<(Entity, &mut VehicleState, Forces), With<Vehicle>>,
@@ -571,11 +712,12 @@ pub(crate) fn drive_vehicles(
     }
     let dt = time.delta_secs().max(0.001);
     for (entity, mut state, mut forces) in &mut vehicles {
-        let active = driving.vehicle == Some(entity);
-        if !active {
+        let occupied = driving.vehicle == Some(entity);
+        if !occupied {
             state.contacts = [None; 4];
             continue;
         }
+        let active = !vehicle_menu.open;
         let throttle = if active {
             (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32
                 - (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as i8 as f32
@@ -748,8 +890,8 @@ pub(crate) fn sync_vehicle_physics(
 pub(crate) fn interact_vehicle(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
-    mut contexts: EguiContexts,
     editor: Res<EditorState>,
+    keyboard_blocked: Res<UiKeyboardBlocked>,
     mut driving: ResMut<Driving>,
     config: Res<VehicleConfig>,
     terrain: Res<TerrainConfig>,
@@ -776,10 +918,7 @@ pub(crate) fn interact_vehicle(
     };
     if editor.open
         || !interaction_pressed
-        || contexts
-            .ctx_mut()
-            .map(|ctx| ctx.egui_wants_keyboard_input())
-            .unwrap_or(true)
+        || keyboard_blocked.0
     {
         return;
     }
@@ -850,13 +989,14 @@ pub(crate) fn vehicle_hint(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
+    vehicle_menu: Res<VehicleMenu>,
     driving: Res<Driving>,
     mut reset: ResMut<VehicleResetRequest>,
     vehicles: Query<(Entity, &Transform, &LinearVelocity), With<Vehicle>>,
     excavators: Query<(), With<crate::excavator::Excavator>>,
     players: Query<&Transform, (With<Player>, Without<Vehicle>)>,
 ) {
-    if editor.open {
+    if editor.open || vehicle_menu.open {
         return;
     }
     let speed_kmh = driving.vehicle.and_then(|entity| {
@@ -987,6 +1127,20 @@ mod tests {
         assert_eq!(vehicle_speed_kmh(Vec3::new(3.0, 40.0, 4.0)), 18.0);
     }
 
+    #[test]
+    fn vehicles_are_not_spawned_during_startup() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins((VehiclePlugin, crate::excavator::ExcavatorPlugin));
+        app.add_systems(Startup, || {});
+        app.world_mut().run_schedule(Startup);
+
+        assert!(!app
+            .world()
+            .iter_entities()
+            .any(|entity| entity.get::<Vehicle>().is_some()));
+    }
+
     fn driving_app(height: f32, ground: bool) -> (App, Entity) {
         let mut app = App::new();
         app.add_plugins((
@@ -1004,6 +1158,7 @@ mod tests {
         .init_resource::<EditorState>()
         .init_resource::<VehicleConfig>()
         .init_resource::<Driving>()
+        .init_resource::<VehicleMenu>()
         .init_resource::<VehicleResetRequest>()
         .add_systems(Update, reset_vehicle)
         .add_systems(Update, sync_vehicle_physics)
@@ -1102,6 +1257,34 @@ mod tests {
         assert_eq!(
             *world.get::<RigidBody>(vehicle).unwrap(),
             RigidBody::Dynamic
+        );
+    }
+
+    #[test]
+    fn vehicle_save_round_trip_handles_a_world_without_a_kei_truck() {
+        let mut world = World::new();
+        let saved = save_state(&world).unwrap();
+        assert_eq!(saved, serde_json::json!({"spawned": false}));
+        load_state(&mut world, &saved).unwrap();
+    }
+
+    #[test]
+    fn legacy_vehicle_save_queues_a_restore_when_no_kei_truck_exists() {
+        let mut world = World::new();
+        world.insert_resource(PendingVehicleRestore::default());
+        let saved = serde_json::json!({
+            "position": [2.0, 3.0, 4.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "linear_velocity": [5.0, 0.0, 0.0],
+            "angular_velocity": [0.0, 0.0, 0.5],
+            "driving": false,
+        });
+
+        load_state(&mut world, &saved).unwrap();
+
+        assert_eq!(
+            world.resource::<PendingVehicleRestore>().0.unwrap().position,
+            Vec3::new(2.0, 3.0, 4.0)
         );
     }
 

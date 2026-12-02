@@ -14,6 +14,7 @@ use crate::terrain::{HeightSource, TerrainConfig};
 use crate::vehicle::{
     ground_at, vehicle_spawn_height, Driving, Vehicle, VehicleConfig, VehicleState, REST_HEIGHT,
 };
+use crate::vehicle_menu::{VehicleKind, VehicleMenu, VehicleSpawnRequested};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -96,7 +97,7 @@ pub struct ExcavatorPlugin;
 
 impl Plugin for ExcavatorPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_excavator)
+        app.add_systems(Update, spawn_excavator)
             .add_systems(EguiPrimaryContextPass, control_excavator_arm);
     }
 }
@@ -110,7 +111,15 @@ fn spawn_excavator(
     heights: Res<TerrainHeights>,
     world: Option<Res<WorldTerrainSettings>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
+    mut requests: MessageReader<VehicleSpawnRequested>,
+    existing: Query<(), With<Excavator>>,
 ) {
+    let requested = requests
+        .read()
+        .any(|request| request.0 == VehicleKind::Excavator);
+    if !requested || !existing.is_empty() {
+        return;
+    }
     let world_mode = world.as_ref().is_some_and(|settings| settings.enabled);
     let Some(spawn_height) = vehicle_spawn_height(&config, |offset| {
         let position = Vec3::new(SPAWN_X + offset.x, offset.y, offset.z);
@@ -565,10 +574,12 @@ fn control_excavator_arm(
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
     driving: Res<Driving>,
+    vehicle_menu: Res<VehicleMenu>,
     mut arms: Query<&mut ExcavatorArm, With<Excavator>>,
     mut transforms: Query<&mut Transform>,
 ) {
-    if contexts
+    if vehicle_menu.open
+        || contexts
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(true)

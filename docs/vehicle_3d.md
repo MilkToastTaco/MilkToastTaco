@@ -1,11 +1,14 @@
 # Experimental 3D vehicle
 
-The starter car appears near the player in both map and persistent-world
-mode. Walk close and press **E** to enter; the walker is hidden and the
-camera eases behind the car. **W/S** accelerate and brake/reverse, **A/D**
-steer, and the arrow keys also work. Stop before pressing **E** to exit. When you leave, the car's physics pauses:
-it stays put and no longer presses or digs into soft ground. Enter again to
-reactivate its physics.
+New worlds start without vehicles. Press **V** to open the Vehicles menu and
+spawn the Kei Truck or excavator when you want one. The Kei Truck appears in
+the starter area; the excavator spawns nearby. Saved Kei Truck state is still
+restored when loading a save. Walk close and press **E** to enter; the walker
+is hidden and the camera eases behind the car. **W/S** accelerate and
+brake/reverse, **A/D** steer, and the arrow keys also work. Stop before
+pressing **E** to exit. When you leave, the car's physics pauses: it stays
+put and no longer presses or digs into soft ground. Enter again to reactivate
+its physics.
 An exit needs enough clear space beside the vehicle.
 While driving, press **R** to lift the car upright and stop its motion. The
 vehicle HUD shows your horizontal speed in km/h. Press **Esc** first if the

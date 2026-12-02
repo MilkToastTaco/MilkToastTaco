@@ -35,6 +35,7 @@ use save_system::SaveSystemPlugin;
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
 use vehicle::VehiclePlugin;
+use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
 use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
 // The terrain + player + map + editor systems live in their own modules
@@ -64,6 +65,7 @@ mod terrain_deformation;
 pub mod time_of_day;
 mod tire_tracks;
 pub mod vehicle;
+mod vehicle_menu;
 pub mod wallet;
 pub mod world_chunks;
 pub mod world_coords;
@@ -80,6 +82,7 @@ fn quit_on_esc(
     mut configuration: ResMut<ConfigurationMenu>,
     mut inventory: ResMut<inventory::InventoryMenu>,
     mut radial: ResMut<inventory::RadialMenu>,
+    mut vehicles: ResMut<VehicleMenu>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -103,6 +106,8 @@ fn quit_on_esc(
             inventory.open = false;
         } else if radial.open {
             radial.open = false;
+        } else if vehicles.open {
+            vehicles.open = false;
         } else {
             logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);
@@ -280,6 +285,7 @@ pub fn run() {
         .add_plugins((
             wallet::WalletPlugin,
             companies::CompanyPlugin,
+            VehicleMenuPlugin,
             ExcavatorPlugin,
             FinancePlugin,
             InventoryPlugin,

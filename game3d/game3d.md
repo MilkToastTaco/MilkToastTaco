@@ -98,7 +98,8 @@
 - Controls: `--map=<id>` picks the world, `WASD`/arrows walk
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `C` flips first/third
-  person (first is the default), `L` opens the Lighting panel, `E` enters
+  person (first is the default), `L` opens the Lighting panel, `V` opens
+  the Vehicles menu to spawn the Kei Truck or excavator, and `E` enters
   a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
   `B` opens Finances, `I` opens Inventory, and `X` opens the on-foot Radial
   Menu. `Esc` or clicking outside it closes the Radial Menu.
@@ -106,14 +107,15 @@
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
-  The test excavator is parked near the kei truck; while driving it, `Q`/`E`
+  New worlds start without the Kei Truck or test excavator; select them from
+  the Vehicles menu when you want them. While driving the excavator, `Q`/`E`
   swing the upper body, Numpad `8`/`2` raise and lower the boom, Numpad `6`/`4`
   move the stick, and Numpad `9`/`7` curl and uncurl the bucket. Stop and press
   `F` to exit the excavator.
   The free vehicle view uses captured mouse look and slowly turns behind the
   moving car. `Esc` frees the mouse first, then closes any open menu (including
-  Inventory and the Radial Menu) before quitting. `T` regrows procedural land
-  (editor closed). Window is titled
+  Vehicles, Inventory and the Radial Menu) before quitting. `T` regrows
+  procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
 - Configuration (`F3`) has Terrain, HUD, Notifications, and Save Games
   categories. Notifications appear in the top-right corner, newest first,
@@ -198,8 +200,9 @@
   camera-relative. All the math (wish dir, camera-relative steering,
   acceleration, gravity/landing, look angles, bounds, turning with wrap,
   camera damping) is pure + tested.
-- Vehicle (`src/vehicle.rs`): a low-poly kei truck model spawns near the
-  walker. Entering hides the walker and eases the camera behind the car;
+- Vehicle (`src/vehicle.rs`): the low-poly kei truck is available from the
+  `V` Vehicles menu in new worlds. Entering hides the
+  walker and eases the camera behind the car;
   `C` switches between fixed and free follow; free orbit holds at rest and
   eases behind the car in forward or reverse. Leaving restores the previous
   on-foot camera mode. Avian simulates the
@@ -222,11 +225,11 @@
   The truck's named wheels steer, spin and follow the suspension; they are
   animated rather than independent rigid bodies. See `docs/vehicle_3d.md`
   and `docs/physics_3d.md` for tuning and limitations.
-- Excavator (`src/excavator.rs`): a second, separately drivable test vehicle
-  spawns beside the kei truck. Its upper body swings independently from the
-  tracked chassis, and the boom, stick and bucket articulate through keyboard
-  controls. Its named model parts are arranged around the excavator's pivots;
-  hydraulic cylinders follow their attachment points, and the bucket's
+- Excavator (`src/excavator.rs`): a separately drivable test vehicle is
+  available from the `V` Vehicles menu. Its upper body swings independently
+  from the tracked chassis, and the boom, stick and bucket articulate through
+  keyboard controls. Its named model parts are arranged around the excavator's
+  pivots; hydraulic cylinders follow their attachment points, and the bucket's
   two-link dog-bone linkage stays connected while it curls. It shares the
   existing vehicle suspension and driving physics.
 - Like `mtt_game`, the binary keeps its console visible during early

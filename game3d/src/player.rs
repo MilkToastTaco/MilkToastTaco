@@ -14,7 +14,7 @@
 //! body hidden) and a smoothed third-person boom behind the head. Both are
 //! steered by the same mouse-look yaw/pitch, and movement is always
 //! camera-relative, so `W` means "away from me". Click captures the mouse
-//! for looking; `Esc` releases it first (then quits on a second press),
+//! for looking; `Esc` releases it first, then closes menus before quitting,
 //! and opening the editor (`E`) always releases it for the orbit rig.
 //!
 //! All the math helpers are pure (no Bevy) so movement stays unit-tested
@@ -36,6 +36,7 @@ use crate::maps::TerrainHeights;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
 use crate::vehicle::{Driving, Vehicle, VehicleState};
+use crate::vehicle_menu::VehicleMenu;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
@@ -108,7 +109,7 @@ enum VehicleCameraMode {
 }
 
 #[derive(Resource, Default)]
-struct UiKeyboardBlocked(bool);
+pub(crate) struct UiKeyboardBlocked(pub(crate) bool);
 
 /// Vehicle view is independent of the on-foot first/third-person choice.
 #[derive(Resource)]
@@ -442,11 +443,16 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-fn update_camera_keyboard(mut contexts: EguiContexts, mut blocked: ResMut<UiKeyboardBlocked>) {
-    blocked.0 = contexts
-        .ctx_mut()
-        .map(|ctx| ctx.egui_wants_keyboard_input())
-        .unwrap_or(true);
+fn update_camera_keyboard(
+    mut contexts: EguiContexts,
+    mut blocked: ResMut<UiKeyboardBlocked>,
+    vehicle_menu: Res<VehicleMenu>,
+) {
+    blocked.0 = vehicle_menu.open
+        || contexts
+            .ctx_mut()
+            .map(|ctx| ctx.egui_wants_keyboard_input())
+            .unwrap_or(true);
 }
 
 // `C` changes the view for the current context without changing the other.
@@ -456,12 +462,18 @@ fn toggle_camera_mode(
     editor: Res<EditorState>,
     driving: Res<Driving>,
     blocked: Res<UiKeyboardBlocked>,
+    vehicle_menu: Res<VehicleMenu>,
     radial: Res<RadialMenu>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<&Transform, With<Vehicle>>,
 ) {
-    if editor.open || radial.open || blocked.0 || !keys.just_pressed(KeyCode::KeyC) {
+    if editor.open
+        || radial.open
+        || vehicle_menu.open
+        || blocked.0
+        || !keys.just_pressed(KeyCode::KeyC)
+    {
         return;
     }
     if let Some(vehicle) = driving.vehicle {
@@ -499,13 +511,14 @@ fn lock_cursor(
     editor: Res<EditorState>,
     inventory: Res<InventoryMenu>,
     radial: Res<RadialMenu>,
+    vehicle_menu: Res<VehicleMenu>,
     mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Ok(mut cursor) = cursors.single_mut() else {
         return;
     };
-    if editor.open || inventory.open || radial.open {
+    if editor.open || inventory.open || radial.open || vehicle_menu.open {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
         return;
@@ -527,13 +540,14 @@ fn look_player(
     mut motion: MessageReader<MouseMotion>,
     editor: Res<EditorState>,
     radial: Res<RadialMenu>,
+    vehicle_menu: Res<VehicleMenu>,
     driving: Res<Driving>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<LookAngles>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<(&Transform, &LinearVelocity), With<Vehicle>>,
 ) {
-    if editor.open || radial.open {
+    if editor.open || radial.open || vehicle_menu.open {
         for _ in motion.read() {}
         return;
     }
@@ -888,6 +902,7 @@ mod tests {
             .init_resource::<UiKeyboardBlocked>()
             .init_resource::<LookAngles>()
             .init_resource::<RadialMenu>()
+            .init_resource::<VehicleMenu>()
             .add_message::<MouseMotion>()
             .add_systems(Update, (toggle_camera_mode, look_player).chain());
         app.world_mut().spawn((
@@ -945,6 +960,10 @@ mod tests {
         press_camera_key(&mut app, KeyCode::KeyC);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
         app.world_mut().resource_mut::<UiKeyboardBlocked>().0 = false;
+        app.world_mut().resource_mut::<VehicleMenu>().open = true;
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
+        app.world_mut().resource_mut::<VehicleMenu>().open = false;
         app.world_mut().resource_mut::<RadialMenu>().open = true;
         press_camera_key(&mut app, KeyCode::KeyC);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::First);
