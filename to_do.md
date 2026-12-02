@@ -105,7 +105,7 @@
 - [ ] Add Player stats and needs system. Hunger, Thirst, Energy, Health, and Temp. Should have a small box at the bottom left side of the screen, with bars for each current player stat. Should be extendable, so future systems can interact with it too.
 - [ ] Add a option to the configuration menu so you can enable/disable showing the precise seconds on the top right time display (If disabled, it will only show hours + minutes, rather than hours + minutes + seconds)
 - [ ] Make so the vehicles (Car + Excavator) dont spawn in by default, but you can spawn them in via a dedicated vehicles (`V`) menu.
-- [ ] Revamp Inventory Menu and system. The new Inventory Menu should have 2 side by side panels. on the left is your players inventory. the Right panel is nearby inventories (Eventually, these might be cuboards, storage boxes, etc). You can move items between nearby inventories and your inventory by dragging them, and visa versa. The 50KG max carry on your personell inventory still applies. Your players inventory also has a search bar so you can easily sort through all your items. Diffrent items are color coded depending on there type. Food is green, tools are orange, weapons are red, etc. (Right now theres no tools or weapons.. so that dosent really matter). 
+- [x] Revamp Inventory Menu and system. Added side-by-side player and nearby panels with drag transfers, a name/type search, category colours, and the 50 kg carry limit. Until physical pickups and storage props exist, the item catalogue acts as the simulated nearby source and a save-persisted nearby stash receives returned items (see `docs/game3d_inventory.md`).
 
 
 
