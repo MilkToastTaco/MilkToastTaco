@@ -7,17 +7,22 @@ the right. Opening the menu releases the mouse and pauses walking.
 The player can carry up to 50 kg; weights come from `data/items.xml`. Items in
 general storage and all five active slots count toward that limit. Search by
 item name or type in the left panel. Items are colour-coded by their catalogue
-category, including green food, orange tools and red weapons. Choose an active
-slot, then use **Activate 1** to move an item from general storage into it.
-**To inventory** moves one item back. **Drop 1** discards one item.
+category, including green food, orange tools and red weapons. Drag items from
+general storage onto an active slot, or drag an active item to general storage
+or another compatible active slot. Each drag moves one item; a slot won't
+replace a different item type. **Activate 1** and **To inventory** are button
+alternatives, and **Drop 1** discards one item.
 
 The right panel currently provides simulated item pickups from the catalogue,
 plus a temporary nearby stash. Drag an item from the catalogue or stash onto
-your inventory to pick it up; stash transfers still obey the 50 kg carry
-limit. Drag an item from general storage or an active slot onto the nearby
-panel to put it in the stash. The **Pick up 1** and **Take 1** buttons are
-available as alternatives. Real world pickups and storage props are not
-connected yet.
+general storage to pick it up, or drop it directly onto an active slot. Stash
+transfers still obey the 50 kg carry limit. Drag an item from general storage
+or an active slot onto the stash to put it down. Valid drop areas highlight
+while dragging; **Pick up 1** and **Take 1** remain as button alternatives.
+Real world pickups and storage props are not connected yet.
+
+The inventory window can be resized, and long item lists scroll inside each
+panel instead of forcing the window to fill the screen.
 
 Your inventory, active slots and nearby stash are included in Game3D named
 saves. Older saves that contain only player inventory still load. Open

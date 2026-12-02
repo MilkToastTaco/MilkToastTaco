@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
@@ -127,12 +127,12 @@ impl NearbyInventory {
             return;
         };
         for (raw_id, raw_quantity) in items {
-            let parsed = raw_id
-                .parse::<i32>()
-                .ok()
-                .zip(raw_quantity.as_u64().and_then(|quantity| u32::try_from(quantity).ok()));
-            let Some((item_id, quantity)) = parsed.filter(|(_, quantity)| *quantity > 0)
-            else {
+            let parsed = raw_id.parse::<i32>().ok().zip(
+                raw_quantity
+                    .as_u64()
+                    .and_then(|quantity| u32::try_from(quantity).ok()),
+            );
+            let Some((item_id, quantity)) = parsed.filter(|(_, quantity)| *quantity > 0) else {
                 crate::logging::warning(
                     "inventory",
                     &format!("save contains invalid nearby item '{raw_id}', skipping"),
@@ -408,9 +408,7 @@ impl PlayerInventory {
                 if new_weight > restored.max_weight_kg + 1e-9 {
                     crate::logging::warning(
                         "inventory",
-                        &format!(
-                            "active item {item_id} exceeds the carry-weight limit, skipping"
-                        ),
+                        &format!("active item {item_id} exceeds the carry-weight limit, skipping"),
                     );
                     continue;
                 }
@@ -428,7 +426,6 @@ pub(crate) struct InventoryMenu {
     target_slot: usize,
     search: String,
     status: Option<String>,
-    dragging: Option<InventoryDragSource>,
 }
 
 #[derive(Resource, Default)]
@@ -440,11 +437,14 @@ pub(crate) struct RadialMenu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InventoryAction {
     PickUp(i32),
+    PickUpToActive(i32, usize),
     TransferFromNearby(i32),
+    TransferFromNearbyToActive(i32, usize),
     TransferToNearbyStorage(i32),
     TransferActiveToNearby(usize),
     MoveToActive(i32, usize),
     MoveToStorage(usize),
+    MoveActiveToActive(usize, usize),
     DropFromStorage(i32),
     DropFromActive(usize),
 }
@@ -458,36 +458,84 @@ enum InventoryDragSource {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InventoryPanel {
-    Player,
+enum InventoryDropTarget {
+    PlayerStorage,
+    PlayerActive(usize),
     Nearby,
-}
-
-impl InventoryDragSource {
-    fn is_nearby(self) -> bool {
-        matches!(self, Self::NearbyCatalog(_) | Self::NearbyStored(_))
-    }
 }
 
 fn inventory_drop_action(
     source: InventoryDragSource,
-    target: InventoryPanel,
+    target: InventoryDropTarget,
 ) -> Option<InventoryAction> {
     match (source, target) {
-        (InventoryDragSource::NearbyCatalog(item_id), InventoryPanel::Player) => {
+        (InventoryDragSource::NearbyCatalog(item_id), InventoryDropTarget::PlayerStorage) => {
             Some(InventoryAction::PickUp(item_id))
         }
-        (InventoryDragSource::NearbyStored(item_id), InventoryPanel::Player) => {
+        (InventoryDragSource::NearbyStored(item_id), InventoryDropTarget::PlayerStorage) => {
             Some(InventoryAction::TransferFromNearby(item_id))
         }
-        (InventoryDragSource::PlayerStored(item_id), InventoryPanel::Nearby) => {
+        (InventoryDragSource::PlayerActive(slot), InventoryDropTarget::PlayerStorage) => {
+            Some(InventoryAction::MoveToStorage(slot))
+        }
+        (InventoryDragSource::PlayerStored(item_id), InventoryDropTarget::PlayerActive(slot)) => {
+            Some(InventoryAction::MoveToActive(item_id, slot))
+        }
+        (InventoryDragSource::NearbyCatalog(item_id), InventoryDropTarget::PlayerActive(slot)) => {
+            Some(InventoryAction::PickUpToActive(item_id, slot))
+        }
+        (InventoryDragSource::NearbyStored(item_id), InventoryDropTarget::PlayerActive(slot)) => {
+            Some(InventoryAction::TransferFromNearbyToActive(item_id, slot))
+        }
+        (InventoryDragSource::PlayerActive(source), InventoryDropTarget::PlayerActive(target))
+            if source != target =>
+        {
+            Some(InventoryAction::MoveActiveToActive(source, target))
+        }
+        (InventoryDragSource::PlayerStored(item_id), InventoryDropTarget::Nearby) => {
             Some(InventoryAction::TransferToNearbyStorage(item_id))
         }
-        (InventoryDragSource::PlayerActive(slot), InventoryPanel::Nearby) => {
+        (InventoryDragSource::PlayerActive(slot), InventoryDropTarget::Nearby) => {
             Some(InventoryAction::TransferActiveToNearby(slot))
         }
         _ => None,
     }
+}
+
+fn paint_inventory_drop_target(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    target: InventoryDropTarget,
+) {
+    let can_drop = response
+        .dnd_hover_payload::<InventoryDragSource>()
+        .is_some_and(|source| inventory_drop_action(*source, target).is_some());
+    if can_drop {
+        ui.painter().rect_stroke(
+            response.rect,
+            4.0,
+            egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+fn pick_up_to_active(
+    inventory: &mut PlayerInventory,
+    catalog: &ItemCatalog,
+    item_id: i32,
+    slot: usize,
+) -> Result<(), String> {
+    inventory.add(catalog, item_id, 1)?;
+    if !inventory.move_to_active(item_id, slot) {
+        if !inventory.drop_from_storage(item_id) {
+            return Err(
+                "Could not undo the pickup after the active-slot transfer failed.".to_string(),
+            );
+        }
+        return Err("That slot is occupied or the item is unavailable.".to_string());
+    }
+    Ok(())
 }
 
 fn transfer_from_nearby(
@@ -507,6 +555,34 @@ fn transfer_from_nearby(
     Ok(())
 }
 
+fn transfer_from_nearby_to_active(
+    inventory: &mut PlayerInventory,
+    nearby: &mut NearbyInventory,
+    catalog: &ItemCatalog,
+    item_id: i32,
+    slot: usize,
+) -> Result<(), String> {
+    if !nearby.items.contains_key(&item_id) {
+        return Err("That nearby item is unavailable.".to_string());
+    }
+    inventory.add(catalog, item_id, 1)?;
+    if !inventory.move_to_active(item_id, slot) {
+        if !inventory.drop_from_storage(item_id) {
+            return Err(
+                "Could not undo the pickup after the active-slot transfer failed.".to_string(),
+            );
+        }
+        return Err("That slot is occupied or the item is unavailable.".to_string());
+    }
+    if !nearby.remove_one(item_id) {
+        if !inventory.move_to_storage(slot) || !inventory.drop_from_storage(item_id) {
+            return Err("Could not undo the active-slot transfer.".to_string());
+        }
+        return Err("That nearby item is unavailable.".to_string());
+    }
+    Ok(())
+}
+
 fn transfer_player_storage_to_nearby(
     inventory: &mut PlayerInventory,
     nearby: &mut NearbyInventory,
@@ -521,6 +597,47 @@ fn transfer_player_storage_to_nearby(
     if !inventory.drop_from_storage(item_id) {
         nearby.remove_one(item_id);
         return Err("That player item is unavailable.".to_string());
+    }
+    Ok(())
+}
+
+fn move_active_to_active(
+    inventory: &mut PlayerInventory,
+    source_slot: usize,
+    target_slot: usize,
+) -> Result<(), String> {
+    if source_slot == target_slot {
+        return Ok(());
+    }
+    let Some(source) = inventory
+        .active_slots()
+        .get(source_slot)
+        .and_then(Option::as_ref)
+    else {
+        return Err("That active slot is empty.".to_string());
+    };
+    let item_id = source.item_id;
+    match inventory.active_slots().get(target_slot) {
+        None => return Err("That active slot is unavailable.".to_string()),
+        Some(Some(target)) if target.item_id != item_id => {
+            return Err("That active slot already holds a different item.".to_string());
+        }
+        Some(Some(target)) if target.quantity == u32::MAX => {
+            return Err("That active slot is full.".to_string());
+        }
+        _ => {}
+    }
+    if !inventory.drop_from_active(source_slot) {
+        return Err("That active slot is empty.".to_string());
+    }
+    match &mut inventory.active[target_slot] {
+        Some(target) => target.quantity += 1,
+        target @ None => {
+            *target = Some(ActiveItemStack {
+                item_id,
+                quantity: 1,
+            });
+        }
     }
     Ok(())
 }
@@ -875,9 +992,7 @@ fn radial_segment_at(
     if angle >= PI {
         let fraction = (angle - PI) / PI;
         let slot = (fraction * ACTIVE_SLOT_COUNT as f32).floor() as usize;
-        Some(RadialSegment::ActiveSlot(
-            slot.min(ACTIVE_SLOT_COUNT - 1),
-        ))
+        Some(RadialSegment::ActiveSlot(slot.min(ACTIVE_SLOT_COUNT - 1)))
     } else if option_count > 0 {
         let fraction = angle / PI;
         let option = (fraction * option_count as f32).floor() as usize;
@@ -923,13 +1038,8 @@ fn draw_radial_segment(
     fill: egui::Color32,
     stroke: egui::Color32,
 ) {
-    let (outer_points, inner_points) = radial_segment_points(
-        center,
-        inner_radius,
-        outer_radius,
-        start_angle,
-        end_angle,
-    );
+    let (outer_points, inner_points) =
+        radial_segment_points(center, inner_radius, outer_radius, start_angle, end_angle);
     for index in 0..outer_points.len() - 1 {
         painter.add(egui::Shape::convex_polygon(
             vec![
@@ -944,8 +1054,12 @@ fn draw_radial_segment(
     }
     let start_boundary = [outer_points[0], inner_points[0]];
     let end_boundary = [
-        *outer_points.last().expect("segment always contains an outer arc"),
-        *inner_points.last().expect("segment always contains an inner arc"),
+        *outer_points
+            .last()
+            .expect("segment always contains an outer arc"),
+        *inner_points
+            .last()
+            .expect("segment always contains an inner arc"),
     ];
     let outline = egui::Stroke::new(1.5, stroke);
     painter.add(egui::Shape::line(outer_points, outline));
@@ -1023,13 +1137,7 @@ fn radial_menu(
             let outer_radius = 242.0;
             let label_radius = (inner_radius + outer_radius) * 0.5;
             let hovered_segment = ui.ctx().pointer_hover_pos().and_then(|point| {
-                radial_segment_at(
-                    center,
-                    point,
-                    inner_radius,
-                    outer_radius,
-                    option_count,
-                )
+                radial_segment_at(center, point, inner_radius, outer_radius, option_count)
             });
 
             for slot in 0..ACTIVE_SLOT_COUNT {
@@ -1096,8 +1204,7 @@ fn radial_menu(
                 for (index, option) in options.iter().enumerate() {
                     let start_angle = PI * index as f32 / option_count as f32;
                     let end_angle = PI * (index + 1) as f32 / option_count as f32;
-                    let highlighted =
-                        hovered_segment == Some(RadialSegment::ItemOption(index));
+                    let highlighted = hovered_segment == Some(RadialSegment::ItemOption(index));
                     draw_radial_segment(
                         &painter,
                         center,
@@ -1165,13 +1272,7 @@ fn radial_menu(
 
             if response.clicked() {
                 clicked_segment = response.interact_pointer_pos().and_then(|point| {
-                    radial_segment_at(
-                        center,
-                        point,
-                        inner_radius,
-                        outer_radius,
-                        option_count,
-                    )
+                    radial_segment_at(center, point, inner_radius, outer_radius, option_count)
                 });
             }
             let pointer_click = ui.ctx().input(|input| {
@@ -1251,8 +1352,6 @@ fn inventory_menu(
     let inventory = players.iter().next().cloned();
     let mut action = None;
     let mut open = menu.open;
-    let mut player_panel = egui::Rect::NOTHING;
-    let mut nearby_panel = egui::Rect::NOTHING;
 
     egui::Window::new("Inventory (I)")
         .id("mtt_game3d_inventory".into())
@@ -1279,12 +1378,9 @@ fn inventory_menu(
             ui.add(egui::ProgressBar::new(fraction).show_percentage());
             ui.separator();
 
-            let panel_height = ui.available_height().max(300.0);
             let panel_style = ui.style().clone();
             ui.columns(2, |columns| {
-                let player_panel_response =
-                    egui::Frame::group(&panel_style).show(&mut columns[0], |ui| {
-                        ui.set_min_height(panel_height);
+                egui::Frame::group(&panel_style).show(&mut columns[0], |ui| {
                         ui.heading("Your inventory");
                         ui.horizontal(|ui| {
                             ui.label("Search");
@@ -1297,216 +1393,290 @@ fn inventory_menu(
                         ui.separator();
                         egui::ScrollArea::vertical()
                             .id_salt("mtt_game3d_player_inventory")
+                            .max_height(440.0)
                             .show(ui, |ui| {
                                 ui.heading("Active slots");
                                 for (slot, stack) in inventory.active.iter().enumerate() {
-                                    ui.horizontal(|ui| {
-                                        ui.label(format!("{}.", slot + 1));
-                                        if let Some(stack) = stack {
-                                            let item = catalog
-                                                .as_deref()
-                                                .and_then(|catalog| catalog.get(stack.item_id));
-                                            let name = item
-                                                .map(|item| item.name.as_str())
-                                                .unwrap_or("Unknown item");
-                                            if item.map_or_else(
-                                                || menu.search.trim().is_empty(),
-                                                |item| item_matches_search(item, &menu.search),
-                                            ) {
-                                                let response = ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(format!(
-                                                            "{name} x{}",
-                                                            stack.quantity
-                                                        ))
-                                                        .color(item.map_or(
-                                                            egui::Color32::LIGHT_GRAY,
-                                                            |item| {
-                                                                item_category_color(&item.category)
-                                                            },
+                                    let slot_response = egui::Frame::NONE.show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(format!("{}.", slot + 1));
+                                            if let Some(stack) = stack {
+                                                let item = catalog
+                                                    .as_deref()
+                                                    .and_then(|catalog| catalog.get(stack.item_id));
+                                                let name = item
+                                                    .map(|item| item.name.as_str())
+                                                    .unwrap_or("Unknown item");
+                                                if item.map_or_else(
+                                                    || menu.search.trim().is_empty(),
+                                                    |item| {
+                                                        item_matches_search(item, &menu.search)
+                                                    },
+                                                ) {
+                                                    ui.dnd_drag_source(
+                                                        egui::Id::new((
+                                                            "mtt_game3d_player_active_item",
+                                                            slot,
                                                         )),
-                                                    )
-                                                    .sense(egui::Sense::drag()),
-                                                );
-                                                if response.drag_started() || response.dragged() {
-                                                    menu.dragging = Some(
                                                         InventoryDragSource::PlayerActive(slot),
+                                                        |ui| {
+                                                            ui.label(
+                                                                egui::RichText::new(format!(
+                                                                    "{name} x{}",
+                                                                    stack.quantity
+                                                                ))
+                                                                .color(item.map_or(
+                                                                    egui::Color32::LIGHT_GRAY,
+                                                                    |item| {
+                                                                        item_category_color(
+                                                                            &item.category,
+                                                                        )
+                                                                    },
+                                                                )),
+                                                            )
+                                                        },
+                                                    );
+                                                    if ui.small_button("To inventory").clicked() {
+                                                        action = Some(
+                                                            InventoryAction::MoveToStorage(slot),
+                                                        );
+                                                    }
+                                                    if ui.small_button("Drop 1").clicked() {
+                                                        action = Some(
+                                                            InventoryAction::DropFromActive(slot),
+                                                        );
+                                                    }
+                                                } else {
+                                                    ui.weak("Hidden by search");
+                                                }
+                                            } else {
+                                                ui.weak("Empty");
+                                            }
+                                        });
+                                    });
+                                    if let Some(source) = slot_response
+                                        .response
+                                        .dnd_release_payload::<InventoryDragSource>()
+                                    {
+                                        action = inventory_drop_action(
+                                            *source,
+                                            InventoryDropTarget::PlayerActive(slot),
+                                        );
+                                    }
+                                    paint_inventory_drop_target(
+                                        ui,
+                                        &slot_response.response,
+                                        InventoryDropTarget::PlayerActive(slot),
+                                    );
+                                }
+                                ui.separator();
+                                let storage_response = egui::Frame::NONE.show(ui, |ui| {
+                                        ui.heading("General inventory");
+                                        ui.horizontal(|ui| {
+                                            ui.label("Activate into:");
+                                            egui::ComboBox::from_id_salt(
+                                                "mtt_game3d_inventory_target_slot",
+                                            )
+                                            .selected_text(format!(
+                                                "Slot {}",
+                                                menu.target_slot + 1
+                                            ))
+                                            .show_ui(ui, |ui| {
+                                                for slot in 0..ACTIVE_SLOT_COUNT {
+                                                    ui.selectable_value(
+                                                        &mut menu.target_slot,
+                                                        slot,
+                                                        format!("Slot {}", slot + 1),
                                                     );
                                                 }
-                                                if ui.small_button("To inventory").clicked() {
-                                                    action = Some(
-                                                        InventoryAction::MoveToStorage(slot),
-                                                    );
+                                            });
+                                        });
+                                        let mut items = inventory
+                                            .stored
+                                            .iter()
+                                            .filter_map(|(item_id, quantity)| {
+                                                let item = catalog
+                                                    .as_deref()
+                                                    .and_then(|catalog| catalog.get(*item_id))?;
+                                                item_matches_search(item, &menu.search)
+                                                    .then_some((item, *quantity))
+                                            })
+                                            .collect::<Vec<_>>();
+                                        items.sort_by(|left, right| {
+                                            left.0
+                                                .name
+                                                .to_lowercase()
+                                                .cmp(&right.0.name.to_lowercase())
+                                        });
+                                        if items.is_empty() {
+                                            ui.weak(if inventory.stored.is_empty() {
+                                                "Nothing in general storage."
+                                            } else {
+                                                "No items match your search."
+                                            });
+                                        }
+                                        for (item, quantity) in items {
+                                            ui.horizontal(|ui| {
+                                                ui.dnd_drag_source(
+                                                    egui::Id::new((
+                                                        "mtt_game3d_player_stored_item",
+                                                        item.id,
+                                                    )),
+                                                    InventoryDragSource::PlayerStored(item.id),
+                                                    |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "{} x{} ({:.1} kg)",
+                                                                item.name,
+                                                                quantity,
+                                                                item.weight_kg
+                                                                    * f64::from(quantity)
+                                                            ))
+                                                            .color(item_category_color(
+                                                                &item.category,
+                                                            )),
+                                                        )
+                                                    },
+                                                );
+                                                if ui.small_button("Activate 1").clicked() {
+                                                    action = Some(InventoryAction::MoveToActive(
+                                                        item.id,
+                                                        menu.target_slot,
+                                                    ));
                                                 }
                                                 if ui.small_button("Drop 1").clicked() {
                                                     action = Some(
-                                                        InventoryAction::DropFromActive(slot),
+                                                        InventoryAction::DropFromStorage(item.id),
                                                     );
                                                 }
-                                            } else {
-                                                ui.weak("Hidden by search");
-                                            }
-                                        } else {
-                                            ui.weak("Empty");
+                                            });
                                         }
                                     });
+                                if let Some(source) = storage_response
+                                    .response
+                                    .dnd_release_payload::<InventoryDragSource>()
+                                {
+                                    action = inventory_drop_action(
+                                        *source,
+                                        InventoryDropTarget::PlayerStorage,
+                                    );
                                 }
-                                ui.separator();
-                                ui.heading("General inventory");
-                                ui.horizontal(|ui| {
-                                    ui.label("Activate into:");
-                                    egui::ComboBox::from_id_salt(
-                                        "mtt_game3d_inventory_target_slot",
-                                    )
-                                    .selected_text(format!("Slot {}", menu.target_slot + 1))
-                                    .show_ui(ui, |ui| {
-                                        for slot in 0..ACTIVE_SLOT_COUNT {
-                                            ui.selectable_value(
-                                                &mut menu.target_slot,
-                                                slot,
-                                                format!("Slot {}", slot + 1),
-                                            );
-                                        }
-                                    });
-                                });
-                                let mut items = inventory
-                                    .stored
-                                    .iter()
-                                    .filter_map(|(item_id, quantity)| {
-                                        let item = catalog
-                                            .as_deref()
-                                            .and_then(|catalog| catalog.get(*item_id))?;
-                                        item_matches_search(item, &menu.search)
-                                            .then_some((item, *quantity))
-                                    })
-                                    .collect::<Vec<_>>();
-                                items.sort_by(|left, right| {
-                                    left.0
-                                        .name
-                                        .to_lowercase()
-                                        .cmp(&right.0.name.to_lowercase())
-                                });
-                                if items.is_empty() {
-                                    ui.weak(if inventory.stored.is_empty() {
-                                        "Nothing in general storage."
-                                    } else {
-                                        "No items match your search."
-                                    });
-                                }
-                                for (item, quantity) in items {
-                                    ui.horizontal(|ui| {
-                                        let response = ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(format!(
-                                                    "{} x{} ({:.1} kg)",
-                                                    item.name,
-                                                    quantity,
-                                                    item.weight_kg * f64::from(quantity)
-                                                ))
-                                                .color(item_category_color(&item.category)),
-                                            )
-                                            .sense(egui::Sense::drag()),
-                                        );
-                                        if response.drag_started() || response.dragged() {
-                                            menu.dragging = Some(
-                                                InventoryDragSource::PlayerStored(item.id),
-                                            );
-                                        }
-                                        if ui.small_button("Activate 1").clicked() {
-                                            action = Some(InventoryAction::MoveToActive(
-                                                item.id,
-                                                menu.target_slot,
-                                            ));
-                                        }
-                                        if ui.small_button("Drop 1").clicked() {
-                                            action =
-                                                Some(InventoryAction::DropFromStorage(item.id));
-                                        }
-                                    });
-                                }
+                                paint_inventory_drop_target(
+                                    ui,
+                                    &storage_response.response,
+                                    InventoryDropTarget::PlayerStorage,
+                                );
                             });
                     });
-                player_panel = player_panel_response.response.rect;
 
-                let nearby_panel_response =
-                    egui::Frame::group(&panel_style).show(&mut columns[1], |ui| {
-                        ui.set_min_height(panel_height);
-                        ui.heading("Nearby inventories");
-                        ui.weak("Simulated items for now; real world containers will come later.");
-                        ui.separator();
-                        egui::ScrollArea::vertical()
-                            .id_salt("mtt_game3d_nearby_inventory")
-                            .show(ui, |ui| {
-                                ui.heading("Nearby stash");
-                                if nearby.items.is_empty() {
-                                    ui.weak("Nothing in the nearby stash. Drag items here to put them down.");
-                                } else {
-                                    let mut items = nearby
-                                        .items
-                                        .iter()
-                                        .filter_map(|(item_id, quantity)| {
-                                            let item = catalog.as_deref()?.get(*item_id)?;
-                                            Some((item, *quantity))
-                                        })
-                                        .collect::<Vec<_>>();
-                                    items.sort_by(|left, right| {
-                                        left.0
-                                            .name
-                                            .to_lowercase()
-                                            .cmp(&right.0.name.to_lowercase())
-                                    });
-                                    for (item, quantity) in items {
-                                        ui.horizontal(|ui| {
-                                            let response = ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(format!(
-                                                        "{} x{} ({:.1} kg)",
-                                                        item.name,
-                                                        quantity,
-                                                        item.weight_kg * f64::from(quantity)
-                                                    ))
-                                                    .color(item_category_color(&item.category)),
-                                                )
-                                                .sense(egui::Sense::drag()),
-                                            );
-                                            if response.drag_started() || response.dragged() {
-                                                menu.dragging = Some(
-                                                    InventoryDragSource::NearbyStored(item.id),
-                                                );
-                                            }
-                                            let can_add = catalog
-                                                .as_deref()
-                                                .is_some_and(|catalog| {
-                                                    inventory.can_add(catalog, item.id, 1)
-                                                });
-                                            if ui
-                                                .add_enabled(
-                                                    can_add,
-                                                    egui::Button::new("Take 1"),
-                                                )
-                                                .clicked()
-                                            {
-                                                action = Some(
-                                                    InventoryAction::TransferFromNearby(item.id),
-                                                );
-                                            }
+                egui::Frame::group(&panel_style).show(&mut columns[1], |ui| {
+                    ui.heading("Nearby inventories");
+                    ui.weak("Simulated items for now; real world containers will come later.");
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("mtt_game3d_nearby_inventory")
+                        .max_height(440.0)
+                        .show(ui, |ui| {
+                            let stash_response = egui::Frame::NONE.show(ui, |ui| {
+                                    ui.heading("Nearby stash");
+                                    if nearby.items.is_empty() {
+                                        ui.weak(
+                                            "Nothing in the nearby stash. Drag items here to put them down.",
+                                        );
+                                    } else {
+                                        let mut items = nearby
+                                            .items
+                                            .iter()
+                                            .filter_map(|(item_id, quantity)| {
+                                                let item = catalog.as_deref()?.get(*item_id)?;
+                                                Some((item, *quantity))
+                                            })
+                                            .collect::<Vec<_>>();
+                                        items.sort_by(|left, right| {
+                                            left.0
+                                                .name
+                                                .to_lowercase()
+                                                .cmp(&right.0.name.to_lowercase())
                                         });
+                                        for (item, quantity) in items {
+                                            ui.horizontal(|ui| {
+                                                ui.dnd_drag_source(
+                                                    egui::Id::new((
+                                                        "mtt_game3d_nearby_stashed_item",
+                                                        item.id,
+                                                    )),
+                                                    InventoryDragSource::NearbyStored(item.id),
+                                                    |ui| {
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "{} x{} ({:.1} kg)",
+                                                                item.name,
+                                                                quantity,
+                                                                item.weight_kg
+                                                                    * f64::from(quantity)
+                                                            ))
+                                                            .color(item_category_color(
+                                                                &item.category,
+                                                            )),
+                                                        )
+                                                    },
+                                                );
+                                                let can_add = catalog
+                                                    .as_deref()
+                                                    .is_some_and(|catalog| {
+                                                        inventory.can_add(catalog, item.id, 1)
+                                                    });
+                                                if ui
+                                                    .add_enabled(
+                                                        can_add,
+                                                        egui::Button::new("Take 1"),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    action = Some(
+                                                        InventoryAction::TransferFromNearby(
+                                                            item.id,
+                                                        ),
+                                                    );
+                                                }
+                                            });
+                                        }
                                     }
-                                }
-                                ui.separator();
-                                ui.heading("Item catalogue");
-                                ui.weak("Drag an item to your inventory to simulate a pickup.");
-                                if let Some(catalog) = catalog.as_deref() {
-                                    let mut items = catalog.entries.iter().collect::<Vec<_>>();
-                                    items.sort_by(|left, right| {
-                                        left.name
-                                            .to_lowercase()
-                                            .cmp(&right.name.to_lowercase())
-                                    });
-                                    for item in items {
-                                        ui.horizontal(|ui| {
-                                            let response = ui.add(
-                                                egui::Label::new(
+                                });
+                            if let Some(source) = stash_response
+                                .response
+                                .dnd_release_payload::<InventoryDragSource>()
+                            {
+                                action = inventory_drop_action(
+                                    *source,
+                                    InventoryDropTarget::Nearby,
+                                );
+                            }
+                            paint_inventory_drop_target(
+                                ui,
+                                &stash_response.response,
+                                InventoryDropTarget::Nearby,
+                            );
+                            ui.separator();
+                            ui.heading("Item catalogue");
+                            ui.weak("Drag an item to your inventory or an active slot to pick it up.");
+                            if let Some(catalog) = catalog.as_deref() {
+                                let mut items = catalog.entries.iter().collect::<Vec<_>>();
+                                items.sort_by(|left, right| {
+                                    left.name
+                                        .to_lowercase()
+                                        .cmp(&right.name.to_lowercase())
+                                });
+                                for item in items {
+                                    ui.horizontal(|ui| {
+                                        ui.dnd_drag_source(
+                                            egui::Id::new((
+                                                "mtt_game3d_nearby_catalog_item",
+                                                item.id,
+                                            )),
+                                            InventoryDragSource::NearbyCatalog(item.id),
+                                            |ui| {
+                                                ui.label(
                                                     egui::RichText::new(format!(
                                                         "{} ({:.1} kg) · {}",
                                                         item.name,
@@ -1515,58 +1685,31 @@ fn inventory_menu(
                                                     ))
                                                     .color(item_category_color(&item.category)),
                                                 )
-                                                .sense(egui::Sense::drag()),
-                                            );
-                                            if response.drag_started() || response.dragged() {
-                                                menu.dragging = Some(
-                                                    InventoryDragSource::NearbyCatalog(item.id),
-                                                );
-                                            }
-                                            let can_add = inventory.can_add(catalog, item.id, 1);
-                                            if ui
-                                                .add_enabled(
-                                                    can_add,
-                                                    egui::Button::new("Pick up 1"),
-                                                )
-                                                .on_hover_text(if can_add {
-                                                    "Add one item to general inventory"
-                                                } else {
-                                                    "Too heavy — drop something first"
-                                                })
-                                                .clicked()
-                                            {
-                                                action = Some(InventoryAction::PickUp(item.id));
-                                            }
-                                        });
-                                    }
-                                } else {
-                                    ui.label("No item catalogue loaded.");
+                                            },
+                                        );
+                                        let can_add = inventory.can_add(catalog, item.id, 1);
+                                        if ui
+                                            .add_enabled(
+                                                can_add,
+                                                egui::Button::new("Pick up 1"),
+                                            )
+                                            .on_hover_text(if can_add {
+                                                "Add one item to general inventory"
+                                            } else {
+                                                "Too heavy — drop something first"
+                                            })
+                                            .clicked()
+                                        {
+                                            action = Some(InventoryAction::PickUp(item.id));
+                                        }
+                                    });
                                 }
-                            });
-                    });
-                nearby_panel = nearby_panel_response.response.rect;
+                            } else {
+                                ui.label("No item catalogue loaded.");
+                            }
+                        });
+                });
             });
-
-            if menu.dragging.is_some() {
-                let pointer = ctx.pointer_interact_pos();
-                if let Some(pointer) = pointer {
-                    if player_panel.contains(pointer) {
-                        ui.painter().rect_stroke(
-                            player_panel,
-                            4.0,
-                            egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE),
-                            egui::StrokeKind::Inside,
-                        );
-                    } else if nearby_panel.contains(pointer) {
-                        ui.painter().rect_stroke(
-                            nearby_panel,
-                            4.0,
-                            egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
-                }
-            }
             if let Some(status) = menu.status.as_deref() {
                 ui.separator();
                 ui.label(status);
@@ -1574,18 +1717,6 @@ fn inventory_menu(
         });
 
     menu.open = open;
-    if !open {
-        menu.dragging = None;
-    } else if ctx.input(|input| input.pointer.any_released()) {
-        let pointer = ctx.pointer_interact_pos();
-        if let (Some(source), Some(pointer)) = (menu.dragging.take(), pointer) {
-            if source.is_nearby() && player_panel.contains(pointer) {
-                action = inventory_drop_action(source, InventoryPanel::Player);
-            } else if !source.is_nearby() && nearby_panel.contains(pointer) {
-                action = inventory_drop_action(source, InventoryPanel::Nearby);
-            }
-        }
-    }
 
     if let Some(action) = action {
         if let Some(mut inventory) = players.iter_mut().next() {
@@ -1595,6 +1726,11 @@ fn inventory_menu(
                     .ok_or_else(|| "Item catalogue is unavailable".to_string())
                     .and_then(|catalog| inventory.add(catalog, item_id, 1))
                     .map(|()| "Picked up 1 item.".to_string()),
+                InventoryAction::PickUpToActive(item_id, slot) => catalog
+                    .as_deref()
+                    .ok_or_else(|| "Item catalogue is unavailable".to_string())
+                    .and_then(|catalog| pick_up_to_active(&mut inventory, catalog, item_id, slot))
+                    .map(|()| format!("Picked up 1 item into active slot {}.", slot + 1)),
                 InventoryAction::TransferFromNearby(item_id) => catalog
                     .as_deref()
                     .ok_or_else(|| "Item catalogue is unavailable".to_string())
@@ -1602,6 +1738,19 @@ fn inventory_menu(
                         transfer_from_nearby(&mut inventory, &mut nearby, catalog, item_id)
                     })
                     .map(|()| "Moved 1 item from the nearby stash.".to_string()),
+                InventoryAction::TransferFromNearbyToActive(item_id, slot) => catalog
+                    .as_deref()
+                    .ok_or_else(|| "Item catalogue is unavailable".to_string())
+                    .and_then(|catalog| {
+                        transfer_from_nearby_to_active(
+                            &mut inventory,
+                            &mut nearby,
+                            catalog,
+                            item_id,
+                            slot,
+                        )
+                    })
+                    .map(|()| format!("Moved 1 item to active slot {}.", slot + 1)),
                 InventoryAction::TransferToNearbyStorage(item_id) => {
                     transfer_player_storage_to_nearby(&mut inventory, &mut nearby, item_id)
                         .map(|()| "Moved 1 item to the nearby stash.".to_string())
@@ -1624,6 +1773,10 @@ fn inventory_menu(
                     "That active slot is empty or full."
                 }
                 .to_string()),
+                InventoryAction::MoveActiveToActive(source, target) => {
+                    move_active_to_active(&mut inventory, source, target)
+                        .map(|()| format!("Moved 1 item to active slot {}.", target + 1))
+                }
                 InventoryAction::DropFromStorage(item_id) => {
                     Ok(if inventory.drop_from_storage(item_id) {
                         "Dropped 1 item from general inventory."
@@ -1685,30 +1838,131 @@ mod tests {
     }
 
     #[test]
-    fn inventory_drag_targets_only_allow_transfer_between_the_two_panels() {
+    fn inventory_drag_targets_cover_storage_active_slots_and_nearby_stash() {
         assert_eq!(
             inventory_drop_action(
                 InventoryDragSource::NearbyCatalog(1),
-                InventoryPanel::Player
+                InventoryDropTarget::PlayerStorage
             ),
             Some(InventoryAction::PickUp(1))
         );
         assert_eq!(
-            inventory_drop_action(InventoryDragSource::NearbyStored(2), InventoryPanel::Player),
+            inventory_drop_action(
+                InventoryDragSource::NearbyStored(2),
+                InventoryDropTarget::PlayerStorage
+            ),
             Some(InventoryAction::TransferFromNearby(2))
         );
         assert_eq!(
-            inventory_drop_action(InventoryDragSource::PlayerStored(3), InventoryPanel::Nearby),
+            inventory_drop_action(
+                InventoryDragSource::PlayerActive(4),
+                InventoryDropTarget::PlayerStorage
+            ),
+            Some(InventoryAction::MoveToStorage(4))
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::PlayerStored(3),
+                InventoryDropTarget::PlayerActive(1)
+            ),
+            Some(InventoryAction::MoveToActive(3, 1))
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::NearbyCatalog(5),
+                InventoryDropTarget::PlayerActive(2)
+            ),
+            Some(InventoryAction::PickUpToActive(5, 2))
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::NearbyStored(6),
+                InventoryDropTarget::PlayerActive(3)
+            ),
+            Some(InventoryAction::TransferFromNearbyToActive(6, 3))
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::PlayerActive(0),
+                InventoryDropTarget::PlayerActive(4)
+            ),
+            Some(InventoryAction::MoveActiveToActive(0, 4))
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::PlayerActive(4),
+                InventoryDropTarget::PlayerActive(4)
+            ),
+            None
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::PlayerStored(3),
+                InventoryDropTarget::Nearby
+            ),
             Some(InventoryAction::TransferToNearbyStorage(3))
         );
         assert_eq!(
-            inventory_drop_action(InventoryDragSource::PlayerActive(4), InventoryPanel::Nearby),
+            inventory_drop_action(
+                InventoryDragSource::PlayerActive(4),
+                InventoryDropTarget::Nearby
+            ),
             Some(InventoryAction::TransferActiveToNearby(4))
         );
         assert_eq!(
-            inventory_drop_action(InventoryDragSource::PlayerStored(3), InventoryPanel::Player),
+            inventory_drop_action(
+                InventoryDragSource::NearbyCatalog(1),
+                InventoryDropTarget::Nearby
+            ),
             None
         );
+    }
+
+    #[test]
+    fn dragging_between_active_slots_moves_one_item_and_rejects_different_items() {
+        let catalog = catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 1, 3).unwrap();
+        assert!(inventory.move_to_active(1, 0));
+        assert!(inventory.move_to_active(1, 1));
+
+        move_active_to_active(&mut inventory, 1, 0).unwrap();
+
+        assert!(inventory.active_slots()[1].is_none());
+        assert_eq!(inventory.active_slots()[0].as_ref().unwrap().quantity, 2);
+        assert_eq!(inventory.stored.get(&1), Some(&1));
+        assert_eq!(inventory.total_weight_kg(&catalog), 1.5);
+
+        inventory.add(&catalog, 2, 1).unwrap();
+        assert!(inventory.move_to_active(2, 2));
+        assert!(move_active_to_active(&mut inventory, 0, 2).is_err());
+        assert_eq!(inventory.active_slots()[0].as_ref().unwrap().quantity, 2);
+        assert_eq!(inventory.active_slots()[2].as_ref().unwrap().item_id, 2);
+    }
+
+    #[test]
+    fn nearby_items_can_be_dragged_directly_to_active_slots() {
+        let catalog = catalog();
+        let mut inventory = PlayerInventory {
+            max_weight_kg: 1.0,
+            ..Default::default()
+        };
+        let mut nearby = NearbyInventory::default();
+        pick_up_to_active(&mut inventory, &catalog, 1, 0).unwrap();
+        assert_eq!(inventory.active_slots()[0].as_ref().unwrap().quantity, 1);
+        assert!(inventory.stored.is_empty());
+
+        nearby.add(1, 1);
+        transfer_from_nearby_to_active(&mut inventory, &mut nearby, &catalog, 1, 0).unwrap();
+        assert_eq!(inventory.active_slots()[0].as_ref().unwrap().quantity, 2);
+        assert!(nearby.items.is_empty());
+
+        nearby.add(2, 1);
+        assert!(
+            transfer_from_nearby_to_active(&mut inventory, &mut nearby, &catalog, 2, 1).is_err()
+        );
+        assert_eq!(nearby.items.get(&2), Some(&1));
+        assert!(inventory.active_slots()[1].is_none());
     }
 
     #[test]
