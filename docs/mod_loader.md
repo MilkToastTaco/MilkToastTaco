@@ -33,11 +33,12 @@ and skipped without preventing other mods from being discovered.
 This is discovery only. It does not yet activate mods, merge their assets or
 data, run MML scripts, validate compatibility, or manage per-mod enable state.
 
-## Farming Simulator mods
+## Farming Simulator mod discovery and conversion
 
-Farming Simulator packages have a separate, read-only inventory. On Windows,
-place ZIP archives or unpacked folders in `%APPDATA%\MilkToastTaco\fs_mods\`,
-then open the launcher's MTT Repo and scroll to **Farming Simulator mods**.
+Farming Simulator packages have a separate inventory. Their source folders and
+archives are read-only to MTT. On Windows, place ZIP archives or unpacked
+folders in `%APPDATA%\MilkToastTaco\fs_mods\`. Then open the launcher's MTT Repo
+and scroll to **Farming Simulator mods**.
 Refresh the view after adding or removing packages. The directory is created
 automatically if it does not exist.
 
@@ -59,5 +60,22 @@ These are content indicators, not compatibility guarantees. The scanner has
 been exercised with FS22 packages; it does not determine the originating game
 version or claim FS25 compatibility.
 
-No Farming Simulator content is imported, activated, or playable yet. Scripts
-are never executed, and archives are never extracted during discovery.
+Each detected package also gets an MTT `moddata.xml` metadata conversion in the
+sibling `%APPDATA%\MilkToastTaco\fs_moddata\<package-name>\` folder. For a ZIP,
+the cache folder uses the archive filename without `.zip`; unpacked packages
+use their folder name. The converted XML maps the source package name, title,
+version, author, and description into the fields already understood by native
+MTT mod discovery. It retains the source ID and Farming Simulator origin as
+additional attributes so the formats remain distinguishable.
+
+The cache keeps an exact `source_modDesc.xml` snapshot beside the converted
+manifest. Every scan compares the current descriptor bytes and expected
+converted XML to the cached files; if either differs or is missing, the
+conversion is regenerated. This detects updates even when a replacement
+descriptor has the same size or timestamp. Other future converted files for a
+package can live in that same cache folder. Invalid XML and file errors produce
+warnings; they do not stop other packages being scanned.
+
+This only converts package metadata. Farming Simulator content is not imported,
+activated, or playable yet. Scripts are never executed, and archives are never
+extracted during discovery or conversion.

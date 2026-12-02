@@ -3106,7 +3106,7 @@ impl eframe::App for LauncherApp {
                                 ui.heading("Farming Simulator mods");
                                 ui.label(
                                     egui::RichText::new(
-                                        "Inspection only: these mods cannot be played in MTT yet.",
+                                        "Metadata is prepared for future MTT support; these mods cannot be played yet.",
                                     )
                                     .small()
                                     .weak(),
