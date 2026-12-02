@@ -508,3 +508,26 @@ The launcher and package registry should make it possible for players to build a
 A player with limited storage should be able to install only the base game and a few selected additions, while a player with several terabytes available could install a much larger collection of official and community content.
 
 The overall goal is for MTT to be a modular platform: players choose which parts of the wider MTT ecosystem they want, and can change those choices whenever they like.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Maps:
+
+Maps in Milk Toast Taco are the world. Every map is made up of a set ammount of chunks (x chunks by y chunks bassically), and each chunk is 1km x 1km~.
+
+When making a new MTT Map, you can choose how many chunks x how many chunks you would like it to be. Maps should be saved to the users `AppData\Roaming\MilkToastTaco\maps\`.
+A map consists of its chunks terrain, any objects on that map (Roads, trees, buildings, everything). a map does NOT include companys, save data, etc. that is saves, not maps.
