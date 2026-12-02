@@ -106,7 +106,7 @@
 - [ ] Add a option to the configuration menu so you can enable/disable showing the precise seconds on the top right time display (If disabled, it will only show hours + minutes, rather than hours + minutes + seconds)
 - [x] Make so the vehicles (Car + Excavator) dont spawn in by default, but you can spawn them in via a dedicated vehicles (`V`) menu. - done: the Vehicles menu now spawns the Kei Truck or excavator on demand.
 - [x] Revamp Inventory Menu and system. Added side-by-side player and nearby panels with drag transfers, a name/type search, category colours, and the 50 kg carry limit. Until physical pickups and storage props exist, the item catalogue acts as the simulated nearby source and a save-persisted nearby stash receives returned items (see `docs/game3d_inventory.md`).
-
+- [ ] Fix the '`dirt_particles` expected 48 but got 58' error.
 
 
 
