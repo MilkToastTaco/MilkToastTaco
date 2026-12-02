@@ -102,6 +102,10 @@
 - [x] Make lighting settings save to your savegame. (Eg. Enable Day/night cycle setting resets when you close/reload game) - done: named saves restore the current time, cycle-running state, and day length.
 - [x] Add company loans so owners can borrow separately from personal loans, with proceeds and repayments handled through company funds and bank-defined terms.
 - [x] Add a modular Game3D notification system with timed, fading top-right notices, severity levels, per-notice lifetimes, and a persisted default duration in the F3 menu.
+- [ ] Add Player stats and needs system. Hunger, Thirst, Energy, Health, and Temp. Should have a small box at the bottom left side of the screen, with bars for each current player stat. Should be extendable, so future systems can interact with it too.
+- [ ] Add a option to the configuration menu so you can enable/disable showing the precise seconds on the top right time display (If disabled, it will only show hours + minutes, rather than hours + minutes + seconds)
+- [ ] Make so the vehicles (Car + Excavator) dont spawn in by default, but you can spawn them in via a dedicated vehicles (`V`) menu.
+- [ ] Revamp Inventory Menu and system. The new Inventory Menu should have 2 side by side panels. on the left is your players inventory. the Right panel is nearby inventories (Eventually, these might be cuboards, storage boxes, etc). You can move items between nearby inventories and your inventory by dragging them, and visa versa. The 50KG max carry on your personell inventory still applies. Your players inventory also has a search bar so you can easily sort through all your items. Diffrent items are color coded depending on there type. Food is green, tools are orange, weapons are red, etc. (Right now theres no tools or weapons.. so that dosent really matter). 
 
 
 
