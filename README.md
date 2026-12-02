@@ -1,19 +1,10 @@
 <p align="center">
-  <a href="#"><img height="300" alt="New MTT Banner" src="https://github.com/user-attachments/assets/115a990a-66ea-4a75-bbb4-bef63827d9e1" /></a>
+  <a href="#"><img width="500" alt="New MTT Banner" src="https://github.com/user-attachments/assets/967f0f83-ec26-42c0-9b50-bc1bf2ceecbb" /></a>
 </p>
-
-<p align="center">
-  <a href="#"><img width="250" alt="No Pull Requests will be accepted at this time." src="https://github.com/user-attachments/assets/a197dfe8-66b0-4bc6-96e2-1febaf3342e9" /></a>
-</p>
-
-<h1 align="center">Milk Toast Taco</h1>
-
 <p align="center">
   <em>A simulation game where you do whatever your heart desires.</em>
 </p>
 
-> [!WARNING]
-> **Milk Toast Taco is currently undergoing a major Rust rewrite.** Things will be broken, moved or missing while this happens.
 
 Welcome to Milk Toast Taco! I honestly don't know how you found this... but you're obviously here, so you might as well find out what it is. :D
 
@@ -61,17 +52,6 @@ Put it somewhere you like, extract it, and run the `mtt-launcher.exe`.**
 
 Maintainers preparing a Windows release can follow the
 [release-folder build guide](docs/windows_release_build.md).
-
-## Contributing
-
-**No pull requests are being accepted at this time**, but issues are very welcome:
-
-- 💡 **Feature ideas:** use the `Feature Suggestion` label
-- 🎨 **Art style thoughts:** open an issue and tell me what you think
-- 🐛 **Bugs:** open an issue with what happened and what you expected
-
-I have zero experience running a public repository, so be patient with me. 🤣
-
 
 ## The Story
 
