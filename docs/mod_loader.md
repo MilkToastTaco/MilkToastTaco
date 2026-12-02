@@ -32,3 +32,32 @@ and skipped without preventing other mods from being discovered.
 
 This is discovery only. It does not yet activate mods, merge their assets or
 data, run MML scripts, validate compatibility, or manage per-mod enable state.
+
+## Farming Simulator mods
+
+Farming Simulator packages have a separate, read-only inventory. On Windows,
+place ZIP archives or unpacked folders in `%APPDATA%\MilkToastTaco\fs_mods\`,
+then open the launcher's MTT Repo and scroll to **Farming Simulator mods**.
+Refresh the view after adding or removing packages. The directory is created
+automatically if it does not exist.
+
+The `modding::non_native` API resolves this directory and returns a separate
+inventory with warnings; it does not mix these entries with native MTT mods.
+It reads `modDesc.xml`, including its title (English preferred), author, version,
+description, descriptor version, and store item paths. ZIP files are read in
+place. A root-level descriptor takes priority, otherwise there must be exactly
+one descriptor in the ZIP. Descriptors and referenced store item XML files are
+each limited to 1 MiB. Invalid packages or unreadable store items are reported
+without stopping the rest of the scan.
+
+Vehicle and script classifications are independent: an item is marked as a
+vehicle when a referenced store item XML has a `vehicle` root, and as a script
+when the descriptor registers a mod-local Lua source, specialization, or
+vehicle type. A package can have both labels; anything else is unclassified.
+If a store item cannot be inspected, vehicle detection may be incomplete.
+These are content indicators, not compatibility guarantees. The scanner has
+been exercised with FS22 packages; it does not determine the originating game
+version or claim FS25 compatibility.
+
+No Farming Simulator content is imported, activated, or playable yet. Scripts
+are never executed, and archives are never extracted during discovery.

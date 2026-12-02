@@ -206,6 +206,9 @@ struct LauncherApp {
     installed_mods: Vec<modding::InstalledMod>,
     mods_warnings: Vec<String>,
     mods_directory: String,
+    fs_mods: Vec<modding::non_native::FarmingSimulatorMod>,
+    fs_mods_warnings: Vec<String>,
+    fs_mods_directory: String,
     show_vehicle_creator: bool,
     vehicle_creator: tools::VehicleCreatorState,
     show_vector_art: bool,
@@ -252,6 +255,9 @@ impl Default for LauncherApp {
             installed_mods: Vec::new(),
             mods_warnings: Vec::new(),
             mods_directory: String::new(),
+            fs_mods: Vec::new(),
+            fs_mods_warnings: Vec::new(),
+            fs_mods_directory: String::new(),
             show_vehicle_creator: false,
             vehicle_creator: tools::VehicleCreatorState::default(),
             show_vector_art: false,
@@ -359,6 +365,19 @@ impl LauncherApp {
                 self.installed_mods.clear();
                 self.mods_warnings = vec![format!("cannot locate user mods directory: {error}")];
                 self.mods_directory.clear();
+            }
+        }
+        match modding::non_native::fs_mods_dir() {
+            Ok(directory) => {
+                let (mods, warnings) = modding::non_native::scan_fs_mods(&directory);
+                self.fs_mods = mods;
+                self.fs_mods_warnings = warnings;
+                self.fs_mods_directory = directory.display().to_string();
+            }
+            Err(error) => {
+                self.fs_mods.clear();
+                self.fs_mods_warnings = vec![format!("cannot locate FS mods directory: {error}")];
+                self.fs_mods_directory.clear();
             }
         }
     }
@@ -2964,8 +2983,9 @@ impl eframe::App for LauncherApp {
                                         if ui.small_button("⟳ Refresh").clicked() {
                                             self.refresh_mods();
                                             self.status_message = format!(
-                                                "MTT Repo refreshed ({} installed mod(s)).",
-                                                self.installed_mods.len()
+                                                "MTT Repo refreshed ({} MTT mod(s), {} FS mod(s)).",
+                                                self.installed_mods.len(),
+                                                self.fs_mods.len()
                                             );
                                         }
                                     },
@@ -3076,6 +3096,57 @@ impl eframe::App for LauncherApp {
                                     ui.separator();
                                 }
                                 for warning in &self.mods_warnings {
+                                    ui.label(
+                                        egui::RichText::new(format!("Warning: {warning}"))
+                                            .small()
+                                            .color(egui::Color32::from_rgb(255, 180, 80)),
+                                    );
+                                }
+                                ui.separator();
+                                ui.heading("Farming Simulator mods");
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Inspection only: these mods cannot be played in MTT yet.",
+                                    )
+                                    .small()
+                                    .weak(),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} detected · {}",
+                                        self.fs_mods.len(),
+                                        if self.fs_mods_directory.is_empty() {
+                                            "FS mods directory unavailable"
+                                        } else {
+                                            &self.fs_mods_directory
+                                        }
+                                    ))
+                                    .small()
+                                    .weak()
+                                    .monospace(),
+                                );
+                                for fs_mod in &self.fs_mods {
+                                    let mut kinds = Vec::new();
+                                    if fs_mod.has_vehicle {
+                                        kinds.push("Vehicle");
+                                    }
+                                    if fs_mod.has_scripts {
+                                        kinds.push("Script");
+                                    }
+                                    if kinds.is_empty() {
+                                        kinds.push("Unclassified");
+                                    }
+                                    ui.label(egui::RichText::new(&fs_mod.title).strong());
+                                    ui.label(format!(
+                                        "{} · version {} · by {} · {}",
+                                        fs_mod.id,
+                                        if fs_mod.version.is_empty() { "Unknown" } else { &fs_mod.version },
+                                        if fs_mod.author.is_empty() { "Unknown" } else { &fs_mod.author },
+                                        kinds.join(", ")
+                                    ));
+                                    ui.separator();
+                                }
+                                for warning in &self.fs_mods_warnings {
                                     ui.label(
                                         egui::RichText::new(format!("Warning: {warning}"))
                                             .small()

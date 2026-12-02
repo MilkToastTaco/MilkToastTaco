@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use zip::ZipArchive;
 
 pub mod mml;
+pub mod non_native;
 
 const MOD_MANIFEST: &str = "moddata.xml";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -54,6 +55,10 @@ pub struct InstalledMod {
 /// On Windows, this uses `%APPDATA%` (Roaming), falling back to the standard
 /// Roaming path under `%USERPROFILE%` when the variable is unavailable.
 pub fn mods_dir() -> io::Result<PathBuf> {
+    Ok(user_data_dir()?.join("mods"))
+}
+
+fn user_data_dir() -> io::Result<PathBuf> {
     #[cfg(windows)]
     let data_root = std::env::var_os("APPDATA").map(PathBuf::from).or_else(|| {
         std::env::var_os("USERPROFILE")
@@ -71,7 +76,7 @@ pub fn mods_dir() -> io::Result<PathBuf> {
         });
 
     data_root
-        .map(|root| root.join("MilkToastTaco").join("mods"))
+        .map(|root| root.join("MilkToastTaco"))
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
