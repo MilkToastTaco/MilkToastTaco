@@ -33,6 +33,12 @@ and skipped without preventing other mods from being discovered.
 This is discovery only. It does not yet activate mods, merge their assets or
 data, run MML scripts, validate compatibility, or manage per-mod enable state.
 
+Game3D also reads vehicle definition packages from the `vehicles/` directory
+of recognized folder mods at startup. The directory uses the same
+`<vehicle>/vehicledata.xml` package layout as `data/vehicles3d/`. ZIP mods are
+still inspected in place and are not unpacked for vehicle discovery. See
+[Game3D vehicle definitions](vehicle_definitions_3d.md) for the package schema.
+
 ## Farming Simulator mod inventory
 
 Farming Simulator packages have a separate inventory. Their source folders and

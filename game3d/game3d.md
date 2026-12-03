@@ -203,12 +203,14 @@
   acceleration, gravity/landing, look angles, bounds, turning with wrap,
   camera damping) is pure + tested.
 - Data-driven vehicle definitions (`src/vehicle_definitions/`) load typed
-  specs from `data/vehicles3d/<vehicle>/vehicledata.xml`, including price,
-  seats, registration, and globally reusable parts. Engine parts store
-  physical specifications rather than computed power or torque. This catalog
-  is separate from the playable test vehicles below and is not yet connected
-  to gameplay. Optional asset, sound, and script folders are recorded but not
-  loaded or executed; see `docs/vehicle_definitions_3d.md`.
+  specs from `data/vehicles3d/<vehicle>/vehicledata.xml` and recognized
+  folder mods' `vehicles/<vehicle>/vehicledata.xml`, including price, seats,
+  registration, and globally reusable parts. The catalog is loaded at startup
+  and built-in definitions take precedence over duplicate mod IDs. Engine
+  parts store physical specifications rather than computed power or torque.
+  This catalog is separate from the playable test vehicles below and is not
+  yet connected to gameplay. Optional asset, sound, and script folders are
+  recorded but not loaded or executed; see `docs/vehicle_definitions_3d.md`.
 - Vehicle (`src/vehicle.rs`): the low-poly kei truck is available from the
   `V` Vehicles menu in new worlds. Entering hides the
   walker and eases the camera behind the car;

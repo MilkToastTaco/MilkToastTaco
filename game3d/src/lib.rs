@@ -36,6 +36,7 @@ use save_system::SaveSystemPlugin;
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
 use vehicle::VehiclePlugin;
+use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
 use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
@@ -266,6 +267,7 @@ pub fn run() {
                 }),
         )
         .add_plugins(PhysicsPlugins::default())
+        .add_plugins(VehicleDefinitionsPlugin)
         // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
         // build(), before terrain/player startup systems run.
         .add_plugins((

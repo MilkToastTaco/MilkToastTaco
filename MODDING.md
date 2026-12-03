@@ -10,6 +10,7 @@ loads that package's content or runs its scripts.
 | Area | Current status |
 | --- | --- |
 | Local MTT mod discovery | Implemented as a metadata-only inventory in the launcher. |
+| Game3D vehicle packages | Built-in and recognized folder-mod definitions load at startup; spawning and asset integration are still future work. |
 | MML language runtime | Implemented as a standalone, engine-independent prototype; not connected to the game. |
 | Modding Toolkit (MMT) | A usable desktop editor prototype with a deliberately limited visual MML subset. |
 | Plugin browser and state | Launcher-side metadata, dependency reporting, and saved enable/disable flags; plugin code is not loaded. |
@@ -28,11 +29,15 @@ my_mod/
     assets/
     data/
     scripts/
+    vehicles/
 ```
 
-Only the manifest is currently consumed by local MTT mod discovery. The
-`assets/` and `data/` folders are created for a mod project but are not merged
-into the game, and the launcher does not activate a mod.
+Only the manifest is consumed by local MTT mod discovery. Game3D also reads
+vehicle definitions from `vehicles/` in recognized, unpacked folder mods at
+startup; see [Game3D vehicle definitions](docs/vehicle_definitions_3d.md).
+The `assets/` and `data/` folders are created for a mod project but are not
+merged into the game, and the launcher does not activate a mod. ZIP mods are
+not unpacked for vehicle definition discovery.
 
 The manifest can use attributes on the root element or direct child elements.
 For example:
@@ -177,8 +182,8 @@ The startup screen can open an individual `.mml` file, open a mod folder, or
 create a new mod. Creating a mod asks for a name, author, and version, with
 optional description, required MTT version, release date, and licence. It
 generates the folder and ID from the name, escapes the values for XML, and
-creates `moddata.xml` plus `assets/`, `data/`, and `scripts/` under the user's
-MTT mods folder. It refuses to overwrite an existing folder.
+creates `moddata.xml` plus `assets/`, `data/`, `scripts/`, and `vehicles/`
+under the user's MTT mods folder. It refuses to overwrite an existing folder.
 
 When a mod folder is open, Project Explorer lists its files and folders and
 lets the user open detected MML scripts or create a new script in `scripts/`.

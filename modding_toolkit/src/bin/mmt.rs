@@ -2109,7 +2109,7 @@ fn create_mod_project(mods_root: &Path, draft: &NewModDraft) -> Result<PathBuf, 
     })?;
 
     let create_contents = || -> Result<(), String> {
-        for directory in ["assets", "data", "scripts"] {
+        for directory in ["assets", "data", "scripts", "vehicles"] {
             fs::create_dir(project_root.join(directory)).map_err(|error| {
                 format!("Could not create the mod's '{directory}' folder: {error}")
             })?;
@@ -2780,7 +2780,7 @@ mod tests {
 
         let project_root = create_mod_project(&mods_root.0, &draft).unwrap();
         assert_eq!(project_root.file_name().unwrap(), "cozy_useful");
-        for directory in ["assets", "data", "scripts"] {
+        for directory in ["assets", "data", "scripts", "vehicles"] {
             assert!(project_root.join(directory).is_dir());
         }
         let manifest = fs::read_to_string(project_root.join("moddata.xml")).unwrap();

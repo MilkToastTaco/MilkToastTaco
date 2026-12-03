@@ -8,8 +8,9 @@ physics, load assets, or execute scripts.
 
 ## Vehicle packages
 
-Each vehicle is an immediate child folder of `data/vehicles3d/` and needs a
-`vehicledata.xml` file to be considered:
+Each vehicle is an immediate child folder of the built-in
+`data/vehicles3d/` directory or an installed folder mod's `vehicles/`
+directory. It needs a `vehicledata.xml` file to be considered:
 
 ```text
 data/vehicles3d/
@@ -23,17 +24,33 @@ data/vehicles3d/
     vehicledata.xml
 ```
 
-Folders without `vehicledata.xml` and loose files at the root are ignored.
+An installed folder mod can use the same package layout:
+
+```text
+my_mod/
+  moddata.xml
+  vehicles/
+    custom_van/
+      vehicledata.xml
+```
+
+The game scans the built-in directory and recognized installed folder mods at
+startup. A mod must have a valid `moddata.xml` manifest and be a folder mod;
+vehicle definitions inside ZIP mods are not read. Folders without
+`vehicledata.xml` and loose files at the root are ignored.
 The existing root-level `starter.xml` remains the configuration for the
 original Kei Truck and is not read by this catalog. Each descriptor is limited
 to 1 MiB. Part XML files have the same size limit. A bad package or part is
 reported as a warning and skipped without blocking other valid entries.
 
 Call `vehicle_definitions::discover_vehicle_catalog()` to find the repository
-data folder and load all packages, or `load_vehicle_catalog(path)` to supply a
-specific directory. The returned catalog contains valid `VehicleDefinition`
-values plus warnings. `parse_vehicle_data(xml, vehicle_folder)` is available
-for validating a single descriptor.
+data folder and load built-in and mod folder packages, or
+`load_vehicle_catalog(path)` to supply one specific directory. The returned
+`VehicleCatalog` is also inserted as a Game3D resource when the game starts.
+Built-in definitions are loaded first; duplicate vehicle IDs from mods are
+skipped with a warning, preserving the existing first-definition-wins rule.
+`parse_vehicle_data(xml, vehicle_folder)` is available for validating a
+single descriptor.
 
 ## Descriptor format
 

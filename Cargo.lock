@@ -5146,6 +5146,7 @@ dependencies = [
  "bevy_egui",
  "mtt_game",
  "mtt_logging",
+ "mtt_modding",
  "ron",
  "roxmltree",
  "serde",

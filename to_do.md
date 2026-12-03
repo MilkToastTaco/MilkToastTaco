@@ -73,7 +73,7 @@
 
 
 ## 3D related:
-- [ ] Connect the separate Game3D vehicle-definition catalogue to gameplay, asset loading, physics and MML script hooks when the modular vehicle runtime is ready. Vehicle packages now support purchase prices and globally reusable parts, including package-to-package references and graceful warnings for missing dependencies.
+- [ ] Connect the separate Game3D vehicle-definition catalogue to gameplay, asset loading, physics and MML script hooks when the modular vehicle runtime is ready. Built-in and recognized folder-mod packages now load into the catalog at startup; packages support purchase prices and globally reusable parts, including package-to-package references and graceful warnings for missing dependencies.
 - [x] Add Volumetric editing (Via the world editor) + Volumetric persistance (Save and load actual density fields instead of converting back into height grids.) — done: the map editor has 3D Add/Carve brushes and persists canonical density fields; legacy heightmaps remain loadable, with a projected CSV kept for compatibility.
 - [x] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.
 - [x] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.)

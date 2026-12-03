@@ -1,4 +1,5 @@
 use super::model::*;
+use bevy::prelude::Resource;
 use roxmltree::Node;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_VEHICLE_DATA_BYTES: u64 = 1024 * 1024;
 
 /// A best-effort collection of valid vehicle definitions and loader warnings.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct VehicleCatalog {
     pub vehicles: Vec<VehicleDefinition>,
     /// Parts are indexed by globally unique IDs so vehicles can share them.
@@ -62,9 +63,19 @@ pub fn find_vehicles3d_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("data").join("vehicles3d"))
 }
 
-/// Find the data directory and load its vehicle packages without starting gameplay.
+/// Load built-in vehicle packages and recognized folder mods without starting gameplay.
 pub fn discover_vehicle_catalog() -> VehicleCatalog {
-    load_vehicle_catalog(&find_vehicles3d_dir())
+    let data_root = find_vehicles3d_dir();
+    match mtt_modding::mods_dir() {
+        Ok(mods_root) => load_vehicle_catalog_with_mods(&data_root, &mods_root),
+        Err(error) => {
+            let mut catalog = load_vehicle_catalog(&data_root);
+            catalog.warnings.push(format!(
+                "Could not locate the user mods directory; mod vehicles were not scanned: {error}"
+            ));
+            catalog
+        }
+    }
 }
 
 /// Load vehicle folders and their globally addressable parts.
@@ -72,91 +83,133 @@ pub fn discover_vehicle_catalog() -> VehicleCatalog {
 /// Other files and folders without that descriptor are ignored. Invalid vehicle
 /// entries or parts produce warnings and do not prevent other definitions from loading.
 pub fn load_vehicle_catalog(root: &Path) -> VehicleCatalog {
-    let mut catalog = VehicleCatalog::default();
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) => {
-            catalog.warnings.push(format!(
-                "Could not scan vehicle data directory '{}': {error}",
-                root.display()
-            ));
-            return catalog;
-        }
-    };
+    load_vehicle_catalog_from_roots(&[root.to_path_buf()])
+}
 
-    let mut vehicle_directories = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry) => match entry.file_type() {
-                Ok(file_type) if file_type.is_dir() => vehicle_directories.push(entry.path()),
-                Ok(_) => {}
-                Err(error) => catalog.warnings.push(format!(
-                    "Could not inspect vehicle package entry '{}': {error}",
-                    entry.path().display()
-                )),
-            },
-            Err(error) => catalog.warnings.push(format!(
-                "Could not read an entry in '{}': {error}",
-                root.display()
+fn load_vehicle_catalog_with_mods(data_root: &Path, mods_root: &Path) -> VehicleCatalog {
+    let (mods, mod_warnings) = mtt_modding::scan_mods(mods_root);
+    let mut roots = vec![data_root.to_path_buf()];
+    let mut warnings = mod_warnings
+        .into_iter()
+        .map(|warning| format!("Mod discovery: {warning}"))
+        .collect::<Vec<_>>();
+
+    for installed_mod in mods {
+        if installed_mod.source != mtt_modding::ModInstallSource::Folder {
+            continue;
+        }
+        let vehicles_directory = installed_mod.location.join("vehicles");
+        match fs::symlink_metadata(&vehicles_directory) {
+            Ok(metadata) if metadata.file_type().is_dir() => roots.push(vehicles_directory),
+            Ok(metadata) if metadata.file_type().is_symlink() => warnings.push(format!(
+                "Mod '{}' vehicles folder is a symbolic link; skipped.",
+                installed_mod.manifest.name
+            )),
+            Ok(_) => warnings.push(format!(
+                "Mod '{}' vehicles path is not a directory; skipped.",
+                installed_mod.manifest.name
+            )),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => warnings.push(format!(
+                "Could not inspect the vehicles folder for mod '{}': {error}",
+                installed_mod.manifest.name
             )),
         }
     }
-    vehicle_directories.sort();
 
+    let mut catalog = load_vehicle_catalog_from_roots(&roots);
+    catalog.warnings.extend(warnings);
+    catalog
+}
+
+fn load_vehicle_catalog_from_roots(roots: &[PathBuf]) -> VehicleCatalog {
+    let mut catalog = VehicleCatalog::default();
     let mut loaded_ids = BTreeSet::new();
-    for directory in vehicle_directories {
-        let data_file = directory.join("vehicledata.xml");
-        let metadata = match fs::symlink_metadata(&data_file) {
-            Ok(metadata) if metadata.file_type().is_file() => metadata,
-            Ok(_) => {
-                catalog.warnings.push(format!(
-                    "Vehicle descriptor '{}' is not a regular file; skipped.",
-                    data_file.display()
-                ));
-                continue;
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+    for root in roots {
+        let entries = match fs::read_dir(root) {
+            Ok(entries) => entries,
             Err(error) => {
                 catalog.warnings.push(format!(
-                    "Could not inspect vehicle descriptor '{}': {error}",
-                    data_file.display()
+                    "Could not scan vehicle data directory '{}': {error}",
+                    root.display()
                 ));
                 continue;
             }
         };
-        let xml = match read_limited_xml(&data_file, &metadata) {
-            Ok(xml) => xml,
-            Err(error) => {
-                catalog.warnings.push(format!(
-                    "Vehicle descriptor '{}' skipped: {error}",
-                    data_file.display()
-                ));
-                continue;
+
+        let mut vehicle_directories = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(entry) => match entry.file_type() {
+                    Ok(file_type) if file_type.is_dir() => vehicle_directories.push(entry.path()),
+                    Ok(_) => {}
+                    Err(error) => catalog.warnings.push(format!(
+                        "Could not inspect vehicle package entry '{}': {error}",
+                        entry.path().display()
+                    )),
+                },
+                Err(error) => catalog.warnings.push(format!(
+                    "Could not read an entry in '{}': {error}",
+                    root.display()
+                )),
             }
-        };
-        match parse_vehicle_data(&xml, &directory) {
-            Ok((vehicle, warnings)) => {
-                catalog.warnings.extend(
-                    warnings
-                        .into_iter()
-                        .map(|warning| format!("{}: {warning}", directory.display())),
-                );
-                if !loaded_ids.insert(vehicle.id.clone()) {
+        }
+        vehicle_directories.sort();
+
+        for directory in vehicle_directories {
+            let data_file = directory.join("vehicledata.xml");
+            let metadata = match fs::symlink_metadata(&data_file) {
+                Ok(metadata) if metadata.file_type().is_file() => metadata,
+                Ok(_) => {
                     catalog.warnings.push(format!(
-                        "Duplicate vehicle id '{}' in '{}'; skipped.",
-                        vehicle.id,
-                        directory.display()
+                        "Vehicle descriptor '{}' is not a regular file; skipped.",
+                        data_file.display()
                     ));
                     continue;
                 }
-                let vehicle_id = vehicle.id.clone();
-                catalog.vehicles.push(vehicle);
-                load_vehicle_parts(&directory, &vehicle_id, &mut catalog);
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => {
+                    catalog.warnings.push(format!(
+                        "Could not inspect vehicle descriptor '{}': {error}",
+                        data_file.display()
+                    ));
+                    continue;
+                }
+            };
+            let xml = match read_limited_xml(&data_file, &metadata) {
+                Ok(xml) => xml,
+                Err(error) => {
+                    catalog.warnings.push(format!(
+                        "Vehicle descriptor '{}' skipped: {error}",
+                        data_file.display()
+                    ));
+                    continue;
+                }
+            };
+            match parse_vehicle_data(&xml, &directory) {
+                Ok((vehicle, warnings)) => {
+                    catalog.warnings.extend(
+                        warnings
+                            .into_iter()
+                            .map(|warning| format!("{}: {warning}", directory.display())),
+                    );
+                    if !loaded_ids.insert(vehicle.id.clone()) {
+                        catalog.warnings.push(format!(
+                            "Duplicate vehicle id '{}' in '{}'; skipped.",
+                            vehicle.id,
+                            directory.display()
+                        ));
+                        continue;
+                    }
+                    let vehicle_id = vehicle.id.clone();
+                    catalog.vehicles.push(vehicle);
+                    load_vehicle_parts(&directory, &vehicle_id, &mut catalog);
+                }
+                Err(error) => catalog.warnings.push(format!(
+                    "Vehicle package '{}' skipped: {error}",
+                    directory.display()
+                )),
             }
-            Err(error) => catalog.warnings.push(format!(
-                "Vehicle package '{}' skipped: {error}",
-                directory.display()
-            )),
         }
     }
 
@@ -1069,6 +1122,75 @@ mod tests {
             "utility_pickup"
         );
         assert!(!suv.package.root.join("parts").exists());
+    }
+
+    #[test]
+    fn loads_built_in_and_recognized_folder_mod_vehicles_with_builtin_precedence() {
+        let data_root = TempDirectory::new();
+        let mods_root = TempDirectory::new();
+        let built_in = data_root.0.join("built_in");
+        fs::create_dir(&built_in).expect("built-in vehicle package");
+        fs::write(
+            built_in.join("vehicledata.xml"),
+            sample_vehicle("shared_vehicle").replace("Test Truck", "Built-in Vehicle"),
+        )
+        .expect("built-in vehicle descriptor");
+
+        let mod_root = mods_root.0.join("sample_mod");
+        let mod_vehicles = mod_root.join("vehicles");
+        let mod_package = mod_vehicles.join("mod_vehicle");
+        fs::create_dir_all(&mod_package).expect("mod vehicle package");
+        fs::write(
+            mod_root.join("moddata.xml"),
+            "<moddata><id>sample_mod</id><name>Sample Mod</name></moddata>",
+        )
+        .expect("valid mod manifest");
+        fs::write(
+            mod_package.join("vehicledata.xml"),
+            sample_vehicle("mod_vehicle"),
+        )
+        .expect("mod vehicle descriptor");
+        let duplicate = mod_vehicles.join("duplicate");
+        fs::create_dir(&duplicate).expect("duplicate vehicle package");
+        fs::write(
+            duplicate.join("vehicledata.xml"),
+            sample_vehicle("shared_vehicle").replace("Test Truck", "Mod Override"),
+        )
+        .expect("duplicate mod descriptor");
+
+        let unrecognized_mod = mods_root.0.join("unrecognized_mod");
+        let unrecognized_vehicle = unrecognized_mod.join("vehicles").join("ignored_vehicle");
+        fs::create_dir_all(&unrecognized_vehicle).expect("unrecognized mod vehicle package");
+        fs::write(
+            unrecognized_vehicle.join("vehicledata.xml"),
+            sample_vehicle("ignored_vehicle"),
+        )
+        .expect("unrecognized vehicle descriptor");
+
+        let catalog = load_vehicle_catalog_with_mods(&data_root.0, &mods_root.0);
+
+        assert_eq!(
+            catalog
+                .vehicles
+                .iter()
+                .map(|vehicle| vehicle.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["mod_vehicle", "shared_vehicle"]
+        );
+        let built_in_vehicle = catalog
+            .vehicles
+            .iter()
+            .find(|vehicle| vehicle.id == "shared_vehicle")
+            .expect("built-in vehicle retained");
+        assert_eq!(built_in_vehicle.name, "Built-in Vehicle");
+        assert!(catalog
+            .warnings
+            .iter()
+            .any(|warning| { warning.contains("Duplicate vehicle id 'shared_vehicle'") }));
+        assert!(!catalog
+            .vehicles
+            .iter()
+            .any(|vehicle| vehicle.id == "ignored_vehicle"));
     }
 
     #[test]
