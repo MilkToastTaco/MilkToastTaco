@@ -480,8 +480,8 @@ impl LauncherApp {
         self.patch_notes_error = error.unwrap_or_default();
     }
 
-    /// Open the standalone MML editor, building it through Cargo if needed.
-    fn launch_modding_toolkit(&mut self) {
+    /// Open the editor or converter, building the toolkit through Cargo if needed.
+    fn launch_modding_toolkit(&mut self, open_converter: bool) {
         let root = game_root();
         let toolkit_binary = find_modding_toolkit_binary(&root);
         let mut command = if let Some(executable) = toolkit_binary.as_ref() {
@@ -500,13 +500,22 @@ impl LauncherApp {
                 .arg("run")
                 .arg("--manifest-path")
                 .arg(manifest)
-                .args(["-p", "mtt_modding_toolkit", "--bin", "mmt"]);
+                .args(["-p", "mtt_modding_toolkit", "--bin", "mmt", "--"]);
             command
         };
+        if open_converter {
+            command.arg("--fs-converter");
+        }
         command.current_dir(&root);
         prepare_child_process(&mut command);
         match command.spawn() {
-            Ok(_) => self.status_message = "Modding Toolkit launched.".to_string(),
+            Ok(_) => {
+                self.status_message = if open_converter {
+                    "MTT Mod Converter launched.".to_string()
+                } else {
+                    "Mod Editor launched.".to_string()
+                };
+            }
             Err(error) => {
                 let program = toolkit_binary
                     .as_deref()
@@ -3012,6 +3021,9 @@ impl eframe::App for LauncherApp {
                             if ui.button("Open Mods Folder").clicked() {
                                 self.open_mods_folder();
                             }
+                            if ui.button("Convert an FS22 Mod").clicked() {
+                                self.launch_modding_toolkit(true);
+                            }
                             ui.label(
                                 egui::RichText::new(format!(
                                     "{} installed · {}",
@@ -3103,10 +3115,10 @@ impl eframe::App for LauncherApp {
                                     );
                                 }
                                 ui.separator();
-                                ui.heading("Farming Simulator mods");
+                                ui.heading("Farming Simulator mod inventory");
                                 ui.label(
                                     egui::RichText::new(
-                                        "Metadata is prepared for future MTT support; these mods cannot be played yet.",
+                                        "These entries are read-only and are not loaded or converted automatically. Use the Modding Toolkit to prepare an FS22 mod; FS25 conversion is work in progress.",
                                     )
                                     .small()
                                     .weak(),
@@ -3243,18 +3255,28 @@ impl eframe::App for LauncherApp {
                         ActiveView::Tools => {
                             ui.heading("Tools");
                             ui.separator();
-                            ui.label("Create and edit MTT mod scripts.");
+                            ui.label("Edit MML scripts or prepare Farming Simulator mods.");
                             ui.add_space(8.0);
                             if ui
                                 .add_sized(
-                                    [260.0, 72.0],
+                                    [260.0, 64.0],
+                                    egui::Button::new("Mod Editor\nOpen or create an MML project"),
+                                )
+                                .clicked()
+                            {
+                                self.launch_modding_toolkit(false);
+                            }
+                            ui.add_space(8.0);
+                            if ui
+                                .add_sized(
+                                    [260.0, 64.0],
                                     egui::Button::new(
-                                        "Modding Toolkit\nCreate and edit MML scripts",
+                                        "MTT Mod Converter\nConvert an FS22 mod folder or ZIP",
                                     ),
                                 )
                                 .clicked()
                             {
-                                self.launch_modding_toolkit();
+                                self.launch_modding_toolkit(true);
                             }
                         }
                         ActiveView::Options => {

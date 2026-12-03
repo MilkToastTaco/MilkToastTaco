@@ -2,8 +2,8 @@
 
 The first MMT editor prototype is a standalone desktop window in the
 `mtt_modding_toolkit` package, separate from the modding framework. From the
-launcher, choose **Tools > Modding Toolkit**. From the repository root, you
-can also start it with:
+launcher, choose **Tools > Mod Editor** to open the normal startup screen.
+From the repository root, you can also start it with:
 
 ```text
 cargo run -p mtt_modding_toolkit --bin mmt

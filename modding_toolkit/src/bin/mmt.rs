@@ -1,6 +1,7 @@
 //! Standalone visual MML editor prototype.
 
 use eframe::egui;
+use mtt_modding_toolkit::fs_converter::{convert_fs22, ConversionReport, SourceGame};
 use mtt_modding_toolkit::mml::{
     generate_mml, parse_mml, starter_graph, Connection, MmlGraph, NodeDefinition, NodeLibrary,
     NodePosition, PinDefinition, PinDirection, PinType, NODE_DEFINITIONS_XML,
@@ -9,6 +10,9 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::thread;
+use std::time::Duration;
 
 const NODE_WIDTH: f32 = 230.0;
 const NODE_HEADER: f32 = 38.0;
@@ -17,8 +21,41 @@ const GRAPH_HISTORY_LIMIT: usize = 100;
 const MAX_PROJECT_ENTRIES: usize = 5000;
 const MAX_PROJECT_DEPTH: usize = 24;
 
+fn converter_log_color(line: &str) -> Option<egui::Color32> {
+    let color = if line.starts_with("ERROR:") || line.starts_with("Conversion failed:") {
+        egui::Color32::from_rgb(245, 105, 105)
+    } else if line.starts_with("WARNING:")
+        || line.starts_with("FS25 conversion is work in progress.")
+    {
+        egui::Color32::from_rgb(255, 170, 70)
+    } else if line.starts_with("Scanned:") {
+        egui::Color32::from_rgb(100, 170, 255)
+    } else if line.starts_with("Checked") {
+        egui::Color32::from_rgb(80, 201, 190)
+    } else if line.starts_with("Copied unchanged:")
+        || line.starts_with("Installed converted mod at")
+        || line.starts_with("Conversion finished:")
+    {
+        egui::Color32::from_rgb(130, 200, 130)
+    } else if line.starts_with("Output folder:") {
+        egui::Color32::from_rgb(180, 180, 195)
+    } else if line.starts_with("Starting FS22 conversion") {
+        egui::Color32::from_rgb(190, 150, 240)
+    } else {
+        return None;
+    };
+    Some(color)
+}
+
 fn main() -> eframe::Result<()> {
-    let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let open_converter = args
+        .iter()
+        .any(|argument| argument.to_string_lossy() == "--fs-converter");
+    let initial_path = args
+        .into_iter()
+        .find(|argument| argument.to_string_lossy() != "--fs-converter")
+        .map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
@@ -29,8 +66,20 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Milk Toast Taco Modding Toolkit",
         options,
-        Box::new(move |_cc| Box::new(MmtApp::new(initial_path))),
+        Box::new(move |_cc| Box::new(MmtApp::new_with_page(initial_path, open_converter))),
     )
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ToolkitPage {
+    #[default]
+    MmlEditor,
+    FsConverter,
+}
+
+enum ConverterMessage {
+    Log(String),
+    Finished(ConversionReport),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -135,6 +184,7 @@ enum CanvasHit {
 }
 
 struct MmtApp {
+    active_page: ToolkitPage,
     library: Option<NodeLibrary>,
     graph: MmlGraph,
     selected_node: Option<u64>,
@@ -158,10 +208,21 @@ struct MmtApp {
     save_blocked: bool,
     status: String,
     source_preview: String,
+    converter_source: String,
+    converter_game: SourceGame,
+    converter_log: Vec<String>,
+    converter_receiver: Option<Receiver<ConverterMessage>>,
+    converter_running: bool,
+    converter_report: Option<ConversionReport>,
 }
 
 impl MmtApp {
+    #[cfg(test)]
     fn new(initial_path: Option<PathBuf>) -> Self {
+        Self::new_with_page(initial_path, false)
+    }
+
+    fn new_with_page(initial_path: Option<PathBuf>, open_converter: bool) -> Self {
         let (library, graph, mut status) = match NodeLibrary::from_xml(NODE_DEFINITIONS_XML) {
             Ok(library) => match starter_graph(&library) {
                 Ok(graph) => (Some(library), graph, "Sample graph ready.".to_string()),
@@ -170,6 +231,11 @@ impl MmtApp {
             Err(error) => (None, MmlGraph::default(), error),
         };
         let mut app = Self {
+            active_page: if open_converter {
+                ToolkitPage::FsConverter
+            } else {
+                ToolkitPage::MmlEditor
+            },
             library,
             graph,
             selected_node: None,
@@ -180,7 +246,7 @@ impl MmtApp {
             history: GraphHistory::default(),
             node_search: String::new(),
             file_path: String::new(),
-            show_welcome: initial_path.is_none(),
+            show_welcome: initial_path.is_none() && !open_converter,
             project_root: None,
             project_entries: Vec::new(),
             new_script_dialog_open: false,
@@ -196,6 +262,12 @@ impl MmtApp {
             save_blocked: false,
             status: std::mem::take(&mut status),
             source_preview: String::new(),
+            converter_source: String::new(),
+            converter_game: SourceGame::Fs22,
+            converter_log: Vec::new(),
+            converter_receiver: None,
+            converter_running: false,
+            converter_report: None,
         };
         if let Some(path) = initial_path {
             if path.is_dir() {
@@ -212,6 +284,7 @@ impl MmtApp {
         let mut open_mod = false;
         let mut new_graph = false;
         let mut new_mod = false;
+        let mut open_converter = false;
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(70.0);
@@ -234,6 +307,13 @@ impl MmtApp {
                     .add_sized([280.0, 40.0], egui::Button::new("Create new Mod"))
                     .clicked();
                 ui.add_space(8.0);
+                open_converter = ui
+                    .add_sized(
+                        [280.0, 40.0],
+                        egui::Button::new("Convert a Farming Simulator Mod"),
+                    )
+                    .clicked();
+                ui.add_space(8.0);
                 new_graph = ui.button("Start with a blank graph").clicked();
                 ui.add_space(20.0);
                 ui.label(&self.status);
@@ -248,6 +328,10 @@ impl MmtApp {
         if new_mod {
             self.begin_new_mod_dialog();
         }
+        if open_converter {
+            self.show_welcome = false;
+            self.active_page = ToolkitPage::FsConverter;
+        }
         if new_graph {
             self.show_welcome = false;
             self.graph = MmlGraph::default();
@@ -256,6 +340,218 @@ impl MmtApp {
             self.status = "New graph. Add an event node to begin.".to_string();
         }
         self.show_new_mod_dialog(ctx);
+    }
+
+    fn choose_fs_mod_folder(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Choose an extracted Farming Simulator mod folder")
+            .pick_folder()
+        {
+            self.converter_source = path.display().to_string();
+            self.converter_report = None;
+        }
+    }
+
+    fn choose_fs_mod_zip(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Choose a Farming Simulator mod ZIP")
+            .add_filter("Farming Simulator mod archives", &["zip"])
+            .pick_file()
+        {
+            self.converter_source = path.display().to_string();
+            self.converter_report = None;
+        }
+    }
+
+    fn start_fs_conversion(&mut self) {
+        if self.converter_game != SourceGame::Fs22 {
+            self.converter_log
+                .push("FS25 conversion is work in progress.".to_string());
+            return;
+        }
+        let source = self.converter_source.trim();
+        if source.is_empty() {
+            self.converter_log
+                .push("ERROR: Choose an FS22 mod folder or ZIP first.".to_string());
+            return;
+        }
+        let source = PathBuf::from(source);
+        let mods_root = match mtt_modding::mods_dir() {
+            Ok(directory) => directory,
+            Err(error) => {
+                self.converter_log
+                    .push(format!("ERROR: Cannot find the MTT mods folder: {error}"));
+                return;
+            }
+        };
+
+        self.converter_log.clear();
+        self.converter_report = None;
+        self.converter_log
+            .push(format!("Output folder: {}", mods_root.display()));
+        let (sender, receiver) = mpsc::channel();
+        self.converter_receiver = Some(receiver);
+        self.converter_running = true;
+        let worker = thread::Builder::new()
+            .name("mtt-fs22-converter".to_string())
+            .spawn(move || {
+                let report = convert_fs22(&source, &mods_root, |line| {
+                    let _ = sender.send(ConverterMessage::Log(line));
+                });
+                let _ = sender.send(ConverterMessage::Finished(report));
+            });
+        if let Err(error) = worker {
+            self.converter_running = false;
+            self.converter_receiver = None;
+            self.converter_log
+                .push(format!("ERROR: Could not start conversion: {error}"));
+        }
+    }
+
+    fn poll_fs_conversion(&mut self) {
+        let mut finished = false;
+        if let Some(receiver) = &self.converter_receiver {
+            // Drain in batches so a large package cannot monopolize one UI frame.
+            for _ in 0..2000 {
+                match receiver.try_recv() {
+                    Ok(ConverterMessage::Log(line)) => self.converter_log.push(line),
+                    Ok(ConverterMessage::Finished(report)) => {
+                        self.converter_report = Some(report);
+                        self.converter_running = false;
+                        finished = true;
+                        break;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        self.converter_log
+                            .push("ERROR: Conversion worker stopped unexpectedly.".to_string());
+                        self.converter_running = false;
+                        finished = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.converter_receiver = None;
+        }
+    }
+
+    fn show_fs_converter(&mut self, ctx: &egui::Context) {
+        let mut show_mml = false;
+        let mut choose_folder = false;
+        let mut choose_zip = false;
+        let mut start_conversion = false;
+        egui::TopBottomPanel::top("fs_converter_toolbar").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("MTT Modding Toolkit");
+                ui.separator();
+                ui.label("FS Mod Converter");
+                if ui.button("MML Editor").clicked() {
+                    show_mml = true;
+                }
+            });
+        });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("Convert a Farming Simulator Mod");
+            ui.label(
+                "The converter creates a native MTT mod folder, translates descriptor metadata, and preserves the original package files.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Source game:");
+                ui.selectable_value(
+                    &mut self.converter_game,
+                    SourceGame::Fs22,
+                    "Farming Simulator 22",
+                );
+                ui.selectable_value(
+                    &mut self.converter_game,
+                    SourceGame::Fs25,
+                    "Farming Simulator 25",
+                );
+            });
+            if self.converter_game == SourceGame::Fs25 {
+                ui.colored_label(
+                    egui::Color32::from_rgb(240, 190, 90),
+                    "FS25 conversion is work in progress. Choose FS22 to convert a mod.",
+                );
+            } else {
+                ui.label("FS22 is currently supported. FS25 is work in progress.");
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label("Selected mod:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.converter_source)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Choose an extracted mod folder or .zip"),
+                );
+            });
+            ui.horizontal(|ui| {
+                choose_folder = ui.button("Choose Folder").clicked();
+                choose_zip = ui.button("Choose ZIP").clicked();
+                let can_convert = !self.converter_running
+                    && self.converter_game == SourceGame::Fs22
+                    && !self.converter_source.trim().is_empty();
+                start_conversion = ui
+                    .add_enabled(can_convert, egui::Button::new("Convert to MTT Mod"))
+                    .clicked();
+            });
+            let mods_directory = mtt_modding::mods_dir()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|error| format!("Unavailable: {error}"));
+            ui.label(format!("Converted mods are installed in: {mods_directory}"));
+            ui.add_space(8.0);
+            if self.converter_running {
+                ui.label("Conversion is running; progress appears below.");
+            }
+            if let Some(report) = &self.converter_report {
+                let outcome = if report.success {
+                    "Conversion completed"
+                } else {
+                    "Conversion failed"
+                };
+                ui.heading(outcome);
+                ui.label(format!(
+                    "{} file(s) scanned · {} copied · {} warning(s) · {} error(s)",
+                    report.files_scanned, report.files_copied, report.warnings, report.errors
+                ));
+                if let Some(output) = &report.output_dir {
+                    ui.label(format!("Installed at: {}", output.display()));
+                }
+            }
+            ui.separator();
+            ui.label("Conversion activity");
+            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
+            let log_count = self.converter_log.len();
+            egui::ScrollArea::vertical()
+                .stick_to_bottom(true)
+                .auto_shrink([false, false])
+                .show_rows(ui, row_height, log_count, |ui, row_range| {
+                    for row in row_range {
+                        let line = &self.converter_log[row];
+                        let color =
+                            converter_log_color(line).unwrap_or_else(|| ui.visuals().text_color());
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(line).monospace().color(color))
+                                .wrap(false),
+                        );
+                    }
+                });
+        });
+        if choose_folder {
+            self.choose_fs_mod_folder();
+        }
+        if choose_zip {
+            self.choose_fs_mod_zip();
+        }
+        if start_conversion {
+            self.start_fs_conversion();
+        }
+        if show_mml {
+            self.active_page = ToolkitPage::MmlEditor;
+        }
     }
 
     fn open_script_file(&mut self, path: PathBuf) {
@@ -1109,6 +1405,14 @@ impl eframe::App for MmtApp {
             self.show_startup_screen(ctx);
             return;
         }
+        self.poll_fs_conversion();
+        if self.converter_running {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        if self.active_page == ToolkitPage::FsConverter {
+            self.show_fs_converter(ctx);
+            return;
+        }
         self.apply_history_shortcuts(ctx);
         if !ctx.wants_keyboard_input() && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.quick_add.take().is_some() {
@@ -1140,6 +1444,22 @@ impl eframe::App for MmtApp {
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("MTT Modding Toolkit");
+                ui.separator();
+                if ui
+                    .selectable_label(self.active_page == ToolkitPage::MmlEditor, "MML Editor")
+                    .clicked()
+                {
+                    self.active_page = ToolkitPage::MmlEditor;
+                }
+                if ui
+                    .selectable_label(
+                        self.active_page == ToolkitPage::FsConverter,
+                        "FS Mod Converter",
+                    )
+                    .clicked()
+                {
+                    self.active_page = ToolkitPage::FsConverter;
+                }
                 ui.separator();
                 open_file = ui.button("Open File").clicked();
                 open_mod = ui.button("Open Mod").clicked();
@@ -1913,6 +2233,33 @@ fn escape_xml_text(value: &str) -> String {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn converter_log_colors_operations_and_reserves_warm_colors_for_issues() {
+        let scanned = converter_log_color("Scanned: modDesc.xml.").unwrap();
+        let checked = converter_log_color("Checked path and size: modDesc.xml.").unwrap();
+        let copied = converter_log_color("Copied unchanged: modDesc.xml.").unwrap();
+        let warning = converter_log_color("WARNING: Unmapped sections were preserved.").unwrap();
+        let error = converter_log_color("ERROR: Invalid mod descriptor.").unwrap();
+
+        assert_ne!(scanned, checked);
+        assert_ne!(checked, copied);
+        assert_ne!(scanned, copied);
+        assert_eq!(warning, egui::Color32::from_rgb(255, 170, 70));
+        assert_eq!(error, egui::Color32::from_rgb(245, 105, 105));
+        assert_eq!(converter_log_color("Uncategorized progress."), None);
+    }
+
+    #[test]
+    fn editor_starts_with_welcome_menu_and_converter_opens_directly() {
+        let editor = MmtApp::new(None);
+        assert!(editor.show_welcome);
+        assert_eq!(editor.active_page, ToolkitPage::MmlEditor);
+
+        let converter = MmtApp::new_with_page(None, true);
+        assert!(!converter.show_welcome);
+        assert_eq!(converter.active_page, ToolkitPage::FsConverter);
+    }
 
     struct TempProject(PathBuf);
 

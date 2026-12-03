@@ -8,3 +8,4 @@ eframe = { workspace = true }
 roxmltree = { workspace = true }
 rfd = "0.14"
 mtt_modding = { path = "../modding" }
+zip = { version = "2", default-features = false, features = ["deflate"] }

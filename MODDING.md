@@ -13,7 +13,7 @@ loads that package's content or runs its scripts.
 | MML language runtime | Implemented as a standalone, engine-independent prototype; not connected to the game. |
 | Modding Toolkit (MMT) | A usable desktop editor prototype with a deliberately limited visual MML subset. |
 | Plugin browser and state | Launcher-side metadata, dependency reporting, and saved enable/disable flags; plugin code is not loaded. |
-| Farming Simulator packages | Separate metadata inventory and cached descriptor conversion; packages are not imported or playable. |
+| Farming Simulator packages | Separate read-only inventory plus a manual FS22-to-MTT package converter; vehicle/content definitions are not translated yet. |
 
 ## Local MTT mods
 
@@ -158,9 +158,10 @@ is explicitly a proposed reference, not a list of working runtime features.
 
 ## Modding Toolkit (MMT)
 
-MMT is a standalone desktop application in `modding_toolkit/`. Open it from
-the launcher's **Tools > Modding Toolkit** button, or run it from the
-repository root:
+MMT is a standalone desktop application in `modding_toolkit/`. Open the
+launcher’s **Tools > Mod Editor** button for the editor startup screen, or
+choose **MTT Mod Converter** there to open the FS converter directly. You can
+also run the editor from the repository root:
 
 ```text
 cargo run -p mtt_modding_toolkit --bin mmt
@@ -287,12 +288,17 @@ detection checks registered Lua files in selected descriptor sections. These
 are indicators, not compatibility guarantees. The current documentation
 records testing with FS22 packages and makes no FS25 compatibility claim.
 
-For each detected package, the scanner writes a converted MTT metadata
-manifest and an exact source-descriptor snapshot under the sibling
-`fs_moddata/` folder. It refreshes generated metadata if the source descriptor
-or expected converted output changes. This conversion is metadata-only:
-Farming Simulator assets and gameplay are not imported, activated, or playable,
-and Lua is never executed.
+The inventory scan does not convert packages or create an `fs_moddata/` cache.
+To prepare a mod, open **MTT Mod Converter** from the launcher, choose FS22
+and select an extracted folder or ZIP. The converter copies the package into
+MTT's per-user mods folder and creates a native `moddata.xml` with
+`<converted_from>fs22</converted_from>`. The progress panel reports files
+scanned, warnings and errors. FS25 conversion is work in progress.
+
+This first pass converts descriptor metadata only. Farming Simulator vehicle
+definitions, store items, assets and scripts are preserved but not translated
+into MTT content, and Lua is never executed. A converted package can appear in
+the native MTT mod inventory without its Farm Sim content working in game.
 
 ## Mod content and licensing
 
@@ -305,7 +311,8 @@ before distributing content.
 
 ## Related documentation
 
-- [Local mod discovery and Farming Simulator metadata](docs/mod_loader.md)
+- [Local mod discovery and Farming Simulator inventory](docs/mod_loader.md)
+- [FS22 mod conversion](docs/fs22_mod_conversion.md)
 - [MML parser and runtime](docs/mml_runtime.md)
 - [Modding Toolkit editor prototype](docs/mmt_editor.md)
 - [Launcher plugin metadata and UI](docs/plugins.md)
