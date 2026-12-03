@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle schema_version="1"
+         id="utility_pickup"
+         name="Utility Pickup"
+         category="pickup"
+         manufacturer="MTT"
+         model="Utility"
+         model_year="2026">
+    <description>A data-only example for the modular Game3D vehicle catalogue.</description>
+    <dimensions length_m="5.3" width_m="1.9" height_m="1.8"
+                wheelbase_m="3.1" ground_clearance_m="0.22" />
+    <mass curb_kg="2100" gross_vehicle_kg="3200" payload_kg="900" />
+    <engine type="inline_six"
+            fuel_type="diesel"
+            aspiration="turbocharged"
+            displacement_cc="3000"
+            cylinders="6"
+            power_kw="150"
+            torque_nm="500"
+            torque_rpm="1800"
+            max_rpm="4500" />
+    <transmission type="automatic" gears="8" reverse_gears="1" />
+    <drivetrain layout="4x4" differential="selectable_locking" />
+    <performance top_speed_kmh="180"
+                 acceleration_0_100_s="10.5"
+                 towing_capacity_kg="3000"
+                 payload_capacity_kg="900" />
+    <seats capacity="5">
+        <seat id="driver" role="driver" row="1" x_m="-0.35" y_m="0.8" z_m="0.6" />
+        <seat id="front_passenger" role="passenger" row="1" x_m="0.35" y_m="0.8" z_m="0.6" />
+    </seats>
+    <registration required="true"
+                  road_legal="true"
+                  license_class="B"
+                  inspection_required="true"
+                  insurance_required="true"
+                  emissions_standard="Euro 6" />
+    <extensions>
+        <extension id="example_future_module">
+            <property name="example_setting" value="ready_for_extension" />
+        </extension>
+    </extensions>
+</vehicle>

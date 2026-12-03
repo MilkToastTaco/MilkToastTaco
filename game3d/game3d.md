@@ -202,6 +202,12 @@
   camera-relative. All the math (wish dir, camera-relative steering,
   acceleration, gravity/landing, look angles, bounds, turning with wrap,
   camera damping) is pure + tested.
+- Data-driven vehicle definitions (`src/vehicle_definitions/`) load typed
+  specs from `data/vehicles3d/<vehicle>/vehicledata.xml`, including
+  powertrain, performance, seats, and registration requirements. This catalog
+  is separate from the playable test vehicles below and is not yet connected
+  to gameplay. Optional asset, sound, and script folders are recorded but not
+  loaded or executed; see `docs/vehicle_definitions_3d.md`.
 - Vehicle (`src/vehicle.rs`): the low-poly kei truck is available from the
   `V` Vehicles menu in new worlds. Entering hides the
   walker and eases the camera behind the car;

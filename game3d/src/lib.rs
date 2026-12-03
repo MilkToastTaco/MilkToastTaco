@@ -67,6 +67,7 @@ mod terrain_deformation;
 pub mod time_of_day;
 mod tire_tracks;
 pub mod vehicle;
+pub mod vehicle_definitions;
 mod vehicle_menu;
 pub mod wallet;
 pub mod world_chunks;
