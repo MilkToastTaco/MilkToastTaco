@@ -194,19 +194,49 @@ fn render_player_stats(mut contexts: EguiContexts, players: Query<&PlayerStats, 
                 .inner_margin(egui::Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_min_width(230.0);
-                    ui.heading("Player");
+                    ui.heading(egui::RichText::new("Player").color(egui::Color32::WHITE));
                     for stat in stats.iter() {
                         ui.horizontal(|ui| {
-                            ui.add_sized([58.0, 18.0], egui::Label::new(stat.label()).extend());
+                            ui.add_sized(
+                                [58.0, 18.0],
+                                egui::Label::new(
+                                    egui::RichText::new(stat.label()).color(egui::Color32::WHITE),
+                                )
+                                .extend(),
+                            );
                             ui.add(
                                 egui::ProgressBar::new(stat.normalized())
+                                    .fill(stat_bar_color(stat.id(), stat.normalized()))
                                     .desired_width(150.0)
-                                    .text(format!("{:.0}", stat.current())),
+                                    .text(
+                                        egui::RichText::new(format!("{:.0}", stat.current()))
+                                            .color(egui::Color32::WHITE),
+                                    ),
                             );
                         });
                     }
                 });
         });
+}
+
+fn stat_bar_color(id: &str, progress: f32) -> egui::Color32 {
+    match id {
+        "health" => egui::Color32::from_rgb(220, 65, 65),
+        "energy" => egui::Color32::from_rgb(65, 185, 90),
+        "hunger" => egui::Color32::from_rgb(224, 145, 55),
+        "thirst" => egui::Color32::from_rgb(70, 155, 220),
+        "temperature" => temperature_bar_color(progress),
+        _ => egui::Color32::from_rgb(160, 120, 220),
+    }
+}
+
+fn temperature_bar_color(progress: f32) -> egui::Color32 {
+    let heat = progress.clamp(0.0, 1.0);
+    egui::Color32::from_rgb(
+        (255.0 * heat).round() as u8,
+        (255.0 * (1.0 - heat)).round() as u8,
+        0,
+    )
 }
 
 pub(crate) fn save_state(world: &World) -> Result<Value, String> {
@@ -247,6 +277,30 @@ mod tests {
             ["hunger", "thirst", "energy", "health", "temperature"]
         );
         assert_eq!(stats.value("temperature"), Some(50.0));
+    }
+
+    #[test]
+    fn status_bars_have_distinct_colors_and_temperature_blends_green_to_red() {
+        assert_eq!(
+            stat_bar_color("health", 0.5),
+            egui::Color32::from_rgb(220, 65, 65)
+        );
+        assert_eq!(
+            stat_bar_color("energy", 0.5),
+            egui::Color32::from_rgb(65, 185, 90)
+        );
+        assert_eq!(
+            temperature_bar_color(0.0),
+            egui::Color32::from_rgb(0, 255, 0)
+        );
+        assert_eq!(
+            temperature_bar_color(1.0),
+            egui::Color32::from_rgb(255, 0, 0)
+        );
+        assert_eq!(
+            temperature_bar_color(0.5),
+            egui::Color32::from_rgb(128, 128, 0)
+        );
     }
 
     #[test]
