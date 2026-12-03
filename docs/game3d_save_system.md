@@ -30,12 +30,13 @@ registry.register(
 )?;
 ```
 
-Current providers persist the player and camera, vehicle position and driving
-state, the shared calendar and clock, inventory, wallet, companies, and
-timestamped company transaction history. Saves made before calendar dates
-were added load at Year 1, Month 1, Day 1; older company history entries remain
-available with an unknown timestamp. The time provider restores the current
-hour and date, whether the day/night cycle is running, and its day length.
+Current providers persist the player and camera, player stats, vehicle
+position and driving state, the shared calendar and clock, inventory, wallet,
+companies, and timestamped company transaction history. Saves made before
+calendar dates were added load at Year 1, Month 1, Day 1; older company history
+entries remain available with an unknown timestamp. The time provider restores
+the current hour and date, whether the day/night cycle is running, and its day
+length.
 The wallet provider uses the shared bank-wallet snapshot; company balances are
 held in that wallet. Terrain and HUD toggles and the frame limit are saved
 separately as user-wide preferences in `game3d_settings.xml`.

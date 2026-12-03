@@ -31,6 +31,7 @@ use inventory::InventoryPlugin;
 use maps::MapsPlugin;
 use notifications::NotificationPlugin;
 use player::PlayerPlugin;
+use player_stats::PlayerStatsPlugin;
 use save_system::SaveSystemPlugin;
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
@@ -57,6 +58,7 @@ pub mod notifications;
 mod performance;
 pub mod physics;
 pub mod player;
+pub mod player_stats;
 pub mod roads;
 pub mod save_system;
 pub mod sky;
@@ -289,6 +291,7 @@ pub fn run() {
             ExcavatorPlugin,
             FinancePlugin,
             InventoryPlugin,
+            PlayerStatsPlugin,
         ))
         .add_plugins((
             EguiPlugin::default(),

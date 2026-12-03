@@ -33,6 +33,7 @@ use serde_json::Value;
 use crate::editor::EditorState;
 use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::maps::TerrainHeights;
+use crate::player_stats::PlayerStats;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
 use crate::vehicle::{Driving, Vehicle, VehicleState};
@@ -420,6 +421,7 @@ fn spawn_player(
     );
     commands.spawn((
         Player,
+        PlayerStats::default(),
         PlayerHeading(0.0),
         PlayerVelocity::default(),
         RigidBody::Kinematic,
