@@ -522,9 +522,23 @@ impl MmtApp {
                 }
             }
             ui.separator();
-            ui.label("Conversion activity");
-            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
             let log_count = self.converter_log.len();
+            ui.horizontal(|ui| {
+                ui.label("Conversion activity");
+                ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if ui
+                            .add_enabled(log_count > 0, egui::Button::new("Copy output"))
+                            .on_hover_text("Copy the full conversion log to the clipboard")
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(self.converter_log.join("\n"));
+                        }
+                    },
+                );
+            });
+            let row_height = ui.text_style_height(&egui::TextStyle::Monospace);
             egui::ScrollArea::vertical()
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])

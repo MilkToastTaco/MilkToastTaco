@@ -18,7 +18,8 @@ It reports whether the new mod was installed and summarizes the file and issue
 counts when the operation ends. Archives and folders are inspected without
 running scripts. ZIP paths are validated before copying, symbolic links are
 rejected, and conversion is limited to 50,000 package entries and 2 GiB of
-uncompressed data.
+uncompressed data. Use **Copy output** beside the activity heading to copy the
+full conversion log to the clipboard.
 
 ## What is converted
 
