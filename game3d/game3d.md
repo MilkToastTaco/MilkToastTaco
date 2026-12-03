@@ -203,8 +203,9 @@
   acceleration, gravity/landing, look angles, bounds, turning with wrap,
   camera damping) is pure + tested.
 - Data-driven vehicle definitions (`src/vehicle_definitions/`) load typed
-  specs from `data/vehicles3d/<vehicle>/vehicledata.xml`, including
-  powertrain, performance, seats, and registration requirements. This catalog
+  specs from `data/vehicles3d/<vehicle>/vehicledata.xml`, including price,
+  seats, registration, and globally reusable parts. Engine parts store
+  physical specifications rather than computed power or torque. This catalog
   is separate from the playable test vehicles below and is not yet connected
   to gameplay. Optional asset, sound, and script folders are recorded but not
   loaded or executed; see `docs/vehicle_definitions_3d.md`.

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<part schema_version="1"
+      id="mtt.utility_pickup.tire.all_terrain"
+      type="tire"
+      name="Utility All-terrain Tire">
+    <properties>
+        <property name="diameter_in" value="32" />
+        <property name="width_mm" value="265" />
+        <property name="construction" value="radial" />
+    </properties>
+</part>

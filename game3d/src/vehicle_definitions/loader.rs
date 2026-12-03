@@ -1,8 +1,8 @@
 use super::model::*;
 use roxmltree::Node;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 pub const MAX_VEHICLE_DATA_BYTES: u64 = 1024 * 1024;
@@ -11,7 +11,30 @@ pub const MAX_VEHICLE_DATA_BYTES: u64 = 1024 * 1024;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VehicleCatalog {
     pub vehicles: Vec<VehicleDefinition>,
+    /// Parts are indexed by globally unique IDs so vehicles can share them.
+    pub parts: BTreeMap<String, VehiclePartDefinition>,
     pub warnings: Vec<String>,
+}
+
+impl VehicleCatalog {
+    /// Resolve a vehicle's installed part references without failing on missing IDs.
+    pub fn resolve_installed_parts<'a>(
+        &'a self,
+        vehicle: &'a VehicleDefinition,
+    ) -> InstalledPartResolution<'a> {
+        let mut resolution = InstalledPartResolution {
+            parts: Vec::new(),
+            missing_part_ids: Vec::new(),
+        };
+        for reference in &vehicle.installed_parts {
+            if let Some(part) = self.parts.get(&reference.part_id) {
+                resolution.parts.push(part);
+            } else {
+                resolution.missing_part_ids.push(reference.part_id.clone());
+            }
+        }
+        resolution
+    }
 }
 
 /// Locate the repository's `data/vehicles3d` directory from common launch locations.
@@ -44,10 +67,10 @@ pub fn discover_vehicle_catalog() -> VehicleCatalog {
     load_vehicle_catalog(&find_vehicles3d_dir())
 }
 
-/// Load immediate child folders containing a regular `vehicledata.xml` file.
+/// Load vehicle folders and their globally addressable parts.
 ///
 /// Other files and folders without that descriptor are ignored. Invalid vehicle
-/// entries produce warnings and do not prevent other definitions from loading.
+/// entries or parts produce warnings and do not prevent other definitions from loading.
 pub fn load_vehicle_catalog(root: &Path) -> VehicleCatalog {
     let mut catalog = VehicleCatalog::default();
     let entries = match fs::read_dir(root) {
@@ -101,39 +124,11 @@ pub fn load_vehicle_catalog(root: &Path) -> VehicleCatalog {
                 continue;
             }
         };
-        if metadata.len() > MAX_VEHICLE_DATA_BYTES {
-            catalog.warnings.push(format!(
-                "Vehicle descriptor '{}' exceeds the {} byte limit; skipped.",
-                data_file.display(),
-                MAX_VEHICLE_DATA_BYTES
-            ));
-            continue;
-        }
-
-        let bytes = match fs::read(&data_file) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                catalog.warnings.push(format!(
-                    "Could not read vehicle descriptor '{}': {error}",
-                    data_file.display()
-                ));
-                continue;
-            }
-        };
-        if bytes.len() as u64 > MAX_VEHICLE_DATA_BYTES {
-            catalog.warnings.push(format!(
-                "Vehicle descriptor '{}' grew beyond the {} byte limit; skipped.",
-                data_file.display(),
-                MAX_VEHICLE_DATA_BYTES
-            ));
-            continue;
-        }
-
-        let xml = match String::from_utf8(bytes) {
+        let xml = match read_limited_xml(&data_file, &metadata) {
             Ok(xml) => xml,
             Err(error) => {
                 catalog.warnings.push(format!(
-                    "Vehicle descriptor '{}' is not valid UTF-8: {error}",
+                    "Vehicle descriptor '{}' skipped: {error}",
                     data_file.display()
                 ));
                 continue;
@@ -154,7 +149,9 @@ pub fn load_vehicle_catalog(root: &Path) -> VehicleCatalog {
                     ));
                     continue;
                 }
+                let vehicle_id = vehicle.id.clone();
                 catalog.vehicles.push(vehicle);
+                load_vehicle_parts(&directory, &vehicle_id, &mut catalog);
             }
             Err(error) => catalog.warnings.push(format!(
                 "Vehicle package '{}' skipped: {error}",
@@ -166,7 +163,176 @@ pub fn load_vehicle_catalog(root: &Path) -> VehicleCatalog {
     catalog
         .vehicles
         .sort_by(|left, right| left.id.cmp(&right.id));
+    append_missing_part_warnings(&mut catalog);
     catalog
+}
+
+fn read_limited_xml(path: &Path, metadata: &fs::Metadata) -> Result<String, String> {
+    if metadata.len() > MAX_VEHICLE_DATA_BYTES {
+        return Err(format!(
+            "file exceeds the {} byte limit",
+            MAX_VEHICLE_DATA_BYTES
+        ));
+    }
+    let mut file = fs::File::open(path)
+        .map_err(|error| error.to_string())?
+        .take(MAX_VEHICLE_DATA_BYTES + 1);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_VEHICLE_DATA_BYTES {
+        return Err(format!(
+            "file grew beyond the {} byte limit",
+            MAX_VEHICLE_DATA_BYTES
+        ));
+    }
+    String::from_utf8(bytes).map_err(|error| format!("file is not valid UTF-8: {error}"))
+}
+
+fn load_vehicle_parts(
+    vehicle_directory: &Path,
+    source_vehicle_id: &str,
+    catalog: &mut VehicleCatalog,
+) {
+    let parts_directory = vehicle_directory.join("parts");
+    match fs::symlink_metadata(&parts_directory) {
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            catalog.warnings.push(format!(
+                "Vehicle '{}' parts folder is a symbolic link; parts were not followed.",
+                source_vehicle_id
+            ));
+            return;
+        }
+        Ok(_) => {
+            catalog.warnings.push(format!(
+                "Vehicle '{}' parts path is not a directory; parts were skipped.",
+                source_vehicle_id
+            ));
+            return;
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return,
+        Err(error) => {
+            catalog.warnings.push(format!(
+                "Could not inspect parts folder for vehicle '{}': {error}",
+                source_vehicle_id
+            ));
+            return;
+        }
+    };
+
+    let entries = match fs::read_dir(&parts_directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            catalog.warnings.push(format!(
+                "Could not scan parts folder '{}': {error}",
+                parts_directory.display()
+            ));
+            return;
+        }
+    };
+    let mut part_files = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                let path = entry.path();
+                if !path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+                {
+                    continue;
+                }
+                match entry.file_type() {
+                    Ok(file_type) if file_type.is_file() => part_files.push(path),
+                    Ok(file_type) if file_type.is_symlink() => catalog.warnings.push(format!(
+                        "Part file '{}' is a symbolic link; skipped.",
+                        path.display()
+                    )),
+                    Ok(_) => {}
+                    Err(error) => catalog.warnings.push(format!(
+                        "Could not inspect part file '{}': {error}",
+                        path.display()
+                    )),
+                }
+            }
+            Err(error) => catalog.warnings.push(format!(
+                "Could not read an entry in parts folder '{}': {error}",
+                parts_directory.display()
+            )),
+        }
+    }
+    part_files.sort();
+
+    for part_file in part_files {
+        let metadata = match fs::symlink_metadata(&part_file) {
+            Ok(metadata) if metadata.file_type().is_file() => metadata,
+            Ok(_) => continue,
+            Err(error) => {
+                catalog.warnings.push(format!(
+                    "Could not inspect part file '{}': {error}",
+                    part_file.display()
+                ));
+                continue;
+            }
+        };
+        let xml = match read_limited_xml(&part_file, &metadata) {
+            Ok(xml) => xml,
+            Err(error) => {
+                catalog.warnings.push(format!(
+                    "Part file '{}' skipped: {error}",
+                    part_file.display()
+                ));
+                continue;
+            }
+        };
+        match parse_vehicle_part_data(&xml, source_vehicle_id, &part_file) {
+            Ok((part, warnings)) => {
+                catalog.warnings.extend(
+                    warnings
+                        .into_iter()
+                        .map(|warning| format!("{}: {warning}", part_file.display())),
+                );
+                if catalog.parts.contains_key(&part.id) {
+                    catalog.warnings.push(format!(
+                        "Duplicate part id '{}' in '{}'; the first definition is kept.",
+                        part.id,
+                        part_file.display()
+                    ));
+                    continue;
+                }
+                catalog.parts.insert(part.id.clone(), part);
+            }
+            Err(error) => catalog.warnings.push(format!(
+                "Part file '{}' skipped: {error}",
+                part_file.display()
+            )),
+        }
+    }
+}
+
+fn append_missing_part_warnings(catalog: &mut VehicleCatalog) {
+    let mut missing = Vec::new();
+    for vehicle in &catalog.vehicles {
+        let resolution = catalog.resolve_installed_parts(vehicle);
+        for part_id in resolution.missing_part_ids {
+            missing.push(format!(
+                "Vehicle '{}' references missing part id '{}'.",
+                vehicle.id, part_id
+            ));
+        }
+    }
+    for part in catalog.parts.values() {
+        for required_id in &part.required_parts {
+            if !catalog.parts.contains_key(required_id) {
+                missing.push(format!(
+                    "Part '{}' from vehicle '{}' requires missing part id '{}'.",
+                    part.id, part.source_vehicle_id, required_id
+                ));
+            }
+        }
+    }
+    catalog.warnings.extend(missing);
 }
 
 /// Parse one vehicle descriptor and retain warnings for malformed optional fields.
@@ -209,12 +375,10 @@ pub fn parse_vehicle_data(
         "description",
         "dimensions",
         "mass",
-        "engine",
-        "transmission",
-        "drivetrain",
-        "performance",
+        "economy",
         "seats",
         "registration",
+        "installed_parts",
         "extensions",
     ];
     for child in root.children().filter(Node::is_element) {
@@ -226,14 +390,13 @@ pub fn parse_vehicle_data(
 
     let dimensions = child(root, "dimensions").map(|node| parse_dimensions(node, &mut warnings));
     let mass = child(root, "mass").map(|node| parse_mass(node, &mut warnings));
-    let engine = child(root, "engine").map(|node| parse_engine(node, &mut warnings));
-    let transmission =
-        child(root, "transmission").map(|node| parse_transmission(node, &mut warnings));
-    let drivetrain = child(root, "drivetrain").map(parse_drivetrain);
-    let performance = child(root, "performance").map(|node| parse_performance(node, &mut warnings));
+    let economy = child(root, "economy").map(|node| parse_economy(node, &mut warnings));
     let seats = child(root, "seats").map(|node| parse_seats(node, &mut warnings));
     let registration =
         child(root, "registration").map(|node| parse_registration(node, &mut warnings));
+    let installed_parts = child(root, "installed_parts")
+        .map(|node| parse_installed_parts(node, &mut warnings))
+        .unwrap_or_default();
     let extensions = child(root, "extensions")
         .map(|node| parse_extensions(node, &mut warnings))
         .unwrap_or_default();
@@ -272,12 +435,10 @@ pub fn parse_vehicle_data(
             description,
             dimensions,
             mass,
-            engine,
-            transmission,
-            drivetrain,
-            performance,
+            economy,
             seats,
             registration,
+            installed_parts,
             extensions,
             package,
         },
@@ -335,6 +496,24 @@ fn nonnegative_float_attribute(
             "<{section}> has negative {name}={value}; value ignored"
         ));
         None
+    }
+}
+
+fn nonnegative_f64_attribute(
+    node: Node<'_, '_>,
+    name: &str,
+    section: &str,
+    warnings: &mut Vec<String>,
+) -> Option<f64> {
+    let raw = node.attribute(name)?;
+    match raw.trim().parse::<f64>() {
+        Ok(value) if value.is_finite() && value >= 0.0 => Some(value),
+        _ => {
+            warnings.push(format!(
+                "<{section}> has invalid nonnegative {name}='{raw}'"
+            ));
+            None
+        }
     }
 }
 
@@ -414,57 +593,183 @@ fn parse_mass(node: Node<'_, '_>, warnings: &mut Vec<String>) -> MassProperties 
     }
 }
 
-fn parse_engine(node: Node<'_, '_>, warnings: &mut Vec<String>) -> EngineDefinition {
-    EngineDefinition {
-        kind: string_attribute(node, "type"),
+fn parse_economy(node: Node<'_, '_>, warnings: &mut Vec<String>) -> VehicleEconomy {
+    VehicleEconomy {
+        price_credits: nonnegative_f64_attribute(node, "price", "economy", warnings),
+    }
+}
+
+fn parse_installed_parts(
+    node: Node<'_, '_>,
+    warnings: &mut Vec<String>,
+) -> Vec<InstalledPartReference> {
+    let mut parts = Vec::new();
+    for part in node
+        .children()
+        .filter(|child| child.is_element() && child.has_tag_name("part"))
+    {
+        let part_id = match required_attribute(part, "id") {
+            Ok(id) => id,
+            Err(_) => {
+                warnings.push("<installed_parts> contains a <part> without an id; ignored".into());
+                continue;
+            }
+        };
+        let quantity = match part.attribute("quantity") {
+            Some(raw) => match raw.trim().parse::<u16>() {
+                Ok(quantity) if quantity > 0 => quantity,
+                _ => {
+                    warnings.push(format!(
+                        "<part id='{part_id}'> has invalid quantity='{raw}'; using 1"
+                    ));
+                    1
+                }
+            },
+            None => 1,
+        };
+        parts.push(InstalledPartReference {
+            part_id,
+            slot: string_attribute(part, "slot"),
+            quantity,
+        });
+    }
+    parts
+}
+
+fn parse_engine_specs(node: Node<'_, '_>, warnings: &mut Vec<String>) -> EnginePartSpecifications {
+    EnginePartSpecifications {
+        layout: string_attribute(node, "layout"),
         fuel_type: string_attribute(node, "fuel_type"),
         aspiration: string_attribute(node, "aspiration"),
-        displacement_cc: unsigned_attribute(node, "displacement_cc", "engine", warnings),
-        cylinders: small_unsigned_attribute(node, "cylinders", "engine", warnings),
-        power_kw: nonnegative_float_attribute(node, "power_kw", "engine", warnings),
-        torque_nm: nonnegative_float_attribute(node, "torque_nm", "engine", warnings),
-        torque_rpm: unsigned_attribute(node, "torque_rpm", "engine", warnings),
-        max_rpm: unsigned_attribute(node, "max_rpm", "engine", warnings),
+        displacement_cc: unsigned_attribute(node, "displacement_cc", "engine_specs", warnings),
+        cylinders: small_unsigned_attribute(node, "cylinders", "engine_specs", warnings),
+        bore_mm: nonnegative_float_attribute(node, "bore_mm", "engine_specs", warnings),
+        stroke_mm: nonnegative_float_attribute(node, "stroke_mm", "engine_specs", warnings),
+        compression_ratio: nonnegative_float_attribute(
+            node,
+            "compression_ratio",
+            "engine_specs",
+            warnings,
+        ),
+        valves: small_unsigned_attribute(node, "valves", "engine_specs", warnings),
+        redline_rpm: unsigned_attribute(node, "redline_rpm", "engine_specs", warnings),
     }
 }
 
-fn parse_transmission(node: Node<'_, '_>, warnings: &mut Vec<String>) -> TransmissionDefinition {
-    TransmissionDefinition {
-        kind: string_attribute(node, "type"),
-        gears: small_unsigned_attribute(node, "gears", "transmission", warnings),
-        reverse_gears: small_unsigned_attribute(node, "reverse_gears", "transmission", warnings),
+/// Parse one part; its owner is only metadata, so any vehicle can reference it.
+pub fn parse_vehicle_part_data(
+    xml: &str,
+    source_vehicle_id: &str,
+    data_file: &Path,
+) -> Result<(VehiclePartDefinition, Vec<String>), String> {
+    let document =
+        roxmltree::Document::parse(xml).map_err(|error| format!("invalid part XML: {error}"))?;
+    let root = document.root_element();
+    if !root.has_tag_name("part") {
+        return Err(format!(
+            "root is <{}>, expected <part>",
+            root.tag_name().name()
+        ));
     }
+
+    let id = required_attribute(root, "id")?;
+    let part_type = required_attribute(root, "type")?;
+    let name = required_attribute(root, "name")?;
+    let mut warnings = Vec::new();
+    let schema_version = match root.attribute("schema_version") {
+        Some(raw) => match raw.trim().parse::<u32>() {
+            Ok(version) if version > 0 => version,
+            _ => {
+                warnings.push(format!("invalid schema_version '{raw}'; using version 1"));
+                1
+            }
+        },
+        None => 1,
+    };
+    if schema_version > 1 {
+        warnings.push(format!(
+            "schema_version {schema_version} is newer than the loader; known fields will still be read"
+        ));
+    }
+
+    let supported_sections = ["description", "engine_specs", "properties", "requires"];
+    for child in root.children().filter(Node::is_element) {
+        let section = child.tag_name().name();
+        if !supported_sections.contains(&section) {
+            warnings.push(format!("unrecognized <{section}> section was ignored"));
+        }
+    }
+
+    let engine_specs =
+        child(root, "engine_specs").map(|node| parse_engine_specs(node, &mut warnings));
+    if part_type.eq_ignore_ascii_case("engine") && engine_specs.is_none() {
+        warnings.push("engine part has no <engine_specs> section".to_string());
+    }
+    let description = child(root, "description")
+        .and_then(|node| node.text())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
+
+    Ok((
+        VehiclePartDefinition {
+            schema_version,
+            id,
+            part_type,
+            name,
+            description,
+            source_vehicle_id: source_vehicle_id.to_string(),
+            engine_specs,
+            properties: child(root, "properties")
+                .map(|node| parse_part_properties(node, &mut warnings))
+                .unwrap_or_default(),
+            required_parts: child(root, "requires")
+                .map(|node| parse_required_parts(node, &mut warnings))
+                .unwrap_or_default(),
+            data_file: data_file.to_path_buf(),
+        },
+        warnings,
+    ))
 }
 
-fn parse_drivetrain(node: Node<'_, '_>) -> DrivetrainDefinition {
-    DrivetrainDefinition {
-        layout: string_attribute(node, "layout"),
-        differential: string_attribute(node, "differential"),
+fn parse_part_properties(
+    node: Node<'_, '_>,
+    warnings: &mut Vec<String>,
+) -> BTreeMap<String, String> {
+    let mut properties = BTreeMap::new();
+    for property in node
+        .children()
+        .filter(|child| child.is_element() && child.has_tag_name("property"))
+    {
+        let Some(name) = string_attribute(property, "name") else {
+            warnings.push("<properties> contains a <property> without a name; ignored".into());
+            continue;
+        };
+        let value = property
+            .attribute("value")
+            .or_else(|| property.text())
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        if properties.insert(name.clone(), value).is_some() {
+            warnings.push(format!("<properties> repeats '{name}'; later value used"));
+        }
     }
+    properties
 }
 
-fn parse_performance(node: Node<'_, '_>, warnings: &mut Vec<String>) -> VehiclePerformance {
-    VehiclePerformance {
-        top_speed_kmh: nonnegative_float_attribute(node, "top_speed_kmh", "performance", warnings),
-        acceleration_0_100_s: nonnegative_float_attribute(
-            node,
-            "acceleration_0_100_s",
-            "performance",
-            warnings,
-        ),
-        towing_capacity_kg: nonnegative_float_attribute(
-            node,
-            "towing_capacity_kg",
-            "performance",
-            warnings,
-        ),
-        payload_capacity_kg: nonnegative_float_attribute(
-            node,
-            "payload_capacity_kg",
-            "performance",
-            warnings,
-        ),
+fn parse_required_parts(node: Node<'_, '_>, warnings: &mut Vec<String>) -> Vec<String> {
+    let mut required = Vec::new();
+    for part in node
+        .children()
+        .filter(|child| child.is_element() && child.has_tag_name("part"))
+    {
+        match required_attribute(part, "id") {
+            Ok(id) => required.push(id),
+            Err(_) => warnings.push("<requires> contains a <part> without an id; ignored".into()),
+        }
     }
+    required
 }
 
 fn parse_seats(node: Node<'_, '_>, warnings: &mut Vec<String>) -> SeatLayout {
@@ -618,11 +923,7 @@ mod tests {
                 <description>A data-only test vehicle.</description>
                 <dimensions length_m="5.2" wheelbase_m="3.1" />
                 <mass curb_kg="2100" gross_vehicle_kg="3200" />
-                <engine type="inline_six" fuel_type="diesel" displacement_cc="3000"
-                    cylinders="6" power_kw="150" torque_nm="500" torque_rpm="1800" />
-                <transmission type="automatic" gears="8" />
-                <drivetrain layout="4x4" />
-                <performance top_speed_kmh="180" towing_capacity_kg="3000" />
+                <economy price="27500.5" />
                 <seats capacity="2">
                     <seat id="driver" role="driver" x_m="-0.35" y_m="0.8" z_m="0.6" />
                     <seat id="passenger" role="passenger" />
@@ -676,9 +977,10 @@ mod tests {
         assert_eq!(vehicle.name, "Test Truck");
         assert_eq!(vehicle.dimensions.as_ref().unwrap().wheelbase_m, Some(3.1));
         assert_eq!(vehicle.mass.as_ref().unwrap().curb_kg, Some(2100.0));
-        let engine = vehicle.engine.as_ref().unwrap();
-        assert_eq!(engine.power_kw, Some(150.0));
-        assert_eq!(engine.torque_nm, Some(500.0));
+        assert_eq!(
+            vehicle.economy.as_ref().unwrap().price_credits,
+            Some(27500.5)
+        );
         assert_eq!(vehicle.seats.as_ref().unwrap().capacity, Some(2));
         assert_eq!(
             vehicle.seats.as_ref().unwrap().seats[0].position_m,
@@ -740,19 +1042,178 @@ mod tests {
             .expect("shipped utility pickup");
 
         assert!(catalog.warnings.is_empty(), "{:?}", catalog.warnings);
-        assert_eq!(vehicle.engine.as_ref().unwrap().power_kw, Some(150.0));
+        assert_eq!(
+            vehicle.economy.as_ref().unwrap().price_credits,
+            Some(32000.0)
+        );
+        let engine = catalog
+            .parts
+            .get("mtt.utility_pickup.engine.diesel_i6")
+            .expect("pickup engine part");
+        assert_eq!(
+            engine.engine_specs.as_ref().unwrap().displacement_cc,
+            Some(3000)
+        );
         assert_eq!(vehicle.seats.as_ref().unwrap().capacity, Some(5));
+        assert_eq!(vehicle.installed_parts[1].quantity, 4);
+
+        let suv = catalog
+            .vehicles
+            .iter()
+            .find(|vehicle| vehicle.id == "utility_suv")
+            .expect("shared-engine SUV");
+        let resolved_suv_parts = catalog.resolve_installed_parts(suv);
+        assert_eq!(resolved_suv_parts.parts.len(), 1);
+        assert_eq!(
+            resolved_suv_parts.parts[0].source_vehicle_id,
+            "utility_pickup"
+        );
+        assert!(!suv.package.root.join("parts").exists());
     }
 
     #[test]
     fn invalid_optional_values_warn_but_keep_the_vehicle() {
-        let xml = sample_vehicle("utility_truck").replace("power_kw=\"150\"", "power_kw=\"NaN\"");
+        let xml = sample_vehicle("utility_truck").replace("price=\"27500.5\"", "price=\"NaN\"");
         let (vehicle, warnings) =
             parse_vehicle_data(&xml, Path::new("utility_truck")).expect("valid required fields");
 
-        assert_eq!(vehicle.engine.unwrap().power_kw, None);
+        assert_eq!(vehicle.economy.unwrap().price_credits, None);
         assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].contains("power_kw"));
+        assert!(warnings[0].contains("price"));
+    }
+
+    #[test]
+    fn parses_engine_geometry_and_arbitrary_part_types() {
+        let engine_xml = r#"<part schema_version="1" id="shared.diesel_i6"
+                type="engine" name="Shared Diesel Inline Six">
+            <engine_specs layout="inline_six" fuel_type="diesel" aspiration="turbocharged"
+                displacement_cc="3000" cylinders="6" bore_mm="95.0" stroke_mm="105.0"
+                compression_ratio="17.5" valves="24" redline_rpm="4200" />
+            <properties><property name="cooling" value="liquid" /></properties>
+            <requires><part id="shared.engine_mount" /></requires>
+        </part>"#;
+        let (engine, engine_warnings) =
+            parse_vehicle_part_data(engine_xml, "utility_pickup", Path::new("parts/engine.xml"))
+                .expect("valid engine part");
+
+        assert!(engine_warnings.is_empty());
+        assert_eq!(engine.part_type, "engine");
+        assert_eq!(engine.source_vehicle_id, "utility_pickup");
+        let specs = engine.engine_specs.as_ref().unwrap();
+        assert_eq!(specs.displacement_cc, Some(3000));
+        assert_eq!(specs.cylinders, Some(6));
+        assert_eq!(specs.bore_mm, Some(95.0));
+        assert_eq!(specs.stroke_mm, Some(105.0));
+        assert_eq!(specs.compression_ratio, Some(17.5));
+        assert_eq!(specs.valves, Some(24));
+        assert_eq!(specs.redline_rpm, Some(4200));
+        assert_eq!(
+            engine.required_parts,
+            vec!["shared.engine_mount".to_string()]
+        );
+        assert_eq!(
+            engine.properties.get("cooling").map(String::as_str),
+            Some("liquid")
+        );
+
+        let tire_xml = r#"<part id="shared.all_terrain_tire" type="tire" name="All-terrain Tire">
+            <properties><property name="diameter_in" value="32" /></properties>
+        </part>"#;
+        let (tire, warnings) =
+            parse_vehicle_part_data(tire_xml, "utility_pickup", Path::new("parts/tire.xml"))
+                .expect("valid arbitrary part type");
+        assert!(warnings.is_empty());
+        assert_eq!(tire.part_type, "tire");
+        assert!(tire.engine_specs.is_none());
+        assert_eq!(
+            tire.properties.get("diameter_in").map(String::as_str),
+            Some("32")
+        );
+    }
+
+    #[test]
+    fn resolves_parts_across_vehicle_packages_and_warns_on_missing_dependencies() {
+        let root = TempDirectory::new();
+        let owner = root.0.join("engine_owner");
+        let consumer = root.0.join("parts_consumer");
+        fs::create_dir_all(owner.join("parts")).expect("owner parts folder");
+        fs::create_dir(&consumer).expect("consumer vehicle package");
+        fs::write(
+            owner.join("vehicledata.xml"),
+            sample_vehicle("engine_owner"),
+        )
+        .expect("owner vehicle descriptor");
+        fs::write(
+            owner.join("parts").join("diesel_i6.xml"),
+            r#"<part id="shared.diesel_i6" type="engine" name="Shared Diesel I6">
+                <engine_specs displacement_cc="3000" cylinders="6" />
+                <requires><part id="missing.engine_mount" /></requires>
+            </part>"#,
+        )
+        .expect("shared engine part");
+        let consumer_xml = sample_vehicle("parts_consumer").replace(
+            "</vehicle>",
+            r#"<installed_parts>
+                <part id="shared.diesel_i6" slot="engine" />
+                <part id="missing.part" slot="tire" quantity="4" />
+            </installed_parts></vehicle>"#,
+        );
+        fs::write(consumer.join("vehicledata.xml"), consumer_xml)
+            .expect("consumer vehicle descriptor");
+
+        let catalog = load_vehicle_catalog(&root.0);
+        let consumer_vehicle = catalog
+            .vehicles
+            .iter()
+            .find(|vehicle| vehicle.id == "parts_consumer")
+            .expect("consumer vehicle");
+        let resolution = catalog.resolve_installed_parts(consumer_vehicle);
+
+        assert!(!consumer.join("parts").exists());
+        assert_eq!(resolution.parts.len(), 1);
+        assert_eq!(resolution.parts[0].source_vehicle_id, "engine_owner");
+        assert_eq!(
+            resolution.missing_part_ids,
+            vec!["missing.part".to_string()]
+        );
+        assert_eq!(consumer_vehicle.installed_parts[1].quantity, 4);
+        assert!(catalog.warnings.iter().any(|warning| {
+            warning.contains("Vehicle 'parts_consumer' references missing part id 'missing.part'")
+        }));
+        assert!(catalog.warnings.iter().any(|warning| {
+            warning.contains("requires missing part id 'missing.engine_mount'")
+        }));
+    }
+
+    #[test]
+    fn duplicate_global_part_ids_keep_the_first_sorted_definition() {
+        let root = TempDirectory::new();
+        for (vehicle_id, folder_name, part_name) in [
+            ("first_owner", "a_first", "First Definition"),
+            ("second_owner", "b_second", "Second Definition"),
+        ] {
+            let package = root.0.join(folder_name);
+            fs::create_dir_all(package.join("parts")).expect("parts folder");
+            fs::write(package.join("vehicledata.xml"), sample_vehicle(vehicle_id))
+                .expect("vehicle descriptor");
+            fs::write(
+                package.join("parts").join("part.xml"),
+                format!(r#"<part id="shared.accessory" type="accessory" name="{part_name}" />"#),
+            )
+            .expect("part definition");
+        }
+
+        let catalog = load_vehicle_catalog(&root.0);
+
+        let part = catalog.parts.get("shared.accessory").expect("shared part");
+        assert_eq!(part.source_vehicle_id, "first_owner");
+        assert_eq!(part.name, "First Definition");
+        assert!(
+            catalog
+                .warnings
+                .iter()
+                .any(|warning| { warning.contains("Duplicate part id 'shared.accessory'") })
+        );
     }
 
     #[test]

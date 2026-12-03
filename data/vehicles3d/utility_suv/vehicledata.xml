@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle schema_version="1"
+         id="utility_suv"
+         name="Utility SUV"
+         category="suv"
+         manufacturer="MTT"
+         model="Utility"
+         model_year="2026">
+    <description>A second package reusing the utility pickup's globally defined engine.</description>
+    <dimensions length_m="4.8" width_m="1.9" height_m="1.8"
+                wheelbase_m="2.9" ground_clearance_m="0.21" />
+    <mass curb_kg="1950" gross_vehicle_kg="2750" payload_kg="500" />
+    <economy price="29500" />
+    <installed_parts>
+        <part id="mtt.utility_pickup.engine.diesel_i6" slot="engine" />
+    </installed_parts>
+    <seats capacity="5">
+        <seat id="driver" role="driver" row="1" x_m="-0.35" y_m="0.8" z_m="0.6" />
+        <seat id="front_passenger" role="passenger" row="1" x_m="0.35" y_m="0.8" z_m="0.6" />
+        <seat id="rear_left" role="passenger" row="2" x_m="-0.35" y_m="-0.6" z_m="0.6" />
+        <seat id="rear_right" role="passenger" row="2" x_m="0.35" y_m="-0.6" z_m="0.6" />
+    </seats>
+    <registration required="true"
+                  road_legal="true"
+                  license_class="B"
+                  inspection_required="true"
+                  insurance_required="true"
+                  emissions_standard="Euro 6" />
+</vehicle>

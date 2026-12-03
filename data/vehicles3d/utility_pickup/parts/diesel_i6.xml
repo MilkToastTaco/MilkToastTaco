@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<part schema_version="1"
+      id="mtt.utility_pickup.engine.diesel_i6"
+      type="engine"
+      name="3.0L Turbo Diesel Inline Six">
+    <description>A reusable diesel engine definition with physical geometry only.</description>
+    <engine_specs layout="inline_six"
+                  fuel_type="diesel"
+                  aspiration="turbocharged"
+                  displacement_cc="3000"
+                  cylinders="6"
+                  bore_mm="95"
+                  stroke_mm="105"
+                  compression_ratio="17.5"
+                  valves="24"
+                  redline_rpm="4500" />
+</part>

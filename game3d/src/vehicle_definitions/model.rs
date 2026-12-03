@@ -14,12 +14,10 @@ pub struct VehicleDefinition {
     pub description: Option<String>,
     pub dimensions: Option<VehicleDimensions>,
     pub mass: Option<MassProperties>,
-    pub engine: Option<EngineDefinition>,
-    pub transmission: Option<TransmissionDefinition>,
-    pub drivetrain: Option<DrivetrainDefinition>,
-    pub performance: Option<VehiclePerformance>,
+    pub economy: Option<VehicleEconomy>,
     pub seats: Option<SeatLayout>,
     pub registration: Option<RegistrationRequirements>,
+    pub installed_parts: Vec<InstalledPartReference>,
     pub extensions: Vec<VehicleExtension>,
     pub package: VehiclePackagePaths,
 }
@@ -42,40 +40,58 @@ pub struct MassProperties {
     pub payload_kg: Option<f32>,
 }
 
-/// Engine output and operating limits, with power in kW and torque in Nm.
+/// Purchase price in the game's base currency, credits.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct EngineDefinition {
-    pub kind: Option<String>,
+pub struct VehicleEconomy {
+    pub price_credits: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct InstalledPartReference {
+    pub part_id: String,
+    pub slot: Option<String>,
+    pub quantity: u16,
+}
+
+/// Physical engine inputs used by the future engine simulation.
+///
+/// Output values such as power and torque are deliberately not stored here;
+/// they will be calculated from engine geometry and installed performance parts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EnginePartSpecifications {
+    pub layout: Option<String>,
     pub fuel_type: Option<String>,
     pub aspiration: Option<String>,
     pub displacement_cc: Option<u32>,
     pub cylinders: Option<u8>,
-    pub power_kw: Option<f32>,
-    pub torque_nm: Option<f32>,
-    pub torque_rpm: Option<u32>,
-    pub max_rpm: Option<u32>,
+    pub bore_mm: Option<f32>,
+    pub stroke_mm: Option<f32>,
+    pub compression_ratio: Option<f32>,
+    pub valves: Option<u8>,
+    pub redline_rpm: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TransmissionDefinition {
-    pub kind: Option<String>,
-    pub gears: Option<u8>,
-    pub reverse_gears: Option<u8>,
+/// A globally addressable part owned by one vehicle package.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehiclePartDefinition {
+    pub schema_version: u32,
+    pub id: String,
+    /// Free-form so new part categories do not require a code change.
+    pub part_type: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub source_vehicle_id: String,
+    pub engine_specs: Option<EnginePartSpecifications>,
+    pub properties: BTreeMap<String, String>,
+    pub required_parts: Vec<String>,
+    pub data_file: PathBuf,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct DrivetrainDefinition {
-    pub layout: Option<String>,
-    pub differential: Option<String>,
-}
-
-/// Performance ratings use km/h, seconds, and kilograms.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct VehiclePerformance {
-    pub top_speed_kmh: Option<f32>,
-    pub acceleration_0_100_s: Option<f32>,
-    pub towing_capacity_kg: Option<f32>,
-    pub payload_capacity_kg: Option<f32>,
+/// One globally resolved part reference installed on a vehicle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InstalledPartResolution<'a> {
+    pub parts: Vec<&'a VehiclePartDefinition>,
+    pub missing_part_ids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
