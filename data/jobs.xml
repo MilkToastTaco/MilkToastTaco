@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <jobs>
-    <job job_id="1">
-        <job_title>Example Job!</job_title>
-        <job_issued_by>Mr Example Job Boss Guy</job_issued_by>
+    <job job_id="survey_north_paddock" job_type="survey">
+        <job_title>Survey the North Paddock</job_title>
+        <job_issued_by>Mara Jensen</job_issued_by>
         <job_description
-        >For this example job you have to do somthing... who knows..</job_description>
+        >Record the ground conditions around the north paddock for the local works office.</job_description>
         <job_payment
         >300</job_payment> <!-- Player would get '300' added to there account. Can also be 'none', which indicates the job has no payment.-->
         <job_special_rewards
         >none</job_special_rewards> <!-- Jobs can have special rewards, like unlocking a new Military Campain in the Military Campains game mode, or a new item, etc-->
-        <job_completion_trigger>somthing...</job_completion_trigger>
+        <job_completion_trigger>Survey the north paddock and submit a site report.</job_completion_trigger>
         <job_timeframe
         >none</job_timeframe> <!--Job Timeframe in minutes. Can also be 'none' to indicate no time limit.-->
         <job_xp_reward
@@ -18,5 +18,63 @@
         >100</job_deposit><!-- defines the ammount given to the player before the job is complete, can also be 'none'. If the job is abandoned/not completed before the time limit runs out, Reputation points will be deducted.-->
         <job_reputation_points
         >500</job_reputation_points><!--The ammount of reputation points on the line when accepting the job-->
+        <objectives>
+            <objective id="north_paddock_samples" type="survey_area"
+                       description="Survey the north paddock boundary">
+                <config area_id="north_paddock" samples_required="4"/>
+            </objective>
+            <objective id="north_paddock_report" type="submit_report"
+                       description="Submit the completed site report">
+                <config report_id="north_paddock_report"/>
+            </objective>
+        </objectives>
+    </job>
+    <job id="deliver_water_tanks" job_type="delivery">
+        <title>Deliver Water Tanks</title>
+        <issuer>Gumtree Farm Co-op</issuer>
+        <description>Move the ordered water tanks from the depot to the farm.</description>
+        <payment>450</payment>
+        <objectives>
+            <objective id="load_water_tanks" type="load_cargo"
+                       description="Collect two water tanks from the depot">
+                <config cargo_id="water_tank" quantity="2" location_id="depot"/>
+            </objective>
+            <objective id="deliver_water_tanks" type="deliver_cargo"
+                       description="Deliver both tanks to the farm">
+                <config cargo_id="water_tank" quantity="2" location_id="gumtree_farm"/>
+            </objective>
+        </objectives>
+    </job>
+    <job id="repair_loading_shed" job_type="construction">
+        <title>Repair the Loading Shed</title>
+        <issuer>Westbank Produce</issuer>
+        <description>Gather the required materials and finish the loading shed repairs.</description>
+        <payment>800</payment>
+        <objectives>
+            <objective id="gather_shed_materials" type="gather_materials"
+                       description="Gather timber and fasteners">
+                <config timber_units="12" fastener_boxes="2"/>
+            </objective>
+            <objective id="finish_shed_repairs" type="complete_build"
+                       description="Complete the loading shed repairs">
+                <config structure_id="westbank_loading_shed"/>
+            </objective>
+        </objectives>
+    </job>
+    <job id="plant_winter_crops" job_type="farming">
+        <title>Plant Winter Crops</title>
+        <issuer>Red Ridge Growers</issuer>
+        <description>Prepare the north field and plant the winter crop.</description>
+        <payment>520</payment>
+        <objectives>
+            <objective id="prepare_north_field" type="prepare_field"
+                       description="Prepare the north field for planting">
+                <config field_id="north_field"/>
+            </objective>
+            <objective id="plant_winter_crop" type="plant_crop"
+                       description="Plant the winter crop in the prepared field">
+                <config field_id="north_field" crop_id="winter_crop" area_hectares="2"/>
+            </objective>
+        </objectives>
     </job>
 </jobs>

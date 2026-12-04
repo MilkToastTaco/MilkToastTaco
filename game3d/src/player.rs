@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use crate::editor::EditorState;
 use crate::inventory::{InventoryMenu, RadialMenu};
+use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
 use crate::player_stats::PlayerStats;
 use crate::sky::atmosphere_camera_components;
@@ -373,6 +374,7 @@ impl Plugin for PlayerPlugin {
         app.init_resource::<CameraMode>()
             .init_resource::<VehicleCamera>()
             .init_resource::<UiKeyboardBlocked>()
+            .init_resource::<JobBoardMenu>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
@@ -449,8 +451,10 @@ fn update_camera_keyboard(
     mut contexts: EguiContexts,
     mut blocked: ResMut<UiKeyboardBlocked>,
     vehicle_menu: Res<VehicleMenu>,
+    job_board: Res<JobBoardMenu>,
 ) {
     blocked.0 = vehicle_menu.open
+        || job_board.open
         || contexts
             .ctx_mut()
             .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -466,6 +470,7 @@ fn toggle_camera_mode(
     blocked: Res<UiKeyboardBlocked>,
     vehicle_menu: Res<VehicleMenu>,
     radial: Res<RadialMenu>,
+    job_board: Res<JobBoardMenu>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<&Transform, With<Vehicle>>,
@@ -473,6 +478,7 @@ fn toggle_camera_mode(
     if editor.open
         || radial.open
         || vehicle_menu.open
+        || job_board.open
         || blocked.0
         || !keys.just_pressed(KeyCode::KeyC)
     {
@@ -508,19 +514,21 @@ fn toggle_camera_mode(
 // Click captures the mouse for looking (hidden + locked); opening the
 // editor always releases it for the orbit rig. `Esc` releasing is handled
 // by the shared quit system (unlock first, quit on the next press).
+#[allow(clippy::too_many_arguments)]
 fn lock_cursor(
     mouse: Res<ButtonInput<MouseButton>>,
     editor: Res<EditorState>,
     inventory: Res<InventoryMenu>,
     radial: Res<RadialMenu>,
     vehicle_menu: Res<VehicleMenu>,
+    job_board: Res<JobBoardMenu>,
     mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Ok(mut cursor) = cursors.single_mut() else {
         return;
     };
-    if editor.open || inventory.open || radial.open || vehicle_menu.open {
+    if editor.open || inventory.open || radial.open || vehicle_menu.open || job_board.open {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
         return;
@@ -543,13 +551,14 @@ fn look_player(
     editor: Res<EditorState>,
     radial: Res<RadialMenu>,
     vehicle_menu: Res<VehicleMenu>,
+    job_board: Res<JobBoardMenu>,
     driving: Res<Driving>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<LookAngles>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<(&Transform, &LinearVelocity), With<Vehicle>>,
 ) {
-    if editor.open || radial.open || vehicle_menu.open {
+    if editor.open || radial.open || vehicle_menu.open || job_board.open {
         for _ in motion.read() {}
         return;
     }
@@ -902,6 +911,7 @@ mod tests {
             .init_resource::<CameraMode>()
             .init_resource::<VehicleCamera>()
             .init_resource::<UiKeyboardBlocked>()
+            .init_resource::<JobBoardMenu>()
             .init_resource::<LookAngles>()
             .init_resource::<RadialMenu>()
             .init_resource::<VehicleMenu>()
@@ -977,6 +987,10 @@ mod tests {
         press_camera_key(&mut app, KeyCode::KeyC);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
         app.world_mut().resource_mut::<EditorState>().open = false;
+        app.world_mut().resource_mut::<JobBoardMenu>().open = true;
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+        app.world_mut().resource_mut::<JobBoardMenu>().open = false;
 
         let vehicle = app.world_mut().spawn((
             Vehicle,

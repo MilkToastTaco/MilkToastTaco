@@ -101,8 +101,9 @@
   person (first is the default), `L` opens the Lighting panel, `V` opens
   the Vehicles menu to spawn the Kei Truck or excavator, and `E` enters
   a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
-  `B` opens Finances, `I` opens Inventory, and `X` opens the on-foot Radial
-  Menu. `Esc` or clicking outside it closes the Radial Menu.
+  `B` opens Finances, `J` opens the Job Board, `I` opens Inventory,
+  and `X` opens the on-foot Radial Menu. `Esc` or clicking outside it
+  closes the Radial Menu.
   Typing in a UI field pauses on-foot movement and jumping.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
@@ -148,6 +149,12 @@
   company cash, current debt, recorded lifetime operating results, and graphs
   of monthly operating results and recent cash balances. The fee is configured
   in `data/company_system.xml`.
+- The `J` Job Board reads typed contracts and objectives from `data/jobs.xml`.
+  The central manager saves accepted contract snapshots, objective progress,
+  completion and wallet payouts with named saves. Profession plugins register
+  objective handlers by `job_type` and publish player-scoped job events; the
+  sample survey, delivery, construction and farming objectives are not
+  connected to gameplay yet. See `docs/game3d_jobs.md`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds and loans. Company loans are borrowed into and repaid from

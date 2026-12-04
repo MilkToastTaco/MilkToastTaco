@@ -28,6 +28,7 @@ use excavator::ExcavatorPlugin;
 use finance_menu::{FinanceMenu, FinancePlugin};
 use game_time::{GameDateTime, GameTime, GameTimePlugin};
 use inventory::InventoryPlugin;
+use jobs::{JobBoardMenu, JobPlugin};
 use maps::MapsPlugin;
 use notifications::NotificationPlugin;
 use player::PlayerPlugin;
@@ -53,6 +54,7 @@ mod excavator;
 mod finance_menu;
 pub mod game_time;
 pub mod inventory;
+pub mod jobs;
 pub mod logging;
 pub mod maps;
 pub mod notifications;
@@ -87,6 +89,7 @@ fn quit_on_esc(
     mut inventory: ResMut<inventory::InventoryMenu>,
     mut radial: ResMut<inventory::RadialMenu>,
     mut vehicles: ResMut<VehicleMenu>,
+    mut job_board: ResMut<JobBoardMenu>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -112,6 +115,8 @@ fn quit_on_esc(
             radial.open = false;
         } else if vehicles.open {
             vehicles.open = false;
+        } else if job_board.open {
+            job_board.open = false;
         } else {
             logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);
@@ -296,6 +301,7 @@ pub fn run() {
             InventoryPlugin,
             PlayerStatsPlugin,
         ))
+        .add_plugins(JobPlugin)
         .add_plugins((
             EguiPlugin::default(),
             EditorPlugin,
