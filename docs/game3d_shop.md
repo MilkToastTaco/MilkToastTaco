@@ -1,13 +1,13 @@
 # Game3D Shop and Tool Placement
 
 Press **P** to open the Game3D Shop. Products are listed by the categories in
-`data/shop3d.xml`, with prices in game dollars. The shop currently sells one
-item: the Surveyor's Total Station for **$1,200**. Choose one of your open
-personal bank accounts at checkout, then confirm the purchase. Debit purchases
-use the balance loaded onto that card; credit purchases add to the account's
-debt. Debit cards can be funded from wallet cash in the **B** Finances menu.
-Purchases also check the player's carry-weight limit before adding the item to
-general inventory.
+`data/shop3d.xml`, with prices in game dollars. The shop sells the Surveyor's
+Total Station for **$1,200** and the Survey Prism Pole for **$130**. Choose one
+of your open personal bank accounts at checkout, then confirm the purchase.
+Debit purchases use the balance loaded onto that card; credit purchases add to
+the account's debt. Debit cards can be funded from wallet cash in the **B**
+Finances menu. Purchases also check the player's carry-weight limit before
+adding the item to general inventory.
 
 ## Shop data
 
@@ -21,6 +21,10 @@ catalog:
                  type="item"
                  item_id="9003"
                  price="1200"/>
+        <product id="survey_prism_pole"
+                 type="item"
+                 item_id="9004"
+                 price="130"/>
     </category>
 </shop>
 ```
@@ -31,6 +35,9 @@ optional `placement_model` path relative to the shared `assets/` directory.
 Placeable items can also define `placement_adjustable_node` and
 `placement_max_tilt_degrees` together to identify a named model node and its
 allowed tilt limit; `placement_rotating_node` identifies its rotating frame.
+Items with `placement_height_default_meters`, minimum, maximum, step, and an
+action label can adjust their placed model's vertical scale from its base;
+the base remains at the placement point.
 The shop loader skips malformed products while retaining valid entries.
 Product types are open identifiers; item purchases are supported now, while
 other product types are reserved for future shop additions.
@@ -58,3 +65,21 @@ While deployed, the tool appears in **I** Inventory as **Currently Placed**;
 it cannot be moved, dropped or used until picked up. The placed model itself
 is not saved between sessions, so loading a save returns the tool to general
 inventory. It has no surveying behavior yet.
+
+## Using the Survey Prism Pole
+
+1. Buy the **Survey Prism Pole** from **P** Shop for **$130**.
+2. Move it into an active slot, open **X** Radial Menu, select its slot and
+   choose **Place Prism Pole**.
+3. Aim the first-person hologram at the ground and right-click to place it.
+   Press **Esc** to cancel.
+4. While within three metres, open **X** Radial Menu and choose
+   **Edit Prism Pole Height**. **Up/Down** changes its height in 1 cm steps
+   between 1 and 3 metres; **Enter** or **Esc** finishes. The base stays
+   anchored in the ground while the pole scales upward.
+5. From the same nearby radial menu, choose **Pick Up Survey Prism Pole** to
+   return it to general inventory.
+
+The pole's prism target is present in the model, but Total Station tracking is
+not connected yet. Like other placed tools, the pole returns to inventory
+after loading a save.

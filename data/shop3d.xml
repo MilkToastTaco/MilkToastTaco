@@ -5,5 +5,9 @@
                  type="item"
                  item_id="9003"
                  price="1200"/>
+        <product id="survey_prism_pole"
+                 type="item"
+                 item_id="9004"
+                 price="130"/>
     </category>
 </shop>

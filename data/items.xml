@@ -419,4 +419,31 @@
             <tag>placeable</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Survey Prism Pole</item_name>
+        <item_id>9004</item_id>
+        <value>130</value>
+        <item_description>A telescoping pole for carrying a survey prism.</item_description>
+        <weight>2</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Prism Pole"/>
+        </radial_options>
+        <radial_controls>
+            <control>Right-click to place; Esc cancels</control>
+            <control>Nearby: X menu to edit height or pick up</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_survey_prism_pole1.glb</placement_model>
+        <placement_height_default_meters>2.0</placement_height_default_meters>
+        <placement_height_min_meters>1.0</placement_height_min_meters>
+        <placement_height_max_meters>3.0</placement_height_max_meters>
+        <placement_height_step_meters>0.01</placement_height_step_meters>
+        <placement_height_action_label>Edit Prism Pole Height</placement_height_action_label>
+        <tags>
+            <tag>tool</tag>
+            <tag>surveying</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
 </items>

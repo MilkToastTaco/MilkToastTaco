@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::shop::ShopMenu;
 use crate::tool_placement::{
-    PLACED_TOOL_PICKUP_RANGE, PlacedToolProp, ToolPlacementState, TotalStationHeadAdjustment,
+    PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
 };
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
@@ -29,6 +29,11 @@ pub struct ItemDefinition {
     pub placement_adjustable_node: Option<String>,
     pub placement_max_tilt_degrees: Option<f32>,
     pub placement_rotating_node: Option<String>,
+    pub placement_height_default_meters: Option<f32>,
+    pub placement_height_min_meters: Option<f32>,
+    pub placement_height_max_meters: Option<f32>,
+    pub placement_height_step_meters: Option<f32>,
+    pub placement_height_action_label: Option<String>,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -812,7 +817,7 @@ impl Plugin for InventoryPlugin {
             .init_resource::<NearbyInventory>()
             .init_resource::<ShopMenu>()
             .init_resource::<ToolPlacementState>()
-            .init_resource::<TotalStationHeadAdjustment>()
+            .init_resource::<PlacedToolAdjustment>()
             .add_message::<ItemRadialActionSelected>()
             .add_message::<PlacedToolPickupSelected>()
             .add_message::<PlacedToolAdjustmentSelected>()
@@ -1002,6 +1007,71 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                 ),
             );
         }
+        let raw_height_values = (
+            child_text(&node, "placement_height_default_meters"),
+            child_text(&node, "placement_height_min_meters"),
+            child_text(&node, "placement_height_max_meters"),
+            child_text(&node, "placement_height_step_meters"),
+            child_text(&node, "placement_height_action_label").filter(|label| !label.is_empty()),
+        );
+        let has_height_settings = raw_height_values.0.is_some()
+            || raw_height_values.1.is_some()
+            || raw_height_values.2.is_some()
+            || raw_height_values.3.is_some()
+            || raw_height_values.4.is_some();
+        let parsed_height_settings = (
+            raw_height_values
+                .0
+                .and_then(|value| value.parse::<f32>().ok()),
+            raw_height_values
+                .1
+                .and_then(|value| value.parse::<f32>().ok()),
+            raw_height_values
+                .2
+                .and_then(|value| value.parse::<f32>().ok()),
+            raw_height_values
+                .3
+                .and_then(|value| value.parse::<f32>().ok()),
+            raw_height_values.4,
+        );
+        let height_settings_are_valid = match &parsed_height_settings {
+            (Some(default), Some(min), Some(max), Some(step), Some(_)) => {
+                default.is_finite()
+                    && min.is_finite()
+                    && max.is_finite()
+                    && step.is_finite()
+                    && *min > 0.0
+                    && *max > *min
+                    && *default >= *min
+                    && *default <= *max
+                    && *max <= 100.0
+                    && *step > 0.0
+                    && *step <= *max - *min
+                    && placement_adjustable_node.is_none()
+                    && placement_rotating_node.is_none()
+                    && placement_max_tilt_degrees.is_none()
+            }
+            _ => false,
+        };
+        if has_height_settings && !height_settings_are_valid {
+            crate::logging::warning(
+                "inventory",
+                &format!(
+                    "Item {id} has incomplete or invalid prism-pole height adjustment settings"
+                ),
+            );
+        }
+        let (
+            placement_height_default_meters,
+            placement_height_min_meters,
+            placement_height_max_meters,
+            placement_height_step_meters,
+            placement_height_action_label,
+        ) = if height_settings_are_valid {
+            parsed_height_settings
+        } else {
+            (None, None, None, None, None)
+        };
         let mut radial_options = Vec::new();
         let mut option_ids = HashSet::new();
         if let Some(options) = node
@@ -1053,6 +1123,11 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_adjustable_node,
                     placement_max_tilt_degrees,
                     placement_rotating_node,
+                    placement_height_default_meters,
+                    placement_height_min_meters,
+                    placement_height_max_meters,
+                    placement_height_step_meters,
+                    placement_height_action_label,
                 },
             )
             .is_some()
@@ -1121,7 +1196,7 @@ fn toggle_radial_menu(
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
     mut menu: ResMut<RadialMenu>,
-    head_adjustment: Res<TotalStationHeadAdjustment>,
+    head_adjustment: Res<PlacedToolAdjustment>,
 ) {
     let can_open = driving.vehicle.is_none()
         && !editor.open
@@ -1299,7 +1374,7 @@ fn radial_menu(
     mut contexts: EguiContexts,
     catalog: Option<Res<ItemCatalog>>,
     mut menu: ResMut<RadialMenu>,
-    head_adjustment: Res<TotalStationHeadAdjustment>,
+    head_adjustment: Res<PlacedToolAdjustment>,
     players: Query<(Entity, &Transform, &PlayerInventory), With<crate::player::Player>>,
     placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
     mut selected_actions: MessageWriter<ItemRadialActionSelected>,
@@ -1342,14 +1417,8 @@ fn radial_menu(
     }
     if let Some((_, item_id)) = nearby_placed_tool {
         if let Some(item) = catalog.get(item_id) {
-            if item.placement_adjustable_node.is_some()
-                && item.placement_max_tilt_degrees.is_some()
-                && item.placement_rotating_node.is_some()
-            {
-                options.push(ItemRadialOption {
-                    id: ADJUST_PLACED_TOOL_ACTION.to_string(),
-                    label: "Adjust Total Station".to_string(),
-                });
+            if let Some(option) = placed_tool_adjustment_option(item) {
+                options.push(option);
             }
         }
     }
@@ -1585,6 +1654,24 @@ fn radial_menu(
     }
 }
 
+fn placed_tool_adjustment_option(item: &ItemDefinition) -> Option<ItemRadialOption> {
+    if item.placement_adjustable_node.is_some()
+        && item.placement_max_tilt_degrees.is_some()
+        && item.placement_rotating_node.is_some()
+    {
+        return Some(ItemRadialOption {
+            id: ADJUST_PLACED_TOOL_ACTION.to_string(),
+            label: "Adjust Total Station".to_string(),
+        });
+    }
+    item.placement_height_action_label
+        .as_ref()
+        .map(|label| ItemRadialOption {
+            id: ADJUST_PLACED_TOOL_ACTION.to_string(),
+            label: label.clone(),
+        })
+}
+
 fn placed_tool_nearby(
     player: Entity,
     player_position: Vec3,
@@ -1613,7 +1700,7 @@ fn toggle_inventory_menu(
     mut radial_menu: ResMut<RadialMenu>,
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
-    head_adjustment: Res<TotalStationHeadAdjustment>,
+    head_adjustment: Res<PlacedToolAdjustment>,
 ) {
     let typing = contexts
         .ctx_mut()
@@ -2297,6 +2384,43 @@ mod tests {
         );
         assert_eq!(catalog.radial_options(9003)[0].id, "place");
         assert_eq!(total_station.radial_controls.len(), 2);
+
+        let prism_pole = catalog.get(9004).expect("prism pole item");
+        assert_eq!(
+            prism_pole.placement_model.as_deref(),
+            Some("3D/misc/mtt_survey_prism_pole1.glb")
+        );
+        assert_eq!(prism_pole.placement_height_default_meters, Some(2.0));
+        assert_eq!(prism_pole.placement_height_min_meters, Some(1.0));
+        assert_eq!(prism_pole.placement_height_max_meters, Some(3.0));
+        assert_eq!(prism_pole.placement_height_step_meters, Some(0.01));
+        assert_eq!(
+            prism_pole.placement_height_action_label.as_deref(),
+            Some("Edit Prism Pole Height")
+        );
+        assert_eq!(catalog.radial_options(9004)[0].id, "place");
+        assert_eq!(
+            placed_tool_adjustment_option(prism_pole).unwrap().label,
+            "Edit Prism Pole Height"
+        );
+    }
+
+    #[test]
+    fn invalid_placed_height_settings_are_ignored() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Bad Pole</item_name><item_id>9004</item_id><weight>2</weight>
+                    <placement_height_default_meters>2</placement_height_default_meters>
+                    <placement_height_min_meters>3</placement_height_min_meters>
+                    <placement_height_max_meters>1</placement_height_max_meters>
+                    <placement_height_step_meters>0.01</placement_height_step_meters>
+                    <placement_height_action_label>Edit Height</placement_height_action_label>
+                </item>
+            </items>"#,
+        );
+
+        let pole = catalog.get(9004).unwrap();
+        assert!(placed_tool_adjustment_option(pole).is_none());
     }
 
     #[test]

@@ -38,7 +38,7 @@ use crate::player_stats::PlayerStats;
 use crate::shop::ShopMenu;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
-use crate::tool_placement::{ToolPlacementState, TotalStationHeadAdjustment};
+use crate::tool_placement::{PlacedToolAdjustment, ToolPlacementState};
 use crate::vehicle::{Driving, Vehicle, VehicleState};
 use crate::vehicle_menu::VehicleMenu;
 use crate::world_chunks::WorldChunkNeighborhood;
@@ -379,7 +379,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<JobBoardMenu>()
             .init_resource::<ShopMenu>()
             .init_resource::<ToolPlacementState>()
-            .init_resource::<TotalStationHeadAdjustment>()
+            .init_resource::<PlacedToolAdjustment>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
@@ -459,7 +459,7 @@ fn update_camera_keyboard(
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
-    head_adjustment: Res<TotalStationHeadAdjustment>,
+    head_adjustment: Res<PlacedToolAdjustment>,
 ) {
     blocked.0 = vehicle_menu.open
         || job_board.open
@@ -484,7 +484,7 @@ fn toggle_camera_mode(
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
-    head_adjustment: Res<TotalStationHeadAdjustment>,
+    head_adjustment: Res<PlacedToolAdjustment>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<&Transform, With<Vehicle>>,
@@ -945,7 +945,7 @@ mod tests {
             .init_resource::<JobBoardMenu>()
             .init_resource::<ShopMenu>()
             .init_resource::<ToolPlacementState>()
-            .init_resource::<TotalStationHeadAdjustment>()
+            .init_resource::<PlacedToolAdjustment>()
             .init_resource::<LookAngles>()
             .init_resource::<RadialMenu>()
             .init_resource::<VehicleMenu>()
@@ -1199,7 +1199,7 @@ mod tests {
         .init_resource::<UiKeyboardBlocked>()
         .init_resource::<ShopMenu>()
         .init_resource::<ToolPlacementState>()
-        .init_resource::<TotalStationHeadAdjustment>()
+        .init_resource::<PlacedToolAdjustment>()
         .init_resource::<LookAngles>()
         .init_resource::<Driving>()
         .init_resource::<CameraMode>()
@@ -1264,7 +1264,7 @@ mod tests {
         );
         app.world_mut().resource_mut::<UiKeyboardBlocked>().0 = true;
         app.world_mut()
-            .resource_mut::<TotalStationHeadAdjustment>()
+            .resource_mut::<PlacedToolAdjustment>()
             .active = true;
         for _ in 0..10 {
             app.update();

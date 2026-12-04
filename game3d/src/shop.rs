@@ -542,6 +542,7 @@ mod tests {
     const SHOP_XML: &str = r#"<shop>
         <category id="tools" label="Tools">
             <product id="total_station" type="item" item_id="9003" price="1200"/>
+            <product id="prism_pole" type="item" item_id="9004" price="130"/>
         </category>
     </shop>"#;
 
@@ -550,6 +551,8 @@ mod tests {
             r#"<items>
                 <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
                     <weight>4</weight><category>tool</category></item>
+                <item><item_name>Survey Prism Pole</item_name><item_id>9004</item_id>
+                    <weight>2</weight><category>tool</category></item>
             </items>"#,
         )
     }
@@ -567,21 +570,33 @@ mod tests {
     fn parses_shop_categories_and_prices_from_xml() {
         let (catalog, warnings) = ShopCatalog::from_xml(SHOP_XML).unwrap();
         assert!(warnings.is_empty());
-        assert_eq!(catalog.products.len(), 1);
+        assert_eq!(catalog.products.len(), 2);
         assert_eq!(catalog.products[0].category, "Tools");
         assert_eq!(catalog.products[0].item_id, Some(9003));
         assert_eq!(catalog.products[0].price, 1200.0);
+        assert_eq!(catalog.products[1].item_id, Some(9004));
+        assert_eq!(catalog.products[1].price, 130.0);
     }
 
     #[test]
-    fn repository_shop_lists_the_total_station_at_its_requested_price() {
+    fn repository_shop_lists_surveying_tools_at_their_requested_prices() {
         let path = discover_shop_xml().expect("repository data/shop3d.xml");
         let xml = std::fs::read_to_string(path).expect("read shop catalog");
         let (catalog, warnings) = ShopCatalog::from_xml(&xml).unwrap();
         assert!(warnings.is_empty());
-        assert_eq!(catalog.products.len(), 1);
-        assert_eq!(catalog.products[0].item_id, Some(9003));
-        assert_eq!(catalog.products[0].price, 1200.0);
+        assert_eq!(catalog.products.len(), 2);
+        let total_station = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9003))
+            .expect("total station product");
+        assert_eq!(total_station.price, 1200.0);
+        let prism_pole = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9004))
+            .expect("prism pole product");
+        assert_eq!(prism_pole.price, 130.0);
     }
 
     #[test]
@@ -656,6 +671,38 @@ mod tests {
 
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, product.price);
         assert_eq!(inventory.item_type_count(), 1);
+    }
+
+    #[test]
+    fn prism_pole_purchase_adds_it_to_inventory_for_130_dollars() {
+        let item_catalog = item_catalog();
+        let product = ShopCatalog::from_xml(SHOP_XML)
+            .unwrap()
+            .0
+            .products
+            .into_iter()
+            .find(|product| product.item_id == Some(9004))
+            .expect("prism pole product");
+        let mut inventory = PlayerInventory::default();
+        let mut wallet = Wallet::default();
+        let account = wallet
+            .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
+            .unwrap();
+
+        purchase_item(
+            &product,
+            &item_catalog,
+            &mut inventory,
+            &mut wallet,
+            &account.card_id,
+        )
+        .unwrap();
+
+        assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 130.0);
+        assert_eq!(
+            inventory.general_items().collect::<Vec<_>>(),
+            vec![(9004, 1)]
+        );
     }
 
     #[test]
