@@ -8,6 +8,12 @@
 
 Welcome to Milk Toast Taco! I honestly don't know how you found this... but you're obviously here, so you might as well find out what it is. :D
 
+> [!NOTE]
+> Now because i know most people will take one look at this project and them start screaming bloody murder, saying *its AI generated*. Think what you
+> like, its your opinion. But the way i look at it, i have been wanting to make a game for nearly 4 years now, designing every single part of it, and 
+> now AI is a fairly viable way to code a game, so i could either spend 300 million years learning Rust code *(and die of old age in the process)*, OR use AI, and then i can focus on the 
+> parts i actually like working on, like documentation, patch notes, and artwork! **Da haters are always gonna hate** :D
+
 **Jump to:** [What is MTT?](#what-is-milk-toast-taco) · [Install](#install-windows) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Story](#the-story) · [License](#license)
 
 ---
