@@ -38,7 +38,7 @@ use crate::player_stats::PlayerStats;
 use crate::shop::ShopMenu;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
-use crate::tool_placement::ToolPlacementState;
+use crate::tool_placement::{ToolPlacementState, TotalStationHeadAdjustment};
 use crate::vehicle::{Driving, Vehicle, VehicleState};
 use crate::vehicle_menu::VehicleMenu;
 use crate::world_chunks::WorldChunkNeighborhood;
@@ -379,6 +379,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<JobBoardMenu>()
             .init_resource::<ShopMenu>()
             .init_resource::<ToolPlacementState>()
+            .init_resource::<TotalStationHeadAdjustment>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
@@ -458,11 +459,13 @@ fn update_camera_keyboard(
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
+    head_adjustment: Res<TotalStationHeadAdjustment>,
 ) {
     blocked.0 = vehicle_menu.open
         || job_board.open
         || shop.open
         || placement.active
+        || head_adjustment.active
         || contexts
             .ctx_mut()
             .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -481,6 +484,7 @@ fn toggle_camera_mode(
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
+    head_adjustment: Res<TotalStationHeadAdjustment>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<&Transform, With<Vehicle>>,
@@ -491,6 +495,7 @@ fn toggle_camera_mode(
         || job_board.open
         || shop.open
         || placement.active
+        || head_adjustment.active
         || blocked.0
         || !keys.just_pressed(KeyCode::KeyC)
     {
@@ -940,6 +945,7 @@ mod tests {
             .init_resource::<JobBoardMenu>()
             .init_resource::<ShopMenu>()
             .init_resource::<ToolPlacementState>()
+            .init_resource::<TotalStationHeadAdjustment>()
             .init_resource::<LookAngles>()
             .init_resource::<RadialMenu>()
             .init_resource::<VehicleMenu>()
@@ -1193,6 +1199,7 @@ mod tests {
         .init_resource::<UiKeyboardBlocked>()
         .init_resource::<ShopMenu>()
         .init_resource::<ToolPlacementState>()
+        .init_resource::<TotalStationHeadAdjustment>()
         .init_resource::<LookAngles>()
         .init_resource::<Driving>()
         .init_resource::<CameraMode>()
@@ -1248,6 +1255,17 @@ mod tests {
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
             .press(KeyCode::Space);
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            before
+        );
+        app.world_mut().resource_mut::<UiKeyboardBlocked>().0 = true;
+        app.world_mut()
+            .resource_mut::<TotalStationHeadAdjustment>()
+            .active = true;
         for _ in 0..10 {
             app.update();
         }

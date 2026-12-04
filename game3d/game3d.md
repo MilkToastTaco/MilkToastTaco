@@ -163,10 +163,13 @@
   inventory slot, open the `X` Radial Menu and choose **Place Total Station**.
   Aim the first-person preview and right-click to place the static model;
   press `Esc` to cancel. When nearby, use the Radial Menu's **Pick Up
-  Surveyor's Total Station** option to return it to inventory; while deployed,
-  it is marked **Currently Placed** and cannot be used. Placed models are not
-  saved yet, so loading a save returns them to inventory. Surveying features
-  are not implemented yet. See `docs/game3d_shop.md`.
+  Surveyor's Total Station** option to return it to inventory, or choose
+  **Adjust Total Station Head Angle**. Use `Up`/`Down` to adjust the optical
+  housing by 0.25 degrees per press; `Enter` or `Esc` ends adjustment and
+  restores movement. While deployed, it is marked **Currently Placed** and
+  cannot be used. Placed models are not saved yet, so loading a save returns
+  them to inventory. Surveying features are not implemented yet. See
+  `docs/game3d_shop.md`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds and loans. Company loans are borrowed into and repaid from

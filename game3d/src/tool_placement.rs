@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::inventory::{
-    InventoryMenu, ItemCatalog, ItemRadialActionSelected, PlacedToolPickupSelected, PlayerInventory,
+    InventoryMenu, ItemCatalog, ItemRadialActionSelected, PlacedToolAdjustmentSelected,
+    PlacedToolPickupSelected, PlayerInventory,
 };
 use crate::maps::TerrainHeights;
 use crate::player::{CameraMode, FollowCamera, Player};
@@ -17,6 +18,7 @@ const FALLBACK_PLACEMENT_DISTANCE: f32 = 3.5;
 const MAX_PLACEMENT_RAY_DISTANCE: f32 = 16.0;
 const PLACEMENT_RAY_STEP: f32 = 0.25;
 pub(crate) const PLACED_TOOL_PICKUP_RANGE: f32 = 3.0;
+const HEAD_ANGLE_STEP_DEGREES: f32 = 0.25;
 
 #[derive(Resource, Default)]
 pub(crate) struct ToolPlacementState {
@@ -29,6 +31,24 @@ pub(crate) struct ToolPlacementState {
     previous_camera_mode: Option<CameraMode>,
 }
 
+#[derive(Resource, Default)]
+pub(crate) struct TotalStationHeadAdjustment {
+    pub(crate) active: bool,
+    prop: Option<Entity>,
+    head: Option<Entity>,
+    base_rotation: Quat,
+    angle_degrees: f32,
+    max_tilt_degrees: f32,
+}
+
+impl TotalStationHeadAdjustment {
+    pub(crate) fn finish(&mut self) {
+        self.active = false;
+        self.prop = None;
+        self.head = None;
+    }
+}
+
 #[derive(Component)]
 struct PlacementPreview;
 
@@ -36,6 +56,7 @@ struct PlacementPreview;
 pub(crate) struct PlacedToolProp {
     pub(crate) item_id: i32,
     pub(crate) owner: Entity,
+    pub(crate) head_angle_degrees: f32,
 }
 
 #[derive(Component)]
@@ -50,10 +71,13 @@ pub(crate) struct ToolPlacementPlugin;
 impl Plugin for ToolPlacementPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ToolPlacementState>()
+            .init_resource::<TotalStationHeadAdjustment>()
             .add_systems(
                 Update,
                 (
                     begin_item_placement,
+                    begin_total_station_head_adjustment,
+                    update_total_station_head_adjustment,
                     pick_up_placed_tool,
                     update_preview_transform,
                     apply_preview_materials,
@@ -62,7 +86,10 @@ impl Plugin for ToolPlacementPlugin {
                 )
                     .chain(),
             )
-            .add_systems(EguiPrimaryContextPass, placement_controls);
+            .add_systems(
+                EguiPrimaryContextPass,
+                (placement_controls, total_station_head_adjustment_ui).chain(),
+            );
     }
 }
 
@@ -284,6 +311,7 @@ fn confirm_placement(
             PlacedToolProp {
                 item_id,
                 owner: player,
+                head_angle_degrees: 0.0,
             },
             NewlyPlacedToolProp,
         ));
@@ -295,6 +323,141 @@ fn confirm_placement(
     state.preview_entity = None;
     state.preview_position = None;
     state.previous_camera_mode = None;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_total_station_head_adjustment(
+    catalog: Option<Res<ItemCatalog>>,
+    mut actions: MessageReader<PlacedToolAdjustmentSelected>,
+    players: Query<&Transform, With<Player>>,
+    placed_tools: Query<(&Transform, &PlacedToolProp)>,
+    root_children: Query<&Children>,
+    nodes: Query<(Option<&Name>, Option<&Children>, Option<&Transform>)>,
+    mut adjustment: ResMut<TotalStationHeadAdjustment>,
+    mut inventory_menu: ResMut<InventoryMenu>,
+) {
+    if adjustment.active {
+        return;
+    }
+    let Some(catalog) = catalog.as_deref() else {
+        return;
+    };
+    for action in actions.read() {
+        let Ok(player_transform) = players.get(action.player) else {
+            continue;
+        };
+        let Ok((prop_transform, prop)) = placed_tools.get(action.target_entity) else {
+            continue;
+        };
+        if prop.owner != action.player
+            || prop.item_id != action.item_id
+            || player_transform
+                .translation
+                .distance_squared(prop_transform.translation)
+                > PLACED_TOOL_PICKUP_RANGE.powi(2)
+        {
+            continue;
+        }
+        let Some(item) = catalog.get(action.item_id) else {
+            continue;
+        };
+        let (Some(node_name), Some(max_tilt_degrees)) = (
+            item.placement_adjustable_node.as_deref(),
+            item.placement_max_tilt_degrees,
+        ) else {
+            continue;
+        };
+        let Some((head, head_rotation)) =
+            find_named_node(action.target_entity, node_name, &root_children, &nodes)
+        else {
+            inventory_menu.status = Some(format!(
+                "Could not find the adjustable part of {}.",
+                item.name
+            ));
+            crate::logging::warning(
+                "tool_placement",
+                &format!(
+                    "Could not find node {node_name:?} on placed item {}",
+                    action.item_id
+                ),
+            );
+            continue;
+        };
+        let angle_degrees = prop
+            .head_angle_degrees
+            .clamp(-max_tilt_degrees, max_tilt_degrees);
+        adjustment.active = true;
+        adjustment.prop = Some(action.target_entity);
+        adjustment.head = Some(head);
+        adjustment.angle_degrees = angle_degrees;
+        adjustment.max_tilt_degrees = max_tilt_degrees;
+        adjustment.base_rotation =
+            head_rotation * Quat::from_rotation_x(-angle_degrees.to_radians());
+        break;
+    }
+}
+
+fn find_named_node(
+    root: Entity,
+    node_name: &str,
+    root_children: &Query<&Children>,
+    nodes: &Query<(Option<&Name>, Option<&Children>, Option<&Transform>)>,
+) -> Option<(Entity, Quat)> {
+    let mut pending = root_children.get(root).ok()?.iter().collect::<Vec<_>>();
+    while let Some(entity) = pending.pop() {
+        let Ok((name, children, transform)) = nodes.get(entity) else {
+            continue;
+        };
+        if name.is_some_and(|name| name.as_str() == node_name) {
+            return Some((entity, transform?.rotation));
+        }
+        if let Some(children) = children {
+            pending.extend(children.iter());
+        }
+    }
+    None
+}
+
+fn next_head_angle(current: f32, delta: f32, max_tilt_degrees: f32) -> f32 {
+    (current + delta).clamp(-max_tilt_degrees, max_tilt_degrees)
+}
+
+fn update_total_station_head_adjustment(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut adjustment: ResMut<TotalStationHeadAdjustment>,
+    mut heads: Query<&mut Transform>,
+    mut props: Query<&mut PlacedToolProp>,
+) {
+    if !adjustment.active {
+        return;
+    }
+    let (Some(head_entity), Some(prop_entity)) = (adjustment.head, adjustment.prop) else {
+        adjustment.finish();
+        return;
+    };
+    let (Ok(mut head), Ok(mut prop)) = (heads.get_mut(head_entity), props.get_mut(prop_entity))
+    else {
+        adjustment.finish();
+        return;
+    };
+
+    let delta = if keys.just_pressed(KeyCode::ArrowUp) {
+        HEAD_ANGLE_STEP_DEGREES
+    } else if keys.just_pressed(KeyCode::ArrowDown) {
+        -HEAD_ANGLE_STEP_DEGREES
+    } else {
+        0.0
+    };
+    if delta != 0.0 {
+        adjustment.angle_degrees =
+            next_head_angle(adjustment.angle_degrees, delta, adjustment.max_tilt_degrees);
+        head.rotation =
+            adjustment.base_rotation * Quat::from_rotation_x(adjustment.angle_degrees.to_radians());
+        prop.head_angle_degrees = adjustment.angle_degrees;
+    }
+    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+        adjustment.finish();
+    }
 }
 
 fn pick_up_placed_tool(
@@ -425,6 +588,58 @@ fn placement_controls(
         });
 }
 
+fn total_station_head_adjustment_ui(
+    mut contexts: EguiContexts,
+    adjustment: Res<TotalStationHeadAdjustment>,
+) {
+    if !adjustment.active {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    let x_offset = ctx.content_rect().width() * 0.4;
+    egui::Area::new("mtt_game3d_total_station_head_angle".into())
+        .anchor(egui::Align2::CENTER_CENTER, [x_offset, 0.0])
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label("TOTAL STATION HEAD");
+                    ui.label(format!("{:+.2} deg", adjustment.angle_degrees));
+                    let (bar, _) =
+                        ui.allocate_exact_size(egui::vec2(34.0, 170.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    let center_x = bar.center().x;
+                    painter.line_segment(
+                        [
+                            egui::pos2(center_x, bar.top()),
+                            egui::pos2(center_x, bar.bottom()),
+                        ],
+                        egui::Stroke::new(5.0, egui::Color32::DARK_GRAY),
+                    );
+                    for fraction in [0.0, 0.5, 1.0] {
+                        let y = bar.bottom() - fraction * bar.height();
+                        painter.line_segment(
+                            [egui::pos2(center_x - 8.0, y), egui::pos2(center_x + 8.0, y)],
+                            egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
+                        );
+                    }
+                    let progress =
+                        ((adjustment.angle_degrees / adjustment.max_tilt_degrees) + 1.0) * 0.5;
+                    let marker_y = bar.bottom() - progress * bar.height();
+                    painter.circle_filled(
+                        egui::pos2(center_x, marker_y),
+                        7.0,
+                        egui::Color32::from_rgb(90, 210, 255),
+                    );
+                    ui.label("UP / DOWN: 0.25 deg");
+                    ui.label("ENTER / ESC: finish");
+                });
+            });
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,6 +691,7 @@ mod tests {
                 PlacedToolProp {
                     item_id: 9003,
                     owner,
+                    head_angle_degrees: 0.0,
                 },
             ))
             .id();
@@ -494,5 +710,147 @@ mod tests {
         );
         assert!(inventory.placed_items().next().is_none());
         assert!(app.world().get::<PlacedToolProp>(placed_tool).is_none());
+    }
+
+    #[test]
+    fn head_angle_changes_by_quarter_degrees_and_stays_within_the_limit() {
+        assert_eq!(next_head_angle(0.0, HEAD_ANGLE_STEP_DEGREES, 15.0), 0.25);
+        assert_eq!(next_head_angle(15.0, HEAD_ANGLE_STEP_DEGREES, 15.0), 15.0);
+        assert_eq!(
+            next_head_angle(-15.0, -HEAD_ANGLE_STEP_DEGREES, 15.0),
+            -15.0
+        );
+    }
+
+    #[test]
+    fn nearby_owner_can_adjust_named_head_and_enter_finishes_adjustment() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
+                    <weight>4</weight><placement_adjustable_node>sensor_head</placement_adjustable_node>
+                    <placement_max_tilt_degrees>15</placement_max_tilt_degrees></item>
+            </items>"#,
+        );
+        let mut app = App::new();
+        app.insert_resource(catalog)
+            .init_resource::<TotalStationHeadAdjustment>()
+            .init_resource::<InventoryMenu>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<PlacedToolAdjustmentSelected>()
+            .add_systems(
+                Update,
+                (
+                    begin_total_station_head_adjustment,
+                    update_total_station_head_adjustment,
+                )
+                    .chain(),
+            );
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        let prop = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(1.0, 0.0, 0.0),
+                PlacedToolProp {
+                    item_id: 9003,
+                    owner: player,
+                    head_angle_degrees: 0.0,
+                },
+            ))
+            .id();
+        let head = app
+            .world_mut()
+            .spawn((Name::new("sensor_head"), Transform::default()))
+            .id();
+        app.world_mut().entity_mut(prop).add_child(head);
+        app.world_mut().write_message(PlacedToolAdjustmentSelected {
+            player,
+            item_id: 9003,
+            target_entity: prop,
+        });
+
+        app.update();
+        assert!(app.world().resource::<TotalStationHeadAdjustment>().active);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowUp);
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<PlacedToolProp>(prop)
+                .unwrap()
+                .head_angle_degrees,
+            HEAD_ANGLE_STEP_DEGREES
+        );
+        let head_rotation = app.world().get::<Transform>(head).unwrap().rotation;
+        assert!(head_rotation.abs_diff_eq(
+            Quat::from_rotation_x(HEAD_ANGLE_STEP_DEGREES.to_radians()),
+            1e-5
+        ));
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+        app.update();
+        assert!(!app.world().resource::<TotalStationHeadAdjustment>().active);
+    }
+
+    #[test]
+    fn head_adjustment_rejects_another_players_prop_and_out_of_range_targets() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
+                    <weight>4</weight><placement_adjustable_node>sensor_head</placement_adjustable_node>
+                    <placement_max_tilt_degrees>15</placement_max_tilt_degrees></item>
+            </items>"#,
+        );
+        let mut app = App::new();
+        app.insert_resource(catalog)
+            .init_resource::<TotalStationHeadAdjustment>()
+            .init_resource::<InventoryMenu>()
+            .add_message::<PlacedToolAdjustmentSelected>()
+            .add_systems(Update, begin_total_station_head_adjustment);
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        let other_player = app.world_mut().spawn((Player, Transform::default())).id();
+        let foreign_prop = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(1.0, 0.0, 0.0),
+                PlacedToolProp {
+                    item_id: 9003,
+                    owner: other_player,
+                    head_angle_degrees: 0.0,
+                },
+            ))
+            .id();
+        app.world_mut().write_message(PlacedToolAdjustmentSelected {
+            player,
+            item_id: 9003,
+            target_entity: foreign_prop,
+        });
+        app.update();
+        assert!(!app.world().resource::<TotalStationHeadAdjustment>().active);
+
+        let far_prop = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(4.0, 0.0, 0.0),
+                PlacedToolProp {
+                    item_id: 9003,
+                    owner: player,
+                    head_angle_degrees: 0.0,
+                },
+            ))
+            .id();
+        app.world_mut().write_message(PlacedToolAdjustmentSelected {
+            player,
+            item_id: 9003,
+            target_entity: far_prop,
+        });
+        app.update();
+        assert!(!app.world().resource::<TotalStationHeadAdjustment>().active);
     }
 }

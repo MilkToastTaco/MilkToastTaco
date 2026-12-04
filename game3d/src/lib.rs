@@ -37,7 +37,7 @@ use save_system::SaveSystemPlugin;
 use shop::{ShopMenu, ShopPlugin};
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
-use tool_placement::{ToolPlacementPlugin, ToolPlacementState};
+use tool_placement::{ToolPlacementPlugin, ToolPlacementState, TotalStationHeadAdjustment};
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
@@ -97,10 +97,15 @@ fn quit_on_esc(
     mut job_board: ResMut<JobBoardMenu>,
     mut shop: ResMut<ShopMenu>,
     mut placement: ResMut<ToolPlacementState>,
+    mut head_adjustment: ResMut<TotalStationHeadAdjustment>,
     mut camera_mode: ResMut<player::CameraMode>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
+        if head_adjustment.active {
+            head_adjustment.finish();
+            return;
+        }
         if placement.active {
             tool_placement::cancel_tool_placement(
                 &mut commands,

@@ -406,10 +406,13 @@
             <option id="place" label="Place Total Station"/>
         </radial_options>
         <radial_controls>
-            <control>Right-click to place the Total Station</control>
-            <control>Esc to cancel placement</control>
+            <control>Place: right-click; Esc cancels</control>
+            <control>Nearby: X to pick up or adjust the head</control>
+            <control>Adjust: Up/Down; Enter or Esc to finish</control>
         </radial_controls>
-        <placement_model>3D/misc/mtt_total_station_basic1.glb</placement_model>
+        <placement_model>3D/misc/mtt_total_station_improved2_with_seperate_head_parts.glb</placement_model>
+        <placement_adjustable_node>total_station_sensor_and_optical_housing</placement_adjustable_node>
+        <placement_max_tilt_degrees>15</placement_max_tilt_degrees>
         <tags>
             <tag>tool</tag>
             <tag>surveying</tag>

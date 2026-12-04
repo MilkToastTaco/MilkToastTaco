@@ -36,8 +36,10 @@ save returns those tools to general inventory.
 On foot, press `X` to open the centered, semi-transparent circular Radial
 Menu. Its top half has five selectable active-item segments; the lower half
 shows segments for the selected item's options. A nearby placed Total Station
-adds a **Pick Up Surveyor's Total Station** option, even when the selected
-active slot is empty. `Esc` closes the menu. Items can add options in
+adds **Pick Up Surveyor's Total Station** and **Adjust Total Station Head
+Angle** options, even when the selected active slot is empty. The angle
+adjustment option is available only to the station's owner. `Esc` closes the
+menu. Items can add options in
 `data/items.xml`:
 
 ```xml

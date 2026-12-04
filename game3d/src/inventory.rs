@@ -9,11 +9,14 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
 use crate::shop::ShopMenu;
-use crate::tool_placement::{PlacedToolProp, ToolPlacementState, PLACED_TOOL_PICKUP_RANGE};
+use crate::tool_placement::{
+    PlacedToolProp, ToolPlacementState, TotalStationHeadAdjustment, PLACED_TOOL_PICKUP_RANGE,
+};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
 const PICK_UP_PLACED_TOOL_ACTION: &str = "mtt_pick_up_placed_tool";
+const ADJUST_PLACED_TOOL_ACTION: &str = "mtt_adjust_placed_tool";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDefinition {
@@ -23,6 +26,8 @@ pub struct ItemDefinition {
     pub category: String,
     pub radial_controls: Vec<String>,
     pub placement_model: Option<String>,
+    pub placement_adjustable_node: Option<String>,
+    pub placement_max_tilt_degrees: Option<f32>,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -43,6 +48,13 @@ pub struct ItemRadialActionSelected {
 
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlacedToolPickupSelected {
+    pub player: Entity,
+    pub item_id: i32,
+    pub target_entity: Entity,
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlacedToolAdjustmentSelected {
     pub player: Entity,
     pub item_id: i32,
     pub target_entity: Entity,
@@ -799,8 +811,10 @@ impl Plugin for InventoryPlugin {
             .init_resource::<NearbyInventory>()
             .init_resource::<ShopMenu>()
             .init_resource::<ToolPlacementState>()
+            .init_resource::<TotalStationHeadAdjustment>()
             .add_message::<ItemRadialActionSelected>()
             .add_message::<PlacedToolPickupSelected>()
+            .add_message::<PlacedToolAdjustmentSelected>()
             .add_systems(Startup, load_item_catalog)
             .add_systems(Update, ensure_player_inventory)
             .add_systems(
@@ -970,6 +984,19 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                 None
             }
         });
+        let placement_adjustable_node =
+            child_text(&node, "placement_adjustable_node").filter(|name| !name.is_empty());
+        let placement_max_tilt_degrees = child_text(&node, "placement_max_tilt_degrees")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|degrees| degrees.is_finite() && *degrees > 0.0 && *degrees <= 90.0);
+        if placement_adjustable_node.is_some() != placement_max_tilt_degrees.is_some() {
+            crate::logging::warning(
+                "inventory",
+                &format!(
+                    "Item {id} needs both a placement_adjustable_node and a valid placement_max_tilt_degrees"
+                ),
+            );
+        }
         let mut radial_options = Vec::new();
         let mut option_ids = HashSet::new();
         if let Some(options) = node
@@ -1018,6 +1045,8 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     category,
                     radial_controls,
                     placement_model,
+                    placement_adjustable_node,
+                    placement_max_tilt_degrees,
                 },
             )
             .is_some()
@@ -1086,12 +1115,14 @@ fn toggle_radial_menu(
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
     mut menu: ResMut<RadialMenu>,
+    head_adjustment: Res<TotalStationHeadAdjustment>,
 ) {
     let can_open = driving.vehicle.is_none()
         && !editor.open
         && !inventory.open
         && !shop.open
         && !placement.active
+        && !head_adjustment.active
         && !finances.open
         && !configuration.open
         && !performance.open;
@@ -1257,16 +1288,19 @@ fn radial_label(text: &str, max_chars: usize, max_lines: usize) -> String {
 }
 
 /// Render and handle the centered ring, with inventory slots above and item actions below.
+#[allow(clippy::too_many_arguments)]
 fn radial_menu(
     mut contexts: EguiContexts,
     catalog: Option<Res<ItemCatalog>>,
     mut menu: ResMut<RadialMenu>,
+    head_adjustment: Res<TotalStationHeadAdjustment>,
     players: Query<(Entity, &Transform, &PlayerInventory), With<crate::player::Player>>,
     placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
     mut selected_actions: MessageWriter<ItemRadialActionSelected>,
     mut selected_pickups: MessageWriter<PlacedToolPickupSelected>,
+    mut selected_adjustments: MessageWriter<PlacedToolAdjustmentSelected>,
 ) {
-    if !menu.open {
+    if !menu.open || head_adjustment.active {
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -1280,10 +1314,11 @@ fn radial_menu(
     };
 
     let nearby_placed_tool = placed_tool_nearby(
+        player,
         player_transform.translation,
-        placed_tools
-            .iter()
-            .map(|(entity, transform, tool)| (entity, transform.translation, tool.item_id)),
+        placed_tools.iter().map(|(entity, transform, tool)| {
+            (entity, transform.translation, tool.item_id, tool.owner)
+        }),
     );
     let selected_slot = initial_radial_slot(inventory, menu.selected_slot);
     let active_stack = inventory.active_slots()[selected_slot].as_ref();
@@ -1297,6 +1332,13 @@ fn radial_menu(
                 id: PICK_UP_PLACED_TOOL_ACTION.to_string(),
                 label: format!("Pick Up {}", item.name),
             });
+            if item.placement_adjustable_node.is_some() && item.placement_max_tilt_degrees.is_some()
+            {
+                options.push(ItemRadialOption {
+                    id: ADJUST_PLACED_TOOL_ACTION.to_string(),
+                    label: "Adjust Total Station Head Angle".to_string(),
+                });
+            }
         }
     }
     let controls = selected_item
@@ -1307,6 +1349,7 @@ fn radial_menu(
     let mut clicked_outside = false;
     let mut selected_action = None;
     let mut selected_pickup = None;
+    let mut selected_adjustment = None;
 
     egui::Area::new("mtt_game3d_radial_menu".into())
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1493,6 +1536,10 @@ fn radial_menu(
                         if let Some((target, item_id)) = nearby_placed_tool {
                             selected_pickup = Some((target, item_id));
                         }
+                    } else if option.id == ADJUST_PLACED_TOOL_ACTION {
+                        if let Some((target, item_id)) = nearby_placed_tool {
+                            selected_adjustment = Some((target, item_id));
+                        }
                     } else if let Some(item) = selected_item {
                         selected_action = Some((item.id, option.id.clone()));
                     }
@@ -1509,6 +1556,13 @@ fn radial_menu(
             action_id,
         });
         menu.open = false;
+    } else if let Some((target_entity, item_id)) = selected_adjustment {
+        selected_adjustments.write(PlacedToolAdjustmentSelected {
+            player,
+            item_id,
+            target_entity,
+        });
+        menu.open = false;
     } else if let Some((target_entity, item_id)) = selected_pickup {
         selected_pickups.write(PlacedToolPickupSelected {
             player,
@@ -1520,11 +1574,15 @@ fn radial_menu(
 }
 
 fn placed_tool_nearby(
+    player: Entity,
     player_position: Vec3,
-    placed_tools: impl Iterator<Item = (Entity, Vec3, i32)>,
+    placed_tools: impl Iterator<Item = (Entity, Vec3, i32, Entity)>,
 ) -> Option<(Entity, i32)> {
     placed_tools
-        .filter_map(|(entity, position, item_id)| {
+        .filter_map(|(entity, position, item_id, owner)| {
+            if owner != player {
+                return None;
+            }
             let distance_squared = player_position.distance_squared(position);
             (distance_squared <= PLACED_TOOL_PICKUP_RANGE.powi(2)).then_some((
                 entity,
@@ -1543,12 +1601,17 @@ fn toggle_inventory_menu(
     mut radial_menu: ResMut<RadialMenu>,
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
+    head_adjustment: Res<TotalStationHeadAdjustment>,
 ) {
     let typing = contexts
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(true);
-    if inventory_toggle_requested(&keys, typing) && !shop.open && !placement.active {
+    if inventory_toggle_requested(&keys, typing)
+        && !shop.open
+        && !placement.active
+        && !head_adjustment.active
+    {
         menu.open = !menu.open;
         if menu.open {
             radial_menu.open = false;
@@ -2209,10 +2272,15 @@ mod tests {
         let total_station = catalog.get(9003).expect("total station item");
         assert_eq!(
             total_station.placement_model.as_deref(),
-            Some("3D/misc/mtt_total_station_basic1.glb")
+            Some("3D/misc/mtt_total_station_improved2_with_seperate_head_parts.glb")
         );
+        assert_eq!(
+            total_station.placement_adjustable_node.as_deref(),
+            Some("total_station_sensor_and_optical_housing")
+        );
+        assert_eq!(total_station.placement_max_tilt_degrees, Some(15.0));
         assert_eq!(catalog.radial_options(9003)[0].id, "place");
-        assert_eq!(total_station.radial_controls.len(), 2);
+        assert_eq!(total_station.radial_controls.len(), 3);
     }
 
     #[test]
@@ -2303,12 +2371,22 @@ mod tests {
         let farther = world.spawn_empty().id();
         let nearer = world.spawn_empty().id();
         let out_of_range = world.spawn_empty().id();
+        let player = world.spawn_empty().id();
+        let another_player = world.spawn_empty().id();
+        let other_owner_tool = world.spawn_empty().id();
         let selected = placed_tool_nearby(
+            player,
             Vec3::ZERO,
             vec![
-                (farther, Vec3::new(2.0, 0.0, 0.0), 9003),
-                (nearer, Vec3::new(1.0, 0.0, 0.0), 9003),
-                (out_of_range, Vec3::new(4.0, 0.0, 0.0), 9003),
+                (farther, Vec3::new(2.0, 0.0, 0.0), 9003, player),
+                (nearer, Vec3::new(1.0, 0.0, 0.0), 9003, player),
+                (out_of_range, Vec3::new(4.0, 0.0, 0.0), 9003, player),
+                (
+                    other_owner_tool,
+                    Vec3::new(0.5, 0.0, 0.0),
+                    9003,
+                    another_player,
+                ),
             ]
             .into_iter(),
         );
