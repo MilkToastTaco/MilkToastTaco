@@ -1,8 +1,9 @@
 //! Generic first-person placement previews for item-defined world models.
 
 use bevy::gltf::GltfAssetLabel;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::inventory::{
     InventoryMenu, ItemCatalog, ItemRadialActionSelected, PlacedToolAdjustmentSelected,
@@ -19,6 +20,10 @@ const MAX_PLACEMENT_RAY_DISTANCE: f32 = 16.0;
 const PLACEMENT_RAY_STEP: f32 = 0.25;
 pub(crate) const PLACED_TOOL_PICKUP_RANGE: f32 = 3.0;
 const HEAD_ANGLE_STEP_DEGREES: f32 = 0.25;
+const FRAME_ROTATION_STEP_DEGREES: f32 = 0.25;
+const FRAME_ROTATION_SCROLL_STEP_DEGREES: f32 = 5.0;
+const HEAD_ANGLE_SCROLL_STEP_DEGREES: f32 = 1.0;
+const FULL_ROTATION_DEGREES: f32 = 360.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct ToolPlacementState {
@@ -35,8 +40,12 @@ pub(crate) struct ToolPlacementState {
 pub(crate) struct TotalStationHeadAdjustment {
     pub(crate) active: bool,
     prop: Option<Entity>,
+    frame: Option<Entity>,
     head: Option<Entity>,
-    base_rotation: Quat,
+    frame_base_transform: Transform,
+    head_base_transform: Transform,
+    pivot: Vec3,
+    rotation_degrees: f32,
     angle_degrees: f32,
     max_tilt_degrees: f32,
 }
@@ -45,6 +54,7 @@ impl TotalStationHeadAdjustment {
     pub(crate) fn finish(&mut self) {
         self.active = false;
         self.prop = None;
+        self.frame = None;
         self.head = None;
     }
 }
@@ -56,6 +66,7 @@ struct PlacementPreview;
 pub(crate) struct PlacedToolProp {
     pub(crate) item_id: i32,
     pub(crate) owner: Entity,
+    pub(crate) rotation_degrees: f32,
     pub(crate) head_angle_degrees: f32,
 }
 
@@ -311,6 +322,7 @@ fn confirm_placement(
             PlacedToolProp {
                 item_id,
                 owner: player,
+                rotation_degrees: 0.0,
                 head_angle_degrees: 0.0,
             },
             NewlyPlacedToolProp,
@@ -361,14 +373,34 @@ fn begin_total_station_head_adjustment(
         let Some(item) = catalog.get(action.item_id) else {
             continue;
         };
-        let (Some(node_name), Some(max_tilt_degrees)) = (
+        let (Some(head_node_name), Some(frame_node_name), Some(max_tilt_degrees)) = (
             item.placement_adjustable_node.as_deref(),
+            item.placement_rotating_node.as_deref(),
             item.placement_max_tilt_degrees,
         ) else {
             continue;
         };
-        let Some((head, head_rotation)) =
-            find_named_node(action.target_entity, node_name, &root_children, &nodes)
+        let Some((frame, frame_transform)) = find_named_node(
+            action.target_entity,
+            frame_node_name,
+            &root_children,
+            &nodes,
+        ) else {
+            inventory_menu.status = Some(format!(
+                "Could not find the rotating frame of {}.",
+                item.name
+            ));
+            crate::logging::warning(
+                "tool_placement",
+                &format!(
+                    "Could not find node {frame_node_name:?} on placed item {}",
+                    action.item_id
+                ),
+            );
+            continue;
+        };
+        let Some((head, head_transform)) =
+            find_named_node(action.target_entity, head_node_name, &root_children, &nodes)
         else {
             inventory_menu.status = Some(format!(
                 "Could not find the adjustable part of {}.",
@@ -377,22 +409,46 @@ fn begin_total_station_head_adjustment(
             crate::logging::warning(
                 "tool_placement",
                 &format!(
-                    "Could not find node {node_name:?} on placed item {}",
+                    "Could not find node {head_node_name:?} on placed item {}",
                     action.item_id
                 ),
             );
             continue;
         };
+        if frame == head {
+            crate::logging::warning(
+                "tool_placement",
+                &format!(
+                    "Rotating and adjustable nodes must be distinct for item {}",
+                    action.item_id
+                ),
+            );
+            continue;
+        }
+        let rotation_degrees = prop.rotation_degrees.rem_euclid(FULL_ROTATION_DEGREES);
         let angle_degrees = prop
             .head_angle_degrees
             .clamp(-max_tilt_degrees, max_tilt_degrees);
+        let frame_rotation = Quat::from_rotation_y(rotation_degrees.to_radians());
+        let head_tilt = Quat::from_rotation_x(angle_degrees.to_radians());
+        let pivot = frame_transform.translation;
+        let mut frame_base_transform = frame_transform;
+        frame_base_transform.rotation = frame_rotation.inverse() * frame_base_transform.rotation;
+        let mut head_base_transform = head_transform;
+        head_base_transform.translation =
+            pivot + frame_rotation.inverse() * (head_base_transform.translation - pivot);
+        head_base_transform.rotation =
+            frame_rotation.inverse() * head_base_transform.rotation * head_tilt.inverse();
         adjustment.active = true;
         adjustment.prop = Some(action.target_entity);
+        adjustment.frame = Some(frame);
         adjustment.head = Some(head);
+        adjustment.frame_base_transform = frame_base_transform;
+        adjustment.head_base_transform = head_base_transform;
+        adjustment.pivot = pivot;
+        adjustment.rotation_degrees = rotation_degrees;
         adjustment.angle_degrees = angle_degrees;
         adjustment.max_tilt_degrees = max_tilt_degrees;
-        adjustment.base_rotation =
-            head_rotation * Quat::from_rotation_x(-angle_degrees.to_radians());
         break;
     }
 }
@@ -402,14 +458,14 @@ fn find_named_node(
     node_name: &str,
     root_children: &Query<&Children>,
     nodes: &Query<(Option<&Name>, Option<&Children>, Option<&Transform>)>,
-) -> Option<(Entity, Quat)> {
+) -> Option<(Entity, Transform)> {
     let mut pending = root_children.get(root).ok()?.iter().collect::<Vec<_>>();
     while let Some(entity) = pending.pop() {
         let Ok((name, children, transform)) = nodes.get(entity) else {
             continue;
         };
         if name.is_some_and(|name| name.as_str() == node_name) {
-            return Some((entity, transform?.rotation));
+            return Some((entity, *transform?));
         }
         if let Some(children) = children {
             pending.extend(children.iter());
@@ -422,39 +478,92 @@ fn next_head_angle(current: f32, delta: f32, max_tilt_degrees: f32) -> f32 {
     (current + delta).clamp(-max_tilt_degrees, max_tilt_degrees)
 }
 
+fn next_frame_rotation(current: f32, delta: f32) -> f32 {
+    (current + delta).rem_euclid(FULL_ROTATION_DEGREES)
+}
+
+fn scroll_steps(event: &MouseWheel) -> f32 {
+    let steps = match event.unit {
+        MouseScrollUnit::Line => event.y,
+        MouseScrollUnit::Pixel => event.y / 100.0,
+    };
+    if steps.is_finite() { steps } else { 0.0 }
+}
+
 fn update_total_station_head_adjustment(
     keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: MessageReader<MouseWheel>,
     mut adjustment: ResMut<TotalStationHeadAdjustment>,
-    mut heads: Query<&mut Transform>,
+    mut transforms: Query<&mut Transform>,
     mut props: Query<&mut PlacedToolProp>,
 ) {
     if !adjustment.active {
+        for _ in wheel.read() {}
         return;
     }
-    let (Some(head_entity), Some(prop_entity)) = (adjustment.head, adjustment.prop) else {
-        adjustment.finish();
-        return;
-    };
-    let (Ok(mut head), Ok(mut prop)) = (heads.get_mut(head_entity), props.get_mut(prop_entity))
+    let (Some(frame_entity), Some(head_entity), Some(prop_entity)) =
+        (adjustment.frame, adjustment.head, adjustment.prop)
     else {
         adjustment.finish();
         return;
     };
+    let Ok([mut frame, mut head]) = transforms.get_many_mut([frame_entity, head_entity]) else {
+        adjustment.finish();
+        return;
+    };
+    let Ok(mut prop) = props.get_mut(prop_entity) else {
+        adjustment.finish();
+        return;
+    };
 
-    let delta = if keys.just_pressed(KeyCode::ArrowUp) {
+    let mut tilt_delta = if keys.just_pressed(KeyCode::ArrowUp) {
         HEAD_ANGLE_STEP_DEGREES
     } else if keys.just_pressed(KeyCode::ArrowDown) {
         -HEAD_ANGLE_STEP_DEGREES
     } else {
         0.0
     };
-    if delta != 0.0 {
-        adjustment.angle_degrees =
-            next_head_angle(adjustment.angle_degrees, delta, adjustment.max_tilt_degrees);
-        head.rotation =
-            adjustment.base_rotation * Quat::from_rotation_x(adjustment.angle_degrees.to_radians());
-        prop.head_angle_degrees = adjustment.angle_degrees;
+    let mut rotation_delta = if keys.just_pressed(KeyCode::ArrowRight) {
+        FRAME_ROTATION_STEP_DEGREES
+    } else if keys.just_pressed(KeyCode::ArrowLeft) {
+        -FRAME_ROTATION_STEP_DEGREES
+    } else {
+        0.0
+    };
+    let wheel_steps = wheel.read().map(scroll_steps).sum::<f32>();
+    if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
+        tilt_delta += wheel_steps * HEAD_ANGLE_SCROLL_STEP_DEGREES;
+    } else {
+        rotation_delta += wheel_steps * FRAME_ROTATION_SCROLL_STEP_DEGREES;
     }
+    if tilt_delta == 0.0 && rotation_delta == 0.0 {
+        if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+            adjustment.finish();
+        }
+        return;
+    }
+
+    adjustment.angle_degrees = next_head_angle(
+        adjustment.angle_degrees,
+        tilt_delta,
+        adjustment.max_tilt_degrees,
+    );
+    adjustment.rotation_degrees = next_frame_rotation(adjustment.rotation_degrees, rotation_delta);
+
+    // Both scene nodes are siblings: rotate their local positions around the
+    // frame pivot and compose the head tilt after the shared alidade rotation.
+    let frame_rotation = Quat::from_rotation_y(adjustment.rotation_degrees.to_radians());
+    *frame = adjustment.frame_base_transform;
+    frame.rotation = frame_rotation * adjustment.frame_base_transform.rotation;
+    *head = adjustment.head_base_transform;
+    head.translation = adjustment.pivot
+        + frame_rotation * (adjustment.head_base_transform.translation - adjustment.pivot);
+    head.rotation = frame_rotation
+        * adjustment.head_base_transform.rotation
+        * Quat::from_rotation_x(adjustment.angle_degrees.to_radians());
+    prop.rotation_degrees = adjustment.rotation_degrees;
+    prop.head_angle_degrees = adjustment.angle_degrees;
+
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
         adjustment.finish();
     }
@@ -605,10 +714,43 @@ fn total_station_head_adjustment_ui(
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.label("TOTAL STATION HEAD");
-                    ui.label(format!("{:+.2} deg", adjustment.angle_degrees));
+                    ui.label("TOTAL STATION");
+                    ui.label(format!("Rotation: {:.2} deg", adjustment.rotation_degrees));
+                    let (rotation_bar, _) =
+                        ui.allocate_exact_size(egui::vec2(220.0, 30.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    let center_y = rotation_bar.center().y;
+                    painter.line_segment(
+                        [
+                            egui::pos2(rotation_bar.left(), center_y),
+                            egui::pos2(rotation_bar.right(), center_y),
+                        ],
+                        egui::Stroke::new(5.0, egui::Color32::DARK_GRAY),
+                    );
+                    for degree in (0..=360).step_by(45) {
+                        let x = rotation_bar.left()
+                            + degree as f32 / FULL_ROTATION_DEGREES * rotation_bar.width();
+                        painter.line_segment(
+                            [egui::pos2(x, center_y - 8.0), egui::pos2(x, center_y + 8.0)],
+                            egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
+                        );
+                    }
+                    let rotation_marker_x = rotation_bar.left()
+                        + adjustment.rotation_degrees / FULL_ROTATION_DEGREES
+                            * rotation_bar.width();
+                    painter.circle_filled(
+                        egui::pos2(rotation_marker_x, center_y),
+                        7.0,
+                        egui::Color32::from_rgb(90, 210, 255),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label("0 deg");
+                        ui.add_space(130.0);
+                        ui.label("360 deg");
+                    });
+                    ui.label(format!("Tilt: {:+.2} deg", adjustment.angle_degrees));
                     let (bar, _) =
-                        ui.allocate_exact_size(egui::vec2(34.0, 170.0), egui::Sense::hover());
+                        ui.allocate_exact_size(egui::vec2(34.0, 120.0), egui::Sense::hover());
                     let painter = ui.painter();
                     let center_x = bar.center().x;
                     painter.line_segment(
@@ -633,7 +775,9 @@ fn total_station_head_adjustment_ui(
                         7.0,
                         egui::Color32::from_rgb(90, 210, 255),
                     );
-                    ui.label("UP / DOWN: 0.25 deg");
+                    ui.label("UP/DOWN tilt 0.25 deg");
+                    ui.label("LEFT/RIGHT rotate 0.25 deg");
+                    ui.label("Wheel rotate 5 deg; Shift+wheel tilt 1 deg");
                     ui.label("ENTER / ESC: finish");
                 });
             });
@@ -642,6 +786,8 @@ fn total_station_head_adjustment_ui(
 
 #[cfg(test)]
 mod tests {
+    use bevy::input::touch::TouchPhase;
+
     use super::*;
     use crate::inventory::parse_item_catalog;
     use crate::maps::HeightsKind;
@@ -691,6 +837,7 @@ mod tests {
                 PlacedToolProp {
                     item_id: 9003,
                     owner,
+                    rotation_degrees: 0.0,
                     head_angle_degrees: 0.0,
                 },
             ))
@@ -723,11 +870,25 @@ mod tests {
     }
 
     #[test]
+    fn frame_rotation_wraps_cleanly_through_a_full_turn() {
+        assert_eq!(
+            next_frame_rotation(0.0, -FRAME_ROTATION_STEP_DEGREES),
+            359.75
+        );
+        assert_eq!(
+            next_frame_rotation(359.75, FRAME_ROTATION_STEP_DEGREES),
+            0.0
+        );
+        assert_eq!(next_frame_rotation(0.0, 360.0), 0.0);
+    }
+
+    #[test]
     fn nearby_owner_can_adjust_named_head_and_enter_finishes_adjustment() {
         let catalog = parse_item_catalog(
             r#"<items>
                 <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
                     <weight>4</weight><placement_adjustable_node>sensor_head</placement_adjustable_node>
+                    <placement_rotating_node>alidade_frame</placement_rotating_node>
                     <placement_max_tilt_degrees>15</placement_max_tilt_degrees></item>
             </items>"#,
         );
@@ -737,6 +898,7 @@ mod tests {
             .init_resource::<InventoryMenu>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<PlacedToolAdjustmentSelected>()
+            .add_message::<MouseWheel>()
             .add_systems(
                 Update,
                 (
@@ -753,14 +915,20 @@ mod tests {
                 PlacedToolProp {
                     item_id: 9003,
                     owner: player,
+                    rotation_degrees: 0.0,
                     head_angle_degrees: 0.0,
                 },
             ))
             .id();
+        let frame = app
+            .world_mut()
+            .spawn((Name::new("alidade_frame"), Transform::default()))
+            .id();
         let head = app
             .world_mut()
-            .spawn((Name::new("sensor_head"), Transform::default()))
+            .spawn((Name::new("sensor_head"), Transform::from_xyz(1.0, 0.0, 0.0)))
             .id();
+        app.world_mut().entity_mut(prop).add_child(frame);
         app.world_mut().entity_mut(prop).add_child(head);
         app.world_mut().write_message(PlacedToolAdjustmentSelected {
             player,
@@ -787,6 +955,98 @@ mod tests {
             Quat::from_rotation_x(HEAD_ANGLE_STEP_DEGREES.to_radians()),
             1e-5
         ));
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowRight);
+        app.update();
+        let expected_rotation = FRAME_ROTATION_STEP_DEGREES;
+        assert_eq!(
+            app.world()
+                .get::<PlacedToolProp>(prop)
+                .unwrap()
+                .rotation_degrees,
+            expected_rotation
+        );
+        assert!(
+            app.world()
+                .get::<Transform>(frame)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5)
+        );
+        let expected_head_rotation = Quat::from_rotation_y(expected_rotation.to_radians())
+            * Quat::from_rotation_x(HEAD_ANGLE_STEP_DEGREES.to_radians());
+        assert!(
+            app.world()
+                .get::<Transform>(head)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(expected_head_rotation, 1e-5)
+        );
+        assert!(
+            app.world()
+                .get::<Transform>(head)
+                .unwrap()
+                .translation
+                .abs_diff_eq(
+                    Quat::from_rotation_y(expected_rotation.to_radians()) * Vec3::X,
+                    1e-5
+                )
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: Entity::PLACEHOLDER,
+            phase: TouchPhase::Moved,
+        });
+        app.update();
+        let expected_rotation = FRAME_ROTATION_STEP_DEGREES + FRAME_ROTATION_SCROLL_STEP_DEGREES;
+        assert_eq!(
+            app.world()
+                .get::<PlacedToolProp>(prop)
+                .unwrap()
+                .rotation_degrees,
+            expected_rotation
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: Entity::PLACEHOLDER,
+            phase: TouchPhase::Moved,
+        });
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<PlacedToolProp>(prop)
+                .unwrap()
+                .head_angle_degrees,
+            HEAD_ANGLE_STEP_DEGREES + HEAD_ANGLE_SCROLL_STEP_DEGREES
+        );
+        let expected_head_rotation = Quat::from_rotation_y(
+            (FRAME_ROTATION_STEP_DEGREES + FRAME_ROTATION_SCROLL_STEP_DEGREES).to_radians(),
+        ) * Quat::from_rotation_x(
+            (HEAD_ANGLE_STEP_DEGREES + HEAD_ANGLE_SCROLL_STEP_DEGREES).to_radians(),
+        );
+        assert!(
+            app.world()
+                .get::<Transform>(head)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(expected_head_rotation, 1e-5)
+        );
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -822,6 +1082,7 @@ mod tests {
                 PlacedToolProp {
                     item_id: 9003,
                     owner: other_player,
+                    rotation_degrees: 0.0,
                     head_angle_degrees: 0.0,
                 },
             ))
@@ -841,6 +1102,7 @@ mod tests {
                 PlacedToolProp {
                     item_id: 9003,
                     owner: player,
+                    rotation_degrees: 0.0,
                     head_angle_degrees: 0.0,
                 },
             ))

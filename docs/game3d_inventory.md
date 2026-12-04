@@ -36,10 +36,13 @@ save returns those tools to general inventory.
 On foot, press `X` to open the centered, semi-transparent circular Radial
 Menu. Its top half has five selectable active-item segments; the lower half
 shows segments for the selected item's options. A nearby placed Total Station
-adds **Pick Up Surveyor's Total Station** and **Adjust Total Station Head
-Angle** options, even when the selected active slot is empty. The angle
-adjustment option is available only to the station's owner. `Esc` closes the
-menu. Items can add options in
+adds **Pick Up Surveyor's Total Station** and **Adjust Total Station** options,
+even when the selected active slot is empty. The adjustment option is
+available only to the station's owner. Use **Up/Down** to tilt and
+**Left/Right** to rotate; scroll for faster rotation or hold **Shift** while
+scrolling for faster tilt. The on-screen gauges show the angle and full
+rotation. `Enter` or `Esc` finishes adjustment. `Esc` closes the radial menu.
+Items can add options in
 `data/items.xml`:
 
 ```xml

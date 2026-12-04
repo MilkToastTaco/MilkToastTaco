@@ -30,7 +30,7 @@ supplies its inventory name, weight, radial actions and controls, plus an
 optional `placement_model` path relative to the shared `assets/` directory.
 Placeable items can also define `placement_adjustable_node` and
 `placement_max_tilt_degrees` together to identify a named model node and its
-allowed rotation limit.
+allowed tilt limit; `placement_rotating_node` identifies its rotating frame.
 The shop loader skips malformed products while retaining valid entries.
 Product types are open identifiers; item purchases are supported now, while
 other product types are reserved for future shop additions.
@@ -46,10 +46,13 @@ other product types are reserved for future shop additions.
    cancelling restores the previous camera mode.
 5. To retrieve it, walk within three metres, open **X** Radial Menu and choose
    **Pick Up Surveyor's Total Station**. It returns to general inventory.
-6. While nearby, choose **Adjust Total Station Head Angle** instead. Use the
-   **Up/Down** arrows to tilt its optical housing in 0.25-degree steps; the
-   on-screen gauge shows the current angle. Press **Enter** or **Esc** to
-   finish. Walking and other keyboard controls stay disabled while adjusting.
+6. While nearby, choose **Adjust Total Station**. Use **Up/Down** to tilt the
+   optical housing in 0.25-degree steps and **Left/Right** to rotate the
+   alidade frame in 0.25-degree steps through a full 360 degrees. The head
+   follows the frame without losing its tilt. The on-screen gauges show both
+   settings. Scroll to rotate in 5-degree steps, or hold **Shift** while
+   scrolling to tilt in 1-degree steps; use the arrows for precision. Press
+   **Enter** or **Esc** to finish. Walking stays disabled while adjusting.
 
 While deployed, the tool appears in **I** Inventory as **Currently Placed**;
 it cannot be moved, dropped or used until picked up. The placed model itself

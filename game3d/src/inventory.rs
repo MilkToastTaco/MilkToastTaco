@@ -5,12 +5,12 @@ use std::f32::consts::{PI, TAU};
 use std::path::{Component, Path, PathBuf};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
 use crate::shop::ShopMenu;
 use crate::tool_placement::{
-    PlacedToolProp, ToolPlacementState, TotalStationHeadAdjustment, PLACED_TOOL_PICKUP_RANGE,
+    PLACED_TOOL_PICKUP_RANGE, PlacedToolProp, ToolPlacementState, TotalStationHeadAdjustment,
 };
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
@@ -28,6 +28,7 @@ pub struct ItemDefinition {
     pub placement_model: Option<String>,
     pub placement_adjustable_node: Option<String>,
     pub placement_max_tilt_degrees: Option<f32>,
+    pub placement_rotating_node: Option<String>,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -986,14 +987,18 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
         });
         let placement_adjustable_node =
             child_text(&node, "placement_adjustable_node").filter(|name| !name.is_empty());
+        let placement_rotating_node =
+            child_text(&node, "placement_rotating_node").filter(|name| !name.is_empty());
         let placement_max_tilt_degrees = child_text(&node, "placement_max_tilt_degrees")
             .and_then(|value| value.parse::<f32>().ok())
             .filter(|degrees| degrees.is_finite() && *degrees > 0.0 && *degrees <= 90.0);
-        if placement_adjustable_node.is_some() != placement_max_tilt_degrees.is_some() {
+        if placement_adjustable_node.is_some() != placement_max_tilt_degrees.is_some()
+            || placement_adjustable_node.is_some() != placement_rotating_node.is_some()
+        {
             crate::logging::warning(
                 "inventory",
                 &format!(
-                    "Item {id} needs both a placement_adjustable_node and a valid placement_max_tilt_degrees"
+                    "Item {id} needs placement_adjustable_node, placement_rotating_node and a valid placement_max_tilt_degrees together"
                 ),
             );
         }
@@ -1047,6 +1052,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_model,
                     placement_adjustable_node,
                     placement_max_tilt_degrees,
+                    placement_rotating_node,
                 },
             )
             .is_some()
@@ -1332,11 +1338,17 @@ fn radial_menu(
                 id: PICK_UP_PLACED_TOOL_ACTION.to_string(),
                 label: format!("Pick Up {}", item.name),
             });
-            if item.placement_adjustable_node.is_some() && item.placement_max_tilt_degrees.is_some()
+        }
+    }
+    if let Some((_, item_id)) = nearby_placed_tool {
+        if let Some(item) = catalog.get(item_id) {
+            if item.placement_adjustable_node.is_some()
+                && item.placement_max_tilt_degrees.is_some()
+                && item.placement_rotating_node.is_some()
             {
                 options.push(ItemRadialOption {
                     id: ADJUST_PLACED_TOOL_ACTION.to_string(),
-                    label: "Adjust Total Station Head Angle".to_string(),
+                    label: "Adjust Total Station".to_string(),
                 });
             }
         }
@@ -2279,8 +2291,12 @@ mod tests {
             Some("total_station_sensor_and_optical_housing")
         );
         assert_eq!(total_station.placement_max_tilt_degrees, Some(15.0));
+        assert_eq!(
+            total_station.placement_rotating_node.as_deref(),
+            Some("total_station_alidade_frame")
+        );
         assert_eq!(catalog.radial_options(9003)[0].id, "place");
-        assert_eq!(total_station.radial_controls.len(), 3);
+        assert_eq!(total_station.radial_controls.len(), 2);
     }
 
     #[test]
@@ -2435,11 +2451,13 @@ mod tests {
 
         let legacy_player_state = PlayerInventory::default().save_state();
         load_state(&mut restored_world, &legacy_player_state).unwrap();
-        assert!(restored_world
-            .get_resource::<NearbyInventory>()
-            .unwrap()
-            .items
-            .is_empty());
+        assert!(
+            restored_world
+                .get_resource::<NearbyInventory>()
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 
     #[test]
