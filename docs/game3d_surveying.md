@@ -11,10 +11,10 @@ Station** from the **X** Radial Menu. The controller lists placed Survey Prism
 Poles within 500 metres, nearest first. Select a pole and press **Activate
 Laser** to switch on the visible red beam.
 
-The readout shows slope distance, horizontal distance, target elevation,
-azimuth and vertical angle. If the beam is off target, the controller reports
-the miss distance. Use the sliders or the normal adjustment controls: **Up/
-Down** tilt, **Left/Right** rotate, the mouse wheel rotates faster, and
+The distance, elevation and angle readouts appear only after the laser locks
+onto the selected prism pole. Until then, the controller shows a brief
+alignment prompt. Use the sliders or the normal adjustment controls: **Up/Down**
+tilt, **Left/Right** rotate, the mouse wheel rotates faster, and
 **Shift+wheel** adjusts tilt. The rotation and tilt gauges remain visible while
 the controller is open. When the beam comes within one metre of the prism, the
 station automatically fine-aims onto it.

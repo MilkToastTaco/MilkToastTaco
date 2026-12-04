@@ -316,6 +316,10 @@ fn laser_measurement(origin: Vec3, direction: Vec3, target: Vec3) -> Option<Lase
     })
 }
 
+fn locked_measurement(measurement: Option<LaserMeasurement>) -> Option<LaserMeasurement> {
+    measurement.filter(|reading| reading.aligned)
+}
+
 fn terrain_height(
     heights: &TerrainHeights,
     chunks: Option<&WorldChunkNeighborhood>,
@@ -438,20 +442,8 @@ fn total_station_controller(
             ui.separator();
             if !controller.laser_active {
                 ui.label("Laser is off.");
-            } else if let Some(reading) = controller.measurement {
-                if reading.aligned {
-                    ui.colored_label(egui::Color32::LIGHT_GREEN, "Laser aligned with target");
-                } else if reading.along_beam_meters <= 0.0 {
-                    ui.colored_label(egui::Color32::LIGHT_RED, "Target is behind the laser");
-                } else {
-                    ui.colored_label(
-                        egui::Color32::LIGHT_RED,
-                        format!(
-                            "Laser not aligned — misses the target by {:.2} m",
-                            reading.miss_distance_meters
-                        ),
-                    );
-                }
+            } else if let Some(reading) = locked_measurement(controller.measurement) {
+                ui.colored_label(egui::Color32::LIGHT_GREEN, "Laser locked onto target");
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("Distance: {:.2} m", reading.distance_meters));
                     ui.label(format!(
@@ -468,8 +460,17 @@ fn total_station_controller(
                         reading.vertical_angle_degrees
                     ));
                 });
+            } else if let Some(reading) = controller.measurement {
+                if reading.along_beam_meters <= 0.0 {
+                    ui.colored_label(egui::Color32::LIGHT_RED, "Target is behind the laser");
+                } else {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        "Aim at the prism pole to lock on.",
+                    );
+                }
             } else {
-                ui.label("Waiting for the Total Station model and target...");
+                ui.label("Waiting for the Total Station model and selected prism pole...");
             }
 
             ui.separator();
@@ -540,10 +541,12 @@ mod tests {
         assert!(!off_axis.aligned);
         assert_eq!(off_axis.miss_distance_meters, 2.0);
         assert!((off_axis.azimuth_degrees - 168.69006).abs() < 0.001);
+        assert!(locked_measurement(Some(off_axis)).is_none());
 
         let elevated = laser_measurement(origin, direction, Vec3::new(0.0, 2.0, -10.0))
             .expect("valid elevated target");
         assert!((elevated.vertical_angle_degrees - 5.710593).abs() < 0.001);
+        assert_eq!(locked_measurement(Some(aligned)), Some(aligned));
     }
 
     #[test]
