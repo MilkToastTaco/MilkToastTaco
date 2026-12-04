@@ -23,6 +23,7 @@ const HEAD_ANGLE_STEP_DEGREES: f32 = 0.25;
 const FRAME_ROTATION_STEP_DEGREES: f32 = 0.25;
 const FRAME_ROTATION_SCROLL_STEP_DEGREES: f32 = 5.0;
 const HEAD_ANGLE_SCROLL_STEP_DEGREES: f32 = 1.0;
+const PRISM_POLE_HEIGHT_SCROLL_STEP_METERS: f32 = 0.05;
 const FULL_ROTATION_DEGREES: f32 = 360.0;
 
 #[derive(Resource, Default)]
@@ -56,6 +57,7 @@ struct PrismPoleHeightAdjustmentState {
     min_height_meters: f32,
     max_height_meters: f32,
     step_meters: f32,
+    rotation_degrees: f32,
     action_label: String,
 }
 
@@ -539,16 +541,21 @@ fn begin_prism_pole_height_adjustment(
             );
             continue;
         }
+        let rotation_degrees = prop.rotation_degrees.rem_euclid(FULL_ROTATION_DEGREES);
+        let mut base_transform = *prop_transform;
+        base_transform.rotation =
+            Quat::from_rotation_y(-rotation_degrees.to_radians()) * base_transform.rotation;
         adjustment.active = true;
         adjustment.mode = Some(PlacedToolAdjustmentMode::PrismPoleHeight(
             PrismPoleHeightAdjustmentState {
                 prop: action.target_entity,
-                base_transform: *prop_transform,
+                base_transform,
                 starting_height_meters,
                 height_meters: starting_height_meters.clamp(min_height_meters, max_height_meters),
                 min_height_meters,
                 max_height_meters,
                 step_meters,
+                rotation_degrees,
                 action_label: action_label.to_string(),
             },
         ));
@@ -688,8 +695,9 @@ fn update_total_station_head_adjustment(
 
 fn update_prism_pole_height_adjustment(
     keys: Res<ButtonInput<KeyCode>>,
+    mut wheel: MessageReader<MouseWheel>,
     mut adjustment: ResMut<PlacedToolAdjustment>,
-    mut props: Query<&mut Transform, With<PlacedToolProp>>,
+    mut props: Query<(&mut Transform, &mut PlacedToolProp)>,
 ) {
     if !adjustment.active
         || !matches!(
@@ -697,23 +705,39 @@ fn update_prism_pole_height_adjustment(
             Some(PlacedToolAdjustmentMode::PrismPoleHeight(_))
         )
     {
+        for _ in wheel.read() {}
         return;
     }
     let Some(PlacedToolAdjustmentMode::PrismPoleHeight(mut state)) = adjustment.mode.take() else {
         return;
     };
-    let Ok(mut prop_transform) = props.get_mut(state.prop) else {
+    let Ok((mut prop_transform, mut prop)) = props.get_mut(state.prop) else {
         adjustment.finish();
         return;
     };
 
-    let height_delta = if keys.just_pressed(KeyCode::ArrowUp) {
+    let mut height_delta = if keys.just_pressed(KeyCode::ArrowUp) {
         state.step_meters
     } else if keys.just_pressed(KeyCode::ArrowDown) {
         -state.step_meters
     } else {
         0.0
     };
+    let mut rotation_delta = if keys.just_pressed(KeyCode::ArrowRight) {
+        FRAME_ROTATION_STEP_DEGREES
+    } else if keys.just_pressed(KeyCode::ArrowLeft) {
+        -FRAME_ROTATION_STEP_DEGREES
+    } else {
+        0.0
+    };
+    let wheel_steps = wheel.read().map(scroll_steps).sum::<f32>();
+    let shift_pressed = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    if shift_pressed {
+        rotation_delta += wheel_steps * FRAME_ROTATION_SCROLL_STEP_DEGREES;
+    } else {
+        height_delta += wheel_steps * PRISM_POLE_HEIGHT_SCROLL_STEP_METERS;
+    }
+
     state.height_meters = next_height_meters(
         state.height_meters,
         height_delta,
@@ -721,10 +745,16 @@ fn update_prism_pole_height_adjustment(
         state.max_height_meters,
         state.step_meters,
     );
+    state.rotation_degrees = next_frame_rotation(state.rotation_degrees, rotation_delta);
     if height_delta != 0.0 {
         // Scale about the placement origin so the pole's buried base stays put.
         prop_transform.scale.y =
             state.base_transform.scale.y * (state.height_meters / state.starting_height_meters);
+    }
+    if rotation_delta != 0.0 {
+        prop_transform.rotation = Quat::from_rotation_y(state.rotation_degrees.to_radians())
+            * state.base_transform.rotation;
+        prop.rotation_degrees = state.rotation_degrees;
     }
 
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
@@ -965,6 +995,38 @@ fn prism_pole_height_adjustment_ui(
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(&state.action_label);
+                    ui.label(format!("Rotation: {:.2} deg", state.rotation_degrees));
+                    let (rotation_bar, _) =
+                        ui.allocate_exact_size(egui::vec2(220.0, 30.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    let center_y = rotation_bar.center().y;
+                    painter.line_segment(
+                        [
+                            egui::pos2(rotation_bar.left(), center_y),
+                            egui::pos2(rotation_bar.right(), center_y),
+                        ],
+                        egui::Stroke::new(5.0, egui::Color32::DARK_GRAY),
+                    );
+                    for degree in (0..=360).step_by(45) {
+                        let x = rotation_bar.left()
+                            + degree as f32 / FULL_ROTATION_DEGREES * rotation_bar.width();
+                        painter.line_segment(
+                            [egui::pos2(x, center_y - 8.0), egui::pos2(x, center_y + 8.0)],
+                            egui::Stroke::new(1.0, egui::Color32::LIGHT_GRAY),
+                        );
+                    }
+                    let marker_x = rotation_bar.left()
+                        + state.rotation_degrees / FULL_ROTATION_DEGREES * rotation_bar.width();
+                    painter.circle_filled(
+                        egui::pos2(marker_x, center_y),
+                        7.0,
+                        egui::Color32::from_rgb(90, 210, 255),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label("0 deg");
+                        ui.add_space(130.0);
+                        ui.label("360 deg");
+                    });
                     ui.label(format!("Height: {:.2} m", state.height_meters));
                     let (bar, _) =
                         ui.allocate_exact_size(egui::vec2(34.0, 140.0), egui::Sense::hover());
@@ -995,6 +1057,8 @@ fn prism_pole_height_adjustment_ui(
                     ui.label(format!("{:.2} m", state.max_height_meters));
                     ui.label(format!("{:.2} m", state.min_height_meters));
                     ui.label(format!("UP/DOWN: {:.2} m", state.step_meters));
+                    ui.label("LEFT/RIGHT: rotate 0.25 deg");
+                    ui.label("Wheel: height 0.05 m; Shift+wheel: rotate 5 deg");
                     ui.label("ENTER / ESC: finish");
                 });
             });
@@ -1272,7 +1336,7 @@ mod tests {
     }
 
     #[test]
-    fn nearby_owner_can_edit_prism_pole_height_without_moving_its_base() {
+    fn nearby_owner_can_adjust_prism_pole_height_and_rotation() {
         let catalog = parse_item_catalog(
             r#"<items>
                 <item><item_name>Survey Prism Pole</item_name><item_id>9004</item_id>
@@ -1281,7 +1345,7 @@ mod tests {
                     <placement_height_min_meters>1</placement_height_min_meters>
                     <placement_height_max_meters>3</placement_height_max_meters>
                     <placement_height_step_meters>0.01</placement_height_step_meters>
-                    <placement_height_action_label>Edit Prism Pole Height</placement_height_action_label>
+                    <placement_height_action_label>Adjust Prism Pole</placement_height_action_label>
                 </item>
             </items>"#,
         );
@@ -1342,7 +1406,97 @@ mod tests {
             Some(2.01)
         );
 
-        for _ in 0..101 {
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowRight);
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<PlacedToolProp>(prop)
+                .unwrap()
+                .rotation_degrees,
+            FRAME_ROTATION_STEP_DEGREES
+        );
+        assert!(app
+            .world()
+            .get::<Transform>(prop)
+            .unwrap()
+            .rotation
+            .abs_diff_eq(
+                Quat::from_rotation_y(FRAME_ROTATION_STEP_DEGREES.to_radians()),
+                1e-5
+            ));
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: Entity::PLACEHOLDER,
+            phase: TouchPhase::Moved,
+        });
+        app.update();
+        let height_after_wheel = 2.01 + PRISM_POLE_HEIGHT_SCROLL_STEP_METERS;
+        assert_eq!(
+            app.world()
+                .resource::<PlacedToolAdjustment>()
+                .mode
+                .as_ref()
+                .and_then(|mode| match mode {
+                    PlacedToolAdjustmentMode::PrismPoleHeight(state) => {
+                        Some(state.height_meters)
+                    }
+                    PlacedToolAdjustmentMode::TotalStation(_) => None,
+                }),
+            Some(height_after_wheel)
+        );
+        assert!((app.world().get::<Transform>(prop).unwrap().scale.y - 1.03).abs() < 1e-5);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Line,
+            x: 0.0,
+            y: 1.0,
+            window: Entity::PLACEHOLDER,
+            phase: TouchPhase::Moved,
+        });
+        app.update();
+        let expected_rotation = FRAME_ROTATION_STEP_DEGREES + FRAME_ROTATION_SCROLL_STEP_DEGREES;
+        assert_eq!(
+            app.world()
+                .get::<PlacedToolProp>(prop)
+                .unwrap()
+                .rotation_degrees,
+            expected_rotation
+        );
+        assert!(app
+            .world()
+            .get::<Transform>(prop)
+            .unwrap()
+            .rotation
+            .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5));
+        assert_eq!(
+            app.world()
+                .resource::<PlacedToolAdjustment>()
+                .mode
+                .as_ref()
+                .and_then(|mode| match mode {
+                    PlacedToolAdjustmentMode::PrismPoleHeight(state) => {
+                        Some(state.height_meters)
+                    }
+                    PlacedToolAdjustmentMode::TotalStation(_) => None,
+                }),
+            Some(height_after_wheel)
+        );
+
+        for _ in 0..106 {
             {
                 let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
                 keys.release(KeyCode::ArrowDown);
@@ -1375,6 +1529,35 @@ mod tests {
         }
         app.update();
         assert!(!app.world().resource::<PlacedToolAdjustment>().active);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        app.world_mut().write_message(PlacedToolAdjustmentSelected {
+            player,
+            item_id: 9004,
+            target_entity: prop,
+        });
+        app.update();
+        assert!(app.world().resource::<PlacedToolAdjustment>().active);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowLeft);
+        app.update();
+        let expected_rotation = expected_rotation - FRAME_ROTATION_STEP_DEGREES;
+        assert_eq!(
+            app.world()
+                .get::<PlacedToolProp>(prop)
+                .unwrap()
+                .rotation_degrees,
+            expected_rotation
+        );
+        assert!(app
+            .world()
+            .get::<Transform>(prop)
+            .unwrap()
+            .rotation
+            .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5));
     }
 
     #[test]

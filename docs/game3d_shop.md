@@ -74,9 +74,12 @@ inventory. It has no surveying behavior yet.
 3. Aim the first-person hologram at the ground and right-click to place it.
    Press **Esc** to cancel.
 4. While within three metres, open **X** Radial Menu and choose
-   **Edit Prism Pole Height**. **Up/Down** changes its height in 1 cm steps
-   between 1 and 3 metres; **Enter** or **Esc** finishes. The base stays
-   anchored in the ground while the pole scales upward.
+   **Adjust Prism Pole**. **Up/Down** changes its height between 1 and 3 metres
+   in 1 cm steps; the mouse wheel changes it in 5 cm steps. **Left/Right**
+   rotates the pole in 0.25-degree steps; hold **Shift** and use the wheel to
+   rotate by 5 degrees per notch. Rotation covers the full 360 degrees.
+   **Enter** or **Esc** finishes. The base stays anchored while the pole
+   scales upward.
 5. From the same nearby radial menu, choose **Pick Up Survey Prism Pole** to
    return it to general inventory.
 

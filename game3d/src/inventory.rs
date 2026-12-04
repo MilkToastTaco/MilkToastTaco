@@ -2396,12 +2396,12 @@ mod tests {
         assert_eq!(prism_pole.placement_height_step_meters, Some(0.01));
         assert_eq!(
             prism_pole.placement_height_action_label.as_deref(),
-            Some("Edit Prism Pole Height")
+            Some("Adjust Prism Pole")
         );
         assert_eq!(catalog.radial_options(9004)[0].id, "place");
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
-            "Edit Prism Pole Height"
+            "Adjust Prism Pole"
         );
     }
 
