@@ -16,8 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::wallet::Wallet;
+use crate::shop::ShopMenu;
+use crate::tool_placement::ToolPlacementState;
 
-pub const PLAYER_1_JOB_OWNER: &str = "game3d:player_1";
+pub const PLAYER_1_JOB_OWNER: &str = crate::wallet::GAME3D_PLAYER_OWNER;
 const MAX_JOB_PAYMENT: f64 = 1.0e15;
 
 /// One XML-authored objective that a matching profession handler can advance.
@@ -764,12 +766,19 @@ fn toggle_job_board(
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
     mut menu: ResMut<JobBoardMenu>,
+    shop: Option<Res<ShopMenu>>,
+    placement: Option<Res<ToolPlacementState>>,
 ) {
     let typing = contexts
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(true);
-    if job_board_toggle_requested(&keys, typing) {
+    if job_board_toggle_requested(&keys, typing)
+        && !shop.as_ref().is_some_and(|shop| shop.open)
+        && !placement
+            .as_ref()
+            .is_some_and(|placement| placement.active)
+    {
         menu.open = !menu.open;
         menu.status = None;
     }

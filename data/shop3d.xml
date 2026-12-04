@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shop>
+    <category id="tools" label="Tools">
+        <product id="surveyors_total_station"
+                 type="item"
+                 item_id="9003"
+                 price="1200"/>
+    </category>
+</shop>

@@ -394,4 +394,26 @@
             <tag>gps</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Surveyor's Total Station</item_name>
+        <item_id>9003</item_id>
+        <value>1200</value>
+        <item_description>A portable surveying instrument for precise site measurements.</item_description>
+        <weight>4</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Total Station"/>
+        </radial_options>
+        <radial_controls>
+            <control>Right-click to place the Total Station</control>
+            <control>Esc to cancel placement</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_total_station_basic1.glb</placement_model>
+        <tags>
+            <tag>tool</tag>
+            <tag>surveying</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
 </items>

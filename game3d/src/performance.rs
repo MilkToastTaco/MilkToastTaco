@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 const HISTORY_SECONDS: f64 = 60.0;
 const SAMPLE_SECONDS: f64 = 1.0;
@@ -145,9 +145,13 @@ fn toggle_panel(
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(false);
-    if !typing && keys.just_pressed(KeyCode::KeyP) {
+    if performance_toggle_requested(&keys, typing) {
         panel.open = !panel.open;
     }
+}
+
+fn performance_toggle_requested(keys: &ButtonInput<KeyCode>, typing: bool) -> bool {
+    !typing && keys.just_pressed(KeyCode::F4)
 }
 
 fn display_fps(value: Option<f64>) -> String {
@@ -170,7 +174,7 @@ fn performance_panel(
     let current = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|diagnostic| diagnostic.smoothed());
-    egui::Window::new("Performance (P)")
+    egui::Window::new("Performance (F4)")
         .id("mtt_game3d_performance".into())
         .default_pos([24.0, 60.0])
         .default_width(510.0)
@@ -270,6 +274,18 @@ fn fps_graph(ui: &mut egui::Ui, history: &VecDeque<FpsSample>, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn performance_shortcut_is_f4_and_ignored_while_typing() {
+        let mut f4 = ButtonInput::<KeyCode>::default();
+        f4.press(KeyCode::F4);
+        assert!(performance_toggle_requested(&f4, false));
+        assert!(!performance_toggle_requested(&f4, true));
+
+        let mut p = ButtonInput::<KeyCode>::default();
+        p.press(KeyCode::KeyP);
+        assert!(!performance_toggle_requested(&p, false));
+    }
 
     #[test]
     fn session_statistics_use_frame_time_and_ignore_invalid_samples() {

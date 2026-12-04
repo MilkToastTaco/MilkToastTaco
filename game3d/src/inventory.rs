@@ -2,11 +2,14 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::f32::consts::{PI, TAU};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
+
+use crate::shop::ShopMenu;
+use crate::tool_placement::ToolPlacementState;
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -17,6 +20,8 @@ pub struct ItemDefinition {
     pub name: String,
     pub weight_kg: f64,
     pub category: String,
+    pub radial_controls: Vec<String>,
+    pub placement_model: Option<String>,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -672,6 +677,8 @@ impl Plugin for InventoryPlugin {
         app.init_resource::<InventoryMenu>()
             .init_resource::<RadialMenu>()
             .init_resource::<NearbyInventory>()
+            .init_resource::<ShopMenu>()
+            .init_resource::<ToolPlacementState>()
             .add_message::<ItemRadialActionSelected>()
             .add_systems(Startup, load_item_catalog)
             .add_systems(Update, ensure_player_inventory)
@@ -774,7 +781,7 @@ fn discover_items_xml() -> Option<PathBuf> {
     manifest.is_file().then_some(manifest)
 }
 
-fn parse_item_catalog(xml: &str) -> ItemCatalog {
+pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
     let document = match roxmltree::Document::parse(xml) {
         Ok(document) => document,
         Err(error) => {
@@ -813,6 +820,35 @@ fn parse_item_catalog(xml: &str) -> ItemCatalog {
             );
             continue;
         };
+        let radial_controls = node
+            .children()
+            .find(|child| child.is_element() && child.tag_name().name() == "radial_controls")
+            .map(|controls| {
+                controls
+                    .children()
+                    .filter(|child| child.is_element() && child.tag_name().name() == "control")
+                    .filter_map(|control| control.text())
+                    .map(str::trim)
+                    .filter(|control| !control.is_empty())
+                    .map(ToOwned::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let placement_model = child_text(&node, "placement_model").and_then(|path| {
+            if !path.is_empty()
+                && Path::new(&path)
+                    .components()
+                    .all(|component| matches!(component, Component::Normal(_)))
+            {
+                Some(path)
+            } else {
+                crate::logging::warning(
+                    "inventory",
+                    &format!("Skipped invalid placement model path for item {id}"),
+                );
+                None
+            }
+        });
         let mut radial_options = Vec::new();
         let mut option_ids = HashSet::new();
         if let Some(options) = node
@@ -859,6 +895,8 @@ fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     name,
                     weight_kg,
                     category,
+                    radial_controls,
+                    placement_model,
                 },
             )
             .is_some()
@@ -924,11 +962,15 @@ fn toggle_radial_menu(
     finances: Res<crate::finance_menu::FinanceMenu>,
     configuration: Res<crate::configuration::ConfigurationMenu>,
     performance: Res<crate::performance::PerformancePanel>,
+    shop: Res<ShopMenu>,
+    placement: Res<ToolPlacementState>,
     mut menu: ResMut<RadialMenu>,
 ) {
     let can_open = driving.vehicle.is_none()
         && !editor.open
         && !inventory.open
+        && !shop.open
+        && !placement.active
         && !finances.open
         && !configuration.open
         && !performance.open;
@@ -1120,6 +1162,9 @@ fn radial_menu(
     let options = selected_item
         .map(|item| catalog.radial_options(item.id))
         .unwrap_or_default();
+    let controls = selected_item
+        .map(|item| item.radial_controls.as_slice())
+        .unwrap_or_default();
     let option_count = options.len();
     let mut clicked_segment = None;
     let mut clicked_outside = false;
@@ -1130,7 +1175,7 @@ fn radial_menu(
         .interactable(true)
         .show(ctx, |ui| {
             let (response, painter) =
-                ui.allocate_painter(egui::vec2(520.0, 520.0), egui::Sense::click());
+                ui.allocate_painter(egui::vec2(560.0, 600.0), egui::Sense::click());
             let center = response.rect.center();
             let inner_radius = 86.0;
             let outer_radius = 242.0;
@@ -1268,6 +1313,15 @@ fn radial_menu(
                 egui::FontId::proportional(11.0),
                 egui::Color32::GRAY,
             );
+            if !controls.is_empty() {
+                painter.text(
+                    center + egui::vec2(0.0, outer_radius + 24.0),
+                    egui::Align2::CENTER_CENTER,
+                    radial_label(&format!("Controls: {}", controls.join(" | ")), 72, 2),
+                    egui::FontId::proportional(12.0),
+                    egui::Color32::LIGHT_GRAY,
+                );
+            }
 
             if response.clicked() {
                 clicked_segment = response.interact_pointer_pos().and_then(|point| {
@@ -1318,12 +1372,14 @@ fn toggle_inventory_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<InventoryMenu>,
     mut radial_menu: ResMut<RadialMenu>,
+    shop: Res<ShopMenu>,
+    placement: Res<ToolPlacementState>,
 ) {
     let typing = contexts
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(true);
-    if inventory_toggle_requested(&keys, typing) {
+    if inventory_toggle_requested(&keys, typing) && !shop.open && !placement.active {
         menu.open = !menu.open;
         if menu.open {
             radial_menu.open = false;
@@ -1947,6 +2003,13 @@ mod tests {
         let catalog = parse_item_catalog(&xml);
         assert!(catalog.entries.len() >= 20);
         assert_eq!(catalog.get(1).unwrap().weight_kg, 0.5);
+        let total_station = catalog.get(9003).expect("total station item");
+        assert_eq!(
+            total_station.placement_model.as_deref(),
+            Some("3D/misc/mtt_total_station_basic1.glb")
+        );
+        assert_eq!(catalog.radial_options(9003)[0].id, "place");
+        assert_eq!(total_station.radial_controls.len(), 2);
     }
 
     #[test]

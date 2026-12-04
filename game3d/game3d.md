@@ -10,7 +10,7 @@
   to night. Press `L` for the Lighting panel to set the time, pause or resume
   the cycle, and choose how long an in-game day lasts.
 - A live, smoothed frames-per-second counter appears in the top-right corner.
-  Press `P` to open the Performance menu for session-average, lowest and
+  Press `F4` to open the Performance menu for session-average, lowest and
   highest FPS, plus a one-minute graph. Its green line shows each second's
   average and its red line shows that second's slowest frame, so short
   stutters remain visible. Statistics include startup and reset on exit.
@@ -101,8 +101,9 @@
   person (first is the default), `L` opens the Lighting panel, `V` opens
   the Vehicles menu to spawn the Kei Truck or excavator, and `E` enters
   a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
-  `B` opens Finances, `J` opens the Job Board, `I` opens Inventory,
-  and `X` opens the on-foot Radial Menu. `Esc` or clicking outside it
+  `B` opens Finances, `J` opens the Job Board, `P` opens the Shop,
+  `I` opens Inventory, and `X` opens the on-foot Radial Menu.
+  `Esc` or clicking outside it
   closes the Radial Menu.
   Typing in a UI field pauses on-foot movement and jumping.
   In a vehicle, `W`
@@ -155,6 +156,14 @@
   objective handlers by `job_type` and publish player-scoped job events; the
   sample survey, delivery, construction and farming objectives are not
   connected to gameplay yet. See `docs/game3d_jobs.md`.
+- The `P` Shop lists products and prices from `data/shop3d.xml`. Choose a
+  personal bank account to pay at checkout; debit cards spend their balance,
+  while credit-card purchases add to debt. The Surveyor's Total Station is the
+  first tool for sale. Move it into an active
+  inventory slot, open the `X` Radial Menu and choose **Place Total Station**.
+  Aim the first-person preview and right-click to place the static model;
+  press `Esc` to cancel. Its surveying features and placed-model saves are not
+  implemented yet. See `docs/game3d_shop.md`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds and loans. Company loans are borrowed into and repaid from

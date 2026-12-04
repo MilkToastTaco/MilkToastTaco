@@ -34,8 +34,10 @@ use notifications::NotificationPlugin;
 use player::PlayerPlugin;
 use player_stats::PlayerStatsPlugin;
 use save_system::SaveSystemPlugin;
+use shop::{ShopMenu, ShopPlugin};
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
+use tool_placement::{ToolPlacementPlugin, ToolPlacementState};
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
@@ -64,8 +66,10 @@ pub mod player;
 pub mod player_stats;
 pub mod roads;
 pub mod save_system;
+pub mod shop;
 pub mod sky;
 pub mod terrain;
+mod tool_placement;
 mod terrain_deformation;
 pub mod time_of_day;
 mod tire_tracks;
@@ -81,6 +85,7 @@ pub mod world_terrain;
 #[allow(clippy::too_many_arguments)]
 fn quit_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
+    mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
     mut editor: ResMut<EditorState>,
     mut finances: ResMut<FinanceMenu>,
@@ -90,9 +95,24 @@ fn quit_on_esc(
     mut radial: ResMut<inventory::RadialMenu>,
     mut vehicles: ResMut<VehicleMenu>,
     mut job_board: ResMut<JobBoardMenu>,
+    mut shop: ResMut<ShopMenu>,
+    mut placement: ResMut<ToolPlacementState>,
+    mut camera_mode: ResMut<player::CameraMode>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
+        if placement.active {
+            tool_placement::cancel_tool_placement(
+                &mut commands,
+                &mut placement,
+                &mut camera_mode,
+            );
+            if let Ok(mut cursor) = cursors.single_mut() {
+                cursor.grab_mode = CursorGrabMode::None;
+                cursor.visible = true;
+            }
+            return;
+        }
         if let Ok(mut cursor) = cursors.single_mut() {
             if cursor.grab_mode != CursorGrabMode::None {
                 cursor.grab_mode = CursorGrabMode::None;
@@ -117,6 +137,8 @@ fn quit_on_esc(
             vehicles.open = false;
         } else if job_board.open {
             job_board.open = false;
+        } else if shop.open {
+            shop.open = false;
         } else {
             logging::note("lifecycle", "Game exit requested");
             exit.write(AppExit::Success);
@@ -301,7 +323,7 @@ pub fn run() {
             InventoryPlugin,
             PlayerStatsPlugin,
         ))
-        .add_plugins(JobPlugin)
+        .add_plugins((JobPlugin, ShopPlugin, ToolPlacementPlugin))
         .add_plugins((
             EguiPlugin::default(),
             EditorPlugin,

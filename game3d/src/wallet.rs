@@ -16,6 +16,8 @@ pub use mtt_game::gameplay::bank_wallet_system::{
     bank_wallet_cards, bank_wallet_defs, bank_wallet_loans,
 };
 
+pub const GAME3D_PLAYER_OWNER: &str = "game3d:player_1";
+
 /// A player's bank account: debit or credit, issued by one bank.
 pub type Account = BankCard;
 

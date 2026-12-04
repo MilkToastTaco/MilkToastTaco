@@ -35,8 +35,10 @@ use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
 use crate::player_stats::PlayerStats;
+use crate::shop::ShopMenu;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
+use crate::tool_placement::ToolPlacementState;
 use crate::vehicle::{Driving, Vehicle, VehicleState};
 use crate::vehicle_menu::VehicleMenu;
 use crate::world_chunks::WorldChunkNeighborhood;
@@ -375,6 +377,8 @@ impl Plugin for PlayerPlugin {
             .init_resource::<VehicleCamera>()
             .init_resource::<UiKeyboardBlocked>()
             .init_resource::<JobBoardMenu>()
+            .init_resource::<ShopMenu>()
+            .init_resource::<ToolPlacementState>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(
@@ -452,9 +456,13 @@ fn update_camera_keyboard(
     mut blocked: ResMut<UiKeyboardBlocked>,
     vehicle_menu: Res<VehicleMenu>,
     job_board: Res<JobBoardMenu>,
+    shop: Res<ShopMenu>,
+    placement: Res<ToolPlacementState>,
 ) {
     blocked.0 = vehicle_menu.open
         || job_board.open
+        || shop.open
+        || placement.active
         || contexts
             .ctx_mut()
             .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -471,6 +479,8 @@ fn toggle_camera_mode(
     vehicle_menu: Res<VehicleMenu>,
     radial: Res<RadialMenu>,
     job_board: Res<JobBoardMenu>,
+    shop: Res<ShopMenu>,
+    placement: Res<ToolPlacementState>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<&Transform, With<Vehicle>>,
@@ -479,6 +489,8 @@ fn toggle_camera_mode(
         || radial.open
         || vehicle_menu.open
         || job_board.open
+        || shop.open
+        || placement.active
         || blocked.0
         || !keys.just_pressed(KeyCode::KeyC)
     {
@@ -522,13 +534,26 @@ fn lock_cursor(
     radial: Res<RadialMenu>,
     vehicle_menu: Res<VehicleMenu>,
     job_board: Res<JobBoardMenu>,
+    shop: Res<ShopMenu>,
+    placement: Res<ToolPlacementState>,
     mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Ok(mut cursor) = cursors.single_mut() else {
         return;
     };
-    if editor.open || inventory.open || radial.open || vehicle_menu.open || job_board.open {
+    if placement.active {
+        cursor.grab_mode = CursorGrabMode::Locked;
+        cursor.visible = false;
+        return;
+    }
+    if editor.open
+        || inventory.open
+        || radial.open
+        || vehicle_menu.open
+        || job_board.open
+        || shop.open
+    {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
         return;
@@ -552,13 +577,14 @@ fn look_player(
     radial: Res<RadialMenu>,
     vehicle_menu: Res<VehicleMenu>,
     job_board: Res<JobBoardMenu>,
+    shop: Res<ShopMenu>,
     driving: Res<Driving>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<LookAngles>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<(&Transform, &LinearVelocity), With<Vehicle>>,
 ) {
-    if editor.open || radial.open || vehicle_menu.open || job_board.open {
+    if editor.open || radial.open || vehicle_menu.open || job_board.open || shop.open {
         for _ in motion.read() {}
         return;
     }
@@ -912,6 +938,8 @@ mod tests {
             .init_resource::<VehicleCamera>()
             .init_resource::<UiKeyboardBlocked>()
             .init_resource::<JobBoardMenu>()
+            .init_resource::<ShopMenu>()
+            .init_resource::<ToolPlacementState>()
             .init_resource::<LookAngles>()
             .init_resource::<RadialMenu>()
             .init_resource::<VehicleMenu>()
@@ -1163,6 +1191,8 @@ mod tests {
         .init_resource::<InventoryMenu>()
         .init_resource::<RadialMenu>()
         .init_resource::<UiKeyboardBlocked>()
+        .init_resource::<ShopMenu>()
+        .init_resource::<ToolPlacementState>()
         .init_resource::<LookAngles>()
         .init_resource::<Driving>()
         .init_resource::<CameraMode>()
