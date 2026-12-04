@@ -20,8 +20,8 @@ plus a temporary nearby stash. Drag an item from the catalogue or stash onto
 general storage to pick it up, or drop it directly onto an active slot. Stash
 transfers still obey the 50 kg carry limit. Drag an item from general storage
 or an active slot onto the stash to put it down. Valid drop areas highlight
-while dragging. All inventory transfers use drag and drop; real world pickups
-and storage props are not connected yet.
+while dragging. All inventory transfers use drag and drop; ordinary real-world
+pickups and storage props are not connected yet.
 
 The inventory window can be resized, and long item lists scroll inside each
 panel instead of forcing the window to fill the screen.
@@ -29,11 +29,16 @@ panel instead of forcing the window to fill the screen.
 Your inventory, active slots and nearby stash are included in Game3D named
 saves. Older saves that contain only player inventory still load. Open
 Configuration with `F3`, choose **Save Games**, and save or load a game.
+Placed tools appear in inventory as **Currently Placed** and cannot be moved,
+dropped or used until picked up. Placed models are not saved yet, so loading a
+save returns those tools to general inventory.
 
 On foot, press `X` to open the centered, semi-transparent circular Radial
 Menu. Its top half has five selectable active-item segments; the lower half
-shows segments for the selected item's options. `Esc` closes the menu. Items
-can add options in `data/items.xml`:
+shows segments for the selected item's options. A nearby placed Total Station
+adds a **Pick Up Surveyor's Total Station** option, even when the selected
+active slot is empty. `Esc` closes the menu. Items can add options in
+`data/items.xml`:
 
 ```xml
 <radial_options>
@@ -42,5 +47,4 @@ can add options in `data/items.xml`:
 ```
 
 Choosing an option emits an `ItemRadialActionSelected` message with the item,
-slot and option ID for a gameplay system to handle. No items currently define
-radial options, so their option area is empty.
+slot, option ID and optional target entity for a gameplay system to handle.

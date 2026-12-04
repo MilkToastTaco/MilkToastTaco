@@ -41,6 +41,10 @@ other product types are reserved for future shop additions.
 4. In first person, aim the translucent preview at the ground and
    right-click to leave the static model there. Press **Esc** to cancel;
    cancelling restores the previous camera mode.
+5. To retrieve it, walk within three metres, open **X** Radial Menu and choose
+   **Pick Up Surveyor's Total Station**. It returns to general inventory.
 
-The placement flow is groundwork only: the placed model has no surveying
-behavior, and placed models are not saved between sessions yet.
+While deployed, the tool appears in **I** Inventory as **Currently Placed**;
+it cannot be moved, dropped or used until picked up. The placed model itself
+is not saved between sessions, so loading a save returns the tool to general
+inventory. It has no surveying behavior yet.

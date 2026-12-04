@@ -9,10 +9,11 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
 use crate::shop::ShopMenu;
-use crate::tool_placement::ToolPlacementState;
+use crate::tool_placement::{PlacedToolProp, ToolPlacementState, PLACED_TOOL_PICKUP_RANGE};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
+const PICK_UP_PLACED_TOOL_ACTION: &str = "mtt_pick_up_placed_tool";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDefinition {
@@ -38,6 +39,13 @@ pub struct ItemRadialActionSelected {
     pub item_id: i32,
     pub active_slot: usize,
     pub action_id: String,
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlacedToolPickupSelected {
+    pub player: Entity,
+    pub item_id: i32,
+    pub target_entity: Entity,
 }
 
 #[derive(Resource, Clone, Debug, Default)]
@@ -78,6 +86,7 @@ pub struct ActiveItemStack {
 pub struct PlayerInventory {
     stored: BTreeMap<i32, u32>,
     active: [Option<ActiveItemStack>; ACTIVE_SLOT_COUNT],
+    placed: BTreeMap<i32, u32>,
     max_weight_kg: f64,
 }
 
@@ -162,6 +171,7 @@ impl Default for PlayerInventory {
         Self {
             stored: BTreeMap::new(),
             active: std::array::from_fn(|_| None),
+            placed: BTreeMap::new(),
             max_weight_kg: DEFAULT_CARRY_WEIGHT_KG,
         }
     }
@@ -303,11 +313,62 @@ impl PlayerInventory {
         true
     }
 
+    pub(crate) fn place_from_active(&mut self, slot: usize, item_id: i32) -> Result<(), String> {
+        let is_available = self
+            .active
+            .get(slot)
+            .and_then(Option::as_ref)
+            .filter(|stack| stack.item_id == item_id && stack.quantity > 0)
+            .is_some();
+        if !is_available {
+            return Err("The item is no longer in that active slot.".to_string());
+        }
+        let placed_quantity = self
+            .placed
+            .get(&item_id)
+            .copied()
+            .unwrap_or_default()
+            .checked_add(1)
+            .ok_or_else(|| "Too many copies of this item are already placed.".to_string())?;
+        if !self.drop_from_active(slot) {
+            return Err("Could not remove the item from its active slot.".to_string());
+        }
+        self.placed.insert(item_id, placed_quantity);
+        Ok(())
+    }
+
+    pub(crate) fn pick_up_placed(
+        &mut self,
+        catalog: &ItemCatalog,
+        item_id: i32,
+    ) -> Result<(), String> {
+        let quantity = self
+            .placed
+            .get(&item_id)
+            .copied()
+            .filter(|quantity| *quantity > 0)
+            .ok_or_else(|| "That item is not currently placed.".to_string())?;
+        self.add(catalog, item_id, 1)?;
+        if quantity == 1 {
+            self.placed.remove(&item_id);
+        } else {
+            self.placed.insert(item_id, quantity - 1);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn placed_items(&self) -> impl Iterator<Item = (i32, u32)> + '_ {
+        self.placed
+            .iter()
+            .map(|(item_id, quantity)| (*item_id, *quantity))
+    }
+
     pub fn item_type_count(&self) -> usize {
         self.stored
             .keys()
             .copied()
             .chain(self.active.iter().flatten().map(|stack| stack.item_id))
+            .chain(self.placed.keys().copied())
             .collect::<HashSet<_>>()
             .len()
     }
@@ -343,7 +404,11 @@ impl PlayerInventory {
                 })
             })
             .collect::<Vec<_>>();
-        serde_json::json!({ "stored": stored, "active": active })
+        let mut placed = serde_json::Map::new();
+        for (item_id, quantity) in &self.placed {
+            placed.insert(item_id.to_string(), Value::from(*quantity));
+        }
+        serde_json::json!({ "stored": stored, "active": active, "placed": placed })
     }
 
     pub(crate) fn load_state(
@@ -420,6 +485,61 @@ impl PlayerInventory {
                 restored.active[slot] = Some(ActiveItemStack { item_id, quantity });
             }
         }
+        if let Some(placed_state) = state.get("placed") {
+            let Some(placed) = placed_state.as_object() else {
+                crate::logging::warning("inventory", "save contains an invalid placed items map");
+                *self = restored;
+                return Ok(());
+            };
+            for (raw_id, raw_quantity) in placed {
+                let parsed = raw_id.parse::<i32>().ok().zip(
+                    raw_quantity
+                        .as_u64()
+                        .and_then(|quantity| u32::try_from(quantity).ok()),
+                );
+                let Some((item_id, quantity)) = parsed.filter(|(_, quantity)| *quantity > 0) else {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!(
+                            "save contains invalid currently-placed item '{raw_id}', skipping"
+                        ),
+                    );
+                    continue;
+                };
+                let Some(item) = catalog.get(item_id) else {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!(
+                            "save contains unavailable currently-placed item {item_id}, skipping"
+                        ),
+                    );
+                    continue;
+                };
+                let Some(new_quantity) = restored
+                    .stored
+                    .get(&item_id)
+                    .copied()
+                    .unwrap_or_default()
+                    .checked_add(quantity)
+                else {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("currently-placed item {item_id} quantity overflowed, skipping"),
+                    );
+                    continue;
+                };
+                restored.stored.insert(item_id, new_quantity);
+                if restored.total_weight_kg(catalog) > restored.max_weight_kg + 1e-9 {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!(
+                            "returned currently-placed item {} exceeds the carry-weight limit",
+                            item.name
+                        ),
+                    );
+                }
+            }
+        }
         *self = restored;
         Ok(())
     }
@@ -429,7 +549,7 @@ impl PlayerInventory {
 pub(crate) struct InventoryMenu {
     pub(crate) open: bool,
     search: String,
-    status: Option<String>,
+    pub(crate) status: Option<String>,
 }
 
 #[derive(Resource, Default)]
@@ -680,6 +800,7 @@ impl Plugin for InventoryPlugin {
             .init_resource::<ShopMenu>()
             .init_resource::<ToolPlacementState>()
             .add_message::<ItemRadialActionSelected>()
+            .add_message::<PlacedToolPickupSelected>()
             .add_systems(Startup, load_item_catalog)
             .add_systems(Update, ensure_player_inventory)
             .add_systems(
@@ -1140,8 +1261,10 @@ fn radial_menu(
     mut contexts: EguiContexts,
     catalog: Option<Res<ItemCatalog>>,
     mut menu: ResMut<RadialMenu>,
-    players: Query<(Entity, &PlayerInventory), With<crate::player::Player>>,
+    players: Query<(Entity, &Transform, &PlayerInventory), With<crate::player::Player>>,
+    placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
     mut selected_actions: MessageWriter<ItemRadialActionSelected>,
+    mut selected_pickups: MessageWriter<PlacedToolPickupSelected>,
 ) {
     if !menu.open {
         return;
@@ -1149,19 +1272,33 @@ fn radial_menu(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let Some((player, inventory)) = players.iter().next() else {
+    let Some((player, player_transform, inventory)) = players.iter().next() else {
         return;
     };
     let Some(catalog) = catalog.as_deref() else {
         return;
     };
 
+    let nearby_placed_tool = placed_tool_nearby(
+        player_transform.translation,
+        placed_tools
+            .iter()
+            .map(|(entity, transform, tool)| (entity, transform.translation, tool.item_id)),
+    );
     let selected_slot = initial_radial_slot(inventory, menu.selected_slot);
     let active_stack = inventory.active_slots()[selected_slot].as_ref();
     let selected_item = active_stack.and_then(|stack| catalog.get(stack.item_id));
-    let options = selected_item
-        .map(|item| catalog.radial_options(item.id))
+    let mut options = selected_item
+        .map(|item| catalog.radial_options(item.id).to_vec())
         .unwrap_or_default();
+    if let Some((_, item_id)) = nearby_placed_tool {
+        if let Some(item) = catalog.get(item_id) {
+            options.push(ItemRadialOption {
+                id: PICK_UP_PLACED_TOOL_ACTION.to_string(),
+                label: format!("Pick Up {}", item.name),
+            });
+        }
+    }
     let controls = selected_item
         .map(|item| item.radial_controls.as_slice())
         .unwrap_or_default();
@@ -1169,6 +1306,7 @@ fn radial_menu(
     let mut clicked_segment = None;
     let mut clicked_outside = false;
     let mut selected_action = None;
+    let mut selected_pickup = None;
 
     egui::Area::new("mtt_game3d_radial_menu".into())
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1288,6 +1426,7 @@ fn radial_menu(
                 egui::Stroke::new(1.5, egui::Color32::from_gray(185)),
             );
             let center_label = selected_item
+                .or_else(|| nearby_placed_tool.and_then(|(_, item_id)| catalog.get(item_id)))
                 .map(|item| radial_label(&item.name, 16, 2))
                 .unwrap_or_else(|| "No item selected".to_string());
             painter.text(
@@ -1349,8 +1488,14 @@ fn radial_menu(
         match segment {
             RadialSegment::ActiveSlot(slot) => selected_slot = slot,
             RadialSegment::ItemOption(index) => {
-                if let (Some(item), Some(option)) = (selected_item, options.get(index)) {
-                    selected_action = Some((item.id, option.id.clone()));
+                if let Some(option) = options.get(index) {
+                    if option.id == PICK_UP_PLACED_TOOL_ACTION {
+                        if let Some((target, item_id)) = nearby_placed_tool {
+                            selected_pickup = Some((target, item_id));
+                        }
+                    } else if let Some(item) = selected_item {
+                        selected_action = Some((item.id, option.id.clone()));
+                    }
                 }
             }
         }
@@ -1364,7 +1509,31 @@ fn radial_menu(
             action_id,
         });
         menu.open = false;
+    } else if let Some((target_entity, item_id)) = selected_pickup {
+        selected_pickups.write(PlacedToolPickupSelected {
+            player,
+            item_id,
+            target_entity,
+        });
+        menu.open = false;
     }
+}
+
+fn placed_tool_nearby(
+    player_position: Vec3,
+    placed_tools: impl Iterator<Item = (Entity, Vec3, i32)>,
+) -> Option<(Entity, i32)> {
+    placed_tools
+        .filter_map(|(entity, position, item_id)| {
+            let distance_squared = player_position.distance_squared(position);
+            (distance_squared <= PLACED_TOOL_PICKUP_RANGE.powi(2)).then_some((
+                entity,
+                item_id,
+                distance_squared,
+            ))
+        })
+        .min_by(|left, right| left.2.total_cmp(&right.2))
+        .map(|(entity, item_id, _)| (entity, item_id))
 }
 
 fn toggle_inventory_menu(
@@ -1585,6 +1754,40 @@ fn inventory_menu(
                                                 );
                                             }
                                         });
+                                    }
+                                    let mut placed_items = inventory
+                                        .placed_items()
+                                        .filter_map(|(item_id, quantity)| {
+                                            let item = catalog
+                                                .as_deref()
+                                                .and_then(|catalog| catalog.get(item_id))?;
+                                            item_matches_search(item, &menu.search)
+                                                .then_some((item, quantity))
+                                        })
+                                        .collect::<Vec<_>>();
+                                    placed_items.sort_by(|left, right| {
+                                        left.0
+                                            .name
+                                            .to_lowercase()
+                                            .cmp(&right.0.name.to_lowercase())
+                                    });
+                                    if !placed_items.is_empty() {
+                                        ui.separator();
+                                        ui.heading("Currently placed");
+                                        for (item, quantity) in placed_items {
+                                            let quantity = if quantity > 1 {
+                                                format!(" x{quantity}")
+                                            } else {
+                                                String::new()
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "{} - Currently Placed{quantity}",
+                                                    item.name
+                                                ))
+                                                .color(item_category_color(&item.category)),
+                                            );
+                                        }
                                     }
                                 });
                                 if let Some(source) = storage_response
@@ -2054,6 +2257,63 @@ mod tests {
             restored.total_weight_kg(&catalog),
             inventory.total_weight_kg(&catalog)
         );
+    }
+
+    #[test]
+    fn placing_and_picking_up_an_item_updates_its_inventory_state() {
+        let catalog = catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 1, 1).unwrap();
+        assert!(inventory.move_to_active(1, 0));
+
+        inventory.place_from_active(0, 1).unwrap();
+
+        assert!(inventory.active_slots()[0].is_none());
+        assert_eq!(inventory.placed_items().collect::<Vec<_>>(), vec![(1, 1)]);
+        assert_eq!(inventory.item_type_count(), 1);
+        assert_eq!(inventory.total_weight_kg(&catalog), 0.0);
+
+        inventory.pick_up_placed(&catalog, 1).unwrap();
+
+        assert!(inventory.placed_items().next().is_none());
+        assert_eq!(inventory.general_items().collect::<Vec<_>>(), vec![(1, 1)]);
+        assert_eq!(inventory.total_weight_kg(&catalog), 0.5);
+    }
+
+    #[test]
+    fn placed_items_return_to_storage_when_a_save_is_loaded() {
+        let catalog = catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 1, 1).unwrap();
+        assert!(inventory.move_to_active(1, 0));
+        inventory.place_from_active(0, 1).unwrap();
+
+        let mut restored = PlayerInventory::default();
+        restored
+            .load_state(&catalog, &inventory.save_state())
+            .unwrap();
+
+        assert_eq!(restored.general_items().collect::<Vec<_>>(), vec![(1, 1)]);
+        assert!(restored.placed_items().next().is_none());
+    }
+
+    #[test]
+    fn radial_pickup_target_selects_nearest_placed_tool_in_range() {
+        let mut world = World::new();
+        let farther = world.spawn_empty().id();
+        let nearer = world.spawn_empty().id();
+        let out_of_range = world.spawn_empty().id();
+        let selected = placed_tool_nearby(
+            Vec3::ZERO,
+            vec![
+                (farther, Vec3::new(2.0, 0.0, 0.0), 9003),
+                (nearer, Vec3::new(1.0, 0.0, 0.0), 9003),
+                (out_of_range, Vec3::new(4.0, 0.0, 0.0), 9003),
+            ]
+            .into_iter(),
+        );
+
+        assert_eq!(selected, Some((nearer, 9003)));
     }
 
     #[test]

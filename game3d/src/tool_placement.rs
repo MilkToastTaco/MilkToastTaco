@@ -2,9 +2,11 @@
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
-use crate::inventory::{ItemCatalog, ItemRadialActionSelected, PlayerInventory};
+use crate::inventory::{
+    InventoryMenu, ItemCatalog, ItemRadialActionSelected, PlacedToolPickupSelected, PlayerInventory,
+};
 use crate::maps::TerrainHeights;
 use crate::player::{CameraMode, FollowCamera, Player};
 use crate::terrain::HeightSource;
@@ -14,11 +16,14 @@ use crate::world_terrain::WorldTerrainSettings;
 const FALLBACK_PLACEMENT_DISTANCE: f32 = 3.5;
 const MAX_PLACEMENT_RAY_DISTANCE: f32 = 16.0;
 const PLACEMENT_RAY_STEP: f32 = 0.25;
+pub(crate) const PLACED_TOOL_PICKUP_RANGE: f32 = 3.0;
 
 #[derive(Resource, Default)]
 pub(crate) struct ToolPlacementState {
     pub(crate) active: bool,
     item_id: Option<i32>,
+    player: Option<Entity>,
+    active_slot: Option<usize>,
     preview_entity: Option<Entity>,
     preview_position: Option<Vec3>,
     previous_camera_mode: Option<CameraMode>,
@@ -28,7 +33,13 @@ pub(crate) struct ToolPlacementState {
 struct PlacementPreview;
 
 #[derive(Component)]
-struct PlacedToolProp;
+pub(crate) struct PlacedToolProp {
+    pub(crate) item_id: i32,
+    pub(crate) owner: Entity,
+}
+
+#[derive(Component)]
+struct NewlyPlacedToolProp;
 
 #[derive(Component)]
 struct PreviewMaterial(Handle<StandardMaterial>);
@@ -43,6 +54,7 @@ impl Plugin for ToolPlacementPlugin {
                 Update,
                 (
                     begin_item_placement,
+                    pick_up_placed_tool,
                     update_preview_transform,
                     apply_preview_materials,
                     confirm_placement,
@@ -91,6 +103,8 @@ fn begin_item_placement(
 
         state.active = true;
         state.item_id = Some(action.item_id);
+        state.player = Some(action.player);
+        state.active_slot = Some(action.active_slot);
         state.preview_position = None;
         state.previous_camera_mode = Some(*camera_mode);
         *camera_mode = CameraMode::First;
@@ -232,6 +246,7 @@ fn apply_preview_materials(
 fn confirm_placement(
     buttons: Res<ButtonInput<MouseButton>>,
     mut commands: Commands,
+    mut players: Query<&mut PlayerInventory, With<Player>>,
     mut state: ResMut<ToolPlacementState>,
 ) {
     if !state.active
@@ -240,17 +255,100 @@ fn confirm_placement(
     {
         return;
     }
-    if let Some(entity) = state.preview_entity.take() {
-        commands
-            .entity(entity)
-            .remove::<PlacementPreview>()
-            .insert(PlacedToolProp);
-        crate::logging::note("tool_placement", "Placed a static tool model");
+    let (Some(player), Some(active_slot), Some(item_id)) =
+        (state.player, state.active_slot, state.item_id)
+    else {
+        return;
+    };
+    let Some(preview_entity) = state.preview_entity else {
+        return;
+    };
+    let Ok(mut inventory) = players.get_mut(player) else {
+        crate::logging::warning(
+            "tool_placement",
+            "Could not find the player inventory to place the tool.",
+        );
+        return;
+    };
+    if let Err(error) = inventory.place_from_active(active_slot, item_id) {
+        crate::logging::warning(
+            "tool_placement",
+            &format!("Could not place item {item_id}: {error}"),
+        );
+        return;
     }
+    commands
+        .entity(preview_entity)
+        .remove::<PlacementPreview>()
+        .insert((
+            PlacedToolProp {
+                item_id,
+                owner: player,
+            },
+            NewlyPlacedToolProp,
+        ));
+    crate::logging::note("tool_placement", "Placed a static tool model");
     state.active = false;
     state.item_id = None;
+    state.player = None;
+    state.active_slot = None;
+    state.preview_entity = None;
     state.preview_position = None;
     state.previous_camera_mode = None;
+}
+
+fn pick_up_placed_tool(
+    mut commands: Commands,
+    catalog: Option<Res<ItemCatalog>>,
+    mut actions: MessageReader<PlacedToolPickupSelected>,
+    mut players: Query<(&Transform, &mut PlayerInventory), With<Player>>,
+    placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
+    mut inventory_menu: ResMut<InventoryMenu>,
+) {
+    let Some(catalog) = catalog.as_deref() else {
+        return;
+    };
+    for action in actions.read() {
+        let target = action.target_entity;
+        let Ok((player_transform, mut inventory)) = players.get_mut(action.player) else {
+            continue;
+        };
+        let Ok((entity, transform, placed)) = placed_tools.get(target) else {
+            continue;
+        };
+        if entity != target
+            || placed.owner != action.player
+            || placed.item_id != action.item_id
+            || player_transform
+                .translation
+                .distance_squared(transform.translation)
+                > PLACED_TOOL_PICKUP_RANGE.powi(2)
+        {
+            continue;
+        }
+        match inventory.pick_up_placed(catalog, placed.item_id) {
+            Ok(()) => {
+                commands.entity(target).despawn();
+                inventory_menu.status = Some(format!(
+                    "Picked up {}.",
+                    catalog
+                        .get(placed.item_id)
+                        .map_or("the placed tool", |item| item.name.as_str())
+                ));
+                crate::logging::note(
+                    "tool_placement",
+                    &format!("Picked up placed item {}", placed.item_id),
+                );
+            }
+            Err(error) => {
+                inventory_menu.status = Some(format!("Could not pick up the placed tool: {error}"));
+                crate::logging::warning(
+                    "tool_placement",
+                    &format!("Could not pick up placed item {}: {error}", placed.item_id),
+                );
+            }
+        }
+    }
 }
 
 pub(crate) fn cancel_tool_placement(
@@ -266,12 +364,14 @@ pub(crate) fn cancel_tool_placement(
     }
     state.active = false;
     state.item_id = None;
+    state.player = None;
+    state.active_slot = None;
     state.preview_position = None;
 }
 
 fn restore_placed_materials(
     mut commands: Commands,
-    roots: Query<(Entity, &Children), Added<PlacedToolProp>>,
+    roots: Query<(Entity, &Children), Added<NewlyPlacedToolProp>>,
     children: Query<&Children>,
     mut meshes: Query<(
         Entity,
@@ -290,7 +390,7 @@ fn restore_placed_materials(
                 pending.extend(descendants.iter());
             }
         }
-        commands.entity(root).remove::<PlacedToolProp>();
+        commands.entity(root).remove::<NewlyPlacedToolProp>();
     }
 }
 
@@ -328,6 +428,7 @@ fn placement_controls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::parse_item_catalog;
     use crate::maps::HeightsKind;
     use crate::terrain::NoiseHeightSource;
 
@@ -344,5 +445,54 @@ mod tests {
         let point = find_placement_point(&camera, &heights, None, None).unwrap();
         assert!(point.z < 0.0);
         assert!((point.y - heights.height(point.x, point.z)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn radial_pickup_returns_the_placed_tool_and_removes_its_world_prop() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
+                    <weight>4</weight><category>tool</category></item>
+            </items>"#,
+        );
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 9003, 1).unwrap();
+        assert!(inventory.move_to_active(9003, 0));
+        inventory.place_from_active(0, 9003).unwrap();
+
+        let mut app = App::new();
+        app.insert_resource(catalog.clone())
+            .init_resource::<InventoryMenu>()
+            .add_message::<PlacedToolPickupSelected>()
+            .add_systems(Update, pick_up_placed_tool);
+        let owner = app
+            .world_mut()
+            .spawn((Player, Transform::default(), inventory))
+            .id();
+        let placed_tool = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(1.0, 0.0, 0.0),
+                PlacedToolProp {
+                    item_id: 9003,
+                    owner,
+                },
+            ))
+            .id();
+        app.world_mut().write_message(PlacedToolPickupSelected {
+            player: owner,
+            item_id: 9003,
+            target_entity: placed_tool,
+        });
+
+        app.update();
+
+        let inventory = app.world().get::<PlayerInventory>(owner).unwrap();
+        assert_eq!(
+            inventory.general_items().collect::<Vec<_>>(),
+            vec![(9003, 1)]
+        );
+        assert!(inventory.placed_items().next().is_none());
+        assert!(app.world().get::<PlacedToolProp>(placed_tool).is_none());
     }
 }
