@@ -206,6 +206,9 @@ struct LauncherApp {
     installed_mods: Vec<modding::InstalledMod>,
     mods_warnings: Vec<String>,
     mods_directory: String,
+    show_mod_repo_window: bool,
+    mod_repo_search: String,
+    pending_mod_uninstall: Option<modding::InstalledMod>,
     fs_mods: Vec<modding::non_native::FarmingSimulatorMod>,
     fs_mods_warnings: Vec<String>,
     fs_mods_directory: String,
@@ -255,6 +258,9 @@ impl Default for LauncherApp {
             installed_mods: Vec::new(),
             mods_warnings: Vec::new(),
             mods_directory: String::new(),
+            show_mod_repo_window: false,
+            mod_repo_search: String::new(),
+            pending_mod_uninstall: None,
             fs_mods: Vec::new(),
             fs_mods_warnings: Vec::new(),
             fs_mods_directory: String::new(),
@@ -378,6 +384,59 @@ impl LauncherApp {
                 self.fs_mods.clear();
                 self.fs_mods_warnings = vec![format!("cannot locate FS mods directory: {error}")];
                 self.fs_mods_directory.clear();
+            }
+        }
+    }
+
+    fn set_installed_mod_enabled(&mut self, installed_mod: &modding::InstalledMod, enabled: bool) {
+        let directory = match modding::mods_dir() {
+            Ok(directory) => directory,
+            Err(error) => {
+                self.status_message = format!("Could not locate the MTT mods folder: {error}");
+                return;
+            }
+        };
+        match modding::set_mod_enabled(&directory, installed_mod, enabled) {
+            Ok(()) => {
+                self.refresh_mods();
+                self.status_message = format!(
+                    "Mod '{}' {}.",
+                    installed_mod.manifest.name,
+                    if enabled { "enabled" } else { "disabled" }
+                );
+            }
+            Err(error) => {
+                self.status_message = format!(
+                    "Could not {} mod '{}': {error}",
+                    if enabled { "enable" } else { "disable" },
+                    installed_mod.manifest.name
+                );
+            }
+        }
+    }
+
+    fn uninstall_installed_mod(&mut self, installed_mod: &modding::InstalledMod) {
+        let directory = match modding::mods_dir() {
+            Ok(directory) => directory,
+            Err(error) => {
+                self.status_message = format!("Could not locate the MTT mods folder: {error}");
+                return;
+            }
+        };
+        match modding::uninstall_mod(&directory, installed_mod) {
+            Ok(()) => {
+                self.refresh_mods();
+                self.status_message = format!(
+                    "Mod '{}' was moved to the Recycle Bin.",
+                    installed_mod.manifest.name
+                );
+            }
+            Err(error) => {
+                self.refresh_mods();
+                self.status_message = format!(
+                    "Could not uninstall mod '{}': {error}",
+                    installed_mod.manifest.name
+                );
             }
         }
     }
@@ -2556,6 +2615,398 @@ impl LauncherApp {
             self.set_plugin_enabled(&id, enabled);
         }
     }
+
+    fn show_mod_repo_window(&mut self, ctx: &egui::Context) {
+        let mut actions = Vec::new();
+        let mut refresh_requested = false;
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("mtt-mod-repo"),
+            egui::ViewportBuilder::default()
+                .with_title("Milk Toast Taco — MTT Repo")
+                .with_inner_size([1040.0, 720.0])
+                .with_min_inner_size([780.0, 520.0]),
+            |ctx, class| {
+                if class == egui::ViewportClass::Embedded {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.label("Multi-window not supported here — showing the mod manager:");
+                        self.render_mod_repo_contents(ui, &mut actions);
+                    });
+                    self.render_mod_uninstall_confirmation(ctx);
+                    return;
+                }
+                ctx.set_visuals(egui::Visuals::dark());
+                if ctx.input(|input| input.viewport().close_requested()) {
+                    self.show_mod_repo_window = false;
+                }
+                egui::TopBottomPanel::top("mod_repo_header").show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.heading("📦 MTT Repo");
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui.button("✕ Close").clicked() {
+                                    self.show_mod_repo_window = false;
+                                }
+                                if ui.button("⟳ Refresh").clicked() {
+                                    refresh_requested = true;
+                                }
+                            },
+                        );
+                    });
+                    ui.label(
+                        egui::RichText::new(
+                            "Manage local MTT mods. Changes to enabled mods are picked up the next time a game starts.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Search:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.mod_repo_search)
+                                .hint_text("name, author, type, description…")
+                                .desired_width(300.0),
+                        );
+                        if !self.mod_repo_search.is_empty()
+                            && ui.small_button("Clear").clicked()
+                        {
+                            self.mod_repo_search.clear();
+                        }
+                        ui.separator();
+                        if ui.button("Open Mods Folder").clicked() {
+                            self.open_mods_folder();
+                        }
+                        if ui.button("Convert FS22 Mod").clicked() {
+                            self.launch_modding_toolkit(true);
+                        }
+                        let mut global_enabled = self.mods_enabled;
+                        if ui.checkbox(&mut global_enabled, "Mods enabled").changed() {
+                            self.mods_enabled = global_enabled;
+                            self.save_options();
+                        }
+                    });
+                    ui.add_space(6.0);
+                });
+                egui::TopBottomPanel::bottom("mod_repo_footer").show(ctx, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} installed · {} enabled · {}",
+                            self.installed_mods.len(),
+                            self.installed_mods
+                                .iter()
+                                .filter(|installed_mod| installed_mod.enabled)
+                                .count(),
+                            if self.mods_directory.is_empty() {
+                                "mods folder unavailable"
+                            } else {
+                                &self.mods_directory
+                            }
+                        ))
+                        .small()
+                        .weak()
+                        .monospace(),
+                    );
+                });
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    self.render_mod_repo_contents(ui, &mut actions);
+                });
+                self.render_mod_uninstall_confirmation(ctx);
+            },
+        );
+        if refresh_requested {
+            self.refresh_mods();
+            self.status_message = format!(
+                "MTT Repo refreshed ({} MTT mod(s), {} FS mod(s)).",
+                self.installed_mods.len(),
+                self.fs_mods.len()
+            );
+        }
+        for action in actions {
+            match action {
+                ModRepoAction::SetEnabled(installed_mod, enabled) => {
+                    self.set_installed_mod_enabled(&installed_mod, enabled);
+                }
+                ModRepoAction::Uninstall(installed_mod) => {
+                    self.pending_mod_uninstall = Some(installed_mod);
+                }
+            }
+        }
+    }
+
+    fn render_mod_repo_contents(&mut self, ui: &mut egui::Ui, actions: &mut Vec<ModRepoAction>) {
+        let needle = self.mod_repo_search.trim().to_lowercase();
+        let mods = self.installed_mods.clone();
+        let has_mods = !mods.is_empty();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if !has_mods {
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new("No local MTT mods found yet.").strong());
+                ui.label(
+                    egui::RichText::new(
+                        "Drop a mod folder or ZIP containing moddata.xml into the mods folder.",
+                    )
+                    .small()
+                    .weak(),
+                );
+            }
+            let mut shown = 0usize;
+            for installed_mod in &mods {
+                if !mod_matches_search(installed_mod, &needle) {
+                    continue;
+                }
+                shown += 1;
+                let disabled = !installed_mod.enabled;
+                let card = if disabled {
+                    egui::Frame::group(ui.style())
+                        .fill(egui::Color32::from_rgb(55, 24, 24))
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            egui::Color32::from_rgb(135, 55, 55),
+                        ))
+                } else {
+                    egui::Frame::group(ui.style())
+                };
+                card.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                let title = egui::RichText::new(&installed_mod.manifest.name)
+                                    .strong()
+                                    .size(17.0);
+                                ui.label(if disabled {
+                                    title.color(egui::Color32::from_rgb(255, 115, 115))
+                                } else {
+                                    title
+                                });
+                                ui.label(
+                                    egui::RichText::new(installed_mod.source.label())
+                                        .small()
+                                        .weak(),
+                                );
+                                if disabled {
+                                    ui.label(
+                                        egui::RichText::new("DISABLED")
+                                            .small()
+                                            .strong()
+                                            .color(egui::Color32::from_rgb(255, 105, 105)),
+                                    );
+                                }
+                            });
+                            ui.label(format!(
+                                "{} · version {} · by {}",
+                                installed_mod.manifest.id,
+                                installed_mod.manifest.version,
+                                installed_mod.manifest.author
+                            ));
+                            ui.label(
+                                egui::RichText::new(installed_mod.location.display().to_string())
+                                    .small()
+                                    .weak()
+                                    .monospace(),
+                            );
+                            if !installed_mod.manifest.description.is_empty() {
+                                ui.label(&installed_mod.manifest.description);
+                            }
+                            let mut metadata = Vec::new();
+                            if !installed_mod.manifest.required_mtt_version.is_empty() {
+                                metadata.push(format!(
+                                    "Requires MTT {}",
+                                    installed_mod.manifest.required_mtt_version
+                                ));
+                            }
+                            if !installed_mod.manifest.release_date.is_empty() {
+                                metadata.push(format!(
+                                    "Released {}",
+                                    installed_mod.manifest.release_date
+                                ));
+                            }
+                            if !installed_mod.manifest.license.is_empty() {
+                                metadata.push(format!("License: {}", installed_mod.manifest.license));
+                            }
+                            if !metadata.is_empty() {
+                                ui.label(egui::RichText::new(metadata.join(" · ")).small().weak());
+                            }
+                        });
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.push_id(installed_mod.location.clone(), |ui| {
+                                    ui.menu_button("⋯", |ui| {
+                                        if ui
+                                            .button(if installed_mod.enabled {
+                                                "Disable"
+                                            } else {
+                                                "Enable"
+                                            })
+                                            .clicked()
+                                        {
+                                            actions.push(ModRepoAction::SetEnabled(
+                                                installed_mod.clone(),
+                                                !installed_mod.enabled,
+                                            ));
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                        if ui
+                                            .button(
+                                                egui::RichText::new("Uninstall")
+                                                    .color(egui::Color32::from_rgb(255, 115, 115)),
+                                            )
+                                            .clicked()
+                                        {
+                                            actions.push(ModRepoAction::Uninstall(
+                                                installed_mod.clone(),
+                                            ));
+                                            ui.close_menu();
+                                        }
+                                    });
+                                });
+                            },
+                        );
+                    });
+                });
+                ui.add_space(8.0);
+            }
+            if shown == 0 && has_mods {
+                ui.label(format!("No matches for \"{}\".", self.mod_repo_search.trim()));
+            }
+            if !self.mods_warnings.is_empty() {
+                ui.separator();
+                ui.label(egui::RichText::new("MTT mod scan warnings").strong());
+                for warning in &self.mods_warnings {
+                    ui.label(
+                        egui::RichText::new(format!("Warning: {warning}"))
+                            .small()
+                            .color(egui::Color32::from_rgb(255, 180, 80)),
+                    );
+                }
+            }
+            ui.separator();
+            egui::CollapsingHeader::new(format!(
+                "Farming Simulator mod inventory ({})",
+                self.fs_mods.len()
+            ))
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(
+                        "Read-only inventory. These packages are not loaded or converted automatically.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                for fs_mod in &self.fs_mods {
+                    let mut kinds = Vec::new();
+                    if fs_mod.has_vehicle {
+                        kinds.push("Vehicle");
+                    }
+                    if fs_mod.has_scripts {
+                        kinds.push("Script");
+                    }
+                    if kinds.is_empty() {
+                        kinds.push("Unclassified");
+                    }
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.label(egui::RichText::new(&fs_mod.title).strong());
+                        ui.label(format!(
+                            "{} · {} · version {} · by {}",
+                            fs_mod.source.label(),
+                            kinds.join(", "),
+                            if fs_mod.version.is_empty() {
+                                "Unknown"
+                            } else {
+                                &fs_mod.version
+                            },
+                            if fs_mod.author.is_empty() {
+                                "Unknown"
+                            } else {
+                                &fs_mod.author
+                            }
+                        ));
+                        if !fs_mod.description.is_empty() {
+                            ui.label(&fs_mod.description);
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+                for warning in &self.fs_mods_warnings {
+                    ui.label(
+                        egui::RichText::new(format!("Warning: {warning}"))
+                            .small()
+                            .color(egui::Color32::from_rgb(255, 180, 80)),
+                    );
+                }
+            });
+        });
+    }
+
+    fn render_mod_uninstall_confirmation(&mut self, ctx: &egui::Context) {
+        let Some(installed_mod) = self.pending_mod_uninstall.clone() else {
+            return;
+        };
+        let mut open = true;
+        let mut cancel = false;
+        let mut confirm = false;
+        egui::Window::new("Uninstall mod?")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Move '{}' to the Recycle Bin?",
+                    installed_mod.manifest.name
+                ));
+                ui.label(
+                    egui::RichText::new("You can restore it later from the Recycle Bin.")
+                        .small()
+                        .weak(),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                    if ui
+                        .button(
+                            egui::RichText::new("Uninstall")
+                                .color(egui::Color32::from_rgb(255, 115, 115)),
+                        )
+                        .clicked()
+                    {
+                        confirm = true;
+                    }
+                });
+            });
+        if confirm {
+            self.pending_mod_uninstall = None;
+            self.uninstall_installed_mod(&installed_mod);
+        } else if cancel || !open {
+            self.pending_mod_uninstall = None;
+        }
+    }
+}
+
+enum ModRepoAction {
+    SetEnabled(modding::InstalledMod, bool),
+    Uninstall(modding::InstalledMod),
+}
+
+fn mod_matches_search(installed_mod: &modding::InstalledMod, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    format!(
+        "{} {} {} {} {}",
+        installed_mod.manifest.id,
+        installed_mod.manifest.name,
+        installed_mod.manifest.author,
+        installed_mod.manifest.description,
+        installed_mod.source.label()
+    )
+    .to_lowercase()
+    .contains(needle)
 }
 
 impl eframe::App for LauncherApp {
@@ -2572,6 +3023,9 @@ impl eframe::App for LauncherApp {
         // can be far larger than the fixed-size launcher window.
         if self.show_plugin_browser {
             self.show_plugin_browser_window(ctx);
+        }
+        if self.show_mod_repo_window {
+            self.show_mod_repo_window(ctx);
         }
         if self.show_vehicle_creator {
             tools::show_vehicle_creator_window(
@@ -2905,6 +3359,8 @@ impl eframe::App for LauncherApp {
                         .clicked()
                     {
                         self.active_view = ActiveView::ModRepo;
+                        self.show_mod_repo_window = true;
+                        self.refresh_mods();
                     }
                     if ui
                         .add_sized([220.0, 28.0], egui::Button::new("Plugins"))
@@ -2984,188 +3440,12 @@ impl eframe::App for LauncherApp {
                             ui.label("Note: Contains 0% Milk, 0% Toast, and 0% Tacos.");
                         }
                         ActiveView::ModRepo => {
-                            ui.horizontal(|ui| {
-                                ui.heading("MTT Repo");
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui.small_button("⟳ Refresh").clicked() {
-                                            self.refresh_mods();
-                                            self.status_message = format!(
-                                                "MTT Repo refreshed ({} MTT mod(s), {} FS mod(s)).",
-                                                self.installed_mods.len(),
-                                                self.fs_mods.len()
-                                            );
-                                        }
-                                    },
-                                );
-                            });
-                            ui.label("Browse mods installed on this computer.");
-                            ui.separator();
-                            let mut mods_enabled = self.mods_enabled;
-                            if ui.checkbox(&mut mods_enabled, "Enable mods").changed() {
-                                self.mods_enabled = mods_enabled;
-                                self.save_options();
+                            ui.heading("MTT Repo");
+                            ui.label("The mod manager is open in its own window.");
+                            if ui.button("Open MTT Repo").clicked() {
+                                self.show_mod_repo_window = true;
+                                self.refresh_mods();
                             }
-                            let mut third_party = self.third_party_mod_repos;
-                            if ui
-                                .checkbox(
-                                    &mut third_party,
-                                    "Allow third-party mod repositories",
-                                )
-                                .changed()
-                            {
-                                self.third_party_mod_repos = third_party;
-                                self.save_options();
-                            }
-                            if ui.button("Open Mods Folder").clicked() {
-                                self.open_mods_folder();
-                            }
-                            if ui.button("Convert an FS22 Mod").clicked() {
-                                self.launch_modding_toolkit(true);
-                            }
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} installed · {}",
-                                    self.installed_mods.len(),
-                                    if self.mods_directory.is_empty() {
-                                        "user mods directory unavailable".to_string()
-                                    } else {
-                                        self.mods_directory.clone()
-                                    }
-                                ))
-                                .small()
-                                .weak()
-                                .monospace(),
-                            );
-                            ui.label(
-                                egui::RichText::new(
-                                    "The online catalogue is not connected yet. Install a mod by placing its folder or ZIP here; it must contain moddata.xml.",
-                                )
-                                .small()
-                                .weak(),
-                            );
-                            ui.separator();
-                            egui::ScrollArea::vertical().show(ui, |ui| {
-                                if self.installed_mods.is_empty() {
-                                    ui.label("No local mods found yet.");
-                                }
-                                for installed_mod in &self.installed_mods {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(&installed_mod.manifest.name)
-                                                .strong(),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(installed_mod.source.label())
-                                                .small()
-                                                .weak(),
-                                        );
-                                    });
-                                    ui.label(format!(
-                                        "{} · version {} · by {}",
-                                        installed_mod.manifest.id,
-                                        installed_mod.manifest.version,
-                                        installed_mod.manifest.author
-                                    ));
-                                    if !installed_mod.manifest.description.is_empty() {
-                                        ui.label(&installed_mod.manifest.description);
-                                    }
-                                    let mut metadata = Vec::new();
-                                    if !installed_mod.manifest.required_mtt_version.is_empty() {
-                                        metadata.push(format!(
-                                            "Requires MTT {}",
-                                            installed_mod.manifest.required_mtt_version
-                                        ));
-                                    }
-                                    if !installed_mod.manifest.release_date.is_empty() {
-                                        metadata.push(format!(
-                                            "Released {}",
-                                            installed_mod.manifest.release_date
-                                        ));
-                                    }
-                                    if !installed_mod.manifest.license.is_empty() {
-                                        metadata.push(format!(
-                                            "License: {}",
-                                            installed_mod.manifest.license
-                                        ));
-                                    }
-                                    if !metadata.is_empty() {
-                                        ui.label(
-                                            egui::RichText::new(metadata.join(" · "))
-                                                .small()
-                                                .weak(),
-                                        );
-                                    }
-                                    ui.label(
-                                        egui::RichText::new(
-                                            installed_mod.location.display().to_string(),
-                                        )
-                                        .small()
-                                        .weak()
-                                        .monospace(),
-                                    );
-                                    ui.separator();
-                                }
-                                for warning in &self.mods_warnings {
-                                    ui.label(
-                                        egui::RichText::new(format!("Warning: {warning}"))
-                                            .small()
-                                            .color(egui::Color32::from_rgb(255, 180, 80)),
-                                    );
-                                }
-                                ui.separator();
-                                ui.heading("Farming Simulator mod inventory");
-                                ui.label(
-                                    egui::RichText::new(
-                                        "These entries are read-only and are not loaded or converted automatically. Use the Modding Toolkit to prepare an FS22 mod; FS25 conversion is work in progress.",
-                                    )
-                                    .small()
-                                    .weak(),
-                                );
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{} detected · {}",
-                                        self.fs_mods.len(),
-                                        if self.fs_mods_directory.is_empty() {
-                                            "FS mods directory unavailable"
-                                        } else {
-                                            &self.fs_mods_directory
-                                        }
-                                    ))
-                                    .small()
-                                    .weak()
-                                    .monospace(),
-                                );
-                                for fs_mod in &self.fs_mods {
-                                    let mut kinds = Vec::new();
-                                    if fs_mod.has_vehicle {
-                                        kinds.push("Vehicle");
-                                    }
-                                    if fs_mod.has_scripts {
-                                        kinds.push("Script");
-                                    }
-                                    if kinds.is_empty() {
-                                        kinds.push("Unclassified");
-                                    }
-                                    ui.label(egui::RichText::new(&fs_mod.title).strong());
-                                    ui.label(format!(
-                                        "{} · version {} · by {} · {}",
-                                        fs_mod.id,
-                                        if fs_mod.version.is_empty() { "Unknown" } else { &fs_mod.version },
-                                        if fs_mod.author.is_empty() { "Unknown" } else { &fs_mod.author },
-                                        kinds.join(", ")
-                                    ));
-                                    ui.separator();
-                                }
-                                for warning in &self.fs_mods_warnings {
-                                    ui.label(
-                                        egui::RichText::new(format!("Warning: {warning}"))
-                                            .small()
-                                            .color(egui::Color32::from_rgb(255, 180, 80)),
-                                    );
-                                }
-                            });
                         }
                         ActiveView::Plugins => {
                             ui.horizontal(|ui| {

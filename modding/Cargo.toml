@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 roxmltree = { workspace = true }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+trash = "5.4"

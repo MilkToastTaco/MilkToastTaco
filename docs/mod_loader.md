@@ -19,8 +19,8 @@ preferred; otherwise it must contain exactly one manifest.
 
 The Modding Toolkit can create a new mod in this same user folder. It generates
 a folder and ID from the mod name, writes the supplied metadata to
-`moddata.xml`, and creates starter `assets/`, `data/` and `scripts/` folders.
-It refuses to replace an existing folder.
+`moddata.xml`, and creates starter `assets/`, `data/`, `scripts/` and
+`vehicles/` folders. It refuses to replace an existing folder.
 
 The manifest is XML. Metadata fields can be attributes on its root element or
 direct child elements: `id`, `name`, `version`, `author`, `description`,
@@ -30,8 +30,12 @@ back to the containing folder or ZIP filename; missing names fall back to the
 ID. Invalid XML, unreadable entries, and ambiguous archives are warned about
 and skipped without preventing other mods from being discovered.
 
-This is discovery only. It does not yet activate mods, merge their assets or
-data, run MML scripts, validate compatibility, or manage per-mod enable state.
+The launcher stores per-mod enable state in `mods_state.xml` under the mods
+directory; missing entries default to enabled. Disabled mods stay visible in
+the MTT Repo but are skipped by the MML script-discovery API and Game3D vehicle
+catalog. This does not yet merge mod assets or data, automatically run MML
+scripts, or validate compatibility. The launcher can move a selected mod
+folder or ZIP to the operating system's Recycle Bin / trash.
 
 Game3D also reads vehicle definition packages from the `vehicles/` directory
 of recognized folder mods at startup. The directory uses the same

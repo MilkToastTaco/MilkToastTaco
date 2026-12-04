@@ -5,6 +5,7 @@
 //! Its optional MML runtime reads scripts only when explicitly asked and
 //! exposes no game-facing APIs unless the host registers them.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,8 @@ pub mod non_native;
 
 const MOD_MANIFEST: &str = "moddata.xml";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const MODS_STATE_FILE: &str = "mods_state.xml";
+const MAX_MODS_STATE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct ModManifest {
@@ -28,7 +31,7 @@ pub struct ModManifest {
     pub license: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ModInstallSource {
     Folder,
     Zip,
@@ -48,6 +51,14 @@ pub struct InstalledMod {
     pub manifest: ModManifest,
     pub location: PathBuf,
     pub source: ModInstallSource,
+    /// From `mods_state.xml`; missing entries default to enabled.
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct ModStateKey {
+    source: ModInstallSource,
+    file_name: String,
 }
 
 /// Resolve the per-user mod directory.
@@ -92,7 +103,7 @@ fn user_data_dir() -> io::Result<PathBuf> {
 /// and do not prevent other entries from being discovered.
 pub fn scan_mods(mods_dir: &Path) -> (Vec<InstalledMod>, Vec<String>) {
     let mut mods = Vec::new();
-    let mut warnings = Vec::new();
+    let (enabled_map, mut warnings) = load_enabled_map(mods_dir);
     if let Err(error) = fs::create_dir_all(mods_dir) {
         warnings.push(format!(
             "cannot create mods directory '{}': {error}",
@@ -132,11 +143,18 @@ pub fn scan_mods(mods_dir: &Path) -> (Vec<InstalledMod>, Vec<String>) {
                 continue;
             }
             match read_manifest_file(&manifest_path, &file_name) {
-                Ok(manifest) => mods.push(InstalledMod {
-                    manifest,
-                    location: path,
-                    source: ModInstallSource::Folder,
-                }),
+                Ok(manifest) => {
+                    let enabled = enabled_map
+                        .get(&mod_state_key(ModInstallSource::Folder, &path))
+                        .copied()
+                        .unwrap_or(true);
+                    mods.push(InstalledMod {
+                        manifest,
+                        location: path,
+                        source: ModInstallSource::Folder,
+                        enabled,
+                    });
+                }
                 Err(error) => warnings.push(format!("'{file_name}': {error}, skipped")),
             }
         } else if path.is_file()
@@ -149,11 +167,18 @@ pub fn scan_mods(mods_dir: &Path) -> (Vec<InstalledMod>, Vec<String>) {
                 .unwrap_or_else(|| std::ffi::OsStr::new(&file_name))
                 .to_string_lossy();
             match read_zip_manifest(&path, &fallback_id) {
-                Ok(Some(manifest)) => mods.push(InstalledMod {
-                    manifest,
-                    location: path,
-                    source: ModInstallSource::Zip,
-                }),
+                Ok(Some(manifest)) => {
+                    let enabled = enabled_map
+                        .get(&mod_state_key(ModInstallSource::Zip, &path))
+                        .copied()
+                        .unwrap_or(true);
+                    mods.push(InstalledMod {
+                        manifest,
+                        location: path,
+                        source: ModInstallSource::Zip,
+                        enabled,
+                    });
+                }
                 Ok(None) => {}
                 Err(error) => warnings.push(format!("'{file_name}': {error}, skipped")),
             }
@@ -168,6 +193,262 @@ pub fn scan_mods(mods_dir: &Path) -> (Vec<InstalledMod>, Vec<String>) {
             .then_with(|| a.manifest.id.cmp(&b.manifest.id))
     });
     (mods, warnings)
+}
+
+/// Persist one mod's enabled state. Mods not listed in the state file default to enabled.
+pub fn set_mod_enabled(
+    mods_dir: &Path,
+    installed_mod: &InstalledMod,
+    enabled: bool,
+) -> Result<(), String> {
+    let (key, _) = validate_mod_location(mods_dir, installed_mod)?;
+    let (mut enabled_map, warnings) = load_enabled_map(mods_dir);
+    if !warnings.is_empty() {
+        return Err(format!("cannot update mod state: {}", warnings.join("; ")));
+    }
+    if enabled {
+        enabled_map.remove(&key);
+    } else {
+        enabled_map.insert(key, false);
+    }
+    save_enabled_map(mods_dir, &enabled_map).map_err(|error| error.to_string())
+}
+
+/// Move an installed mod to the operating system's Recycle Bin / trash.
+pub fn uninstall_mod(mods_dir: &Path, installed_mod: &InstalledMod) -> Result<(), String> {
+    let (key, location) = validate_mod_location(mods_dir, installed_mod)?;
+    let (mut enabled_map, warnings) = load_enabled_map(mods_dir);
+    if !warnings.is_empty() {
+        return Err(format!(
+            "cannot uninstall mod because its saved state could not be read: {}",
+            warnings.join("; ")
+        ));
+    }
+    enabled_map.remove(&key);
+    trash::delete(&location)
+        .map_err(|error| format!("could not move mod to Recycle Bin: {error}"))?;
+    save_enabled_map(mods_dir, &enabled_map).map_err(|error| {
+        format!(
+            "mod was moved to the Recycle Bin, but its saved state could not be updated: {error}"
+        )
+    })
+}
+
+fn validate_mod_location(
+    mods_dir: &Path,
+    installed_mod: &InstalledMod,
+) -> Result<(ModStateKey, PathBuf), String> {
+    fs::create_dir_all(mods_dir).map_err(|error| {
+        format!(
+            "cannot access mods directory '{}': {error}",
+            mods_dir.display()
+        )
+    })?;
+    let metadata = fs::symlink_metadata(&installed_mod.location).map_err(|error| {
+        format!(
+            "cannot inspect mod '{}': {error}",
+            installed_mod.location.display()
+        )
+    })?;
+    if metadata.file_type().is_symlink() {
+        return Err("symbolic-link mods cannot be changed or uninstalled".to_string());
+    }
+    match installed_mod.source {
+        ModInstallSource::Folder if !metadata.file_type().is_dir() => {
+            return Err("folder mod is no longer a directory".to_string())
+        }
+        ModInstallSource::Zip
+            if !metadata.file_type().is_file()
+                || !installed_mod.location.extension().is_some_and(|extension| {
+                    extension.to_string_lossy().eq_ignore_ascii_case("zip")
+                }) =>
+        {
+            return Err("ZIP mod is no longer a ZIP file".to_string())
+        }
+        _ => {}
+    }
+
+    let mods_root = fs::canonicalize(mods_dir)
+        .map_err(|error| format!("cannot resolve mods directory: {error}"))?;
+    let location = fs::canonicalize(&installed_mod.location)
+        .map_err(|error| format!("cannot resolve mod path: {error}"))?;
+    if location.parent() != Some(mods_root.as_path()) {
+        return Err("mod must be a direct child of the mods directory".to_string());
+    }
+    let key = mod_state_key(installed_mod.source, &installed_mod.location);
+    Ok((key, location))
+}
+
+fn mod_state_key(source: ModInstallSource, path: &Path) -> ModStateKey {
+    ModStateKey {
+        source,
+        file_name: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+    }
+}
+
+fn load_enabled_map(mods_dir: &Path) -> (BTreeMap<ModStateKey, bool>, Vec<String>) {
+    let state_path = mods_dir.join(MODS_STATE_FILE);
+    let mut enabled_map = BTreeMap::new();
+    let mut warnings = Vec::new();
+    let metadata = match fs::symlink_metadata(&state_path) {
+        Ok(metadata) if metadata.file_type().is_file() => metadata,
+        Ok(_) => {
+            warnings.push(format!(
+                "mod state file '{}' is not a regular file; all mods default to enabled",
+                state_path.display()
+            ));
+            return (enabled_map, warnings);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return (enabled_map, warnings),
+        Err(error) => {
+            warnings.push(format!(
+                "cannot inspect mod state file '{}': {error}",
+                state_path.display()
+            ));
+            return (enabled_map, warnings);
+        }
+    };
+    if metadata.len() > MAX_MODS_STATE_BYTES {
+        warnings.push(format!(
+            "mod state file '{}' exceeds the {} byte limit; all mods default to enabled",
+            state_path.display(),
+            MAX_MODS_STATE_BYTES
+        ));
+        return (enabled_map, warnings);
+    }
+    let mut bytes = Vec::new();
+    match fs::File::open(&state_path)
+        .and_then(|file| file.take(MAX_MODS_STATE_BYTES + 1).read_to_end(&mut bytes))
+    {
+        Ok(_) if bytes.len() as u64 <= MAX_MODS_STATE_BYTES => {}
+        Ok(_) => {
+            warnings.push(format!(
+                "mod state file '{}' grew beyond the {} byte limit; all mods default to enabled",
+                state_path.display(),
+                MAX_MODS_STATE_BYTES
+            ));
+            return (enabled_map, warnings);
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "cannot read mod state file '{}': {error}",
+                state_path.display()
+            ));
+            return (enabled_map, warnings);
+        }
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(error) => {
+            warnings.push(format!(
+                "mod state file '{}' is not valid UTF-8: {error}",
+                state_path.display()
+            ));
+            return (enabled_map, warnings);
+        }
+    };
+    let document = match roxmltree::Document::parse(text) {
+        Ok(document) => document,
+        Err(error) => {
+            warnings.push(format!(
+                "mod state file '{}' has invalid XML: {error}",
+                state_path.display()
+            ));
+            return (enabled_map, warnings);
+        }
+    };
+    let root = document.root_element();
+    if root.tag_name().name() != "mods" {
+        warnings.push(format!(
+            "mod state file '{}' has an unexpected root element",
+            state_path.display()
+        ));
+        return (enabled_map, warnings);
+    }
+    for node in root.children().filter(|node| node.is_element()) {
+        if node.tag_name().name() != "mod" {
+            continue;
+        }
+        let source = match node.attribute("source") {
+            Some("folder") => ModInstallSource::Folder,
+            Some("zip") => ModInstallSource::Zip,
+            _ => {
+                warnings.push("mod state entry has an unknown source; ignored".to_string());
+                continue;
+            }
+        };
+        let Some(file_name) = node.attribute("file").filter(|name| {
+            !name.is_empty()
+                && !name.contains('/')
+                && !name.contains('\\')
+                && *name != "."
+                && *name != ".."
+        }) else {
+            warnings.push("mod state entry has an invalid file name; ignored".to_string());
+            continue;
+        };
+        match node.attribute("enabled") {
+            Some("false") => {
+                enabled_map.insert(
+                    ModStateKey {
+                        source,
+                        file_name: file_name.to_string(),
+                    },
+                    false,
+                );
+            }
+            Some("true") => {
+                enabled_map.remove(&ModStateKey {
+                    source,
+                    file_name: file_name.to_string(),
+                });
+            }
+            _ => warnings.push("mod state entry has an invalid enabled value; ignored".to_string()),
+        }
+    }
+    (enabled_map, warnings)
+}
+
+fn save_enabled_map(mods_dir: &Path, enabled_map: &BTreeMap<ModStateKey, bool>) -> io::Result<()> {
+    fs::create_dir_all(mods_dir)?;
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str("<!-- Missing mod entries default to enabled. -->\n<mods>\n");
+    for (key, enabled) in enabled_map {
+        xml.push_str(&format!(
+            "    <mod source=\"{}\" file=\"{}\" enabled=\"{}\" />\n",
+            match key.source {
+                ModInstallSource::Folder => "folder",
+                ModInstallSource::Zip => "zip",
+            },
+            xml_escape(&key.file_name),
+            enabled
+        ));
+    }
+    xml.push_str("</mods>\n");
+    let tmp = mods_dir.join(format!("{MODS_STATE_FILE}.{}.tmp", std::process::id()));
+    let destination = mods_dir.join(MODS_STATE_FILE);
+    fs::write(&tmp, xml)?;
+    match fs::rename(&tmp, &destination) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let result = fs::copy(&tmp, &destination).map(|_| ());
+            let _ = fs::remove_file(&tmp);
+            result
+        }
+    }
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 fn read_manifest_file(path: &Path, fallback_id: &str) -> Result<ModManifest, String> {
@@ -314,6 +595,69 @@ mod tests {
         assert_eq!(mods[0].manifest.name, "Folder Mod");
         assert_eq!(mods[0].manifest.author, "Taco");
         assert_eq!(mods[0].source, ModInstallSource::Folder);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn persists_mod_enable_state_for_folder_and_zip_mods() {
+        let root = temp_dir("state");
+        fs::create_dir_all(&root).unwrap();
+        let folder = root.join("folder&mod");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join(MOD_MANIFEST),
+            "<moddata id=\"folder_mod\" name=\"Folder Mod\"/>",
+        )
+        .unwrap();
+
+        let zip_path = root.join("archive.zip");
+        let file = fs::File::create(&zip_path).unwrap();
+        let mut archive = ZipWriter::new(file);
+        archive
+            .start_file(MOD_MANIFEST, SimpleFileOptions::default())
+            .unwrap();
+        archive
+            .write_all(b"<moddata id=\"archive\" name=\"Archive Mod\"/>")
+            .unwrap();
+        archive.finish().unwrap();
+
+        let (mods, warnings) = scan_mods(&root);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let folder_mod = mods
+            .iter()
+            .find(|installed_mod| installed_mod.source == ModInstallSource::Folder)
+            .unwrap();
+        let zip_mod = mods
+            .iter()
+            .find(|installed_mod| installed_mod.source == ModInstallSource::Zip)
+            .unwrap();
+        assert!(folder_mod.enabled);
+        assert!(zip_mod.enabled);
+        set_mod_enabled(&root, folder_mod, false).unwrap();
+        set_mod_enabled(&root, zip_mod, false).unwrap();
+
+        let (mods, warnings) = scan_mods(&root);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            mods.iter()
+                .filter(|installed_mod| !installed_mod.enabled)
+                .count(),
+            2
+        );
+        let zip_mod = mods
+            .iter()
+            .find(|installed_mod| installed_mod.source == ModInstallSource::Zip)
+            .unwrap();
+        set_mod_enabled(&root, zip_mod, true).unwrap();
+        let (mods, warnings) = scan_mods(&root);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            mods.iter()
+                .filter(|installed_mod| !installed_mod.enabled)
+                .count(),
+            1
+        );
+
         let _ = fs::remove_dir_all(root);
     }
 

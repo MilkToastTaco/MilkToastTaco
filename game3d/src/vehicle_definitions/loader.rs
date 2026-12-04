@@ -95,7 +95,7 @@ fn load_vehicle_catalog_with_mods(data_root: &Path, mods_root: &Path) -> Vehicle
         .collect::<Vec<_>>();
 
     for installed_mod in mods {
-        if installed_mod.source != mtt_modding::ModInstallSource::Folder {
+        if !installed_mod.enabled || installed_mod.source != mtt_modding::ModInstallSource::Folder {
             continue;
         }
         let vehicles_directory = installed_mod.location.join("vehicles");
@@ -1191,6 +1191,20 @@ mod tests {
             .vehicles
             .iter()
             .any(|vehicle| vehicle.id == "ignored_vehicle"));
+
+        let (installed_mods, warnings) = mtt_modding::scan_mods(&mods_root.0);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        mtt_modding::set_mod_enabled(&mods_root.0, &installed_mods[0], false)
+            .expect("disable sample mod");
+        let catalog = load_vehicle_catalog_with_mods(&data_root.0, &mods_root.0);
+        assert_eq!(
+            catalog
+                .vehicles
+                .iter()
+                .map(|vehicle| vehicle.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["shared_vehicle"]
+        );
     }
 
     #[test]
@@ -1330,12 +1344,10 @@ mod tests {
         let part = catalog.parts.get("shared.accessory").expect("shared part");
         assert_eq!(part.source_vehicle_id, "first_owner");
         assert_eq!(part.name, "First Definition");
-        assert!(
-            catalog
-                .warnings
-                .iter()
-                .any(|warning| { warning.contains("Duplicate part id 'shared.accessory'") })
-        );
+        assert!(catalog
+            .warnings
+            .iter()
+            .any(|warning| { warning.contains("Duplicate part id 'shared.accessory'") }));
     }
 
     #[test]

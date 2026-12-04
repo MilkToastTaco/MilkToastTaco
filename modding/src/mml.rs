@@ -121,6 +121,9 @@ pub fn load_mod_scripts(mods_directory: &Path) -> ScriptLoadReport {
     let mut scripts = Vec::new();
 
     for installed_mod in mods {
+        if !installed_mod.enabled {
+            continue;
+        }
         let metadata = match fs::symlink_metadata(&installed_mod.location) {
             Ok(metadata) => metadata,
             Err(error) => {
@@ -2884,6 +2887,7 @@ fn binary_precedence(operator: &str) -> Option<(u8, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::set_mod_enabled;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
     use zip::ZipWriter;
@@ -3051,6 +3055,38 @@ on game.ready(player) {
         assert_eq!(report.scripts.len(), 1);
         assert_eq!(report.scripts[0].mod_id, "installed");
         assert!(report.scripts[0].path.ends_with("start.MML"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn disabled_mod_scripts_are_ignored_until_the_mod_is_enabled() {
+        let root = temp_dir("disabled");
+        let mods = root.join("mods");
+        let installed = mods.join("disabled_mod");
+        fs::create_dir_all(installed.join("scripts")).unwrap();
+        fs::write(
+            installed.join("moddata.xml"),
+            "<moddata id=\"disabled_mod\" name=\"Disabled Mod\"/>",
+        )
+        .unwrap();
+        fs::write(
+            installed.join("scripts").join("main.mml"),
+            "print(\"loaded\")",
+        )
+        .unwrap();
+
+        let (installed_mods, warnings) = scan_mods(&mods);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(load_mod_scripts(&mods).scripts.len(), 1);
+        set_mod_enabled(&mods, &installed_mods[0], false).expect("disable mod");
+        assert!(load_mod_scripts(&mods).scripts.is_empty());
+
+        let (installed_mods, warnings) = scan_mods(&mods);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!installed_mods[0].enabled);
+        set_mod_enabled(&mods, &installed_mods[0], true).expect("enable mod");
+        assert_eq!(load_mod_scripts(&mods).scripts.len(), 1);
+
         let _ = fs::remove_dir_all(root);
     }
 

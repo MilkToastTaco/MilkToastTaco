@@ -32,12 +32,13 @@ my_mod/
     vehicles/
 ```
 
-Only the manifest is consumed by local MTT mod discovery. Game3D also reads
-vehicle definitions from `vehicles/` in recognized, unpacked folder mods at
-startup; see [Game3D vehicle definitions](docs/vehicle_definitions_3d.md).
-The `assets/` and `data/` folders are created for a mod project but are not
-merged into the game, and the launcher does not activate a mod. ZIP mods are
-not unpacked for vehicle definition discovery.
+The launcher discovers valid manifests and manages each mod's enabled state.
+Disabled mods remain listed but are ignored by MML script discovery and Game3D
+vehicle discovery until enabled again. Game3D also reads vehicle definitions
+from `vehicles/` in recognized, unpacked folder mods at startup; see
+[Game3D vehicle definitions](docs/vehicle_definitions_3d.md). The `assets/` and
+`data/` folders are created for a mod project but are not merged into the game.
+ZIP mods are not unpacked for vehicle definition discovery.
 
 The manifest can use attributes on the root element or direct child elements.
 For example:
@@ -70,10 +71,12 @@ its `mods/` child. On Windows this is normally
 `%APPDATA%\MilkToastTaco\mods\`; on other systems it uses `XDG_DATA_HOME` or
 `$HOME/.local/share/MilkToastTaco/mods/`.
 
-The launcher’s **MTT Repo** view currently shows a local inventory: mod name,
-ID, version, author, description, selected manifest metadata, source type
-(folder or ZIP), location, and scan warnings. Despite the view name, this is
-not an online catalogue and it does not download mods.
+The launcher’s **MTT Repo** window shows a local inventory: mod name, ID,
+version, author, description, source type (folder or ZIP), selected manifest
+metadata, and scan warnings. The three-dot menu can enable or disable a mod,
+or move it to the operating system's Recycle Bin / trash after confirmation.
+Disabled mods stay visible in red. Despite the view name, this is not an
+online catalogue and it does not download mods.
 
 Discovery behavior:
 
@@ -87,10 +90,13 @@ Discovery behavior:
   unreadable, or ambiguous entries are skipped with warnings while other
   mods remain visible.
 - Results are sorted by mod name, then ID.
+- Per-mod enabled state is stored in `mods_state.xml` beside the installed mods;
+  missing entries default to enabled.
 
-This is discovery only: it does not read mod scripts, load mod data or assets,
-install dependencies, check compatibility, or maintain per-mod activation
-state.
+The scanner reads manifests and enabled state only. It does not merge mod data
+or assets, install dependencies, or check compatibility. Disabled mods are
+excluded from MML script discovery and Game3D vehicle discovery; enabled state
+takes effect the next time a game starts.
 
 ## MML runtime
 
