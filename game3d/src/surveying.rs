@@ -47,6 +47,10 @@ pub(crate) struct SurveyingController {
 impl SurveyingController {
     pub(crate) fn close(&mut self) {
         self.open = false;
+    }
+
+    fn clear(&mut self) {
+        self.close();
         self.station = None;
         self.player = None;
         self.selected_target = None;
@@ -106,7 +110,11 @@ fn activate_total_station(
             continue;
         }
 
-        controller.close();
+        let same_station = controller.station == Some(action.target_entity)
+            && controller.player == Some(action.player);
+        if !same_station {
+            controller.clear();
+        }
         controller.open = true;
         controller.station = Some(action.target_entity);
         controller.player = Some(action.player);
@@ -127,23 +135,20 @@ fn update_station_aim_target(
     placed_tools: Query<(Entity, &GlobalTransform, &PlacedToolProp)>,
 ) {
     *aim_target = StationAimTarget::default();
-    if !controller.open {
-        return;
-    }
     let (Some(station_entity), Some(player)) = (controller.station, controller.player) else {
-        controller.close();
+        controller.clear();
         return;
     };
     let Ok(()) = players.get(player) else {
-        controller.close();
+        controller.clear();
         return;
     };
     let Ok((_, station_transform, station)) = placed_tools.get(station_entity) else {
-        controller.close();
+        controller.clear();
         return;
     };
     if station.item_id != TOTAL_STATION_ITEM_ID || station.owner != player {
-        controller.close();
+        controller.clear();
         return;
     }
     aim_target.station = Some(station_entity);
@@ -188,7 +193,7 @@ fn update_total_station_laser(
     mut gizmos: Gizmos,
 ) {
     controller.measurement = None;
-    if !controller.open || !controller.laser_active {
+    if !controller.laser_active {
         return;
     }
     let (Some(station_entity), Some(target_entity), Some(catalog)) = (
@@ -219,7 +224,8 @@ fn update_total_station_laser(
         return;
     };
     let origin = sensor_node.translation();
-    let direction = sensor_node.forward().as_vec3().normalize_or_zero();
+    // The authored sensor housing faces backward, so the laser exits along its opposite axis.
+    let direction = -sensor_node.forward().as_vec3().normalize_or_zero();
     let Some(measurement) = laser_measurement(origin, direction, target_position) else {
         return;
     };
@@ -489,7 +495,8 @@ fn total_station_controller(
                 if rotation_changed || tilt_changed {
                     requested_angles = Some((station, rotation, tilt));
                 }
-                ui.label("You can also use the arrow keys to make fine adjustments.");
+                ui.label("Up/Down tilt; Left/Right rotate. The wheel rotates; Shift+wheel tilts.");
+                ui.label("Rotation and tilt gauges show the current angles.");
                 ui.label(format!(
                     "The instrument fine-aims automatically inside {:.0} m.",
                     STATION_AUTO_AIM_TOLERANCE_METERS
@@ -555,6 +562,77 @@ mod tests {
     }
 
     #[test]
+    fn laser_exits_opposite_the_sensor_housings_backward_facing_axis() {
+        assert_eq!(
+            -GlobalTransform::default()
+                .forward()
+                .as_vec3()
+                .normalize_or_zero(),
+            Vec3::Z
+        );
+    }
+
+    #[test]
+    fn closed_controller_keeps_its_active_laser_target() {
+        let catalog = crate::inventory::parse_item_catalog(
+            "<items>\
+                <item><item_name>Total Station</item_name><item_id>9003</item_id><weight>4</weight></item>\
+                <item><item_name>Prism Pole</item_name><item_id>9004</item_id><weight>1</weight>\
+                    <placement_height_default_meters>2</placement_height_default_meters>\
+                    <placement_height_min_meters>1</placement_height_min_meters>\
+                    <placement_height_max_meters>3</placement_height_max_meters>\
+                    <placement_height_step_meters>0.01</placement_height_step_meters>\
+                    <placement_height_action_label>Adjust height</placement_height_action_label></item>\
+            </items>",
+        );
+        let mut app = App::new();
+        app.init_resource::<SurveyingController>()
+            .init_resource::<StationAimTarget>()
+            .insert_resource(catalog)
+            .add_systems(Update, update_station_aim_target);
+
+        let player = app.world_mut().spawn(Player).id();
+        let station = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::IDENTITY,
+                PlacedToolProp {
+                    item_id: TOTAL_STATION_ITEM_ID,
+                    owner: player,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+            ))
+            .id();
+        let target = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::from(Transform::from_xyz(0.0, 0.0, -10.0)),
+                PlacedToolProp {
+                    item_id: PRISM_POLE_ITEM_ID,
+                    owner: player,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+            ))
+            .id();
+        {
+            let mut controller = app.world_mut().resource_mut::<SurveyingController>();
+            controller.station = Some(station);
+            controller.player = Some(player);
+            controller.selected_target = Some(target);
+            controller.laser_active = true;
+        }
+
+        app.update();
+
+        let aim_target = app.world().resource::<StationAimTarget>();
+        assert_eq!(aim_target.station, Some(station));
+        assert_eq!(aim_target.position, Some(Vec3::new(0.0, 2.0, -10.0)));
+        assert!(!app.world().resource::<SurveyingController>().open);
+    }
+
+    #[test]
     fn activation_opens_only_for_the_nearby_station_owner() {
         let mut app = App::new();
         app.init_resource::<SurveyingController>()
@@ -596,5 +674,28 @@ mod tests {
         assert!(controller.open);
         assert_eq!(controller.station, Some(station));
         assert_eq!(controller.player, Some(player));
+
+        let target = app.world_mut().spawn_empty().id();
+        {
+            let mut controller = app.world_mut().resource_mut::<SurveyingController>();
+            controller.selected_target = Some(target);
+            controller.laser_active = true;
+            controller.close();
+            assert!(!controller.open);
+            assert_eq!(controller.station, Some(station));
+            assert_eq!(controller.selected_target, Some(target));
+            assert!(controller.laser_active);
+        }
+
+        app.world_mut().write_message(PlacedToolActivationSelected {
+            player,
+            item_id: TOTAL_STATION_ITEM_ID,
+            target_entity: station,
+        });
+        app.update();
+        let controller = app.world().resource::<SurveyingController>();
+        assert!(controller.open);
+        assert_eq!(controller.selected_target, Some(target));
+        assert!(controller.laser_active);
     }
 }

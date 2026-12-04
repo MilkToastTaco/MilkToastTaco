@@ -710,7 +710,7 @@ fn update_total_station_head_adjustment(
         if let (Some(target), Ok(sensor)) =
             (aim_target.position, global_transforms.get(state.head))
         {
-            let forward = sensor.forward().as_vec3().normalize_or_zero();
+            let forward = -sensor.forward().as_vec3().normalize_or_zero();
             let toward = target - sensor.translation();
             let along = toward.dot(forward);
             let miss = (toward - forward * along).length();

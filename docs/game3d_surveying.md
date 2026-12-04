@@ -13,13 +13,16 @@ Laser** to switch on the visible red beam.
 
 The readout shows slope distance, horizontal distance, target elevation,
 azimuth and vertical angle. If the beam is off target, the controller reports
-the miss distance. Use the rotation and tilt sliders or the arrow keys to aim;
-when the beam comes within one metre of the prism, the station automatically
-fine-aims onto it.
+the miss distance. Use the sliders or the normal adjustment controls: **Up/
+Down** tilt, **Left/Right** rotate, the mouse wheel rotates faster, and
+**Shift+wheel** adjusts tilt. The rotation and tilt gauges remain visible while
+the controller is open. When the beam comes within one metre of the prism, the
+station automatically fine-aims onto it.
 
-The laser follows the instrument's optical housing and stops at the terrain
-when the beam points into the ground. Deactivate the laser or close the
-controller when finished. Closing the controller ends station adjustment.
+The laser exits the front of the instrument's optical housing and stops at the
+terrain when the beam points into the ground. Closing the controller leaves
+the laser on at its current aim; activate the same station again from the **X**
+Radial Menu to reopen the controller and turn the laser off.
 
 ## Limitations
 
