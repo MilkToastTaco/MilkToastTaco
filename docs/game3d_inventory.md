@@ -41,7 +41,10 @@ slot is empty. The placed tool's owner can choose **Adjust Total Station** to
 tilt with **Up/Down** and rotate with **Left/Right**; scroll for faster
 rotation or hold **Shift** while scrolling for faster tilt. The on-screen
 gauges show the angle and full rotation. For a nearby pole, its owner can
-choose **Adjust Prism Pole**. **Up/Down** changes height by 1 cm, **Left/Right**
+choose **Adjust Prism Pole**. A nearby Total Station also offers **Activate
+Total Station**, which opens its controller. Select a pole in range to switch
+on the visible laser and read its measurements; use the controller sliders or
+arrow keys to aim. **Up/Down** changes pole height by 1 cm, **Left/Right**
 rotates by 0.25 degrees, the mouse wheel changes height by 5 cm, and
 **Shift+wheel** rotates by 5 degrees. Both adjustment modes pause walking;
 press `Enter` or `Esc` to finish. `Esc` closes the radial menu. Items define

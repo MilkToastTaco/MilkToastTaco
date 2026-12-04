@@ -170,8 +170,12 @@
   tilt. The on-screen gauges show both settings. `Enter` or `Esc` ends
   adjustment and restores movement. While deployed, it is marked
   **Currently Placed** and cannot be used. Placed models are not saved yet, so
-  loading a save returns them to inventory. Surveying features are not
-  implemented yet. See `docs/game3d_shop.md`.
+  loading a save returns them to inventory. To survey, choose **Activate Total
+  Station**, select a pole within 500 metres and press **Activate Laser**. The
+  controller shows a visible red beam, distance, elevation and angles; it
+  fine-aims automatically when the beam is within one metre of the prism
+  target. Adjust with the controller sliders or arrow keys. See
+  `docs/game3d_surveying.md`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds and loans. Company loans are borrowed into and repaid from

@@ -406,7 +406,7 @@
             <option id="place" label="Place Total Station"/>
         </radial_options>
         <radial_controls>
-            <control>Place RMB; nearby X to pick up or adjust; Esc cancels</control>
+            <control>Place RMB; nearby X to pick up, adjust or activate; Esc cancels</control>
             <control>Up/Down tilt; Left/Right rotate; wheel fast-adjusts (Shift+wheel tilts)</control>
         </radial_controls>
         <placement_model>3D/misc/mtt_total_station_improved2_with_seperate_head_parts.glb</placement_model>

@@ -541,6 +541,7 @@ fn lock_cursor(
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
     placement: Res<ToolPlacementState>,
+    head_adjustment: Res<PlacedToolAdjustment>,
     mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -558,6 +559,7 @@ fn lock_cursor(
         || vehicle_menu.open
         || job_board.open
         || shop.open
+        || head_adjustment.active
     {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;

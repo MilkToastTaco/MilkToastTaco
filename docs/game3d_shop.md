@@ -60,11 +60,18 @@ other product types are reserved for future shop additions.
    settings. Scroll to rotate in 5-degree steps, or hold **Shift** while
    scrolling to tilt in 1-degree steps; use the arrows for precision. Press
    **Enter** or **Esc** to finish. Walking stays disabled while adjusting.
+7. Walk within three metres and choose **Activate Total Station** from the
+   **X** Radial Menu. Select a Survey Prism Pole within 500 metres and press
+   **Activate Laser**. The red beam shows where the instrument is pointing;
+   use the controller's rotation and tilt sliders or the arrow keys to aim.
+   When the beam comes within one metre of the prism, the instrument fine-aims
+   onto it. The controller reports slope and horizontal distance, elevation,
+   azimuth and vertical angle.
 
 While deployed, the tool appears in **I** Inventory as **Currently Placed**;
 it cannot be moved, dropped or used until picked up. The placed model itself
 is not saved between sessions, so loading a save returns the tool to general
-inventory. It has no surveying behavior yet.
+inventory.
 
 ## Using the Survey Prism Pole
 
@@ -83,6 +90,5 @@ inventory. It has no surveying behavior yet.
 5. From the same nearby radial menu, choose **Pick Up Survey Prism Pole** to
    return it to general inventory.
 
-The pole's prism target is present in the model, but Total Station tracking is
-not connected yet. Like other placed tools, the pole returns to inventory
-after loading a save.
+The pole's prism target is tracked by the Total Station controller. Like other
+placed tools, the pole returns to inventory after loading a save.

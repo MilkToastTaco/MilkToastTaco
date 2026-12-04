@@ -19,6 +19,7 @@ const FALLBACK_PLACEMENT_DISTANCE: f32 = 3.5;
 const MAX_PLACEMENT_RAY_DISTANCE: f32 = 16.0;
 const PLACEMENT_RAY_STEP: f32 = 0.25;
 pub(crate) const PLACED_TOOL_PICKUP_RANGE: f32 = 3.0;
+pub(crate) const STATION_AUTO_AIM_TOLERANCE_METERS: f32 = 1.0;
 const HEAD_ANGLE_STEP_DEGREES: f32 = 0.25;
 const FRAME_ROTATION_STEP_DEGREES: f32 = 0.25;
 const FRAME_ROTATION_SCROLL_STEP_DEGREES: f32 = 5.0;
@@ -72,10 +73,34 @@ pub(crate) struct PlacedToolAdjustment {
     mode: Option<PlacedToolAdjustmentMode>,
 }
 
+#[derive(Resource, Default)]
+pub(crate) struct StationAimTarget {
+    pub(crate) station: Option<Entity>,
+    pub(crate) position: Option<Vec3>,
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub(crate) struct TotalStationAnglesSet {
+    pub(crate) station: Entity,
+    pub(crate) rotation_degrees: f32,
+    pub(crate) tilt_degrees: f32,
+}
+
 impl PlacedToolAdjustment {
     pub(crate) fn finish(&mut self) {
         self.active = false;
         self.mode = None;
+    }
+
+    pub(crate) fn station_angles(&self, station: Entity) -> Option<(f32, f32, f32)> {
+        let Some(PlacedToolAdjustmentMode::TotalStation(state)) = self.mode.as_ref() else {
+            return None;
+        };
+        (state.prop == station).then_some((
+            state.rotation_degrees,
+            state.angle_degrees,
+            state.max_tilt_degrees,
+        ))
     }
 }
 
@@ -103,6 +128,8 @@ impl Plugin for ToolPlacementPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ToolPlacementState>()
             .init_resource::<PlacedToolAdjustment>()
+            .init_resource::<StationAimTarget>()
+            .add_message::<TotalStationAnglesSet>()
             .add_systems(
                 Update,
                 (
@@ -110,6 +137,7 @@ impl Plugin for ToolPlacementPlugin {
                     begin_total_station_head_adjustment,
                     begin_prism_pole_height_adjustment,
                     update_total_station_head_adjustment,
+                    set_total_station_angles,
                     update_prism_pole_height_adjustment,
                     pick_up_placed_tool,
                     update_preview_transform,
@@ -615,7 +643,9 @@ fn scroll_steps(event: &MouseWheel) -> f32 {
 fn update_total_station_head_adjustment(
     keys: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
+    aim_target: Option<Res<StationAimTarget>>,
     mut adjustment: ResMut<PlacedToolAdjustment>,
+    global_transforms: Query<&GlobalTransform>,
     mut transforms: Query<&mut Transform>,
     mut props: Query<&mut PlacedToolProp>,
 ) {
@@ -660,20 +690,84 @@ fn update_total_station_head_adjustment(
     } else {
         rotation_delta += wheel_steps * FRAME_ROTATION_SCROLL_STEP_DEGREES;
     }
-    if tilt_delta == 0.0 && rotation_delta == 0.0 {
-        if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-            adjustment.finish();
-        } else {
-            adjustment.mode = Some(PlacedToolAdjustmentMode::TotalStation(state));
-        }
+    if (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter))
+        && !aim_target
+            .as_deref()
+            .is_some_and(|target| target.station == Some(state.prop))
+    {
+        adjustment.finish();
         return;
     }
 
-    state.angle_degrees = next_head_angle(state.angle_degrees, tilt_delta, state.max_tilt_degrees);
-    state.rotation_degrees = next_frame_rotation(state.rotation_degrees, rotation_delta);
+    let mut changed = tilt_delta != 0.0 || rotation_delta != 0.0;
+    if changed {
+        state.angle_degrees = next_head_angle(state.angle_degrees, tilt_delta, state.max_tilt_degrees);
+        state.rotation_degrees = next_frame_rotation(state.rotation_degrees, rotation_delta);
+    } else if let Some(aim_target) = aim_target
+        .as_deref()
+        .filter(|target| target.station == Some(state.prop))
+    {
+        if let (Some(target), Ok(sensor)) =
+            (aim_target.position, global_transforms.get(state.head))
+        {
+            let forward = sensor.forward().as_vec3().normalize_or_zero();
+            let toward = target - sensor.translation();
+            let along = toward.dot(forward);
+            let miss = (toward - forward * along).length();
+            if along > 0.0
+                && along <= 500.0
+                && miss <= STATION_AUTO_AIM_TOLERANCE_METERS
+            {
+                if let Some((rotation_delta, tilt_delta)) = station_aim_deltas(forward, toward) {
+                    state.rotation_degrees =
+                        next_frame_rotation(state.rotation_degrees, rotation_delta);
+                    state.angle_degrees = next_head_angle(
+                        state.angle_degrees,
+                        tilt_delta,
+                        state.max_tilt_degrees,
+                    );
+                    changed = true;
+                }
+            }
+        }
+    }
 
-    // Both scene nodes are siblings: rotate their local positions around the
-    // frame pivot and compose the head tilt after the shared alidade rotation.
+    if changed {
+        apply_total_station_pose(
+            &state,
+            &mut frame,
+            &mut head,
+            &mut prop,
+        );
+    }
+    adjustment.mode = Some(PlacedToolAdjustmentMode::TotalStation(state));
+}
+
+fn station_aim_deltas(forward: Vec3, toward: Vec3) -> Option<(f32, f32)> {
+    let forward = forward.normalize_or_zero();
+    let toward = toward.normalize_or_zero();
+    if forward == Vec3::ZERO || toward == Vec3::ZERO {
+        return None;
+    }
+    let heading = |direction: Vec3| (-direction.x).atan2(-direction.z).to_degrees();
+    let pitch = |direction: Vec3| {
+        direction
+            .y
+            .atan2(Vec2::new(direction.x, direction.z).length())
+            .to_degrees()
+    };
+    let heading_delta = (heading(toward) - heading(forward) + 180.0)
+        .rem_euclid(FULL_ROTATION_DEGREES)
+        - 180.0;
+    Some((heading_delta, pitch(toward) - pitch(forward)))
+}
+
+fn apply_total_station_pose(
+    state: &TotalStationAdjustmentState,
+    frame: &mut Transform,
+    head: &mut Transform,
+    prop: &mut PlacedToolProp,
+) {
     let frame_rotation = Quat::from_rotation_y(state.rotation_degrees.to_radians());
     *frame = state.frame_base_transform;
     frame.rotation = frame_rotation * state.frame_base_transform.rotation;
@@ -685,10 +779,45 @@ fn update_total_station_head_adjustment(
         * Quat::from_rotation_x(state.angle_degrees.to_radians());
     prop.rotation_degrees = state.rotation_degrees;
     prop.head_angle_degrees = state.angle_degrees;
+}
 
-    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        adjustment.finish();
-    } else {
+fn set_total_station_angles(
+    mut requests: MessageReader<TotalStationAnglesSet>,
+    mut adjustment: ResMut<PlacedToolAdjustment>,
+    mut transforms: Query<&mut Transform>,
+    mut props: Query<&mut PlacedToolProp>,
+) {
+    for request in requests.read() {
+        if !request.rotation_degrees.is_finite() || !request.tilt_degrees.is_finite() {
+            continue;
+        }
+        let Some(mode) = adjustment.mode.take() else {
+            continue;
+        };
+        let mut state = match mode {
+            PlacedToolAdjustmentMode::TotalStation(state) => state,
+            other => {
+                adjustment.mode = Some(other);
+                continue;
+            }
+        };
+        if state.prop != request.station {
+            adjustment.mode = Some(PlacedToolAdjustmentMode::TotalStation(state));
+            continue;
+        }
+        let Ok([mut frame, mut head]) = transforms.get_many_mut([state.frame, state.head]) else {
+            adjustment.finish();
+            continue;
+        };
+        let Ok(mut prop) = props.get_mut(state.prop) else {
+            adjustment.finish();
+            continue;
+        };
+        state.rotation_degrees = next_frame_rotation(request.rotation_degrees, 0.0);
+        state.angle_degrees = request
+            .tilt_degrees
+            .clamp(-state.max_tilt_degrees, state.max_tilt_degrees);
+        apply_total_station_pose(&state, &mut frame, &mut head, &mut prop);
         adjustment.mode = Some(PlacedToolAdjustmentMode::TotalStation(state));
     }
 }
@@ -895,6 +1024,7 @@ fn placement_controls(
 fn total_station_head_adjustment_ui(
     mut contexts: EguiContexts,
     adjustment: Res<PlacedToolAdjustment>,
+    aim_target: Res<StationAimTarget>,
 ) {
     let Some(PlacedToolAdjustmentMode::TotalStation(state)) = adjustment.mode.as_ref() else {
         return;
@@ -971,7 +1101,11 @@ fn total_station_head_adjustment_ui(
                     ui.label("UP/DOWN tilt 0.25 deg");
                     ui.label("LEFT/RIGHT rotate 0.25 deg");
                     ui.label("Wheel rotate 5 deg; Shift+wheel tilt 1 deg");
-                    ui.label("ENTER / ESC: finish");
+                    if aim_target.station == Some(state.prop) {
+                        ui.label("Use the controller or close its window to finish");
+                    } else {
+                        ui.label("ENTER / ESC: finish");
+                    }
                 });
             });
         });
@@ -1164,6 +1298,21 @@ mod tests {
     }
 
     #[test]
+    fn station_aim_delta_uses_world_heading_and_elevation() {
+        let (rotation, tilt) =
+            station_aim_deltas(Vec3::NEG_Z, Vec3::X).expect("horizontal target");
+        assert_eq!(rotation, -90.0);
+        assert_eq!(tilt, 0.0);
+
+        let (rotation, tilt) =
+            station_aim_deltas(Vec3::NEG_Z, Vec3::new(0.0, 1.0, -1.0))
+                .expect("elevated target");
+        assert_eq!(rotation, 0.0);
+        assert_eq!(tilt, 45.0);
+        assert!(station_aim_deltas(Vec3::ZERO, Vec3::Z).is_none());
+    }
+
+    #[test]
     fn nearby_owner_can_adjust_named_head_and_enter_finishes_adjustment() {
         let catalog = parse_item_catalog(
             r#"<items>
@@ -1176,6 +1325,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(catalog)
             .init_resource::<PlacedToolAdjustment>()
+            .init_resource::<StationAimTarget>()
             .init_resource::<InventoryMenu>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<PlacedToolAdjustmentSelected>()

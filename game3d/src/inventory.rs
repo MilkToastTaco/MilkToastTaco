@@ -17,6 +17,8 @@ const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
 const PICK_UP_PLACED_TOOL_ACTION: &str = "mtt_pick_up_placed_tool";
 const ADJUST_PLACED_TOOL_ACTION: &str = "mtt_adjust_placed_tool";
+const ACTIVATE_TOTAL_STATION_ACTION: &str = "mtt_activate_total_station";
+const TOTAL_STATION_ITEM_ID: i32 = 9003;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDefinition {
@@ -61,6 +63,13 @@ pub(crate) struct PlacedToolPickupSelected {
 
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlacedToolAdjustmentSelected {
+    pub player: Entity,
+    pub item_id: i32,
+    pub target_entity: Entity,
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlacedToolActivationSelected {
     pub player: Entity,
     pub item_id: i32,
     pub target_entity: Entity,
@@ -821,6 +830,7 @@ impl Plugin for InventoryPlugin {
             .add_message::<ItemRadialActionSelected>()
             .add_message::<PlacedToolPickupSelected>()
             .add_message::<PlacedToolAdjustmentSelected>()
+            .add_message::<PlacedToolActivationSelected>()
             .add_systems(Startup, load_item_catalog)
             .add_systems(Update, ensure_player_inventory)
             .add_systems(
@@ -1380,6 +1390,7 @@ fn radial_menu(
     mut selected_actions: MessageWriter<ItemRadialActionSelected>,
     mut selected_pickups: MessageWriter<PlacedToolPickupSelected>,
     mut selected_adjustments: MessageWriter<PlacedToolAdjustmentSelected>,
+    mut selected_activations: MessageWriter<PlacedToolActivationSelected>,
 ) {
     if !menu.open || head_adjustment.active {
         return;
@@ -1397,6 +1408,14 @@ fn radial_menu(
     let nearby_placed_tool = placed_tool_nearby(
         player,
         player_transform.translation,
+        placed_tools.iter().map(|(entity, transform, tool)| {
+            (entity, transform.translation, tool.item_id, tool.owner)
+        }),
+    );
+    let nearby_total_station = placed_tool_nearby_for_item(
+        player,
+        player_transform.translation,
+        TOTAL_STATION_ITEM_ID,
         placed_tools.iter().map(|(entity, transform, tool)| {
             (entity, transform.translation, tool.item_id, tool.owner)
         }),
@@ -1422,6 +1441,12 @@ fn radial_menu(
             }
         }
     }
+    if nearby_total_station.is_some() {
+        options.push(ItemRadialOption {
+            id: ACTIVATE_TOTAL_STATION_ACTION.to_string(),
+            label: "Activate Total Station".to_string(),
+        });
+    }
     let controls = selected_item
         .map(|item| item.radial_controls.as_slice())
         .unwrap_or_default();
@@ -1431,6 +1456,7 @@ fn radial_menu(
     let mut selected_action = None;
     let mut selected_pickup = None;
     let mut selected_adjustment = None;
+    let mut selected_activation = None;
 
     egui::Area::new("mtt_game3d_radial_menu".into())
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -1621,6 +1647,10 @@ fn radial_menu(
                         if let Some((target, item_id)) = nearby_placed_tool {
                             selected_adjustment = Some((target, item_id));
                         }
+                    } else if option.id == ACTIVATE_TOTAL_STATION_ACTION {
+                        if let Some((target, item_id)) = nearby_total_station {
+                            selected_activation = Some((target, item_id));
+                        }
                     } else if let Some(item) = selected_item {
                         selected_action = Some((item.id, option.id.clone()));
                     }
@@ -1646,6 +1676,13 @@ fn radial_menu(
         menu.open = false;
     } else if let Some((target_entity, item_id)) = selected_pickup {
         selected_pickups.write(PlacedToolPickupSelected {
+            player,
+            item_id,
+            target_entity,
+        });
+        menu.open = false;
+    } else if let Some((target_entity, item_id)) = selected_activation {
+        selected_activations.write(PlacedToolActivationSelected {
             player,
             item_id,
             target_entity,
@@ -1686,6 +1723,28 @@ fn placed_tool_nearby(
             (distance_squared <= PLACED_TOOL_PICKUP_RANGE.powi(2)).then_some((
                 entity,
                 item_id,
+                distance_squared,
+            ))
+        })
+        .min_by(|left, right| left.2.total_cmp(&right.2))
+        .map(|(entity, item_id, _)| (entity, item_id))
+}
+
+fn placed_tool_nearby_for_item(
+    player: Entity,
+    player_position: Vec3,
+    item_id: i32,
+    placed_tools: impl Iterator<Item = (Entity, Vec3, i32, Entity)>,
+) -> Option<(Entity, i32)> {
+    placed_tools
+        .filter_map(|(entity, position, placed_item_id, owner)| {
+            if owner != player || placed_item_id != item_id {
+                return None;
+            }
+            let distance_squared = player_position.distance_squared(position);
+            (distance_squared <= PLACED_TOOL_PICKUP_RANGE.powi(2)).then_some((
+                entity,
+                placed_item_id,
                 distance_squared,
             ))
         })
@@ -2532,6 +2591,41 @@ mod tests {
         );
 
         assert_eq!(selected, Some((nearer, 9003)));
+    }
+
+    #[test]
+    fn radial_activation_target_only_selects_owned_total_stations_in_range() {
+        let mut world = World::new();
+        let station = world.spawn_empty().id();
+        let pole = world.spawn_empty().id();
+        let far_station = world.spawn_empty().id();
+        let other_owner_station = world.spawn_empty().id();
+        let player = world.spawn_empty().id();
+        let other_player = world.spawn_empty().id();
+        let selected = placed_tool_nearby_for_item(
+            player,
+            Vec3::ZERO,
+            TOTAL_STATION_ITEM_ID,
+            vec![
+                (station, Vec3::new(2.0, 0.0, 0.0), TOTAL_STATION_ITEM_ID, player),
+                (pole, Vec3::new(0.5, 0.0, 0.0), 9004, player),
+                (
+                    far_station,
+                    Vec3::new(PLACED_TOOL_PICKUP_RANGE + 0.1, 0.0, 0.0),
+                    TOTAL_STATION_ITEM_ID,
+                    player,
+                ),
+                (
+                    other_owner_station,
+                    Vec3::new(0.5, 0.0, 0.0),
+                    TOTAL_STATION_ITEM_ID,
+                    other_player,
+                ),
+            ]
+            .into_iter(),
+        );
+
+        assert_eq!(selected, Some((station, TOTAL_STATION_ITEM_ID)));
     }
 
     #[test]

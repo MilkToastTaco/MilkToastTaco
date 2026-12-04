@@ -16,6 +16,7 @@
 
 use avian3d::prelude::PhysicsPlugins;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
@@ -38,6 +39,7 @@ use shop::{ShopMenu, ShopPlugin};
 use sky::SkyPlugin;
 use terrain::TerrainPlugin;
 use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementState};
+use surveying::{SurveyingController, SurveyingPlugin};
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
@@ -68,6 +70,7 @@ pub mod roads;
 pub mod save_system;
 pub mod shop;
 pub mod sky;
+pub mod surveying;
 pub mod terrain;
 mod tool_placement;
 mod terrain_deformation;
@@ -82,6 +85,12 @@ pub mod world_coords;
 pub mod world_terrain;
 
 // `Esc` gives back the mouse first, then closes an open menu before quitting.
+#[derive(SystemParam)]
+struct SurveyingEscape<'w> {
+    controller: ResMut<'w, SurveyingController>,
+    adjustment: ResMut<'w, PlacedToolAdjustment>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn quit_on_esc(
     keys: Res<ButtonInput<KeyCode>>,
@@ -97,13 +106,18 @@ fn quit_on_esc(
     mut job_board: ResMut<JobBoardMenu>,
     mut shop: ResMut<ShopMenu>,
     mut placement: ResMut<ToolPlacementState>,
-    mut head_adjustment: ResMut<PlacedToolAdjustment>,
+    mut surveying_escape: SurveyingEscape,
     mut camera_mode: ResMut<player::CameraMode>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
-        if head_adjustment.active {
-            head_adjustment.finish();
+        if surveying_escape.controller.open {
+            surveying_escape.controller.close();
+            surveying_escape.adjustment.finish();
+            return;
+        }
+        if surveying_escape.adjustment.active {
+            surveying_escape.adjustment.finish();
             return;
         }
         if placement.active {
@@ -328,7 +342,12 @@ pub fn run() {
             InventoryPlugin,
             PlayerStatsPlugin,
         ))
-        .add_plugins((JobPlugin, ShopPlugin, ToolPlacementPlugin))
+        .add_plugins((
+            JobPlugin,
+            ShopPlugin,
+            ToolPlacementPlugin,
+            SurveyingPlugin,
+        ))
         .add_plugins((
             EguiPlugin::default(),
             EditorPlugin,
