@@ -36,6 +36,8 @@ pub struct ItemDefinition {
     pub placement_height_max_meters: Option<f32>,
     pub placement_height_step_meters: Option<f32>,
     pub placement_height_action_label: Option<String>,
+    pub placement_allow_movement: bool,
+    pub placement_repeat: bool,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -1120,6 +1122,8 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                 });
             }
         }
+        let placement_allow_movement = child_bool(&node, "placement_allow_movement", id);
+        let placement_repeat = child_bool(&node, "placement_repeat", id);
         if items
             .insert(
                 id,
@@ -1138,6 +1142,8 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_height_max_meters,
                     placement_height_step_meters,
                     placement_height_action_label,
+                    placement_allow_movement,
+                    placement_repeat,
                 },
             )
             .is_some()
@@ -1162,6 +1168,22 @@ fn child_text(node: &roxmltree::Node<'_, '_>, tag: &str) -> Option<String> {
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(ToOwned::to_owned)
+}
+
+fn child_bool(node: &roxmltree::Node<'_, '_>, tag: &str, item_id: i32) -> bool {
+    let Some(value) = child_text(node, tag) else {
+        return false;
+    };
+    match value.parse::<bool>() {
+        Ok(value) => value,
+        Err(_) => {
+            crate::logging::warning(
+                "inventory",
+                &format!("Item {item_id} has invalid {tag} value '{value}', using false"),
+            );
+            false
+        }
+    }
 }
 
 fn item_matches_search(item: &ItemDefinition, search: &str) -> bool {
@@ -2458,6 +2480,15 @@ mod tests {
             Some("Adjust Prism Pole")
         );
         assert_eq!(catalog.radial_options(9004)[0].id, "place");
+
+        let surveyor_peg = catalog.get(9005).expect("surveyor peg item");
+        assert_eq!(
+            surveyor_peg.placement_model.as_deref(),
+            Some("3D/misc/mtt_surveyer_peg_1.glb")
+        );
+        assert!(surveyor_peg.placement_allow_movement);
+        assert!(surveyor_peg.placement_repeat);
+        assert_eq!(catalog.radial_options(9005)[0].label, "Place Surveyor Pegs");
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
             "Adjust Prism Pole"

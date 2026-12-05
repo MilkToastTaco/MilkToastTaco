@@ -2,8 +2,9 @@
 
 Press **P** to open the Game3D Shop. Products are listed by the categories in
 `data/shop3d.xml`, with prices in game dollars. The shop sells the Surveyor's
-Total Station for **$1,200** and the Survey Prism Pole for **$130**. Choose one
-of your open personal bank accounts at checkout, then confirm the purchase.
+Total Station for **$1,200**, the Survey Prism Pole for **$130**, and Surveyor
+Pegs for **$10 each**. Choose one of your open personal bank accounts at
+checkout, then confirm the purchase.
 Debit purchases use the balance loaded onto that card; credit purchases add to
 the account's debt. Debit cards can be funded from wallet cash in the **B**
 Finances menu. Purchases also check the player's carry-weight limit before
@@ -25,6 +26,10 @@ catalog:
                  type="item"
                  item_id="9004"
                  price="130"/>
+        <product id="surveyor_peg"
+                 type="item"
+                 item_id="9005"
+                 price="10"/>
     </category>
 </shop>
 ```
@@ -37,7 +42,9 @@ Placeable items can also define `placement_adjustable_node` and
 allowed tilt limit; `placement_rotating_node` identifies its rotating frame.
 Items with `placement_height_default_meters`, minimum, maximum, step, and an
 action label can adjust their placed model's vertical scale from its base;
-the base remains at the placement point.
+the base remains at the placement point. `placement_allow_movement` keeps
+walking enabled during placement, while `placement_repeat` keeps the preview
+active as long as the selected slot still contains the item.
 The shop loader skips malformed products while retaining valid entries.
 Product types are open identifiers; item purchases are supported now, while
 other product types are reserved for future shop additions.
@@ -92,3 +99,12 @@ inventory.
 
 The pole's prism target is tracked by the Total Station controller. Like other
 placed tools, the pole returns to inventory after loading a save.
+
+## Using Surveyor Pegs
+
+Buy pegs from **P** Shop for **$10 each**, then move a stack into an active
+slot. Choose **Place Surveyor Pegs** from the **X** Radial Menu. The hologram
+follows your view while **WASD** lets you walk and the mouse lets you look
+around. Right-click to place each peg; placement continues until the active
+stack runs out or you press **Enter**/**Esc**. A placed peg can be picked up
+again from its nearby radial menu.

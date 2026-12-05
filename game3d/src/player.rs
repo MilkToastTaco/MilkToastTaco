@@ -464,7 +464,7 @@ fn update_camera_keyboard(
     blocked.0 = vehicle_menu.open
         || job_board.open
         || shop.open
-        || placement.active
+        || placement.blocks_player_movement()
         || head_adjustment.active
         || contexts
             .ctx_mut()

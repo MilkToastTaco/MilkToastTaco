@@ -29,3 +29,11 @@ Radial Menu to reopen the controller and turn the laser off.
 Only placed poles within 500 metres appear. Adjusting a pole's height moves its
 prism target with it. Deployed tools are not saved, so they return to inventory
 when a save is loaded.
+
+## Surveyor Pegs
+
+Buy Surveyor Pegs from the Game3D Shop for **$10 each** and move a stack into an
+active slot. Choose **Place Surveyor Pegs** from the **X** Radial Menu. While
+the hologram follows your view, use **WASD** to walk and the mouse to look
+around; right-click to place a peg. Placement stays active while pegs remain in
+the selected slot, and **Enter** or **Esc** finishes early.

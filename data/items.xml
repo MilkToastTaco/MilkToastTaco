@@ -446,4 +446,28 @@
             <tag>placeable</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Surveyor Peg</item_name>
+        <item_id>9005</item_id>
+        <value>10</value>
+        <item_description>A lightweight peg for marking a spot on the ground.</item_description>
+        <weight>0.1</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Surveyor Pegs"/>
+        </radial_options>
+        <radial_controls>
+            <control>Right-click to place; Enter or Esc to finish</control>
+            <control>WASD to walk and mouse to look while placing</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_surveyer_peg_1.glb</placement_model>
+        <placement_allow_movement>true</placement_allow_movement>
+        <placement_repeat>true</placement_repeat>
+        <tags>
+            <tag>tool</tag>
+            <tag>surveying</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
 </items>

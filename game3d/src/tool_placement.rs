@@ -30,12 +30,21 @@ const FULL_ROTATION_DEGREES: f32 = 360.0;
 #[derive(Resource, Default)]
 pub(crate) struct ToolPlacementState {
     pub(crate) active: bool,
+    pub(crate) allow_player_movement: bool,
+    repeat_placement: bool,
+    model_path: Option<String>,
     item_id: Option<i32>,
     player: Option<Entity>,
     active_slot: Option<usize>,
     preview_entity: Option<Entity>,
     preview_position: Option<Vec3>,
     previous_camera_mode: Option<CameraMode>,
+}
+
+impl ToolPlacementState {
+    pub(crate) fn blocks_player_movement(&self) -> bool {
+        self.active && !self.allow_player_movement
+    }
 }
 
 struct TotalStationAdjustmentState {
@@ -186,15 +195,17 @@ fn begin_item_placement(
             .get(action.active_slot)
             .and_then(Option::as_ref)
             .is_some_and(|stack| stack.item_id == action.item_id && stack.quantity > 0);
-        let Some(model_path) = catalog
-            .get(action.item_id)
-            .filter(|_| slot_has_item)
-            .and_then(|item| item.placement_model.as_deref())
-        else {
+        let Some(item) = catalog.get(action.item_id).filter(|_| slot_has_item) else {
+            continue;
+        };
+        let Some(model_path) = item.placement_model.as_deref() else {
             continue;
         };
 
         state.active = true;
+        state.allow_player_movement = item.placement_allow_movement;
+        state.repeat_placement = item.placement_repeat;
+        state.model_path = Some(model_path.to_string());
         state.item_id = Some(action.item_id);
         state.player = Some(action.player);
         state.active_slot = Some(action.active_slot);
@@ -337,15 +348,24 @@ fn apply_preview_materials(
 }
 
 fn confirm_placement(
+    keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut players: Query<&mut PlayerInventory, With<Player>>,
     mut state: ResMut<ToolPlacementState>,
+    mut camera_mode: ResMut<CameraMode>,
 ) {
-    if !state.active
-        || !buttons.just_pressed(MouseButton::Right)
-        || state.preview_position.is_none()
+    if !state.active {
+        return;
+    }
+    if state.repeat_placement
+        && (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter))
     {
+        cancel_tool_placement(&mut commands, &mut state, &mut camera_mode);
+        return;
+    }
+    if !buttons.just_pressed(MouseButton::Right) || state.preview_position.is_none() {
         return;
     }
     let (Some(player), Some(active_slot), Some(item_id)) =
@@ -383,7 +403,49 @@ fn confirm_placement(
             NewlyPlacedToolProp,
         ));
     crate::logging::note("tool_placement", "Placed a static tool model");
+    let remaining_stack = inventory
+        .active_slots()
+        .get(active_slot)
+        .and_then(Option::as_ref)
+        .is_some_and(|stack| stack.item_id == item_id && stack.quantity > 0);
+    // Keep a fresh hologram alive while the active slot still holds more items.
+    if state.repeat_placement && remaining_stack {
+        let Some(model_path) = state.model_path.as_deref() else {
+            crate::logging::warning(
+                "tool_placement",
+                "Repeated placement has no model path; ending placement mode.",
+            );
+            cancel_tool_placement(&mut commands, &mut state, &mut camera_mode);
+            return;
+        };
+        state.preview_entity = Some(
+            commands
+                .spawn((
+                    WorldAssetRoot(
+                        asset_server
+                            .load(GltfAssetLabel::Scene(0).from_asset(model_path.to_string())),
+                    ),
+                    Transform::default(),
+                    PlacementPreview,
+                ))
+                .id(),
+        );
+        state.preview_position = None;
+        crate::logging::note(
+            "tool_placement",
+            &format!("Placement preview continued for item {item_id}"),
+        );
+        return;
+    }
+    if state.allow_player_movement {
+        if let Some(previous_camera_mode) = state.previous_camera_mode.take() {
+            *camera_mode = previous_camera_mode;
+        }
+    }
     state.active = false;
+    state.allow_player_movement = false;
+    state.repeat_placement = false;
+    state.model_path = None;
     state.item_id = None;
     state.player = None;
     state.active_slot = None;
@@ -959,6 +1021,9 @@ pub(crate) fn cancel_tool_placement(
         *camera_mode = previous_mode;
     }
     state.active = false;
+    state.allow_player_movement = false;
+    state.repeat_placement = false;
+    state.model_path = None;
     state.item_id = None;
     state.player = None;
     state.active_slot = None;
@@ -1006,7 +1071,11 @@ fn placement_controls(
         .and_then(|id| catalog.as_deref()?.get(id))
         .map(|item| item.name.as_str())
         .unwrap_or("Item");
-    let hint = if state.preview_position.is_some() {
+    let hint = if state.allow_player_movement {
+        format!(
+            "{item_name}  |  WASD to move, mouse to look  |  Right-click to place  |  Enter/Esc to finish"
+        )
+    } else if state.preview_position.is_some() {
         format!("{item_name}  |  Right-click to place  |  Esc to cancel")
     } else {
         format!("{item_name}  |  Aim toward the ground  |  Esc to cancel")
@@ -1208,6 +1277,63 @@ mod tests {
     use crate::maps::HeightsKind;
     use crate::terrain::NoiseHeightSource;
 
+    fn surveyor_peg_catalog() -> ItemCatalog {
+        parse_item_catalog(
+            r#"<items>
+                <item><item_name>Surveyor Peg</item_name><item_id>9005</item_id>
+                    <weight>0.1</weight><category>tool</category>
+                    <radial_options><option id="place" label="Place Surveyor Pegs"/></radial_options>
+                    <placement_model>3D/misc/mtt_surveyer_peg_1.glb</placement_model>
+                    <placement_allow_movement>true</placement_allow_movement>
+                    <placement_repeat>true</placement_repeat>
+                </item>
+            </items>"#,
+        )
+    }
+
+    fn placement_test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::world_serialization::WorldSerializationPlugin,
+        ))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<ToolPlacementState>()
+        .init_resource::<CameraMode>()
+        .add_systems(Update, confirm_placement);
+        app
+    }
+
+    fn begin_test_peg_placement(app: &mut App, quantity: u32) -> (Entity, Entity) {
+        let catalog = surveyor_peg_catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 9005, quantity).unwrap();
+        for _ in 0..quantity {
+            assert!(inventory.move_to_active(9005, 0));
+        }
+        app.insert_resource(catalog);
+        let player = app.world_mut().spawn((Player, inventory)).id();
+        let preview = app
+            .world_mut()
+            .spawn((Transform::default(), PlacementPreview))
+            .id();
+        let mut state = app.world_mut().resource_mut::<ToolPlacementState>();
+        state.active = true;
+        state.allow_player_movement = true;
+        state.repeat_placement = true;
+        state.model_path = Some("3D/misc/mtt_surveyer_peg_1.glb".to_string());
+        state.item_id = Some(9005);
+        state.player = Some(player);
+        state.active_slot = Some(0);
+        state.preview_entity = Some(preview);
+        state.preview_position = Some(Vec3::ZERO);
+        state.previous_camera_mode = Some(CameraMode::Third);
+        *app.world_mut().resource_mut::<CameraMode>() = CameraMode::First;
+        (player, preview)
+    }
+
     #[test]
     fn placement_point_tracks_view_direction_and_snaps_to_terrain() {
         let heights = TerrainHeights {
@@ -1221,6 +1347,86 @@ mod tests {
         let point = find_placement_point(&camera, &heights, None, None).unwrap();
         assert!(point.z < 0.0);
         assert!((point.y - heights.height(point.x, point.z)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn repeat_placement_consumes_the_stack_then_returns_to_the_previous_camera() {
+        let mut app = placement_test_app();
+        let (player, first_preview) = begin_test_peg_placement(&mut app, 2);
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut().run_schedule(Update);
+
+        let state = app.world().resource::<ToolPlacementState>();
+        assert!(state.active);
+        assert!(state.allow_player_movement);
+        assert_ne!(state.preview_entity, Some(first_preview));
+        assert!(
+            app.world()
+                .get::<PlacementPreview>(state.preview_entity.unwrap())
+                .is_some()
+        );
+        let inventory = app.world().get::<PlayerInventory>(player).unwrap();
+        assert_eq!(inventory.active_slots()[0].as_ref().unwrap().quantity, 1);
+        assert_eq!(
+            inventory.placed_items().collect::<Vec<_>>(),
+            vec![(9005, 1)]
+        );
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .release(MouseButton::Right);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut()
+            .resource_mut::<ToolPlacementState>()
+            .preview_position = Some(Vec3::X);
+        app.world_mut().run_schedule(Update);
+
+        let state = app.world().resource::<ToolPlacementState>();
+        assert!(!state.active);
+        assert!(!state.allow_player_movement);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+        let inventory = app.world().get::<PlayerInventory>(player).unwrap();
+        assert!(inventory.active_slots()[0].is_none());
+        assert_eq!(
+            inventory.placed_items().collect::<Vec<_>>(),
+            vec![(9005, 2)]
+        );
+    }
+
+    #[test]
+    fn enter_finishes_repeat_placement_without_consuming_another_peg() {
+        let mut app = placement_test_app();
+        let (player, preview) = begin_test_peg_placement(&mut app, 2);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+
+        app.world_mut().run_schedule(Update);
+
+        assert!(!app.world().resource::<ToolPlacementState>().active);
+        assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+        assert!(app.world().get_entity(preview).is_err());
+        let inventory = app.world().get::<PlayerInventory>(player).unwrap();
+        assert_eq!(inventory.active_slots()[0].as_ref().unwrap().quantity, 2);
+        assert!(inventory.placed_items().next().is_none());
+    }
+
+    #[test]
+    fn movement_is_only_blocked_for_placement_modes_that_require_it() {
+        let mut state = ToolPlacementState {
+            active: true,
+            ..default()
+        };
+        assert!(state.blocks_player_movement());
+        state.allow_player_movement = true;
+        assert!(!state.blocks_player_movement());
+        state.active = false;
+        assert!(!state.blocks_player_movement());
     }
 
     #[test]

@@ -9,5 +9,9 @@
                  type="item"
                  item_id="9004"
                  price="130"/>
+        <product id="surveyor_peg"
+                 type="item"
+                 item_id="9005"
+                 price="10"/>
     </category>
 </shop>
