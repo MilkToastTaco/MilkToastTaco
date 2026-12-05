@@ -34,6 +34,7 @@ use maps::MapsPlugin;
 use notifications::NotificationPlugin;
 use player::PlayerPlugin;
 use player_stats::PlayerStatsPlugin;
+use radio::{RadioPlugin, WalkieTalkieState};
 use save_system::SaveSystemPlugin;
 use shop::{ShopMenu, ShopPlugin};
 use sky::SkyPlugin;
@@ -63,6 +64,7 @@ pub mod logging;
 pub mod maps;
 pub mod notifications;
 mod performance;
+mod radio;
 pub mod physics;
 pub mod player;
 pub mod player_stats;
@@ -89,6 +91,7 @@ pub mod world_terrain;
 struct SurveyingEscape<'w> {
     controller: ResMut<'w, SurveyingController>,
     adjustment: ResMut<'w, PlacedToolAdjustment>,
+    walkie_talkie: ResMut<'w, WalkieTalkieState>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -130,6 +133,10 @@ fn quit_on_esc(
                 cursor.grab_mode = CursorGrabMode::None;
                 cursor.visible = true;
             }
+            return;
+        }
+        if surveying_escape.walkie_talkie.open {
+            surveying_escape.walkie_talkie.open = false;
             return;
         }
         if let Ok(mut cursor) = cursors.single_mut() {
@@ -347,6 +354,7 @@ pub fn run() {
             ShopPlugin,
             ToolPlacementPlugin,
             SurveyingPlugin,
+            RadioPlugin,
         ))
         .add_plugins((
             EguiPlugin::default(),

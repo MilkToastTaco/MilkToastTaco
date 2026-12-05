@@ -11,6 +11,7 @@ use crate::finance_menu::FinanceMenu;
 use crate::inventory::{InventoryMenu, ItemCatalog, PlayerInventory, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::performance::PerformancePanel;
+use crate::radio::WalkieTalkieState;
 use crate::tool_placement::ToolPlacementState;
 use crate::vehicle_menu::VehicleMenu;
 use crate::wallet::{Account, CardKind, Wallet, GAME3D_PLAYER_OWNER};
@@ -222,6 +223,7 @@ fn toggle_shop_menu(
     performance: Res<PerformancePanel>,
     vehicles: Res<VehicleMenu>,
     jobs: Res<JobBoardMenu>,
+    walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
 ) {
     let typing = contexts
@@ -245,6 +247,7 @@ fn toggle_shop_menu(
         || configuration.open
         || vehicles.open
         || jobs.open
+        || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         || placement.active
     {
         return;
@@ -679,7 +682,7 @@ mod tests {
         let xml = std::fs::read_to_string(path).expect("read shop catalog");
         let (catalog, warnings) = ShopCatalog::from_xml(&xml).unwrap();
         assert!(warnings.is_empty());
-        assert_eq!(catalog.products.len(), 3);
+        assert_eq!(catalog.products.len(), 4);
         let total_station = catalog
             .products
             .iter()
@@ -698,6 +701,12 @@ mod tests {
             .find(|product| product.item_id == Some(9005))
             .expect("surveyor peg product");
         assert_eq!(surveyor_peg.price, 10.0);
+        let walkie_talkie = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9006))
+            .expect("walkie talkie product");
+        assert_eq!(walkie_talkie.price, 130.0);
     }
 
     #[test]

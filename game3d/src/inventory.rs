@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::f32::consts::{PI, TAU};
 use std::path::{Component, Path, PathBuf};
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
+use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::tool_placement::{
     PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
@@ -1226,6 +1228,7 @@ fn toggle_radial_menu(
     configuration: Res<crate::configuration::ConfigurationMenu>,
     performance: Res<crate::performance::PerformancePanel>,
     shop: Res<ShopMenu>,
+    walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
     mut menu: ResMut<RadialMenu>,
     head_adjustment: Res<PlacedToolAdjustment>,
@@ -1234,6 +1237,7 @@ fn toggle_radial_menu(
         && !editor.open
         && !inventory.open
         && !shop.open
+        && !walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         && !placement.active
         && !head_adjustment.active
         && !finances.open
@@ -1774,23 +1778,33 @@ fn placed_tool_nearby_for_item(
         .map(|(entity, item_id, _)| (entity, item_id))
 }
 
+#[derive(SystemParam)]
+struct InventoryToggleBlockers<'w> {
+    shop: Res<'w, ShopMenu>,
+    walkie_talkie: Option<Res<'w, WalkieTalkieState>>,
+    placement: Res<'w, ToolPlacementState>,
+    head_adjustment: Res<'w, PlacedToolAdjustment>,
+}
+
 fn toggle_inventory_menu(
     keys: Res<ButtonInput<KeyCode>>,
     mut contexts: EguiContexts,
     mut menu: ResMut<InventoryMenu>,
     mut radial_menu: ResMut<RadialMenu>,
-    shop: Res<ShopMenu>,
-    placement: Res<ToolPlacementState>,
-    head_adjustment: Res<PlacedToolAdjustment>,
+    blockers: InventoryToggleBlockers,
 ) {
     let typing = contexts
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(true);
     if inventory_toggle_requested(&keys, typing)
-        && !shop.open
-        && !placement.active
-        && !head_adjustment.active
+        && !blockers.shop.open
+        && !blockers
+            .walkie_talkie
+            .as_ref()
+            .is_some_and(|radio| radio.open)
+        && !blockers.placement.active
+        && !blockers.head_adjustment.active
     {
         menu.open = !menu.open;
         if menu.open {
@@ -2489,6 +2503,12 @@ mod tests {
         assert!(surveyor_peg.placement_allow_movement);
         assert!(surveyor_peg.placement_repeat);
         assert_eq!(catalog.radial_options(9005)[0].label, "Place Surveyor Pegs");
+        let walkie_talkie = catalog.get(9006).expect("walkie talkie item");
+        assert_eq!(
+            walkie_talkie.placement_model.as_deref(),
+            Some("3D/misc/mtt_walkie_talkie1.glb")
+        );
+        assert_eq!(catalog.radial_options(9006)[0].label, "Turn On Walkie Talkie");
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
             "Adjust Prism Pole"

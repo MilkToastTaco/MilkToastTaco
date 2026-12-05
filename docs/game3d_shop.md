@@ -3,10 +3,10 @@
 Press **P** to open the Game3D Shop. Products are listed by the categories in
 `data/shop3d.xml`, with prices in game dollars. The shop sells the Surveyor's
 Total Station for **$1,200**, the Survey Prism Pole for **$130**, and Surveyor
-Pegs for **$10 each**. Choose **Add to Cart** on each product to build your
-order. The cart shows each item's quantity and price; choose **Remove one** to
-remove a single unit. Select a personal bank account and choose **Buy Cart** to
-purchase everything together.
+Pegs for **$10 each**, and Walkie Talkies for **$130**. Choose **Add to Cart**
+on each product to build your order. The cart shows each item's quantity and
+price; choose **Remove one** to remove a single unit. Select a personal bank
+account and choose **Buy Cart** to purchase everything together.
 Debit purchases use the balance loaded onto that card; credit purchases add to
 the account's debt. Debit cards can be funded from wallet cash in the **B**
 Finances menu. Checkout checks the combined cart against the player's
@@ -112,3 +112,13 @@ follows your view while **WASD** lets you walk and the mouse lets you look
 around. Right-click to place each peg; placement continues until the active
 stack runs out or you press **Enter**/**Esc**. A placed peg can be picked up
 again from its nearby radial menu.
+
+## Using the Walkie Talkie
+
+Buy a Walkie Talkie for **$130**, move it into an active slot, and choose
+**Turn On Walkie Talkie** from the **X** Radial Menu. Tune its band and channel,
+then type a message and press **Enter** or choose **Send** to transmit it over
+the radio network. Recent messages fade after the duration set in **F3** >
+**Notifications**. Closing the window leaves the radio powered; use **Turn Off
+Walkie Talkie** in the window to power it down. See the [Game3D Radio guide](game3d_radio.md)
+for details.

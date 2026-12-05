@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::wallet::Wallet;
 use crate::shop::ShopMenu;
+use crate::radio::WalkieTalkieState;
 use crate::tool_placement::ToolPlacementState;
 
 pub const PLAYER_1_JOB_OWNER: &str = crate::wallet::GAME3D_PLAYER_OWNER;
@@ -767,6 +768,7 @@ fn toggle_job_board(
     mut contexts: EguiContexts,
     mut menu: ResMut<JobBoardMenu>,
     shop: Option<Res<ShopMenu>>,
+    walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Option<Res<ToolPlacementState>>,
 ) {
     let typing = contexts
@@ -775,6 +777,7 @@ fn toggle_job_board(
         .unwrap_or(true);
     if job_board_toggle_requested(&keys, typing)
         && !shop.as_ref().is_some_and(|shop| shop.open)
+        && !walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         && !placement
             .as_ref()
             .is_some_and(|placement| placement.active)

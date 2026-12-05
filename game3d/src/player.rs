@@ -24,6 +24,7 @@ use std::f32::consts::{PI, TAU};
 
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageReader;
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -35,6 +36,7 @@ use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
 use crate::player_stats::PlayerStats;
+use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::sky::atmosphere_camera_components;
 use crate::terrain::{HeightSource, Terrain, TerrainChunk};
@@ -452,20 +454,27 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
+#[derive(SystemParam)]
+struct PlayerMovementBlockers<'w> {
+    placement: Res<'w, ToolPlacementState>,
+    head_adjustment: Res<'w, PlacedToolAdjustment>,
+}
+
 fn update_camera_keyboard(
     mut contexts: EguiContexts,
     mut blocked: ResMut<UiKeyboardBlocked>,
     vehicle_menu: Res<VehicleMenu>,
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
-    placement: Res<ToolPlacementState>,
-    head_adjustment: Res<PlacedToolAdjustment>,
+    walkie_talkie: Option<Res<WalkieTalkieState>>,
+    movement_blockers: PlayerMovementBlockers,
 ) {
     blocked.0 = vehicle_menu.open
         || job_board.open
         || shop.open
-        || placement.blocks_player_movement()
-        || head_adjustment.active
+        || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
+        || movement_blockers.placement.blocks_player_movement()
+        || movement_blockers.head_adjustment.active
         || contexts
             .ctx_mut()
             .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -483,6 +492,7 @@ fn toggle_camera_mode(
     radial: Res<RadialMenu>,
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
+    walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
     head_adjustment: Res<PlacedToolAdjustment>,
     mut mode: ResMut<CameraMode>,
@@ -494,6 +504,7 @@ fn toggle_camera_mode(
         || vehicle_menu.open
         || job_board.open
         || shop.open
+        || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         || placement.active
         || head_adjustment.active
         || blocked.0
@@ -540,6 +551,7 @@ fn lock_cursor(
     vehicle_menu: Res<VehicleMenu>,
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
+    walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
     head_adjustment: Res<PlacedToolAdjustment>,
     mut contexts: EguiContexts,
@@ -559,6 +571,7 @@ fn lock_cursor(
         || vehicle_menu.open
         || job_board.open
         || shop.open
+        || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         || head_adjustment.active
     {
         cursor.grab_mode = CursorGrabMode::None;
@@ -585,13 +598,20 @@ fn look_player(
     vehicle_menu: Res<VehicleMenu>,
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
+    walkie_talkie: Option<Res<WalkieTalkieState>>,
     driving: Res<Driving>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     mut look: ResMut<LookAngles>,
     mut vehicle_camera: ResMut<VehicleCamera>,
     vehicles: Query<(&Transform, &LinearVelocity), With<Vehicle>>,
 ) {
-    if editor.open || radial.open || vehicle_menu.open || job_board.open || shop.open {
+    if editor.open
+        || radial.open
+        || vehicle_menu.open
+        || job_board.open
+        || shop.open
+        || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
+    {
         for _ in motion.read() {}
         return;
     }

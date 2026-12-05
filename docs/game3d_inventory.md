@@ -55,6 +55,10 @@ Buy Surveyor Pegs for **$10 each**, move a stack to an active slot and choose
 around while the hologram is active; right-click to place each peg. Keep
 placing from the stack or press `Enter`/`Esc` to finish.
 
+Buy a Walkie Talkie from the **P** Shop for **$130**, move it into an active
+slot, then choose **Turn On Walkie Talkie** from the radial menu. Tune a radio
+band and channel and press `Enter` in the chat field to transmit a message.
+
 Items define their radial options in `data/items.xml`:
 
 ```xml

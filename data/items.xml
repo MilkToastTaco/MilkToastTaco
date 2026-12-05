@@ -470,4 +470,25 @@
             <tag>placeable</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Walkie Talkie</item_name>
+        <item_id>9006</item_id>
+        <value>130</value>
+        <item_description>A handheld radio for sending messages over the radio network.</item_description>
+        <weight>0.5</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="turn_on_walkie_talkie" label="Turn On Walkie Talkie"/>
+        </radial_options>
+        <radial_controls>
+            <control>Choose Turn On Walkie Talkie to open the radio</control>
+            <control>Tune a channel and press Enter to transmit a message</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_walkie_talkie1.glb</placement_model>
+        <tags>
+            <tag>tool</tag>
+            <tag>radio</tag>
+        </tags>
+    </item>
 </items>
