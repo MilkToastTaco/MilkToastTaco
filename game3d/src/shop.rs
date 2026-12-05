@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::editor::EditorState;
 use crate::finance_menu::FinanceMenu;
@@ -13,7 +13,7 @@ use crate::jobs::JobBoardMenu;
 use crate::performance::PerformancePanel;
 use crate::tool_placement::ToolPlacementState;
 use crate::vehicle_menu::VehicleMenu;
-use crate::wallet::{Account, CardKind, GAME3D_PLAYER_OWNER, Wallet};
+use crate::wallet::{Account, CardKind, Wallet, GAME3D_PLAYER_OWNER};
 
 const MAX_PRODUCT_PRICE: f64 = 1.0e15;
 
@@ -190,7 +190,7 @@ fn load_shop_catalog(mut commands: Commands) {
 pub(crate) struct ShopMenu {
     pub(crate) open: bool,
     status: Option<String>,
-    pending_purchase: Option<String>,
+    cart: BTreeMap<String, u32>,
     selected_account: String,
 }
 
@@ -234,7 +234,6 @@ fn toggle_shop_menu(
     if menu.open {
         menu.open = false;
         menu.status = None;
-        menu.pending_purchase = None;
         menu.selected_account.clear();
         return;
     }
@@ -257,56 +256,96 @@ fn shop_toggle_requested(keys: &ButtonInput<KeyCode>, typing: bool, is_open: boo
     keys.just_pressed(KeyCode::KeyP) && (!typing || is_open)
 }
 
-fn purchase_item(
-    product: &ShopProduct,
+fn add_to_cart(cart: &mut BTreeMap<String, u32>, product_id: &str) -> Result<(), String> {
+    let quantity = cart.entry(product_id.to_string()).or_default();
+    *quantity = quantity
+        .checked_add(1)
+        .ok_or_else(|| "That cart item's quantity is already at its limit.".to_string())?;
+    Ok(())
+}
+
+fn remove_from_cart(cart: &mut BTreeMap<String, u32>, product_id: &str) -> bool {
+    let Some(quantity) = cart.get_mut(product_id) else {
+        return false;
+    };
+    if *quantity > 1 {
+        *quantity -= 1;
+    } else {
+        cart.remove(product_id);
+    }
+    true
+}
+
+fn cart_total(products: &[ShopProduct], cart: &BTreeMap<String, u32>) -> Result<f64, String> {
+    cart.iter().try_fold(0.0, |total, (product_id, quantity)| {
+        if *quantity == 0 {
+            return Err("The cart contains an item with an invalid quantity.".to_string());
+        }
+        let product = products
+            .iter()
+            .find(|product| product.id == *product_id)
+            .ok_or_else(|| format!("Shop product '{product_id}' is no longer available."))?;
+        let total = total + product.price * f64::from(*quantity);
+        if !total.is_finite() {
+            return Err("The cart total is too large to process.".to_string());
+        }
+        Ok(total)
+    })
+}
+
+fn purchase_cart(
+    products: &[ShopProduct],
+    cart: &BTreeMap<String, u32>,
     item_catalog: &ItemCatalog,
     inventory: &mut PlayerInventory,
     wallet: &mut Wallet,
     account_id: &str,
-) -> Result<(), String> {
-    if product.product_type != "item" {
-        return Err(format!(
-            "{} purchases are not available yet",
-            product.product_type
-        ));
+) -> Result<f64, String> {
+    if cart.is_empty() {
+        return Err("Your cart is empty.".to_string());
     }
-    let item_id = product
-        .item_id
-        .ok_or_else(|| format!("shop product '{}' has no item ID", product.id))?;
-    let item = item_catalog
-        .get(item_id)
-        .ok_or_else(|| format!("item {item_id} is missing from the item catalog"))?;
-    if !inventory.can_add(item_catalog, item_id, 1) {
-        return Err("That item would exceed your carry-weight limit.".to_string());
-    }
-    inventory.add(item_catalog, item_id, 1)?;
-    match wallet.system_mut().pay_with_card(
-        GAME3D_PLAYER_OWNER,
-        account_id,
-        product.price,
-        &format!("Shop purchase: {}", item.name),
-    ) {
-        Ok(_) => Ok(()),
-        Err(error) => undo_added_item(
-            inventory,
-            item_id,
-            format!("Could not charge for {}: {error}", item.name),
-        ),
-    }
-}
 
-fn undo_added_item(
-    inventory: &mut PlayerInventory,
-    item_id: i32,
-    error: String,
-) -> Result<(), String> {
-    if inventory.drop_from_storage(item_id) {
-        Err(error)
-    } else {
-        Err(format!(
-            "{error} The inventory could not roll back the added item."
-        ))
+    let total = cart_total(products, cart)?;
+    // Stage every item before charging so a failed checkout cannot partially deliver the cart.
+    let mut staged_inventory = inventory.clone();
+    let mut purchased_items = Vec::new();
+    for (product_id, quantity) in cart {
+        let product = products
+            .iter()
+            .find(|product| product.id == *product_id)
+            .ok_or_else(|| format!("Shop product '{product_id}' is no longer available."))?;
+        if product.product_type != "item" {
+            return Err(format!(
+                "{} purchases are not available yet",
+                product.product_type
+            ));
+        }
+        let item_id = product
+            .item_id
+            .ok_or_else(|| format!("Shop product '{product_id}' has no item ID."))?;
+        let item = item_catalog
+            .get(item_id)
+            .ok_or_else(|| format!("Item {item_id} is missing from the item catalog."))?;
+        if !staged_inventory.can_add(item_catalog, item_id, *quantity) {
+            return Err(format!(
+                "{} would exceed your carry-weight limit.",
+                item.name
+            ));
+        }
+        staged_inventory.add(item_catalog, item_id, *quantity)?;
+        purchased_items.push(format!("{} x{}", item.name, quantity));
     }
+
+    if total > 0.0 {
+        wallet.system_mut().pay_with_card(
+            GAME3D_PLAYER_OWNER,
+            account_id,
+            total,
+            &format!("Shop cart: {}", purchased_items.join(", ")),
+        )?;
+    }
+    *inventory = staged_inventory;
+    Ok(total)
 }
 
 fn payment_account_label(account: &Account) -> String {
@@ -334,7 +373,6 @@ fn shop_menu(
     mut players: Query<&mut PlayerInventory, With<crate::player::Player>>,
 ) {
     if !menu.open {
-        menu.pending_purchase = None;
         menu.selected_account.clear();
         return;
     }
@@ -347,7 +385,7 @@ fn shop_menu(
         .unwrap_or_default();
     let mut open = menu.open;
     let mut status = menu.status.clone();
-    let mut pending_purchase = menu.pending_purchase.clone();
+    let mut cart = menu.cart.clone();
     let mut selected_account = menu.selected_account.clone();
     if !accounts
         .iter()
@@ -358,16 +396,16 @@ fn shop_menu(
     egui::Window::new("Shop (P)")
         .id("mtt_game3d_shop".into())
         .default_pos([80.0, 100.0])
-        .default_width(620.0)
-        .default_height(500.0)
+        .default_width(700.0)
+        .default_height(650.0)
         .resizable(true)
         .open(&mut open)
         .show(ctx, |ui| {
             ui.label(
-                "Choose a bank account at checkout. Debit cards spend their balance; credit cards add to debt.",
+                "Add items to your cart, then choose a payment account to check out. Debit cards spend their balance; credit cards add to debt.",
             );
             if accounts.is_empty() {
-                ui.weak("Open a personal bank account from Finances before buying.");
+                ui.weak("Open a personal bank account from Finances before checking out.");
             }
             ui.separator();
 
@@ -389,7 +427,10 @@ fn shop_menu(
                     groups
                 },
             );
-            egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("mtt_game3d_shop_products")
+                .max_height(240.0)
+                .show(ui, |ui| {
                 if categories.is_empty() {
                     ui.weak("There are no items for sale right now.");
                 }
@@ -406,131 +447,181 @@ fn shop_menu(
                                 ui.horizontal(|ui| {
                                     ui.label(name);
                                     ui.label(format!("${:.2}", product.price));
-                                    let supported = product.product_type == "item"
-                                        && item.is_some()
-                                        && players.iter().next().is_some()
-                                        && wallet.is_some();
+                                    let supported =
+                                        product.product_type == "item" && item.is_some();
                                     let button = ui
-                                        .add_enabled(supported, egui::Button::new("Buy"))
+                                        .add_enabled(
+                                            supported
+                                                && cart.get(&product.id).copied()
+                                                    != Some(u32::MAX),
+                                            egui::Button::new("Add to Cart"),
+                                        )
                                         .on_hover_text(if supported {
-                                            "Choose a bank account to pay for this item."
+                                            "Add one of this item to your cart."
                                         } else {
                                             "This shop product is not available yet."
                                         });
                                     if button.clicked() {
-                                        pending_purchase = Some(product.id.clone());
-                                        selected_account.clear();
-                                        status = None;
+                                        match add_to_cart(&mut cart, &product.id) {
+                                            Ok(()) => {
+                                                status = Some(format!("Added {name} to your cart."))
+                                            }
+                                            Err(error) => status = Some(error),
+                                        }
+                                    }
+                                    if let Some(quantity) = cart.get(&product.id) {
+                                        ui.weak(format!("In cart: {quantity}"));
                                     }
                                 });
                             }
                         });
                 }
             });
-            if let Some(product_id) = pending_purchase.clone() {
-                if let Some(product) = shop
-                    .products()
+
+            ui.separator();
+            ui.heading("Cart");
+            if cart.is_empty() {
+                ui.weak("Your cart is empty.");
+            } else {
+                let cart_rows: Vec<_> = cart
                     .iter()
-                    .find(|product| product.id == product_id)
-                {
-                    let item = product.item_id.and_then(|id| items.get(id));
-                    let name = item
-                        .map(|item| item.name.as_str())
-                        .or(product.name.as_deref())
-                        .unwrap_or("Unavailable item");
-                    ui.separator();
-                    ui.heading("Choose a payment account");
-                    ui.label(format!("{} - ${:.2}", name, product.price));
-                    if accounts.is_empty() {
-                        ui.weak("No personal bank accounts are available.");
-                    } else {
-                        let selected_label = accounts
-                            .iter()
-                            .find(|account| account.card_id == selected_account)
-                            .map(payment_account_label)
-                            .unwrap_or_else(|| "Select an account".to_string());
-                        egui::ComboBox::from_id_salt("mtt_game3d_shop_payment_account")
-                            .selected_text(selected_label)
-                            .show_ui(ui, |ui| {
-                                for account in &accounts {
-                                    ui.selectable_value(
-                                        &mut selected_account,
-                                        account.card_id.clone(),
-                                        payment_account_label(account),
-                                    );
+                    .map(|(product_id, quantity)| (product_id.clone(), *quantity))
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .id_salt("mtt_game3d_shop_cart")
+                    .max_height(150.0)
+                    .show(ui, |ui| {
+                        for (product_id, quantity) in cart_rows {
+                            let product = shop
+                                .products()
+                                .iter()
+                                .find(|product| product.id == product_id);
+                            let item = product.and_then(|product| {
+                                product.item_id.and_then(|id| items.get(id))
+                            });
+                            let name = item
+                                .map(|item| item.name.as_str())
+                                .or_else(|| {
+                                    product.and_then(|product| product.name.as_deref())
+                                })
+                                .unwrap_or("Unavailable item");
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{name} × {quantity}"));
+                                if let Some(product) = product {
+                                    ui.label(format!(
+                                        "${:.2} each  |  ${:.2}",
+                                        product.price,
+                                        product.price * f64::from(quantity)
+                                    ));
+                                } else {
+                                    ui.weak("No longer available");
+                                }
+                                if ui.button("Remove one").clicked() {
+                                    remove_from_cart(&mut cart, &product_id);
+                                    status = None;
                                 }
                             });
-                    }
-                    ui.horizontal(|ui| {
-                        let selected = accounts
-                            .iter()
-                            .find(|account| account.card_id == selected_account);
-                        let can_confirm = selected.is_some()
-                            && players.iter().next().is_some()
-                            && wallet.is_some();
-                        if ui
-                            .add_enabled(can_confirm, egui::Button::new("Confirm purchase"))
-                            .clicked()
-                        {
-                            let account = selected.cloned();
-                            let result = match (
-                                players.iter_mut().next(),
-                                wallet.as_deref_mut(),
-                                account,
-                            ) {
-                                (Some(mut inventory), Some(wallet), Some(account)) => {
-                                    purchase_item(
-                                        product,
-                                        items,
-                                        &mut inventory,
-                                        wallet,
-                                        &account.card_id,
-                                    )
-                                    .map(|()| {
-                                        format!(
-                                            "Bought {} with {} {}.",
-                                            name, account.bank_id, account.kind
-                                        )
-                                    })
-                                }
-                                _ => Err(
-                                    "The player inventory or selected bank account is unavailable."
-                                        .to_string(),
-                                ),
-                            };
-                            match result {
-                                Ok(message) => {
-                                    status = Some(message);
-                                    pending_purchase = None;
-                                    selected_account.clear();
-                                }
-                                Err(error) => status = Some(error),
-                            }
-                        }
-                        if ui.button("Cancel").clicked() {
-                            pending_purchase = None;
-                            selected_account.clear();
-                            status = None;
                         }
                     });
-                } else {
-                    status = Some("The selected shop product is no longer available.".to_string());
-                    pending_purchase = None;
-                    selected_account.clear();
-                }
             }
+
+            let total = match cart_total(shop.products(), &cart) {
+                Ok(total) => Some(total),
+                Err(error) => {
+                    ui.weak(error);
+                    None
+                }
+            };
+            ui.horizontal(|ui| {
+                if let Some(total) = total {
+                    ui.strong(format!("Total: ${total:.2}"));
+                } else {
+                    ui.strong("Total: unavailable");
+                }
+            });
+            ui.horizontal(|ui| {
+                if accounts.is_empty() {
+                    ui.weak("No personal bank accounts are available.");
+                } else {
+                    let selected_label = accounts
+                        .iter()
+                        .find(|account| account.card_id == selected_account)
+                        .map(payment_account_label)
+                        .unwrap_or_else(|| "Select an account".to_string());
+                    egui::ComboBox::from_id_salt("mtt_game3d_shop_payment_account")
+                        .selected_text(selected_label)
+                        .show_ui(ui, |ui| {
+                            for account in &accounts {
+                                ui.selectable_value(
+                                    &mut selected_account,
+                                    account.card_id.clone(),
+                                    payment_account_label(account),
+                                );
+                            }
+                        });
+                }
+                let selected = accounts
+                    .iter()
+                    .find(|account| account.card_id == selected_account);
+                let can_confirm = !cart.is_empty()
+                    && total.is_some()
+                    && selected.is_some()
+                    && players.iter().next().is_some()
+                    && wallet.is_some();
+                if ui
+                    .add_enabled(can_confirm, egui::Button::new("Buy Cart"))
+                    .clicked()
+                {
+                    let account = selected.cloned();
+                    let item_count = cart
+                        .values()
+                        .map(|quantity| u64::from(*quantity))
+                        .sum::<u64>();
+                    let result = match (
+                        players.iter_mut().next(),
+                        wallet.as_deref_mut(),
+                        account,
+                    ) {
+                        (Some(mut inventory), Some(wallet), Some(account)) => purchase_cart(
+                            shop.products(),
+                            &cart,
+                            items,
+                            &mut inventory,
+                            wallet,
+                            &account.card_id,
+                        )
+                        .map(|amount| {
+                            let item_word = if item_count == 1 { "item" } else { "items" };
+                            format!(
+                                "Bought {item_count} {item_word} for ${amount:.2} with {} {}.",
+                                account.bank_id, account.kind
+                            )
+                        }),
+                        _ => Err(
+                            "The player inventory or selected bank account is unavailable."
+                                .to_string(),
+                        ),
+                    };
+                    match result {
+                        Ok(message) => {
+                            status = Some(message);
+                            cart.clear();
+                        }
+                        Err(error) => status = Some(error),
+                    }
+                }
+            });
             if let Some(message) = &status {
                 ui.separator();
                 ui.label(message);
             }
         });
     if !open {
-        pending_purchase = None;
         selected_account.clear();
     }
     menu.open = open;
     menu.status = status;
-    menu.pending_purchase = pending_purchase;
+    menu.cart = cart;
     menu.selected_account = selected_account;
 }
 
@@ -555,6 +646,10 @@ mod tests {
                     <weight>2</weight><category>tool</category></item>
             </items>"#,
         )
+    }
+
+    fn cart_with(product_id: &str, quantity: u32) -> BTreeMap<String, u32> {
+        BTreeMap::from([(product_id.to_string(), quantity)])
     }
 
     #[test]
@@ -638,8 +733,9 @@ mod tests {
             .fund_card(GAME3D_PLAYER_OWNER, &account.card_id, 1500.0)
             .unwrap();
 
-        purchase_item(
-            &product,
+        purchase_cart(
+            std::slice::from_ref(&product),
+            &cart_with(&product.id, 1),
             &item_catalog,
             &mut inventory,
             &mut wallet,
@@ -666,8 +762,9 @@ mod tests {
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
 
-        purchase_item(
-            &product,
+        purchase_cart(
+            std::slice::from_ref(&product),
+            &cart_with(&product.id, 1),
             &item_catalog,
             &mut inventory,
             &mut wallet,
@@ -695,8 +792,9 @@ mod tests {
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
 
-        purchase_item(
-            &product,
+        purchase_cart(
+            std::slice::from_ref(&product),
+            &cart_with(&product.id, 1),
             &item_catalog,
             &mut inventory,
             &mut wallet,
@@ -726,16 +824,15 @@ mod tests {
             .unwrap();
         wallet.credit(GAME3D_PLAYER_OWNER, 1000.0).unwrap();
 
-        assert!(
-            purchase_item(
-                &product,
-                &item_catalog,
-                &mut inventory,
-                &mut wallet,
-                &account.card_id,
-            )
-            .is_err()
-        );
+        assert!(purchase_cart(
+            std::slice::from_ref(&product),
+            &cart_with(&product.id, 1),
+            &item_catalog,
+            &mut inventory,
+            &mut wallet,
+            &account.card_id,
+        )
+        .is_err());
         assert_eq!(wallet.balance(GAME3D_PLAYER_OWNER), 1000.0);
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 0.0);
         assert_eq!(inventory.item_type_count(), 0);
@@ -760,16 +857,113 @@ mod tests {
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
 
-        assert!(
-            purchase_item(
-                &product,
-                &heavy_catalog,
-                &mut inventory,
-                &mut wallet,
-                &account.card_id,
-            )
-            .is_err()
+        assert!(purchase_cart(
+            std::slice::from_ref(&product),
+            &cart_with(&product.id, 1),
+            &heavy_catalog,
+            &mut inventory,
+            &mut wallet,
+            &account.card_id,
+        )
+        .is_err());
+        assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 0.0);
+        assert_eq!(inventory.item_type_count(), 0);
+    }
+
+    #[test]
+    fn cart_tracks_quantities_and_removes_one_item_at_a_time() {
+        let mut cart = BTreeMap::new();
+
+        add_to_cart(&mut cart, "total_station").unwrap();
+        add_to_cart(&mut cart, "total_station").unwrap();
+        assert_eq!(cart.get("total_station"), Some(&2));
+
+        assert!(remove_from_cart(&mut cart, "total_station"));
+        assert_eq!(cart.get("total_station"), Some(&1));
+        assert!(remove_from_cart(&mut cart, "total_station"));
+        assert!(!cart.contains_key("total_station"));
+        assert!(!remove_from_cart(&mut cart, "total_station"));
+    }
+
+    #[test]
+    fn cart_total_multiplies_quantities_and_sums_products() {
+        let products = ShopCatalog::from_xml(SHOP_XML).unwrap().0.products;
+        let cart = BTreeMap::from([
+            ("total_station".to_string(), 2),
+            ("prism_pole".to_string(), 1),
+        ]);
+
+        assert_eq!(cart_total(&products, &cart).unwrap(), 2530.0);
+    }
+
+    #[test]
+    fn cart_checkout_buys_all_quantities_with_one_payment() {
+        let products = ShopCatalog::from_xml(SHOP_XML).unwrap().0.products;
+        let item_catalog = item_catalog();
+        let mut inventory = PlayerInventory::default();
+        let mut wallet = Wallet::default();
+        let account = wallet
+            .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Debit)
+            .unwrap();
+        wallet.credit(GAME3D_PLAYER_OWNER, 3000.0).unwrap();
+        wallet
+            .system_mut()
+            .fund_card(GAME3D_PLAYER_OWNER, &account.card_id, 3000.0)
+            .unwrap();
+        let cart = BTreeMap::from([
+            ("total_station".to_string(), 2),
+            ("prism_pole".to_string(), 1),
+        ]);
+
+        let total = purchase_cart(
+            &products,
+            &cart,
+            &item_catalog,
+            &mut inventory,
+            &mut wallet,
+            &account.card_id,
+        )
+        .unwrap();
+
+        assert_eq!(total, 2530.0);
+        assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 470.0);
+        assert_eq!(
+            inventory.general_items().collect::<Vec<_>>(),
+            vec![(9003, 2), (9004, 1)]
         );
+    }
+
+    #[test]
+    fn overweight_cart_checkout_preserves_payment_and_inventory() {
+        let products = ShopCatalog::from_xml(SHOP_XML).unwrap().0.products;
+        let heavy_catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
+                    <weight>30</weight><category>tool</category></item>
+                <item><item_name>Survey Prism Pole</item_name><item_id>9004</item_id>
+                    <weight>25</weight><category>tool</category></item>
+            </items>"#,
+        );
+        let mut inventory = PlayerInventory::default();
+        let mut wallet = Wallet::default();
+        let account = wallet
+            .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
+            .unwrap();
+        let cart = BTreeMap::from([
+            ("total_station".to_string(), 1),
+            ("prism_pole".to_string(), 1),
+        ]);
+
+        assert!(purchase_cart(
+            &products,
+            &cart,
+            &heavy_catalog,
+            &mut inventory,
+            &mut wallet,
+            &account.card_id,
+        )
+        .is_err());
+
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 0.0);
         assert_eq!(inventory.item_type_count(), 0);
     }
