@@ -491,4 +491,28 @@
             <tag>radio</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Storage Container</item_name>
+        <item_id>9007</item_id>
+        <value>250</value>
+        <item_description>A portable container for keeping up to 150 kg of items nearby.</item_description>
+        <weight>10</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Storage Container"/>
+        </radial_options>
+        <radial_controls>
+            <control>Walk with WASD and look around while placing</control>
+            <control>Right-click to place the storage container</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_storage_crate_military_green1.glb</placement_model>
+        <placement_allow_movement>true</placement_allow_movement>
+        <storage_capacity_kg>150</storage_capacity_kg>
+        <tags>
+            <tag>tool</tag>
+            <tag>storage</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
 </items>

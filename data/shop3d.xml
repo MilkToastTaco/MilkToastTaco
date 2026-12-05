@@ -17,5 +17,9 @@
                  type="item"
                  item_id="9006"
                  price="130"/>
+        <product id="storage_container"
+                 type="item"
+                 item_id="9007"
+                 price="250"/>
     </category>
 </shop>

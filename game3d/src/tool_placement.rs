@@ -10,7 +10,9 @@ use crate::inventory::{
     PlacedToolPickupSelected, PlayerInventory,
 };
 use crate::maps::TerrainHeights;
+use crate::notifications::{NotificationCenter, NotificationLevel};
 use crate::player::{CameraMode, FollowCamera, Player};
+use crate::storage::StorageContainerInventory;
 use crate::terrain::HeightSource;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
@@ -960,8 +962,14 @@ fn pick_up_placed_tool(
     catalog: Option<Res<ItemCatalog>>,
     mut actions: MessageReader<PlacedToolPickupSelected>,
     mut players: Query<(&Transform, &mut PlayerInventory), With<Player>>,
-    placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
+    placed_tools: Query<(
+        Entity,
+        &Transform,
+        &PlacedToolProp,
+        Option<&StorageContainerInventory>,
+    )>,
     mut inventory_menu: ResMut<InventoryMenu>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
 ) {
     let Some(catalog) = catalog.as_deref() else {
         return;
@@ -971,7 +979,7 @@ fn pick_up_placed_tool(
         let Ok((player_transform, mut inventory)) = players.get_mut(action.player) else {
             continue;
         };
-        let Ok((entity, transform, placed)) = placed_tools.get(target) else {
+        let Ok((entity, transform, placed, storage)) = placed_tools.get(target) else {
             continue;
         };
         if entity != target
@@ -982,6 +990,14 @@ fn pick_up_placed_tool(
                 .distance_squared(transform.translation)
                 > PLACED_TOOL_PICKUP_RANGE.powi(2)
         {
+            continue;
+        }
+        if storage.is_some_and(|storage| !storage.is_empty()) {
+            let message = "You cannot pick up a storage container with items in it.";
+            inventory_menu.status = Some(message.to_string());
+            if let Some(notifications) = notifications.as_deref_mut() {
+                notifications.notify_with_level(NotificationLevel::Warning, message);
+            }
             continue;
         }
         match inventory.pick_up_placed(catalog, placed.item_id) {
@@ -1478,6 +1494,98 @@ mod tests {
         );
         assert!(inventory.placed_items().next().is_none());
         assert!(app.world().get::<PlacedToolProp>(placed_tool).is_none());
+    }
+
+    #[test]
+    fn storage_container_with_items_cannot_be_picked_up_until_emptied() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Storage Container</item_name><item_id>9007</item_id>
+                    <weight>10</weight><category>tool</category>
+                    <storage_capacity_kg>150</storage_capacity_kg></item>
+                <item><item_name>Part</item_name><item_id>1</item_id>
+                    <weight>2</weight><category>vehicle_part</category></item>
+            </items>"#,
+        );
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 9007, 1).unwrap();
+        assert!(inventory.move_to_active(9007, 0));
+        inventory.place_from_active(0, 9007).unwrap();
+
+        let mut app = App::new();
+        app.insert_resource(catalog)
+            .insert_resource(NotificationCenter::default())
+            .init_resource::<InventoryMenu>()
+            .add_message::<PlacedToolPickupSelected>()
+            .add_systems(Update, pick_up_placed_tool);
+        let owner = app
+            .world_mut()
+            .spawn((Player, Transform::default(), inventory))
+            .id();
+        let placed_container = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(1.0, 0.0, 0.0),
+                PlacedToolProp {
+                    item_id: 9007,
+                    owner,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+                StorageContainerInventory::new(9007, 150.0),
+            ))
+            .id();
+        let item_catalog = app.world().resource::<ItemCatalog>().clone();
+        app.world_mut()
+            .get_mut::<StorageContainerInventory>(placed_container)
+            .unwrap()
+            .add_one(&item_catalog, 1)
+            .unwrap();
+        app.world_mut().write_message(PlacedToolPickupSelected {
+            player: owner,
+            item_id: 9007,
+            target_entity: placed_container,
+        });
+
+        app.update();
+
+        assert!(app.world().get_entity(placed_container).is_ok());
+        assert_eq!(
+            app.world()
+                .resource::<InventoryMenu>()
+                .status
+                .as_deref(),
+            Some("You cannot pick up a storage container with items in it.")
+        );
+        assert_eq!(
+            app.world()
+                .get::<PlayerInventory>(owner)
+                .unwrap()
+                .placed_items()
+                .collect::<Vec<_>>(),
+            vec![(9007, 1)]
+        );
+
+        app.world_mut()
+            .get_mut::<StorageContainerInventory>(placed_container)
+            .unwrap()
+            .remove_one(1);
+        app.world_mut().write_message(PlacedToolPickupSelected {
+            player: owner,
+            item_id: 9007,
+            target_entity: placed_container,
+        });
+        app.update();
+
+        assert!(app.world().get_entity(placed_container).is_err());
+        assert_eq!(
+            app.world()
+                .get::<PlayerInventory>(owner)
+                .unwrap()
+                .general_items()
+                .collect::<Vec<_>>(),
+            vec![(9007, 1)]
+        );
     }
 
     #[test]

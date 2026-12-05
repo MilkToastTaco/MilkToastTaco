@@ -38,6 +38,7 @@ use radio::{RadioPlugin, WalkieTalkieState};
 use save_system::SaveSystemPlugin;
 use shop::{ShopMenu, ShopPlugin};
 use sky::SkyPlugin;
+use storage::StoragePlugin;
 use terrain::TerrainPlugin;
 use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementState};
 use surveying::{SurveyingController, SurveyingPlugin};
@@ -65,6 +66,7 @@ pub mod maps;
 pub mod notifications;
 mod performance;
 mod radio;
+mod storage;
 pub mod physics;
 pub mod player;
 pub mod player_stats;
@@ -353,6 +355,7 @@ pub fn run() {
             JobPlugin,
             ShopPlugin,
             ToolPlacementPlugin,
+            StoragePlugin,
             SurveyingPlugin,
             RadioPlugin,
         ))

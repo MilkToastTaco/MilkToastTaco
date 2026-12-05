@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
+use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
     PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
 };
@@ -40,6 +41,7 @@ pub struct ItemDefinition {
     pub placement_height_action_label: Option<String>,
     pub placement_allow_movement: bool,
     pub placement_repeat: bool,
+    pub storage_capacity_kg: Option<f64>,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -597,6 +599,10 @@ enum InventoryAction {
     TransferFromNearbyToActive(i32, usize),
     TransferToNearbyStorage(i32),
     TransferActiveToNearby(usize),
+    TransferFromContainer(Entity, i32),
+    TransferFromContainerToActive(Entity, i32, usize),
+    TransferToContainer(Entity, i32),
+    TransferActiveToContainer(Entity, usize),
     MoveToActive(i32, usize),
     MoveToStorage(usize),
     MoveActiveToActive(usize, usize),
@@ -610,6 +616,7 @@ enum InventoryDragSource {
     PlayerActive(usize),
     NearbyCatalog(i32),
     NearbyStored(i32),
+    ContainerStored(Entity, i32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -617,6 +624,16 @@ enum InventoryDropTarget {
     PlayerStorage,
     PlayerActive(usize),
     Nearby,
+    Container(Entity),
+}
+
+struct NearbyStorageDisplay {
+    entity: Entity,
+    name: String,
+    distance_meters: f32,
+    current_weight_kg: f64,
+    capacity_kg: f64,
+    items: Vec<(ItemDefinition, u32)>,
 }
 
 fn inventory_drop_action(
@@ -630,6 +647,10 @@ fn inventory_drop_action(
         (InventoryDragSource::NearbyStored(item_id), InventoryDropTarget::PlayerStorage) => {
             Some(InventoryAction::TransferFromNearby(item_id))
         }
+        (
+            InventoryDragSource::ContainerStored(container, item_id),
+            InventoryDropTarget::PlayerStorage,
+        ) => Some(InventoryAction::TransferFromContainer(container, item_id)),
         (InventoryDragSource::PlayerActive(slot), InventoryDropTarget::PlayerStorage) => {
             Some(InventoryAction::MoveToStorage(slot))
         }
@@ -642,6 +663,12 @@ fn inventory_drop_action(
         (InventoryDragSource::NearbyStored(item_id), InventoryDropTarget::PlayerActive(slot)) => {
             Some(InventoryAction::TransferFromNearbyToActive(item_id, slot))
         }
+        (
+            InventoryDragSource::ContainerStored(container, item_id),
+            InventoryDropTarget::PlayerActive(slot),
+        ) => Some(InventoryAction::TransferFromContainerToActive(
+            container, item_id, slot,
+        )),
         (InventoryDragSource::PlayerActive(source), InventoryDropTarget::PlayerActive(target))
             if source != target =>
         {
@@ -653,6 +680,13 @@ fn inventory_drop_action(
         (InventoryDragSource::PlayerActive(slot), InventoryDropTarget::Nearby) => {
             Some(InventoryAction::TransferActiveToNearby(slot))
         }
+        (InventoryDragSource::PlayerStored(item_id), InventoryDropTarget::Container(container)) => {
+            Some(InventoryAction::TransferToContainer(container, item_id))
+        }
+        (
+            InventoryDragSource::PlayerActive(slot),
+            InventoryDropTarget::Container(container),
+        ) => Some(InventoryAction::TransferActiveToContainer(container, slot)),
         _ => None,
     }
 }
@@ -820,6 +854,92 @@ fn transfer_active_to_nearby(
     Ok(())
 }
 
+fn transfer_from_container(
+    inventory: &mut PlayerInventory,
+    container: &mut StorageContainerInventory,
+    catalog: &ItemCatalog,
+    item_id: i32,
+) -> Result<(), String> {
+    if !container.items().any(|(stored_id, _)| stored_id == item_id) {
+        return Err("That container item is unavailable.".to_string());
+    }
+    inventory.add(catalog, item_id, 1)?;
+    if !container.remove_one(item_id) {
+        if !inventory.drop_from_storage(item_id) {
+            return Err("Could not undo the container transfer.".to_string());
+        }
+        return Err("That container item is unavailable.".to_string());
+    }
+    Ok(())
+}
+
+fn transfer_from_container_to_active(
+    inventory: &mut PlayerInventory,
+    container: &mut StorageContainerInventory,
+    catalog: &ItemCatalog,
+    item_id: i32,
+    slot: usize,
+) -> Result<(), String> {
+    if !container.items().any(|(stored_id, _)| stored_id == item_id) {
+        return Err("That container item is unavailable.".to_string());
+    }
+    inventory.add(catalog, item_id, 1)?;
+    if !inventory.move_to_active(item_id, slot) {
+        if !inventory.drop_from_storage(item_id) {
+            return Err("Could not undo the active-slot transfer.".to_string());
+        }
+        return Err("That slot is occupied or the item is unavailable.".to_string());
+    }
+    if !container.remove_one(item_id) {
+        if !inventory.move_to_storage(slot) || !inventory.drop_from_storage(item_id) {
+            return Err("Could not undo the active-slot transfer.".to_string());
+        }
+        return Err("That container item is unavailable.".to_string());
+    }
+    Ok(())
+}
+
+fn transfer_player_storage_to_container(
+    inventory: &mut PlayerInventory,
+    container: &mut StorageContainerInventory,
+    catalog: &ItemCatalog,
+    item_id: i32,
+) -> Result<(), String> {
+    if !inventory.stored.contains_key(&item_id) {
+        return Err("That player item is unavailable.".to_string());
+    }
+    container.add_one(catalog, item_id)?;
+    if !inventory.drop_from_storage(item_id) {
+        if !container.remove_one(item_id) {
+            return Err("Could not undo the container transfer.".to_string());
+        }
+        return Err("That player item is unavailable.".to_string());
+    }
+    Ok(())
+}
+
+fn transfer_active_to_container(
+    inventory: &mut PlayerInventory,
+    container: &mut StorageContainerInventory,
+    catalog: &ItemCatalog,
+    slot: usize,
+) -> Result<(), String> {
+    let item_id = inventory
+        .active_slots()
+        .get(slot)
+        .and_then(Option::as_ref)
+        .map(|stack| stack.item_id)
+        .ok_or_else(|| "That active slot is empty.".to_string())?;
+    container.add_one(catalog, item_id)?;
+    if !inventory.drop_from_active(slot) {
+        if !container.remove_one(item_id) {
+            return Err("Could not undo the container transfer.".to_string());
+        }
+        return Err("That active slot is empty.".to_string());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InventoryPlugin;
 
@@ -862,9 +982,11 @@ pub(crate) fn save_state(world: &World) -> Result<Value, String> {
     let nearby = world
         .get_resource::<NearbyInventory>()
         .ok_or_else(|| "nearby inventory is not initialized".to_string())?;
+    let storage_containers = crate::storage::save_placed_containers(world, player)?;
     Ok(serde_json::json!({
         "player": player_inventory,
         "nearby": nearby.save_state(),
+        "storage_containers": storage_containers,
     }))
 }
 
@@ -878,10 +1000,58 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         .cloned()
         .ok_or_else(|| "item catalog is not initialized".to_string())?;
     let player_state = state.get("player").unwrap_or(state);
+    let saved_containers = state
+        .get("storage_containers")
+        .map(|containers| crate::storage::parse_saved_containers(&catalog, containers))
+        .unwrap_or_default();
+    if !saved_containers.is_empty() && world.get_resource::<AssetServer>().is_none() {
+        return Err("asset server is unavailable for restoring storage containers".to_string());
+    }
+    let mut player_state = player_state.clone();
+    let mut stored_container_counts = BTreeMap::<i32, u32>::new();
+    for container in &saved_containers {
+        let item_id = container.inventory.item_id();
+        let quantity = stored_container_counts.entry(item_id).or_default();
+        *quantity = quantity
+            .checked_add(1)
+            .ok_or_else(|| "too many saved storage containers".to_string())?;
+    }
+    if let Some(placed) = player_state.get_mut("placed").and_then(Value::as_object_mut) {
+        for (item_id, count) in &stored_container_counts {
+            let key = item_id.to_string();
+            let Some(quantity) = placed
+                .get(&key)
+                .and_then(Value::as_u64)
+                .and_then(|quantity| u32::try_from(quantity).ok())
+            else {
+                continue;
+            };
+            if quantity <= *count {
+                placed.remove(&key);
+            } else {
+                placed.insert(key, Value::from(quantity - count));
+            }
+        }
+    }
     world
         .get_mut::<PlayerInventory>(player)
         .ok_or_else(|| "player inventory is not initialized".to_string())?
-        .load_state(&catalog, player_state)?;
+        .load_state(&catalog, &player_state)?;
+    {
+        let mut inventory = world
+            .get_mut::<PlayerInventory>(player)
+            .ok_or_else(|| "player inventory is not initialized".to_string())?;
+        for (item_id, count) in &stored_container_counts {
+            let quantity = inventory
+                .placed
+                .get(item_id)
+                .copied()
+                .unwrap_or_default()
+                .checked_add(*count)
+                .ok_or_else(|| format!("placed storage container count overflow for item {item_id}"))?;
+            inventory.placed.insert(*item_id, quantity);
+        }
+    }
     let nearby_state = state
         .get("nearby")
         .cloned()
@@ -890,6 +1060,7 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         .get_resource_mut::<NearbyInventory>()
         .ok_or_else(|| "nearby inventory is not initialized".to_string())?
         .load_state(&catalog, &nearby_state);
+    crate::storage::restore_placed_containers(world, player, &catalog, saved_containers)?;
     Ok(())
 }
 
@@ -1126,6 +1297,19 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
         }
         let placement_allow_movement = child_bool(&node, "placement_allow_movement", id);
         let placement_repeat = child_bool(&node, "placement_repeat", id);
+        let storage_capacity_kg = child_text(&node, "storage_capacity_kg").and_then(|value| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|capacity| capacity.is_finite() && *capacity > 0.0)
+                .or_else(|| {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("Item {id} has an invalid storage capacity; ignoring it"),
+                    );
+                    None
+                })
+        });
         if items
             .insert(
                 id,
@@ -1146,6 +1330,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_height_action_label,
                     placement_allow_movement,
                     placement_repeat,
+                    storage_capacity_kg,
                 },
             )
             .is_some()
@@ -1822,7 +2007,16 @@ fn inventory_menu(
     catalog: Option<Res<ItemCatalog>>,
     mut nearby: ResMut<NearbyInventory>,
     mut menu: ResMut<InventoryMenu>,
-    mut players: Query<&mut PlayerInventory, With<crate::player::Player>>,
+    mut players: Query<
+        (&Transform, &mut PlayerInventory),
+        With<crate::player::Player>,
+    >,
+    mut storage_containers: Query<(
+        Entity,
+        &Transform,
+        &PlacedToolProp,
+        &mut StorageContainerInventory,
+    )>,
 ) {
     if !menu.open {
         return;
@@ -1830,7 +2024,47 @@ fn inventory_menu(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let inventory = players.iter().next().cloned();
+    let player = players
+        .iter_mut()
+        .next()
+        .map(|(transform, inventory)| (transform.translation, inventory.clone()));
+    let inventory = player.as_ref().map(|(_, inventory)| inventory.clone());
+    let nearby_storages = match (player.as_ref(), catalog.as_deref()) {
+        (Some((player_position, _)), Some(catalog)) => storage_containers
+            .iter_mut()
+            .filter_map(|(entity, transform, placed, storage)| {
+                let distance_meters = player_position.distance(transform.translation);
+                if distance_meters > PLACED_TOOL_PICKUP_RANGE {
+                    return None;
+                }
+                let definition = catalog.get(placed.item_id)?;
+                let mut items = storage
+                    .items()
+                    .filter_map(|(item_id, quantity)| {
+                        catalog
+                            .get(item_id)
+                            .cloned()
+                            .map(|item| (item, quantity))
+                    })
+                    .collect::<Vec<_>>();
+                items.sort_by(|left, right| {
+                    left.0
+                        .name
+                        .to_lowercase()
+                        .cmp(&right.0.name.to_lowercase())
+                });
+                Some(NearbyStorageDisplay {
+                    entity,
+                    name: definition.name.clone(),
+                    distance_meters,
+                    current_weight_kg: storage.weight_kg(catalog),
+                    capacity_kg: storage.capacity_kg(),
+                    items,
+                })
+            })
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
     let mut action = None;
     let mut open = menu.open;
 
@@ -2066,7 +2300,7 @@ fn inventory_menu(
 
                 egui::Frame::group(&panel_style).show(&mut columns[1], |ui| {
                     ui.heading("Nearby inventories");
-                    ui.weak("Simulated items for now; real world containers will come later.");
+                    ui.weak("Nearby storage containers are available within 3 m.");
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .id_salt("mtt_game3d_nearby_inventory")
@@ -2134,6 +2368,59 @@ fn inventory_menu(
                                 &stash_response.response,
                                 InventoryDropTarget::Nearby,
                             );
+                            for storage in &nearby_storages {
+                                let storage_response = egui::Frame::group(ui.style()).show(ui, |ui| {
+                                    ui.heading(format!(
+                                        "{} ({:.1} m)",
+                                        storage.name, storage.distance_meters
+                                    ));
+                                    ui.label(format!(
+                                        "{:.1} / {:.0} kg",
+                                        storage.current_weight_kg, storage.capacity_kg
+                                    ));
+                                    if storage.items.is_empty() {
+                                        ui.weak("Empty. Drag items here to store them.");
+                                    }
+                                    for (item, quantity) in &storage.items {
+                                        ui.dnd_drag_source(
+                                            egui::Id::new((
+                                                "mtt_game3d_container_item",
+                                                storage.entity,
+                                                item.id,
+                                            )),
+                                            InventoryDragSource::ContainerStored(
+                                                storage.entity,
+                                                item.id,
+                                            ),
+                                            |ui| {
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{} x{} ({:.1} kg)",
+                                                        item.name,
+                                                        quantity,
+                                                        item.weight_kg * f64::from(*quantity)
+                                                    ))
+                                                    .color(item_category_color(&item.category)),
+                                                )
+                                            },
+                                        );
+                                    }
+                                });
+                                if let Some(source) = storage_response
+                                    .response
+                                    .dnd_release_payload::<InventoryDragSource>()
+                                {
+                                    action = inventory_drop_action(
+                                        *source,
+                                        InventoryDropTarget::Container(storage.entity),
+                                    );
+                                }
+                                paint_inventory_drop_target(
+                                    ui,
+                                    &storage_response.response,
+                                    InventoryDropTarget::Container(storage.entity),
+                                );
+                            }
                             ui.separator();
                             ui.heading("Item catalogue");
                             ui.weak("Drag an item to your inventory or an active slot to pick it up.");
@@ -2181,7 +2468,7 @@ fn inventory_menu(
     menu.open = open;
 
     if let Some(action) = action {
-        if let Some(mut inventory) = players.iter_mut().next() {
+        if let Some((_, mut inventory)) = players.iter_mut().next() {
             let result = match action {
                 InventoryAction::PickUp(item_id) => catalog
                     .as_deref()
@@ -2221,6 +2508,79 @@ fn inventory_menu(
                     transfer_active_to_nearby(&mut inventory, &mut nearby, slot)
                         .map(|()| "Moved 1 active item to the nearby stash.".to_string())
                 }
+                InventoryAction::TransferFromContainer(container, item_id) => catalog
+                    .as_deref()
+                    .ok_or_else(|| "Item catalogue is unavailable".to_string())
+                    .and_then(|catalog| {
+                        storage_containers
+                            .get_mut(container)
+                            .map_err(|_| "That storage container is no longer nearby.".to_string())
+                            .and_then(|(_, _, _, mut container)| {
+                                transfer_from_container(
+                                    &mut inventory,
+                                    &mut container,
+                                    catalog,
+                                    item_id,
+                                )
+                            })
+                    })
+                    .map(|()| "Moved 1 item from the storage container.".to_string()),
+                InventoryAction::TransferFromContainerToActive(container, item_id, slot) => {
+                    catalog
+                        .as_deref()
+                        .ok_or_else(|| "Item catalogue is unavailable".to_string())
+                        .and_then(|catalog| {
+                            storage_containers
+                                .get_mut(container)
+                                .map_err(|_| {
+                                    "That storage container is no longer nearby.".to_string()
+                                })
+                                .and_then(|(_, _, _, mut container)| {
+                                    transfer_from_container_to_active(
+                                        &mut inventory,
+                                        &mut container,
+                                        catalog,
+                                        item_id,
+                                        slot,
+                                    )
+                                })
+                        })
+                        .map(|()| format!("Moved 1 item to active slot {}.", slot + 1))
+                }
+                InventoryAction::TransferToContainer(container, item_id) => catalog
+                    .as_deref()
+                    .ok_or_else(|| "Item catalogue is unavailable".to_string())
+                    .and_then(|catalog| {
+                        storage_containers
+                            .get_mut(container)
+                            .map_err(|_| "That storage container is no longer nearby.".to_string())
+                            .and_then(|(_, _, _, mut container)| {
+                                transfer_player_storage_to_container(
+                                    &mut inventory,
+                                    &mut container,
+                                    catalog,
+                                    item_id,
+                                )
+                            })
+                    })
+                    .map(|()| "Moved 1 item into the storage container.".to_string()),
+                InventoryAction::TransferActiveToContainer(container, slot) => catalog
+                    .as_deref()
+                    .ok_or_else(|| "Item catalogue is unavailable".to_string())
+                    .and_then(|catalog| {
+                        storage_containers
+                            .get_mut(container)
+                            .map_err(|_| "That storage container is no longer nearby.".to_string())
+                            .and_then(|(_, _, _, mut container)| {
+                                transfer_active_to_container(
+                                    &mut inventory,
+                                    &mut container,
+                                    catalog,
+                                    slot,
+                                )
+                            })
+                    })
+                    .map(|()| "Moved 1 active item into the storage container.".to_string()),
                 InventoryAction::MoveToActive(item_id, slot) => {
                     Ok(if inventory.move_to_active(item_id, slot) {
                         "Moved 1 item to an active slot."
@@ -2378,6 +2738,30 @@ mod tests {
             ),
             None
         );
+        let container = Entity::from_bits(42);
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::PlayerActive(1),
+                InventoryDropTarget::Container(container)
+            ),
+            Some(InventoryAction::TransferActiveToContainer(container, 1))
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::ContainerStored(container, 2),
+                InventoryDropTarget::PlayerStorage
+            ),
+            Some(InventoryAction::TransferFromContainer(container, 2))
+        );
+        assert_eq!(
+            inventory_drop_action(
+                InventoryDragSource::ContainerStored(container, 2),
+                InventoryDropTarget::PlayerActive(3)
+            ),
+            Some(InventoryAction::TransferFromContainerToActive(
+                container, 2, 3
+            ))
+        );
     }
 
     #[test]
@@ -2425,6 +2809,45 @@ mod tests {
         );
         assert_eq!(nearby.items.get(&2), Some(&1));
         assert!(inventory.active_slots()[1].is_none());
+    }
+
+    #[test]
+    fn storage_container_transfers_enforce_weight_without_losing_items() {
+        let catalog = catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 1, 2).unwrap();
+        inventory.add(&catalog, 2, 1).unwrap();
+        let mut container = StorageContainerInventory::new(9007, 1.0);
+
+        transfer_player_storage_to_container(&mut inventory, &mut container, &catalog, 1)
+            .unwrap();
+        assert_eq!(container.weight_kg(&catalog), 0.5);
+        assert!(transfer_player_storage_to_container(
+            &mut inventory,
+            &mut container,
+            &catalog,
+            2
+        )
+        .is_err());
+        assert_eq!(inventory.stored.get(&2), Some(&1));
+
+        transfer_from_container_to_active(&mut inventory, &mut container, &catalog, 1, 0)
+            .unwrap();
+        assert!(container.is_empty());
+        assert_eq!(
+            inventory.active_slots()[0].as_ref().unwrap().item_id,
+            1
+        );
+        transfer_active_to_container(&mut inventory, &mut container, &catalog, 0).unwrap();
+        assert_eq!(container.weight_kg(&catalog), 0.5);
+        assert!(transfer_player_storage_to_container(
+            &mut inventory,
+            &mut container,
+            &catalog,
+            2
+        )
+        .is_err());
+        assert_eq!(inventory.stored.get(&2), Some(&1));
     }
 
     #[test]
@@ -2509,6 +2932,17 @@ mod tests {
             Some("3D/misc/mtt_walkie_talkie1.glb")
         );
         assert_eq!(catalog.radial_options(9006)[0].label, "Turn On Walkie Talkie");
+        let storage_container = catalog.get(9007).expect("storage container item");
+        assert_eq!(
+            storage_container.placement_model.as_deref(),
+            Some("3D/misc/mtt_storage_crate_military_green1.glb")
+        );
+        assert_eq!(storage_container.storage_capacity_kg, Some(150.0));
+        assert!(storage_container.placement_allow_movement);
+        assert_eq!(
+            catalog.radial_options(9007)[0].label,
+            "Place Storage Container"
+        );
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
             "Adjust Prism Pole"
@@ -2726,6 +3160,83 @@ mod tests {
                 .unwrap()
                 .items
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn inventory_save_provider_restores_storage_container_position_and_contents() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Item</item_name><item_id>1</item_id><weight>2</weight></item>
+                <item><item_name>Storage Container</item_name><item_id>9007</item_id>
+                    <weight>10</weight><storage_capacity_kg>150</storage_capacity_kg>
+                    <placement_model>3D/misc/mtt_storage_crate_military_green1.glb</placement_model>
+                </item>
+            </items>"#,
+        );
+        let mut source_world = World::new();
+        source_world.insert_resource(catalog.clone());
+        source_world.insert_resource(NearbyInventory::default());
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 9007, 1).unwrap();
+        assert!(inventory.move_to_active(9007, 0));
+        inventory.place_from_active(0, 9007).unwrap();
+        let player = source_world
+            .spawn((crate::player::Player, inventory))
+            .id();
+        let mut container = StorageContainerInventory::new(9007, 150.0);
+        container.add_one(&catalog, 1).unwrap();
+        source_world.spawn((
+            Transform::from_xyz(12.0, 2.0, -4.0),
+            PlacedToolProp {
+                item_id: 9007,
+                owner: player,
+                rotation_degrees: 0.0,
+                head_angle_degrees: 0.0,
+            },
+            container,
+        ));
+        let saved = save_state(&source_world).unwrap();
+
+        let mut restored_app = App::new();
+        restored_app
+            .add_plugins(MinimalPlugins)
+            .add_plugins(bevy::asset::AssetPlugin::default())
+            .add_plugins(bevy::world_serialization::WorldSerializationPlugin);
+        restored_app
+            .world_mut()
+            .insert_resource(catalog.clone());
+        restored_app
+            .world_mut()
+            .insert_resource(NearbyInventory::default());
+        let restored_player = restored_app
+            .world_mut()
+            .spawn((crate::player::Player, PlayerInventory::default()))
+            .id();
+        load_state(restored_app.world_mut(), &saved).unwrap();
+
+        let (position, contents) = restored_app
+            .world()
+            .iter_entities()
+            .find_map(|entity| {
+                let transform = entity.get::<Transform>()?;
+                let storage = entity.get::<StorageContainerInventory>()?;
+                Some((
+                    transform.translation,
+                    storage.items().collect::<Vec<_>>(),
+                ))
+            })
+            .expect("storage container restored");
+        assert_eq!(position, Vec3::new(12.0, 2.0, -4.0));
+        assert_eq!(contents, vec![(1, 1)]);
+        assert_eq!(
+            restored_app
+                .world()
+                .get::<PlayerInventory>(restored_player)
+                .unwrap()
+                .placed_items()
+                .collect::<Vec<_>>(),
+            vec![(9007, 1)]
         );
     }
 

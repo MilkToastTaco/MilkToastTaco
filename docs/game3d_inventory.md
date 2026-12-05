@@ -15,23 +15,25 @@ onto an active slot, or drag an active item to general storage or another
 compatible active slot. Each drag moves one item; a slot won't replace a
 different item type. **Drop 1** still discards one item.
 
-The right panel currently provides simulated item pickups from the catalogue,
-plus a temporary nearby stash. Drag an item from the catalogue or stash onto
-general storage to pick it up, or drop it directly onto an active slot. Stash
-transfers still obey the 50 kg carry limit. Drag an item from general storage
-or an active slot onto the stash to put it down. Valid drop areas highlight
-while dragging. All inventory transfers use drag and drop; ordinary real-world
-pickups and storage props are not connected yet.
+The right panel provides simulated item pickups from the catalogue, a
+temporary nearby stash, and any placed Storage Containers within 3 m. Drag an
+item from the catalogue or stash onto general storage to pick it up, or drop
+it directly onto an active slot. Stash transfers still obey the 50 kg carry
+limit. Drag an item from general storage or an active slot onto a Storage
+Container to store it; drag it back to retrieve it. Each container holds up to
+150 kg, and its weight meter updates as items move. Valid drop areas highlight
+while dragging.
 
 The inventory window can be resized, and long item lists scroll inside each
 panel instead of forcing the window to fill the screen.
 
-Your inventory, active slots and nearby stash are included in Game3D named
-saves. Older saves that contain only player inventory still load. Open
-Configuration with `F3`, choose **Save Games**, and save or load a game.
-Placed tools appear in inventory as **Currently Placed** and cannot be moved,
-dropped or used until picked up. Placed models are not saved yet, so loading a
-save returns those tools to general inventory.
+Your inventory, active slots, nearby stash and placed Storage Containers are
+included in Game3D named saves. Container locations and contents are restored
+when loading; older placed tools still return to general inventory. Older
+saves that contain only player inventory still load. Open Configuration with
+`F3`, choose **Save Games**, and save or load a game. Placed tools appear in
+inventory as **Currently Placed** and cannot be moved, dropped or used until
+picked up.
 
 On foot, press `X` to open the centered, semi-transparent circular Radial
 Menu. Its top half has five selectable active-item segments; the lower half
@@ -58,6 +60,12 @@ placing from the stack or press `Enter`/`Esc` to finish.
 Buy a Walkie Talkie from the **P** Shop for **$130**, move it into an active
 slot, then choose **Turn On Walkie Talkie** from the radial menu. Tune a radio
 band and channel and press `Enter` in the chat field to transmit a message.
+
+Buy a Storage Container for **$250**, move it into an active slot and select
+**Place Storage Container** from the radial menu. Walk and look around while
+placing; right-click to set it down. When you are within 3 m, its inventory
+appears in **Nearby inventories**. A container must be empty before you can
+pick it up from the radial menu.
 
 Items define their radial options in `data/items.xml`:
 
