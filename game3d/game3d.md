@@ -164,8 +164,8 @@
   connected to gameplay yet. See `docs/game3d_jobs.md`.
 - The `P` Shop lists products and prices from `data/shop3d.xml`. Choose a
   personal bank account to pay at checkout; debit cards spend their balance,
-  while credit-card purchases add to debt. The Surveyor's Total Station is the
-  first tool for sale. Move it into an active
+  while credit-card purchases add to debt. The Shop includes the Surveyor's
+  Total Station. Move it into an active
   inventory slot, open the `X` Radial Menu and choose **Place Total Station**.
   Aim the first-person preview and right-click to place the static model;
   press `Esc` to cancel. When nearby, use the Radial Menu's **Pick Up
@@ -181,7 +181,13 @@
   controller shows a visible red beam, distance, elevation and angles; it
   fine-aims automatically when the beam is within one metre of the prism
   target. Adjust with the controller sliders or arrow keys. See
-  `docs/game3d_surveying.md`.
+  `docs/game3d_surveying.md`. You can also buy a Fire Extinguisher for **$299**
+  or a Lighter for **$199**. Move either into an active slot, then use the
+  **X** Radial Menu's **Put Down** option to place it; nearby placed items can
+  be picked up from that menu. Equip the extinguisher from its radial option
+  and hold the left mouse button to spray harmless white particles. Open the
+  radial menu again and choose **Unequip Fire Extinguisher** to put it away.
+  The lighter has no ignition effect yet. See `docs/game3d_fire_tools.md`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds and loans. Company loans are borrowed into and repaid from
@@ -201,7 +207,8 @@
   segments fill the bottom half. Options are listed in an item's
   `<radial_options>` element in `data/items.xml` and
   emit an `ItemRadialActionSelected` message for gameplay systems to handle;
-  no items currently define options. Opening the menu releases the mouse and
+  placeable tools use these actions to enter placement mode, with nearby
+  placed tools adding pickup options. Opening the menu releases the mouse and
   pauses walking; clicking outside the ring closes it.
 - World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,

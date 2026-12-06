@@ -27,6 +27,7 @@ use dirt_particles::DirtParticlePlugin;
 use editor::{EditorPlugin, EditorState};
 use excavator::ExcavatorPlugin;
 use finance_menu::{FinanceMenu, FinancePlugin};
+use fire_tools::FireToolsPlugin;
 use game_time::{GameDateTime, GameTime, GameTimePlugin};
 use inventory::InventoryPlugin;
 use jobs::{JobBoardMenu, JobPlugin};
@@ -59,6 +60,7 @@ mod dirt_particles;
 pub mod editor;
 mod excavator;
 mod finance_menu;
+mod fire_tools;
 pub mod game_time;
 pub mod inventory;
 pub mod jobs;
@@ -361,6 +363,7 @@ pub fn run() {
             StoragePlugin,
             SurveyingPlugin,
             RadioPlugin,
+            FireToolsPlugin,
         ))
         .add_plugins((
             EguiPlugin::default(),

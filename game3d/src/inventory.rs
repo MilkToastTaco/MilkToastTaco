@@ -9,6 +9,10 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
+use crate::fire_tools::{
+    ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
+    UNEQUIP_EXTINGUISHER_ACTION,
+};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
@@ -1595,6 +1599,7 @@ fn radial_menu(
     mut contexts: EguiContexts,
     catalog: Option<Res<ItemCatalog>>,
     mut menu: ResMut<RadialMenu>,
+    extinguisher: Option<Res<ExtinguisherEquipment>>,
     head_adjustment: Res<PlacedToolAdjustment>,
     players: Query<(Entity, &Transform, &PlayerInventory), With<crate::player::Player>>,
     placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
@@ -1637,6 +1642,13 @@ fn radial_menu(
     let mut options = selected_item
         .map(|item| catalog.radial_options(item.id).to_vec())
         .unwrap_or_default();
+    let extinguisher_is_equipped = selected_item.is_some_and(|item| {
+        item.id == FIRE_EXTINGUISHER_ITEM_ID
+            && extinguisher
+                .as_deref()
+                .is_some_and(|state| state.is_equipped_for(player, selected_slot))
+    });
+    update_extinguisher_radial_option(&mut options, extinguisher_is_equipped);
     if let Some((_, item_id)) = nearby_placed_tool {
         if let Some(item) = catalog.get(item_id) {
             options.push(ItemRadialOption {
@@ -1900,6 +1912,17 @@ fn radial_menu(
         });
         menu.open = false;
     }
+}
+
+fn update_extinguisher_radial_option(options: &mut Vec<ItemRadialOption>, equipped: bool) {
+    if !equipped {
+        return;
+    }
+    options.retain(|option| option.id != EQUIP_EXTINGUISHER_ACTION);
+    options.push(ItemRadialOption {
+        id: UNEQUIP_EXTINGUISHER_ACTION.to_string(),
+        label: "Unequip Fire Extinguisher".to_string(),
+    });
 }
 
 fn placed_tool_adjustment_option(item: &ItemDefinition) -> Option<ItemRadialOption> {
@@ -2943,6 +2966,44 @@ mod tests {
             catalog.radial_options(9007)[0].label,
             "Place Storage Container"
         );
+        let extinguisher = catalog.get(FIRE_EXTINGUISHER_ITEM_ID).expect("fire extinguisher");
+        assert_eq!(
+            extinguisher.placement_model.as_deref(),
+            Some("3D/misc/mtt_fire_extinguisher1.glb")
+        );
+        assert_eq!(
+            catalog.radial_options(FIRE_EXTINGUISHER_ITEM_ID),
+            &[
+                ItemRadialOption {
+                    id: "place".to_string(),
+                    label: "Put Down".to_string()
+                },
+                ItemRadialOption {
+                    id: EQUIP_EXTINGUISHER_ACTION.to_string(),
+                    label: "Equip Fire Extinguisher".to_string()
+                }
+            ]
+        );
+        let mut extinguisher_options =
+            catalog.radial_options(FIRE_EXTINGUISHER_ITEM_ID).to_vec();
+        update_extinguisher_radial_option(&mut extinguisher_options, true);
+        assert_eq!(
+            extinguisher_options.last(),
+            Some(&ItemRadialOption {
+                id: UNEQUIP_EXTINGUISHER_ACTION.to_string(),
+                label: "Unequip Fire Extinguisher".to_string()
+            })
+        );
+        assert!(extinguisher_options
+            .iter()
+            .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION));
+
+        let lighter = catalog.get(9009).expect("lighter");
+        assert_eq!(
+            lighter.placement_model.as_deref(),
+            Some("3D/misc/mtt_canister_lighter_1.glb")
+        );
+        assert_eq!(catalog.radial_options(9009)[0].label, "Put Down");
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
             "Adjust Prism Pole"

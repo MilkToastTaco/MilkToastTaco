@@ -515,4 +515,48 @@
             <tag>placeable</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Fire Extinguisher</item_name>
+        <item_id>9008</item_id>
+        <value>299</value>
+        <item_description>A portable extinguisher. Sprays a harmless cloud for now.</item_description>
+        <weight>6</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Put Down"/>
+            <option id="equip_fire_extinguisher" label="Equip Fire Extinguisher"/>
+        </radial_options>
+        <radial_controls>
+            <control>Choose Equip Fire Extinguisher, then hold Left Mouse Button to spray</control>
+            <control>Choose Put Down to place it; open the X menu again to unequip</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_fire_extinguisher1.glb</placement_model>
+        <tags>
+            <tag>tool</tag>
+            <tag>fire_safety</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
+
+    <item>
+        <item_name>Lighter</item_name>
+        <item_id>9009</item_id>
+        <value>199</value>
+        <item_description>A small canister lighter. It does not light anything yet.</item_description>
+        <weight>0.3</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Put Down"/>
+        </radial_options>
+        <radial_controls>
+            <control>Choose Put Down to place it; use the X menu nearby to pick it up</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_canister_lighter_1.glb</placement_model>
+        <tags>
+            <tag>tool</tag>
+            <tag>fire_safety</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
 </items>
