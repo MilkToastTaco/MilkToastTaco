@@ -18,6 +18,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) show_fps: bool,
     pub(crate) notification_duration_seconds: u32,
     pub(crate) radio_message_duration_seconds: u32,
+    pub(crate) wanted_level: u32,
 }
 
 impl GameConfiguration {
@@ -65,6 +66,7 @@ impl Default for GameConfiguration {
             show_fps: true,
             notification_duration_seconds: 5,
             radio_message_duration_seconds: 3,
+            wanted_level: 0,
         }
     }
 }
@@ -110,6 +112,7 @@ enum ConfigurationCategory {
     SaveGames,
     Hud,
     Notifications,
+    Police,
 }
 
 pub(crate) struct ConfigurationPlugin;
@@ -201,6 +204,12 @@ fn configuration_menu(
                     {
                         category = ConfigurationCategory::Notifications;
                     }
+                    if ui
+                        .selectable_label(category == ConfigurationCategory::Police, "Police")
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Police;
+                    }
                 });
                 ui.separator();
                 ui.vertical(|ui| match category {
@@ -242,6 +251,17 @@ fn configuration_menu(
                                 .integer(),
                         );
                         ui.weak("Recent radio chat fades out after this long.");
+                    }
+                    ConfigurationCategory::Police => {
+                        ui.heading("Police");
+                        ui.add(
+                            egui::Slider::new(&mut config.wanted_level, 0..=10)
+                                .text("Wanted level")
+                                .integer(),
+                        );
+                        ui.weak(
+                            "Higher wanted levels bring more officers. Nearby officers can arrest you.",
+                        );
                     }
                 });
             });
@@ -371,6 +391,23 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
+    let wanted_level = match root.attribute("wanted_level") {
+        None => defaults.wanted_level,
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| (0..=10).contains(value))
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid wanted_level={raw:?}; using the default."),
+                );
+                defaults.wanted_level
+            }
+        },
+    };
     Ok(GameConfiguration {
         terrain_deformation_enabled: bool_attribute(
             root.attribute("terrain_deformation_enabled"),
@@ -393,6 +430,7 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         show_fps: bool_attribute(root.attribute("show_fps"), "show_fps", defaults.show_fps),
         notification_duration_seconds,
         radio_message_duration_seconds,
+        wanted_level,
     })
 }
 
@@ -417,7 +455,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
          tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
          show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
-         notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" />\n",
+         notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
+         wanted_level=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
         configuration.dirt_particles_enabled,
@@ -426,7 +465,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.show_date,
         configuration.show_fps,
         configuration.notification_duration_seconds,
-        configuration.radio_message_duration_seconds
+        configuration.radio_message_duration_seconds,
+        configuration.wanted_level
     )
 }
 
@@ -503,12 +543,13 @@ mod tests {
             show_fps: false,
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
+            wanted_level: 6,
         };
         let xml = configuration_to_xml(&configuration);
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -520,6 +561,7 @@ mod tests {
         assert!(!parsed.show_fps);
         assert_eq!(parsed.notification_duration_seconds, 5);
         assert_eq!(parsed.radio_message_duration_seconds, 3);
+        assert_eq!(parsed.wanted_level, 0);
         let legacy = configuration_from_xml("<game3d_settings />").unwrap();
         assert!(legacy.show_time);
         assert!(legacy.show_date);
@@ -527,6 +569,7 @@ mod tests {
         assert!(legacy.dirt_particles_enabled);
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);
+        assert_eq!(legacy.wanted_level, 0);
         assert!(configuration_from_xml("<settings />").is_err());
     }
 }

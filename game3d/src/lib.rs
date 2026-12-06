@@ -32,6 +32,7 @@ use inventory::InventoryPlugin;
 use jobs::{JobBoardMenu, JobPlugin};
 use maps::MapsPlugin;
 use notifications::NotificationPlugin;
+use police::PolicePlugin;
 use player::PlayerPlugin;
 use player_stats::PlayerStatsPlugin;
 use radio::{RadioPlugin, WalkieTalkieState};
@@ -65,6 +66,7 @@ pub mod logging;
 pub mod maps;
 pub mod notifications;
 mod performance;
+mod police;
 mod radio;
 mod storage;
 pub mod physics;
@@ -342,6 +344,7 @@ pub fn run() {
             GameTimePlugin,
             SkyPlugin,
         ))
+        .add_plugins(PolicePlugin)
         .add_plugins((
             wallet::WalletPlugin,
             companies::CompanyPlugin,

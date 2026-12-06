@@ -119,7 +119,7 @@
   Vehicles, Inventory and the Radial Menu) before quitting. `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
-- Configuration (`F3`) has Terrain, HUD, Notifications, and Save Games
+- Configuration (`F3`) has Terrain, HUD, Notifications, Police, and Save Games
   categories. Notifications appear in the top-right corner, newest first,
   fade out automatically, and can be given a custom lifetime by gameplay
   systems. The Notifications category sets their default display time from
@@ -137,6 +137,12 @@
   remain for the session; turning particles off clears the current puffs.
   The Performance section provides a frame limit from
   1 to 100 FPS, starting at 60.
+- The Police category sets the wanted level from 0 to 10. Setting it above
+  zero brings in officers, one per wanted level. They search near the player's
+  last known position, pursue when the player enters their 30-metre forward
+  field of view, and draw their pistol while chasing. An officer within 1.8 m
+  arrests the player and clears the wanted level; officers then return to
+  patrol. See `docs/game3d_police.md`.
 - The wallet foundation reads bank offers from `data/banks.xml`. Gameplay
   systems can give and spend player cash, check affordability, and open
   separate debit or credit accounts with bank-defined limits. Wallet state
