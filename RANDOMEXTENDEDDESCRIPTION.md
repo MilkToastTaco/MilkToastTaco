@@ -513,21 +513,112 @@ The overall goal is for MTT to be a modular platform: players choose which parts
 
 
 
+**## Maps & The MTT World:**
 
+Maps in Milk Toast Taco are the world. A map is not necessarily a predefined rectangle with a fixed number of chunks. Instead, an MTT world can expand as the player explores it.
 
+A newly created world may initially contain only a relatively small explored area. As the player travels towards the edges of the known world, MTT generates additional terrain and environment around them. Over a long playthrough, a world could grow from a small starting region into an enormous region containing thousands or potentially tens of thousands of square kilometres.
 
+The world should feel continuous and geographically coherent rather than like a collection of disconnected Minecraft-style biomes. Natural environments should transition gradually based on factors such as elevation, climate, terrain, water and biome rules.
 
+### **Procedural World Generation**
 
+MTT should procedurally generate the natural world as it is explored.
 
+Generated environments could include:
 
+- Large forests and varied vegetation.
+- Mountain ranges, hills, valleys and plains.
+- Rivers, lakes, wetlands and coastlines.
+- Grasslands, deserts and other climate regions.
+- Natural rock formations, cliffs and other geographical features.
+- Other environmental details needed to make the world feel believable and varied.
 
+World generation should be deterministic. Each world has a seed, and the same world coordinates should produce the same generated environment when revisited or regenerated. This allows chunks to be unloaded to save memory and recreated later without changing the underlying world.
 
+Generation should create convincing geographical relationships and gradual environmental transitions, rather than abruptly switching between isolated, simplistic biome types.
 
+### **Handcrafted Content & The World Editor**
 
+Procedural generation should work alongside handcrafted content.
 
-## Maps:
+Not everything in the world needs to be generated. World creators should be able to use the MTT World Editor to create and place handcrafted content such as:
 
-Maps in Milk Toast Taco are the world. Every map is made up of a set ammount of chunks (x chunks by y chunks bassically), and each chunk is 1km x 1km~.
+- Towns and cities.
+- Roads, highways and railway networks.
+- Airports, ports and industrial facilities.
+- Buildings, infrastructure and landmarks.
+- Other deliberately designed locations and environments.
 
-When making a new MTT Map, you can choose how many chunks x how many chunks you would like it to be. Maps should be saved to the users `AppData\Roaming\MilkToastTaco\maps\`.
-A map consists of its chunks terrain, any objects on that map (Roads, trees, buildings, everything). a map does NOT include companys, save data, etc. that is saves, not maps.
+Handcrafted content should exist in the same world as procedurally generated terrain and natural environments. A creator should be able to generate a mountain range, build a town in a valley, place roads through the surrounding landscape and add infrastructure without needing a separate map system.
+
+### **A Persistent, Editable World**
+
+The world should be permanently editable.
+
+Players should be able to modify the world through normal gameplay or through the World Editor. Both methods should use the same underlying world modification and persistence systems.
+
+Examples of player changes include:
+
+- Placing, moving and removing objects.
+- Building roads, driveways, fences, workshops and other structures.
+- Cutting down trees and clearing vegetation.
+- Planting trees and adding other objects.
+- Digging, excavating, flattening and otherwise modifying terrain.
+- Constructing facilities and changing the surrounding environment.
+
+Changes made through gameplay must persist in exactly the same way as equivalent changes made through the World Editor. For example, a tree placed manually by a player and a tree placed in the editor should both become persistent world objects.
+
+The generated environment should act as the baseline, while player and editor changes are saved as persistent modifications to that baseline. When a chunk is loaded again, MTT should recreate its deterministic generated environment and apply the saved modifications, including object placements, object removals and terrain changes.
+
+Generated objects should have stable identities so that saved changes continue to refer to the correct objects when a chunk is regenerated. World-generation versions and migration strategies should also be considered so that updates do not unexpectedly invalidate existing worlds.
+
+### **Three-Dimensional Cubic Chunks**
+
+MTT worlds should use a genuinely three-dimensional chunk grid.
+
+Each standard MTT chunk is approximately **1 km × 1 km × 1 km** (1,000 metres on each axis). Chunks are arranged along the X, Y and Z axes, rather than each horizontal chunk extending through the entire height and depth of the world.
+
+This means a world is divided into cubic spatial regions. Chunks can exist above and below other chunks, allowing the world to extend a very long way vertically as well as horizontally.
+
+For example, chunk coordinates identify a chunk in all three dimensions:
+
+- `(0, 0, 0)`
+- `(0, 1, 0)`
+- `(0, 2, 0)`
+- `(1, 0, 0)`
+- `(1, 1, 0)`
+- `(0, 0, 1)`
+
+The cubic chunk system is a spatial organisation and streaming system. It does **not** mean that all terrain must be made from visible cubes or block-based voxels. MTT should retain the freedom to use continuous terrain meshes, heightfields, procedural geometry and other suitable representations within its chunks. The final terrain technology and any specialised representation for caves, overhangs or fully destructible terrain can be decided as those systems are developed.
+
+Three-dimensional chunking should allow MTT to load and unload underground, surface and elevated areas independently, rather than requiring an entire vertical column to be loaded whenever one part of it is needed.
+
+### **World Streaming, Exploration & Limits**
+
+Chunks should be generated and loaded when needed, based on player locations and other relevant activity. Chunks that are no longer needed can be unloaded from memory.
+
+Generated, explored, loaded and modified chunks should be treated as distinct concepts:
+
+- **Generated:** The environment for the chunk has been created from the world seed and generation rules.
+- **Explored:** The player has visited or meaningfully discovered the area.
+- **Loaded:** The chunk is currently active in memory for rendering, gameplay or simulation.
+- **Modified:** The chunk contains persistent changes that must be saved.
+
+Unloading a chunk must not delete its persistent modifications. Unmodified procedural content can be regenerated from the seed, while saved changes must be reapplied.
+
+Although the world can expand as the player explores, MTT should support configurable maximum world limits. These limits could be based on total generated or explored area, maximum chunk count, or other storage and performance considerations. This prevents a world from growing without practical bounds and consuming unlimited disk space.
+
+The maximum should be a world policy or configuration setting rather than a fundamental restriction built into the chunk-coordinate system. This leaves room for larger worlds in the future without requiring the entire world architecture to be redesigned.
+
+The engine should also avoid keeping every generated chunk in memory. Only chunks needed for nearby players, vehicles, machinery, rendering or simulation should be active. Far-away chunks should be unloaded, with persistent modifications stored on disk.
+
+### **World Storage & Save Separation**
+
+Worlds should be saved to the user's `AppData\\Roaming\\MilkToastTaco\\maps\\` directory.
+
+A map contains its world definition, generation seed and settings, terrain, handcrafted content, generated-world modification data and persistent world objects such as roads, trees and buildings.
+
+A map does **not** contain player career progress, company finances, inventory or other save-specific information. Those belong to the relevant game save.
+
+The exact on-disk chunk format and division between generated data, cached data and persistent modifications can be established as the world-generation and persistence systems are implemented.
