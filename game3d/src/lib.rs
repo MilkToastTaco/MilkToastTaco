@@ -61,6 +61,7 @@ pub mod editor;
 mod excavator;
 mod finance_menu;
 mod fire_tools;
+mod generated_world;
 pub mod game_time;
 pub mod inventory;
 pub mod jobs;
@@ -283,7 +284,7 @@ pub fn run() {
                 "world",
                 &format!("Invalid world terrain arguments: {error}"),
             );
-            WorldTerrainSettings::default()
+            return;
         }
     };
     logging::note(
@@ -331,6 +332,7 @@ pub fn run() {
         // build(), before terrain/player startup systems run.
         .add_plugins((
             MapsPlugin,
+            ConfigurationPlugin,
             WorldTerrainPlugin,
             TerrainPlugin,
             roads::RoadPlugin,
@@ -341,7 +343,6 @@ pub fn run() {
             DirtParticlePlugin,
             terrain_deformation::TerrainDeformationPlugin,
             SaveSystemPlugin,
-            ConfigurationPlugin,
             performance::PerformancePlugin,
             GameTimePlugin,
             SkyPlugin,

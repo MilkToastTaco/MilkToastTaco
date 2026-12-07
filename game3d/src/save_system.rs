@@ -568,12 +568,38 @@ impl Plugin for SaveSystemPlugin {
             }
         }
 
+        let mut manager = Game3dSaveManager::from_environment();
+        if let Some(settings) = app.world().get_resource::<crate::world_terrain::WorldTerrainSettings>()
+            .filter(|settings| settings.enabled) {
+            if let Some(root) = &mut manager.root {
+                *root = root.join(world_save_folder(settings));
+            }
+        }
         app.insert_resource(registry)
-            .insert_resource(Game3dSaveManager::from_environment())
+            .insert_resource(manager)
             .init_resource::<SaveGameMenu>()
             .add_systems(Startup, refresh_save_list)
             .add_systems(Update, process_save_operation);
     }
+}
+
+fn world_save_folder(settings: &crate::world_terrain::WorldTerrainSettings) -> String {
+    if settings.procedural
+        && crate::world_terrain::default_world_dir().is_ok_and(|dir| dir == settings.world_dir)
+        && settings.center == crate::world_chunks::ChunkCoord::new(0, 0)
+    {
+        return "expandable_world".to_string();
+    }
+    let path = if settings.world_dir.is_absolute() {
+        settings.world_dir.clone()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(&settings.world_dir)
+    };
+    let mut hash = 0xcbf29ce484222325_u64;
+    for byte in path.to_string_lossy().as_bytes() {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+    }
+    format!("world_{hash:016x}_{}_{}", settings.center.x, settings.center.z)
 }
 
 fn save_time(world: &World) -> Result<Value, String> {
@@ -680,6 +706,22 @@ fn process_save_operation(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_world_save_folders_separate_origins_and_world_directories() {
+        let settings = crate::world_terrain::WorldTerrainSettings {
+            enabled: true,
+            world_dir: PathBuf::from("first-world"),
+            center: crate::world_chunks::ChunkCoord::new(0, 0),
+            ..default()
+        };
+        let mut other = settings.clone();
+        other.center = crate::world_chunks::ChunkCoord::new(1, 0);
+        assert_ne!(world_save_folder(&settings), world_save_folder(&other));
+        other.center = settings.center;
+        other.world_dir = PathBuf::from("second-world");
+        assert_ne!(world_save_folder(&settings), world_save_folder(&other));
+    }
     use crate::game_time::GameTime;
 
     #[derive(Resource, Default)]

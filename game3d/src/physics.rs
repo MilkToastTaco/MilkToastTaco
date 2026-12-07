@@ -8,7 +8,9 @@ use bevy::prelude::*;
 use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::editor::{EditorState, TerrainMeshTasks};
+use crate::player::Player;
 use crate::terrain::{TerrainChunk, TerrainConfig};
+use crate::vehicle::Driving;
 use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
@@ -54,6 +56,7 @@ impl Plugin for TerrainPhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainColliderTasks>()
             .add_systems(Startup, spawn_boundary_walls)
+            .add_systems(Update, refresh_world_boundary_walls)
             .add_systems(PostUpdate, sync_terrain_colliders.after(AssetEventSystems))
             .add_systems(
                 FixedPostUpdate,
@@ -62,12 +65,40 @@ impl Plugin for TerrainPhysicsPlugin {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn pause_for_editor(
     editor: Res<EditorState>,
     tasks: Res<TerrainColliderTasks>,
     mut time: ResMut<Time<Physics>>,
+    settings: Option<Res<WorldTerrainSettings>>,
+    chunks: Option<Res<WorldChunkNeighborhood>>,
+    driving: Option<Res<Driving>>,
+    players: Query<&Transform, With<Player>>,
+    transforms: Query<&Transform, Without<Player>>,
+    terrain: Query<(&WorldTerrainChunk, Option<&Collider>)>,
 ) {
-    if editor.open || tasks.waiting_for_editor {
+    let waiting_for_world = settings.as_ref().is_some_and(|settings| {
+        if !settings.enabled {
+            return false;
+        }
+        let position = driving.as_ref()
+            .and_then(|driving| driving.vehicle)
+            .and_then(|entity| transforms.get(entity).ok())
+            .or_else(|| players.iter().next());
+        let Some(position) = position else { return false };
+        let Some(chunks) = chunks.as_ref() else { return true };
+        let (origin_x, origin_z) = chunks.center.world_origin_metres();
+        let coord = ChunkCoord::from_world_position(
+            origin_x + CHUNK_SIZE_METRES * 0.5 + f64::from(position.translation.x),
+            origin_z + CHUNK_SIZE_METRES * 0.5 + f64::from(position.translation.z),
+        );
+        match coord {
+            Ok(coord) => !chunks.chunks.contains_key(&coord)
+                || !terrain.iter().any(|(chunk, collider)| chunk.coord == coord && collider.is_some()),
+            Err(_) => true,
+        }
+    });
+    if editor.open || tasks.waiting_for_editor || waiting_for_world {
         time.pause();
     } else {
         time.unpause();
@@ -84,7 +115,10 @@ fn sync_terrain_colliders(
     mut tasks: ResMut<TerrainColliderTasks>,
     editor: Res<EditorState>,
     mesh_tasks: Res<TerrainMeshTasks>,
-    terrain: Query<(Entity, &Mesh3d), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
+    terrain: Query<(Entity, &Mesh3d, Option<&Transform>), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
+    players: Query<&Transform, With<Player>>,
+    transforms: Query<&Transform, Without<Player>>,
+    driving: Option<Res<Driving>>,
 ) {
     let changed: HashSet<AssetId<Mesh>> = events
         .read()
@@ -95,12 +129,12 @@ fn sync_terrain_colliders(
             _ => None,
         })
         .collect();
-    let live: HashSet<Entity> = terrain.iter().map(|(entity, _)| entity).collect();
+    let live: HashSet<Entity> = terrain.iter().map(|(entity, _, _)| entity).collect();
     tasks.tracked.retain(|entity, _| live.contains(entity));
     tasks.active.retain(|entity, _| live.contains(entity));
     tasks.pending.retain(|entity| live.contains(entity));
     tasks.queued.retain(|entity| live.contains(entity));
-    for (entity, handle) in &terrain {
+    for (entity, handle, _) in &terrain {
         let id = handle.0.id();
         if tasks.tracked.insert(entity, id) != Some(id) || changed.contains(&id) {
             if tasks.queued.insert(entity) {
@@ -136,17 +170,33 @@ fn sync_terrain_colliders(
         }
     }
     // At most one job per entity, and at most two expensive builds at once.
+    let focus = driving.as_ref()
+        .and_then(|driving| driving.vehicle)
+        .and_then(|entity| transforms.get(entity).ok())
+        .or_else(|| players.iter().next())
+        .map(|transform| transform.translation);
     while !editor.sculpting && tasks.active.len() < MAX_COLLIDER_TASKS {
         let Some(index) = tasks
             .pending
             .iter()
-            .position(|entity| !tasks.active.contains_key(entity))
+            .enumerate()
+            .filter(|(_, entity)| !tasks.active.contains_key(*entity))
+            .min_by(|(_, a), (_, b)| {
+                let distance = |entity: &&Entity| {
+                    focus.and_then(|focus| terrain.get(**entity).ok()
+                        .and_then(|(_, _, transform)| transform)
+                        .map(|transform| transform.translation.distance_squared(focus)))
+                        .unwrap_or(f32::INFINITY)
+                };
+                distance(a).total_cmp(&distance(b))
+            })
+            .map(|(index, _)| index)
         else {
             break;
         };
         let entity = tasks.pending.remove(index).unwrap();
         tasks.queued.remove(&entity);
-        let Ok((_, handle)) = terrain.get(entity) else {
+        let Ok((_, handle, _)) = terrain.get(entity) else {
             continue;
         };
         let id = handle.0.id();
@@ -195,7 +245,6 @@ fn spawn_boundary_walls(
     mut commands: Commands,
     config: Res<TerrainConfig>,
     settings: Res<WorldTerrainSettings>,
-    chunks: Res<WorldChunkNeighborhood>,
 ) {
     let mut wall = |center: Vec3, size: Vec3| {
         commands.spawn((
@@ -217,8 +266,26 @@ fn spawn_boundary_walls(
                 Vec3::new(config.size.x, HEIGHT, THICKNESS),
             );
         }
+    }
+}
+
+#[derive(Component)]
+struct WorldBoundary;
+
+fn refresh_world_boundary_walls(
+    mut commands: Commands,
+    settings: Res<WorldTerrainSettings>,
+    chunks: Res<WorldChunkNeighborhood>,
+    walls: Query<Entity, With<WorldBoundary>>,
+) {
+    if !settings.enabled || !chunks.is_changed() {
         return;
     }
+    for entity in &walls {
+        commands.entity(entity).despawn();
+    }
+    const HEIGHT: f32 = 10_000.0;
+    const THICKNESS: f32 = 0.3;
     let size = CHUNK_SIZE_METRES as f32;
     for coord in chunks.chunks.keys() {
         let center = Vec3::new(
@@ -241,7 +308,12 @@ fn spawn_boundary_walls(
             } else {
                 Vec3::new(THICKNESS, HEIGHT, size)
             };
-            wall(center + offset, dimensions);
+            commands.spawn((
+                WorldBoundary,
+                RigidBody::Static,
+                Collider::cuboid(dimensions.x, dimensions.y, dimensions.z),
+                Transform::from_translation(center + offset),
+            ));
         }
     }
 }
@@ -644,7 +716,8 @@ mod tests {
                 chunks,
                 warnings: Vec::new(),
             })
-            .add_systems(Startup, spawn_boundary_walls);
+            .add_systems(Startup, spawn_boundary_walls)
+            .add_systems(Update, refresh_world_boundary_walls);
         app.update();
         let positions: Vec<Vec3> = app
             .world_mut()

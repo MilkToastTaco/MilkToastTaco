@@ -989,6 +989,7 @@ pub(crate) fn vehicle_hint(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
     editor: Res<EditorState>,
+    world_settings: Option<Res<WorldTerrainSettings>>,
     vehicle_menu: Res<VehicleMenu>,
     driving: Res<Driving>,
     mut reset: ResMut<VehicleResetRequest>,
@@ -1022,7 +1023,11 @@ pub(crate) fn vehicle_hint(
                 .any(|(_, vehicle, _)| {
                     vehicle.translation.distance(player.translation) <= ENTRY_DISTANCE
                 })
-                .then_some("E: enter vehicle  |  F2: World Editor")
+                .then_some(if world_settings.as_ref().is_some_and(|settings| settings.enabled) {
+                    "E: enter vehicle"
+                } else {
+                    "E: enter vehicle  |  F2: World Editor"
+                })
         })
     };
     if let (Some(text), Ok(ctx)) = (text, contexts.ctx_mut()) {

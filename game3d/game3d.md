@@ -38,7 +38,7 @@
     (which tile this entity draws), `TerrainPlugin` (spawns one mesh entity
     per chunk + `T` regrows all tiles with a fresh seed — same rebuild path
     the editor will use).
-- Chunking: the demo world tiles **5x5 chunks** over a 100x100 footprint
+- Chunking: the authored demo map tiles **5x5 chunks** over a 100x100 footprint
   (64 quads per chunk side). Seams are invisible by construction — every
   tile samples the same global noise at shared edge coordinates, so heights,
   normals, surface blends, and texture coordinates agree across borders with
@@ -66,16 +66,18 @@
   `terrain/mesh.rs`) can be previewed by launching with
   `--world-chunk=412,-873` or `--world-latlon=-31.95,115.86`. Optional
   `--world-dir=PATH` selects the world folder (default `world`) and
-  `--world-radius=N` loads a square around the selected chunk (default 1,
-  at most 4). Missing chunks are left unbuilt; unreadable chunks are
-  skipped with a warning. Loaded height grids are meshed and placed
+  `--world-radius=N` overrides the F3 distance (at most 4). The default game
+  instead starts in a seeded expandable world; use `--map=default_hills` for
+  the old editable map. In chunk preview mode missing chunks are left unbuilt;
+  unreadable chunks are skipped with a warning. Loaded height grids are meshed and placed
   relative to the selected chunk to preserve float
   precision, and sampled by the walker. Shared height-grid border samples are
   reconciled on load; conflicting authored border samples are averaged with
   a warning, without modifying saved fields. Neighbour samples provide
   continuous edge normals. World mode leaves the existing map/editor data untouched
-  and disables the map-local sculpt editor; runtime streaming and editing
-  persistent world chunks remain future work.
+  and disables the map-local sculpt editor. The default world streams
+  terrain around the player or occupied vehicle; see `docs/game3d_world.md`.
+  Editing persistent world chunks remains future work.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
@@ -95,12 +97,12 @@
     failure), `--map=<id>` picking, one shared `TerrainHeights` resource
     sampled by terrain + player alike. `T` only regrows procedural maps;
     hand-made land stays put.
-- Controls: `--map=<id>` picks the world, `WASD`/arrows walk
+- Controls: `--map=<id>` picks an authored map, `WASD`/arrows walk
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `V` opens
   the Vehicles menu to spawn the Kei Truck or excavator, and `E` enters
-  a nearby vehicle; `F2` opens the World Editor, `F3` opens Configuration,
+  a nearby vehicle; `F2` opens the World Editor on authored maps, `F3` opens Configuration,
   `B` opens Finances, `J` opens the Job Board, `P` opens the Shop,
   `I` opens Inventory, and `X` opens the on-foot Radial Menu.
   `Esc` or clicking outside it
@@ -136,7 +138,8 @@
   off stops new ruts or marks from being created, while existing changes
   remain for the session; turning particles off clears the current puffs.
   The Performance section provides a frame limit from
-  1 to 100 FPS, starting at 60.
+  1 to 100 FPS, starting at 60, and a world render distance of 1–4
+  one-kilometre chunks around the player in the expandable world.
 - The Police category sets the wanted level from 0 to 10. Setting it above
   zero brings in officers, one per wanted level. They search near the player's
   last known position, pursue when the player enters their 30-metre forward
@@ -210,7 +213,8 @@
   placeable tools use these actions to enter placement mode, with nearby
   placed tools adding pickup options. Opening the menu releases the mouse and
   pauses walking; clicking outside the ring closes it.
-- World Editor (`src/editor.rs` — in-game terrain sculpt panel): press `F2`,
+- World Editor (`src/editor.rs` — authored-map terrain sculpt panel): launch an
+  authored map such as `--map=default_hills` and press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,
   wheel zoom, `WASD` pan). `LMB` sculpts with raise / lower / flatten /
   smooth / roughen surface tools

@@ -19,6 +19,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) notification_duration_seconds: u32,
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
+    pub(crate) render_distance: u32,
 }
 
 impl GameConfiguration {
@@ -67,6 +68,7 @@ impl Default for GameConfiguration {
             notification_duration_seconds: 5,
             radio_message_duration_seconds: 3,
             wanted_level: 0,
+            render_distance: 1,
         }
     }
 }
@@ -154,6 +156,7 @@ fn configuration_menu(
     mut menu: ResMut<ConfigurationMenu>,
     mut config: ResMut<GameConfiguration>,
     mut save_menu: ResMut<crate::save_system::SaveGameMenu>,
+    world_settings: Option<Res<crate::world_terrain::WorldTerrainSettings>>,
 ) {
     if !menu.open {
         return;
@@ -229,6 +232,15 @@ fn configuration_menu(
                                 .integer(),
                         );
                         ui.weak("Limits the game to this frame rate.");
+                        ui.add(
+                            egui::Slider::new(&mut config.render_distance, 1..=4)
+                                .text("World render distance (chunks)")
+                                .integer(),
+                        );
+                        ui.weak("Loads this many 1 km chunks around you in the expandable world.");
+                        if world_settings.as_ref().is_some_and(|settings| settings.radius_override) {
+                            ui.weak("The command-line world radius overrides this setting for this session.");
+                        }
                     }
                     ConfigurationCategory::SaveGames => save_menu.draw(ui),
                     ConfigurationCategory::Hud => {
@@ -408,6 +420,19 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
+    let render_distance = match root.attribute("render_distance") {
+        None => defaults.render_distance,
+        Some(raw) => match raw.parse::<u32>().ok().filter(|value| (1..=4).contains(value)) {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid render_distance={raw:?}; using the default."),
+                );
+                defaults.render_distance
+            }
+        },
+    };
     Ok(GameConfiguration {
         terrain_deformation_enabled: bool_attribute(
             root.attribute("terrain_deformation_enabled"),
@@ -431,6 +456,7 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         notification_duration_seconds,
         radio_message_duration_seconds,
         wanted_level,
+        render_distance,
     })
 }
 
@@ -456,7 +482,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
          show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
-         wanted_level=\"{}\" />\n",
+         wanted_level=\"{}\" render_distance=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
         configuration.dirt_particles_enabled,
@@ -466,7 +492,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.show_fps,
         configuration.notification_duration_seconds,
         configuration.radio_message_duration_seconds,
-        configuration.wanted_level
+        configuration.wanted_level,
+        configuration.render_distance
     )
 }
 
@@ -544,12 +571,13 @@ mod tests {
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
             wanted_level: 6,
+            render_distance: 3,
         };
         let xml = configuration_to_xml(&configuration);
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -562,6 +590,7 @@ mod tests {
         assert_eq!(parsed.notification_duration_seconds, 5);
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
+        assert_eq!(parsed.render_distance, 1);
         let legacy = configuration_from_xml("<game3d_settings />").unwrap();
         assert!(legacy.show_time);
         assert!(legacy.show_date);
@@ -570,6 +599,7 @@ mod tests {
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);
         assert_eq!(legacy.wanted_level, 0);
+        assert_eq!(legacy.render_distance, 1);
         assert!(configuration_from_xml("<settings />").is_err());
     }
 }

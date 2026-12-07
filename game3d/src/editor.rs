@@ -326,6 +326,7 @@ fn toggle_editor(
     config: Res<TerrainConfig>,
     mut def: ResMut<MapDef>,
     world_settings: Option<Res<WorldTerrainSettings>>,
+    mut notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
     driving: Res<crate::vehicle::Driving>,
     players: Query<&Transform, With<Player>>,
 ) {
@@ -333,10 +334,18 @@ fn toggle_editor(
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(false);
+    if keys.just_pressed(KeyCode::F2)
+        && !typing
+        && world_settings.as_ref().is_some_and(|settings| settings.enabled)
+    {
+        if let Some(notifications) = &mut notifications {
+            notifications.notify("World editing is not available here yet. The original editor is available on the authored map.");
+        }
+    }
     if !editor_toggle_requested(
         &keys,
         typing,
-        world_settings.is_some_and(|settings| settings.enabled),
+        world_settings.as_ref().is_some_and(|settings| settings.enabled),
         driving.vehicle.is_some(),
     ) {
         return;

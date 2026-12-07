@@ -392,7 +392,8 @@ impl Plugin for PlayerPlugin {
                     follow_camera,
                 )
                     .chain(),
-            );
+            )
+            .add_systems(Update, update_world_camera_clip);
         app.add_systems(
             EguiPrimaryContextPass,
             ((update_camera_keyboard, toggle_camera_mode).chain(), lock_cursor),
@@ -452,6 +453,28 @@ fn spawn_camera(mut commands: Commands) {
         atmosphere_camera_components(),
         Transform::from_xyz(0.0, 10.0, 16.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+fn update_world_camera_clip(
+    settings: Option<Res<WorldTerrainSettings>>,
+    configuration: Option<Res<crate::configuration::GameConfiguration>>,
+    mut cameras: Query<&mut Projection, With<FollowCamera>>,
+) {
+    let (Some(settings), Some(configuration)) = (settings, configuration) else {
+        return;
+    };
+    if !settings.enabled {
+        return;
+    }
+    let radius = if settings.radius_override { settings.radius } else { configuration.render_distance };
+    let far = (radius as f32 + 2.0) * 1_500.0;
+    for mut projection in &mut cameras {
+        if matches!(&*projection, Projection::Perspective(perspective) if perspective.far != far) {
+            if let Projection::Perspective(perspective) = &mut *projection {
+                perspective.far = far;
+            }
+        }
+    }
 }
 
 #[derive(SystemParam)]
@@ -746,15 +769,7 @@ fn move_player(
     }
     let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
     let half_extent = if world_mode {
-        Vec2::splat(
-            (world_chunks
-                .as_ref()
-                .map(|chunks| chunks.radius)
-                .unwrap_or(0) as f32
-                + 0.5)
-                * 1_000.0
-                - EDGE_MARGIN,
-        )
+        Vec2::splat(f32::MAX)
     } else {
         let Some(land) = terrain.iter().next() else {
             return;
@@ -777,6 +792,13 @@ fn move_player(
     let speed = move_speed(&keys);
 
     for (entity, mut transform, mut heading, mut velocity) in players.iter_mut() {
+        if world_mode
+            && world_chunks.as_ref()
+                .and_then(|chunks| chunks.sample_render_height(transform.translation.x, transform.translation.z))
+                .is_none()
+        {
+            continue;
+        }
         let ground_centre =
             ground_height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
         let below = sweep_player(
@@ -953,6 +975,26 @@ mod tests {
     use bevy::asset::{AssetApp, AssetPlugin};
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
+
+    #[test]
+    fn world_camera_far_plane_tracks_render_distance() {
+        let mut app = App::new();
+        app.insert_resource(WorldTerrainSettings { enabled: true, ..default() })
+            .insert_resource(crate::configuration::GameConfiguration::default())
+            .add_systems(Update, update_world_camera_clip);
+        let camera = app.world_mut().spawn((FollowCamera, Projection::default())).id();
+        app.update();
+        let Projection::Perspective(projection) = app.world().get::<Projection>(camera).unwrap() else {
+            panic!("expected perspective camera");
+        };
+        assert_eq!(projection.far, 4_500.0);
+        app.world_mut().resource_mut::<crate::configuration::GameConfiguration>().render_distance = 4;
+        app.update();
+        let Projection::Perspective(projection) = app.world().get::<Projection>(camera).unwrap() else {
+            panic!("expected perspective camera");
+        };
+        assert_eq!(projection.far, 9_000.0);
+    }
 
     fn camera_input_app() -> App {
         let mut app = App::new();

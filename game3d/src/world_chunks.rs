@@ -29,6 +29,27 @@ pub struct ChunkCoord {
     pub z: i32,
 }
 
+/// Address of a cubic 1 km spatial region; horizontal heightfields currently
+/// use `ChunkCoord` until terrain can be stored in independent vertical slices.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ChunkCoord3 {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+impl ChunkCoord3 {
+    pub fn from_world_position(x: f64, y: f64, z: f64) -> Result<Self, String> {
+        let horizontal = ChunkCoord::from_world_position(x, z)?;
+        let vertical = ChunkCoord::from_world_position(y, 0.0)?;
+        Ok(Self {
+            x: horizontal.x,
+            y: vertical.x,
+            z: horizontal.z,
+        })
+    }
+}
+
 impl ChunkCoord {
     pub const fn new(x: i32, z: i32) -> Self {
         Self { x, z }
@@ -508,12 +529,16 @@ impl WorldChunkNeighborhood {
         if !x.is_finite() || !z.is_finite() {
             return false;
         }
-        let extent = (self.radius as f64 + 0.5) * CHUNK_SIZE_METRES;
-        (x as f64) >= -extent && (x as f64) < extent && (z as f64) >= -extent && (z as f64) < extent
+        let (origin_x, origin_z) = self.center.world_origin_metres();
+        ChunkCoord::from_world_position(
+            origin_x + CHUNK_SIZE_METRES * 0.5 + f64::from(x),
+            origin_z + CHUNK_SIZE_METRES * 0.5 + f64::from(z),
+        )
+        .is_ok_and(|coord| self.chunks.contains_key(&coord))
     }
 }
 
-fn reconcile_shared_vertices(
+pub(crate) fn reconcile_shared_vertices(
     chunks: &mut std::collections::BTreeMap<ChunkCoord, WorldChunk>,
 ) -> usize {
     let mut shared: std::collections::BTreeMap<(i64, i64), (f64, usize)> =
@@ -672,6 +697,15 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cubic_chunk_coordinates_floor_on_all_axes() {
+        assert_eq!(
+            ChunkCoord3::from_world_position(-0.1, -1000.0, 1000.0).unwrap(),
+            ChunkCoord3 { x: -1, y: -1, z: 1 }
+        );
+        assert!(ChunkCoord3::from_world_position(0.0, f64::NAN, 0.0).is_err());
+    }
 
     fn test_world_dir() -> PathBuf {
         std::env::temp_dir().join(format!(

@@ -7,8 +7,10 @@ hyphens and underscores. A new name saves immediately; trying to save again
 under an existing name asks you to confirm before replacing it. The
 saved-games list discovers `.sav` files and provides a load button for each.
 
-On Windows, files are stored in
-`%APPDATA%\MilkToastTaco\saves3d\<name>.sav`. Other platforms use their user
+On Windows, authored-map files are stored in
+`%APPDATA%\MilkToastTaco\saves3d\<name>.sav`; the expandable world uses
+`%APPDATA%\MilkToastTaco\saves3d\expandable_world\<name>.sav` instead.
+Old map saves are not migrated to the expandable world. Other platforms use their user
 data directory under `MilkToastTaco/saves3d`. The `.sav` file is versioned XML
 using the shared save-value codec. Writes go through a temporary file before
 being published, and invalid or unreadable files remain visible in the list

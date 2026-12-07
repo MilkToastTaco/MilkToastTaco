@@ -1,18 +1,24 @@
-//! Runtime loading and rendering of saved 1 km world chunks.
+//! Runtime loading and rendering of 1 km world terrain chunks.
 //!
-//! Enable with `--world-chunk=x,z` (or `--world-latlon=lat,lon`) to render a
-//! square neighbourhood from `world/chunks/`. A nearby chunk is used as the
-//! local render origin so projected Australia-scale coordinates never enter
-//! Bevy's f32 transforms directly.
+//! The default world generates missing terrain; `--world-chunk=x,z` (or
+//! `--world-latlon=lat,lon`) previews saved chunks instead. The starting chunk
+//! remains the local render origin as the neighbourhood moves.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use bevy::prelude::*;
+use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
+use crate::configuration::GameConfiguration;
+use crate::generated_world::GeneratedWorld;
+use crate::player::Player;
 use crate::terrain::{mesh::build_world_chunk_mesh, terrain_material, TerrainPbrMaterial};
+use crate::vehicle::Driving;
 use crate::world_chunks::{
-    ChunkCoord, WorldChunkNeighborhood, WorldChunkStore, CHUNK_SIZE_METRES, MAX_NEIGHBORHOOD_RADIUS,
+    reconcile_shared_vertices, ChunkCoord, WorldChunk, WorldChunkNeighborhood, WorldChunkStore,
+    CHUNK_SIZE_METRES, MAX_NEIGHBORHOOD_RADIUS,
 };
 use crate::world_coords::GeographicCoordinate;
 
@@ -23,6 +29,9 @@ pub struct WorldTerrainSettings {
     pub world_dir: PathBuf,
     pub center: ChunkCoord,
     pub radius: u32,
+    /// Generate missing terrain only for the new expandable world.
+    pub procedural: bool,
+    pub radius_override: bool,
 }
 
 impl Default for WorldTerrainSettings {
@@ -32,6 +41,8 @@ impl Default for WorldTerrainSettings {
             world_dir: PathBuf::from("world"),
             center: ChunkCoord::new(0, 0),
             radius: 1,
+            procedural: false,
+            radius_override: false,
         }
     }
 }
@@ -40,8 +51,14 @@ impl WorldTerrainSettings {
     /// Parse `--world-chunk=x,z`, `--world-latlon=lat,lon`,
     /// `--world-dir=PATH`, and `--world-radius=N`.
     pub fn from_args(args: &[String]) -> Result<Self, String> {
-        let mut settings = Self::default();
+        let mut settings = Self {
+            enabled: true,
+            procedural: true,
+            ..Self::default()
+        };
         let mut explicit_center = false;
+        let mut explicit_dir = false;
+        let mut explicit_map = false;
         for arg in args.iter().skip(1) {
             if let Some(value) = arg.strip_prefix("--world-chunk=") {
                 if explicit_center {
@@ -60,6 +77,7 @@ impl WorldTerrainSettings {
                 );
                 explicit_center = true;
                 settings.enabled = true;
+                settings.procedural = false;
             } else if let Some(value) = arg.strip_prefix("--world-latlon=") {
                 if explicit_center {
                     return Err("specify only one of --world-chunk and --world-latlon".to_string());
@@ -80,11 +98,13 @@ impl WorldTerrainSettings {
                 settings.center = geographic.to_world()?.chunk_coord()?;
                 explicit_center = true;
                 settings.enabled = true;
+                settings.procedural = false;
             } else if let Some(value) = arg.strip_prefix("--world-dir=") {
                 if value.trim().is_empty() {
                     return Err("--world-dir cannot be empty".to_string());
                 }
                 settings.world_dir = PathBuf::from(value);
+                explicit_dir = true;
             } else if let Some(value) = arg.strip_prefix("--world-radius=") {
                 settings.radius = value
                     .parse()
@@ -95,10 +115,54 @@ impl WorldTerrainSettings {
                         MAX_NEIGHBORHOOD_RADIUS
                     ));
                 }
+                settings.radius_override = true;
+            } else if arg == "--map" || arg.starts_with("--map=") {
+                explicit_map = true;
             }
+        }
+        if explicit_center && explicit_map {
+            return Err("select either an authored map or a world chunk, not both".into());
+        }
+        if explicit_map {
+            settings.enabled = false;
+            settings.procedural = false;
+        } else if !explicit_dir {
+            settings.world_dir = if explicit_center {
+                PathBuf::from("world")
+            } else {
+                default_world_dir()?
+            };
         }
         Ok(settings)
     }
+}
+
+pub(crate) fn default_world_dir() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    let root = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let root = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
+    });
+    root.map(|root| root.join("MilkToastTaco").join("maps").join("default"))
+        .ok_or_else(|| "No user data directory is available for the expandable world".into())
+}
+
+struct StreamBatch {
+    target: ChunkCoord,
+    radius: u32,
+    neighborhood: WorldChunkNeighborhood,
+    meshes: BTreeMap<ChunkCoord, Mesh>,
+}
+
+#[derive(Resource)]
+struct WorldStream {
+    generator: Option<GeneratedWorld>,
+    active_center: ChunkCoord,
+    active_radius: u32,
+    task: Option<Task<Result<StreamBatch, String>>>,
+    requested: Option<(ChunkCoord, u32)>,
+    startup_error: Option<String>,
 }
 
 /// Identifies a terrain entity rendered from one persistent world chunk.
@@ -107,7 +171,7 @@ pub struct WorldTerrainChunk {
     pub coord: ChunkCoord,
 }
 
-/// Loads and renders the selected persisted chunk neighbourhood at startup.
+/// Loads and streams the selected chunk neighbourhood.
 pub struct WorldTerrainPlugin;
 
 impl Plugin for WorldTerrainPlugin {
@@ -117,10 +181,28 @@ impl Plugin for WorldTerrainPlugin {
             .get_resource::<WorldTerrainSettings>()
             .cloned()
             .unwrap_or_default();
-        let neighborhood = if settings.enabled {
+        let mut startup_error = None;
+        let generator = if settings.enabled && settings.procedural {
+            match GeneratedWorld::open(&settings.world_dir) {
+                Ok(generator) => Some(generator),
+                Err(error) => {
+                    crate::logging::error("world", &error);
+                    startup_error = Some(error);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let radius = if settings.radius_override {
+            settings.radius
+        } else {
+            app.world().get_resource::<GameConfiguration>()
+                .map_or(settings.radius, |config| config.render_distance)
+        };
+        let neighborhood = if settings.enabled && (!settings.procedural || generator.is_some()) {
             let started = Instant::now();
-            let result = WorldChunkStore::new(&settings.world_dir)
-                .load_neighborhood(settings.center, settings.radius);
+            let result = load_area(&settings, generator.as_ref(), settings.center, radius);
             crate::logging::note("benchmark", &format!(
                 "World neighborhood load: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0
             ));
@@ -131,6 +213,7 @@ impl Plugin for WorldTerrainPlugin {
                         "world",
                         &format!("Could not load chunk neighborhood: {error}"),
                     );
+                    startup_error = Some(error);
                     empty_neighborhood(&settings)
                 }
             }
@@ -153,7 +236,248 @@ impl Plugin for WorldTerrainPlugin {
             );
         }
         app.insert_resource(neighborhood)
-            .add_systems(Startup, spawn_world_terrain);
+            .insert_resource(WorldStream {
+                generator,
+                active_center: settings.center,
+                active_radius: radius,
+                task: None,
+                requested: None,
+                startup_error,
+            })
+            .add_systems(Startup, (spawn_world_terrain, notify_world_startup_error))
+            .add_systems(Update, stream_world);
+    }
+}
+
+fn notify_world_startup_error(
+    stream: Res<WorldStream>,
+    settings: Res<WorldTerrainSettings>,
+    neighborhood: Res<WorldChunkNeighborhood>,
+    notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
+) {
+    if let Some(mut notifications) = notifications {
+        if let Some(error) = &stream.startup_error {
+            notifications.notify_with_level(
+                crate::notifications::NotificationLevel::Error,
+                format!("The world could not be loaded: {error}"),
+            );
+        } else if settings.enabled && !neighborhood.chunks.contains_key(&settings.center) {
+            notifications.notify_with_level(
+                crate::notifications::NotificationLevel::Error,
+                "No terrain is available at the starting location. Check the game log.",
+            );
+        }
+    }
+}
+
+fn load_area(
+    settings: &WorldTerrainSettings,
+    generator: Option<&GeneratedWorld>,
+    target: ChunkCoord,
+    radius: u32,
+) -> Result<WorldChunkNeighborhood, String> {
+    let store = WorldChunkStore::new(&settings.world_dir);
+    let mut area = store.load_neighborhood(target, radius)?;
+    if let Some(generator) = generator {
+        for dz in -(radius as i64)..=radius as i64 {
+            for dx in -(radius as i64)..=radius as i64 {
+                let Some(x) = i32::try_from(target.x as i64 + dx).ok() else {
+                    continue;
+                };
+                let Some(z) = i32::try_from(target.z as i64 + dz).ok() else {
+                    continue;
+                };
+                let coord = ChunkCoord::new(x, z);
+                if area.chunks.contains_key(&coord) {
+                    continue;
+                }
+                // Never replace a corrupt or incompatible saved chunk with generated data.
+                match store.load_chunk(coord) {
+                    Ok(None) => {
+                        let generated = generator.generate(coord)?;
+                        if area.chunks.values().next().is_none_or(|c| c.resolution == generated.resolution) {
+                            area.chunks.insert(coord, generated);
+                        } else {
+                            area.warnings.push(format!("skipping generated chunk ({x}, {z}): incompatible resolution"));
+                        }
+                    }
+                    Ok(Some(_)) => {}
+                    Err(error) => area.warnings.push(format!("skipping chunk ({x}, {z}): {error}")),
+                }
+            }
+        }
+        let adjusted = reconcile_shared_vertices(&mut area.chunks);
+        if adjusted > 0 {
+            area.warnings.push(format!(
+                "reconciled {adjusted} saved/generated shared terrain vertices"
+            ));
+        }
+    }
+    // The local render origin must not move when the streaming target changes.
+    area.center = settings.center;
+    Ok(area)
+}
+
+fn build_batch(
+    settings: &WorldTerrainSettings,
+    generator: Option<&GeneratedWorld>,
+    target: ChunkCoord,
+    radius: u32,
+) -> Result<StreamBatch, String> {
+    let mut neighborhood = load_area(settings, generator, target, radius)?;
+    let range = generator.map_or_else(
+        || height_range(&neighborhood.chunks),
+        GeneratedWorld::height_range,
+    );
+    let mut meshes = BTreeMap::new();
+    for (coord, chunk) in &neighborhood.chunks {
+        match build_world_chunk_mesh(chunk, &neighborhood.chunks, range) {
+            Ok(mesh) => {
+                meshes.insert(*coord, mesh);
+            }
+            Err(error) => neighborhood.warnings.push(format!(
+                "could not mesh chunk ({}, {}): {error}",
+                coord.x, coord.z
+            )),
+        }
+    }
+    neighborhood.chunks.retain(|coord, _| meshes.contains_key(coord));
+    Ok(StreamBatch {
+        target,
+        radius,
+        neighborhood,
+        meshes,
+    })
+}
+
+fn height_range(chunks: &BTreeMap<ChunkCoord, WorldChunk>) -> (f32, f32) {
+    let mut min = f32::INFINITY;
+    let mut max = f32::NEG_INFINITY;
+    for chunk in chunks.values() {
+        for &height in &chunk.heights {
+            min = min.min(height);
+            max = max.max(height);
+        }
+    }
+    (min, max)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_world(
+    mut commands: Commands,
+    settings: Res<WorldTerrainSettings>,
+    config: Res<GameConfiguration>,
+    driving: Res<Driving>,
+    players: Query<&Transform, With<Player>>,
+    transforms: Query<&Transform, Without<Player>>,
+    mut stream: ResMut<WorldStream>,
+    mut neighborhood: ResMut<WorldChunkNeighborhood>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TerrainPbrMaterial>>,
+    asset_server: Res<AssetServer>,
+    mut notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
+    mut chunks: Query<(Entity, &WorldTerrainChunk, &mut Mesh3d)>,
+) {
+    if !settings.enabled || (settings.procedural && stream.generator.is_none()) {
+        return;
+    }
+    let position = driving
+        .vehicle
+        .and_then(|entity| transforms.get(entity).ok())
+        .or_else(|| players.iter().next());
+    let Some(position) = position else {
+        return;
+    };
+    let (origin_x, origin_z) = settings.center.world_origin_metres();
+    let target = match ChunkCoord::from_world_position(
+        origin_x + CHUNK_SIZE_METRES * 0.5 + f64::from(position.translation.x),
+        origin_z + CHUNK_SIZE_METRES * 0.5 + f64::from(position.translation.z),
+    ) {
+        Ok(target) => target,
+        Err(error) => {
+            crate::logging::warning("world", &error);
+            return;
+        }
+    };
+    let radius = if settings.radius_override {
+        settings.radius
+    } else {
+        config.render_distance
+    };
+    if let Some(task) = &mut stream.task {
+        if let Some(result) = future::block_on(future::poll_once(task)) {
+            stream.task = None;
+            match result {
+                Ok(batch) if batch.target == target && batch.radius == radius => {
+                    for warning in &batch.neighborhood.warnings {
+                        crate::logging::warning("world", warning);
+                    }
+                    if !batch.neighborhood.chunks.contains_key(&target) {
+                        if let Some(notifications) = &mut notifications {
+                            notifications.notify_with_level(
+                                crate::notifications::NotificationLevel::Error,
+                                "Terrain at your location could not be loaded. Check the game log.",
+                            );
+                        }
+                    }
+                    let mut pending = batch.meshes;
+                    for (entity, chunk, mut handle) in &mut chunks {
+                        if let Some(mesh) = pending.remove(&chunk.coord) {
+                            *handle = Mesh3d(meshes.add(mesh));
+                        } else {
+                            commands.entity(entity).despawn();
+                        }
+                    }
+                    if !pending.is_empty() {
+                        let material = terrain_material(&asset_server, &mut materials);
+                        for (coord, mesh) in pending {
+                            let x = (coord.x as i64 - settings.center.x as i64) as f32
+                                * CHUNK_SIZE_METRES as f32;
+                            let z = (coord.z as i64 - settings.center.z as i64) as f32
+                                * CHUNK_SIZE_METRES as f32;
+                            commands.spawn((
+                                WorldTerrainChunk { coord },
+                                Mesh3d(meshes.add(mesh)),
+                                MeshMaterial3d(material.clone()),
+                                Transform::from_xyz(x, 0.0, z),
+                            ));
+                        }
+                    }
+                    *neighborhood = batch.neighborhood;
+                    stream.active_center = target;
+                    stream.active_radius = radius;
+                    stream.requested = None;
+                }
+                Ok(_) => {
+                    stream.requested = None;
+                }
+                Err(error) => {
+                    crate::logging::error("world", &format!("Could not stream terrain: {error}"));
+                    if let Some(notifications) = &mut notifications {
+                        notifications.notify_with_level(
+                            crate::notifications::NotificationLevel::Error,
+                            format!("Could not load nearby terrain: {error}"),
+                        );
+                    }
+                    // Avoid retrying a failed request every frame.
+                    stream.requested = Some((target, radius));
+                }
+            }
+        }
+    }
+    if stream.task.is_none() && stream.requested.is_some_and(|request| request != (target, radius)) {
+        stream.requested = None;
+    }
+    if stream.task.is_none()
+        && (target != stream.active_center || radius != stream.active_radius)
+        && stream.requested != Some((target, radius))
+    {
+        let settings = settings.clone();
+        let generator = stream.generator.clone();
+        stream.requested = Some((target, radius));
+        stream.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+            build_batch(&settings, generator.as_ref(), target, radius)
+        }));
     }
 }
 
@@ -172,18 +496,13 @@ fn spawn_world_terrain(
     mut materials: ResMut<Assets<TerrainPbrMaterial>>,
     asset_server: Res<AssetServer>,
     neighborhood: Res<WorldChunkNeighborhood>,
+    stream: Option<Res<WorldStream>>,
 ) {
     if neighborhood.chunks.is_empty() {
         return;
     }
-    let mut height_min = f32::INFINITY;
-    let mut height_max = f32::NEG_INFINITY;
-    for chunk in neighborhood.chunks.values() {
-        for height in &chunk.heights {
-            height_min = height_min.min(*height);
-            height_max = height_max.max(*height);
-        }
-    }
+    let (height_min, height_max) = stream.as_ref().and_then(|stream| stream.generator.as_ref())
+        .map_or_else(|| height_range(&neighborhood.chunks), GeneratedWorld::height_range);
     let material = terrain_material(&asset_server, &mut materials);
 
     let mut benchmark = crate::benchmark::TerrainBenchmark::default();
@@ -235,6 +554,15 @@ mod tests {
     use bevy::asset::{AssetApp, AssetPlugin};
     use crate::world_chunks::WorldChunk;
     use crate::world_coords::WorldCoordinate;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    fn test_directory() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "mtt-stream-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ))
+    }
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
@@ -308,6 +636,88 @@ mod tests {
         .is_err());
         assert!(WorldTerrainSettings::from_args(&args(&["game", "--world-chunk=1"])).is_err());
         assert!(WorldTerrainSettings::from_args(&args(&["game", "--world-radius=99",])).is_err());
+    }
+
+    #[test]
+    fn default_world_and_explicit_authored_map_are_separate() {
+        let world = WorldTerrainSettings::from_args(&args(&["game"])).unwrap();
+        assert!(world.enabled && world.procedural);
+        let map = WorldTerrainSettings::from_args(&args(&["game", "--map=default_hills"])).unwrap();
+        assert!(!map.enabled);
+        assert!(WorldTerrainSettings::from_args(&args(&[
+            "game", "--map=default_hills", "--world-chunk=0,0"
+        ])).is_err());
+    }
+
+    #[test]
+    fn streaming_moves_and_resizes_the_loaded_area() {
+        let root = test_directory();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("world.xml"),
+            r#"<world version="1" seed="3" resolution="4" height_scale="20" wavelength="4000" />"#).unwrap();
+        let settings = WorldTerrainSettings {
+            enabled: true,
+            procedural: true,
+            world_dir: root.clone(),
+            ..default()
+        };
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<TerrainPbrMaterial>()
+            .insert_resource(settings)
+            .insert_resource(GameConfiguration::default())
+            .init_resource::<Driving>()
+            .add_plugins(WorldTerrainPlugin);
+        let player = app.world_mut().spawn((Player, Transform::default())).id();
+        app.update();
+        assert_eq!(app.world().resource::<WorldChunkNeighborhood>().chunks.len(), 9);
+        app.world_mut().get_mut::<Transform>(player).unwrap().translation.x = 1_000.0;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.update();
+            if app.world().resource::<WorldStream>().active_center == ChunkCoord::new(1, 0) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "streaming did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let area = app.world().resource::<WorldChunkNeighborhood>();
+        assert!(area.chunks.contains_key(&ChunkCoord::new(2, 0)));
+        assert!(!area.chunks.contains_key(&ChunkCoord::new(-1, 0)));
+        assert!(area.contains_render_position(1_000.0, 0.0));
+
+        app.world_mut().resource_mut::<GameConfiguration>().render_distance = 2;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.update();
+            if app.world().resource::<WorldStream>().active_radius == 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "render distance change did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.world().resource::<WorldChunkNeighborhood>().chunks.len(), 25);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saved_chunks_take_precedence_and_corrupt_chunks_are_not_generated() {
+        let root = test_directory();
+        let generator = GeneratedWorld::open(&root).unwrap();
+        let store = WorldChunkStore::new(&root);
+        let mut saved = WorldChunk::blank(ChunkCoord::new(0, 0), 64).unwrap();
+        saved.heights.fill(42.0);
+        store.save_chunk(&saved).unwrap();
+        let corrupt = ChunkCoord::new(1, 0);
+        std::fs::create_dir_all(store.chunk_dir(corrupt)).unwrap();
+        let settings = WorldTerrainSettings { world_dir: root.clone(), ..default() };
+        let area = load_area(&settings, Some(&generator), ChunkCoord::new(0, 0), 1).unwrap();
+        assert_eq!(area.chunks[&saved.coord].sample_height(500.0, 500.0).unwrap(), 42.0);
+        assert!(!area.chunks.contains_key(&corrupt));
+        assert!(!area.warnings.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
