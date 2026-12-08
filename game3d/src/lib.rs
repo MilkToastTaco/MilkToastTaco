@@ -98,6 +98,7 @@ pub mod world_terrain;
 struct SurveyingEscape<'w> {
     controller: ResMut<'w, SurveyingController>,
     adjustment: ResMut<'w, PlacedToolAdjustment>,
+    notifications: Option<ResMut<'w, crate::notifications::NotificationCenter>>,
     walkie_talkie: ResMut<'w, WalkieTalkieState>,
 }
 
@@ -123,11 +124,17 @@ fn quit_on_esc(
     if keys.just_pressed(KeyCode::Escape) {
         if surveying_escape.controller.open {
             surveying_escape.controller.close();
-            surveying_escape.adjustment.finish();
+            tool_placement::finish_adjustment_with_notification(
+                &mut surveying_escape.adjustment,
+                surveying_escape.notifications.as_deref_mut(),
+            );
             return;
         }
         if surveying_escape.adjustment.active {
-            surveying_escape.adjustment.finish();
+            tool_placement::finish_adjustment_with_notification(
+                &mut surveying_escape.adjustment,
+                surveying_escape.notifications.as_deref_mut(),
+            );
             return;
         }
         if placement.active {

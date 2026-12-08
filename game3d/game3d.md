@@ -182,7 +182,10 @@
   to rotate the alidade through 360 degrees, both in 0.25-degree steps.
   Scrolling adjusts rotation faster; hold `Shift` while scrolling for faster
   tilt. The on-screen gauges show both settings. `Enter` or `Esc` ends
-  adjustment and restores movement. While deployed, it is marked
+  adjustment and restores movement; closing the controller does the same. A
+  green notification confirms when the adjustment is complete. Successful
+  Shop checkouts also show a green notification after the items are added to
+  your inventory. While deployed, it is marked
   **Currently Placed** and cannot be used. Placed models are not saved yet, so
   loading a save returns them to inventory. To survey, choose **Activate Total
   Station**, select a pole within 500 metres and press **Activate Laser**. The

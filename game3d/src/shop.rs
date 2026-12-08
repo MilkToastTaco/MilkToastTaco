@@ -10,6 +10,7 @@ use crate::editor::EditorState;
 use crate::finance_menu::FinanceMenu;
 use crate::inventory::{InventoryMenu, ItemCatalog, PlayerInventory, RadialMenu};
 use crate::jobs::JobBoardMenu;
+use crate::notifications::{NotificationCenter, NotificationLevel};
 use crate::performance::PerformancePanel;
 use crate::radio::WalkieTalkieState;
 use crate::tool_placement::ToolPlacementState;
@@ -370,6 +371,7 @@ fn payment_account_label(account: &Account) -> String {
 fn shop_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<ShopMenu>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
     shop: Option<Res<ShopCatalog>>,
     items: Option<Res<ItemCatalog>>,
     mut wallet: Option<ResMut<Wallet>>,
@@ -608,6 +610,12 @@ fn shop_menu(
                     match result {
                         Ok(message) => {
                             status = Some(message);
+                            if let Some(notifications) = notifications.as_deref_mut() {
+                                notifications.notify_with_level(
+                                    NotificationLevel::Success,
+                                    "Cart purchased successfully; items added to your inventory.",
+                                );
+                            }
                             cart.clear();
                         }
                         Err(error) => status = Some(error),

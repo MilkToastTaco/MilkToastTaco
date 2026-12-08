@@ -115,6 +115,26 @@ impl PlacedToolAdjustment {
     }
 }
 
+/// Finish the active adjustment and confirm successful Total Station tuning.
+pub(crate) fn finish_adjustment_with_notification(
+    adjustment: &mut PlacedToolAdjustment,
+    notifications: Option<&mut NotificationCenter>,
+) {
+    let completed_total_station = matches!(
+        adjustment.mode.as_ref(),
+        Some(PlacedToolAdjustmentMode::TotalStation(_))
+    );
+    adjustment.finish();
+    if completed_total_station {
+        if let Some(notifications) = notifications {
+            notifications.notify_with_level(
+                NotificationLevel::Success,
+                "Total Station adjustment complete.",
+            );
+        }
+    }
+}
+
 #[derive(Component)]
 struct PlacementPreview;
 
@@ -704,11 +724,13 @@ fn scroll_steps(event: &MouseWheel) -> f32 {
     if steps.is_finite() { steps } else { 0.0 }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_total_station_head_adjustment(
     keys: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
     aim_target: Option<Res<StationAimTarget>>,
     mut adjustment: ResMut<PlacedToolAdjustment>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
     global_transforms: Query<&GlobalTransform>,
     mut transforms: Query<&mut Transform>,
     mut props: Query<&mut PlacedToolProp>,
@@ -720,6 +742,18 @@ fn update_total_station_head_adjustment(
         )
     {
         for _ in wheel.read() {}
+        return;
+    }
+    let wheel_steps = wheel.read().map(scroll_steps).sum::<f32>();
+    let aimed_at_adjusted_station = aim_target
+        .as_deref()
+        .and_then(|target| target.station)
+        .and_then(|station| adjustment.station_angles(station))
+        .is_some();
+    if (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter))
+        && !aimed_at_adjusted_station
+    {
+        finish_adjustment_with_notification(&mut adjustment, notifications.as_deref_mut());
         return;
     }
     let Some(PlacedToolAdjustmentMode::TotalStation(mut state)) = adjustment.mode.take() else {
@@ -748,19 +782,10 @@ fn update_total_station_head_adjustment(
     } else {
         0.0
     };
-    let wheel_steps = wheel.read().map(scroll_steps).sum::<f32>();
     if keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight) {
         tilt_delta += wheel_steps * HEAD_ANGLE_SCROLL_STEP_DEGREES;
     } else {
         rotation_delta += wheel_steps * FRAME_ROTATION_SCROLL_STEP_DEGREES;
-    }
-    if (keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter))
-        && !aim_target
-            .as_deref()
-            .is_some_and(|target| target.station == Some(state.prop))
-    {
-        adjustment.finish();
-        return;
     }
 
     let mut changed = tilt_delta != 0.0 || rotation_delta != 0.0;
@@ -1640,6 +1665,7 @@ mod tests {
         app.insert_resource(catalog)
             .init_resource::<PlacedToolAdjustment>()
             .init_resource::<StationAimTarget>()
+            .init_resource::<NotificationCenter>()
             .init_resource::<InventoryMenu>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_message::<PlacedToolAdjustmentSelected>()
@@ -1797,6 +1823,11 @@ mod tests {
             .press(KeyCode::Enter);
         app.update();
         assert!(!app.world().resource::<PlacedToolAdjustment>().active);
+        assert!(
+            app.world()
+                .resource::<NotificationCenter>()
+                .contains_message("Total Station adjustment complete.")
+        );
     }
 
     #[test]

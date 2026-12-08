@@ -356,6 +356,7 @@ fn total_station_controller(
     mut contexts: EguiContexts,
     mut controller: ResMut<SurveyingController>,
     mut adjustment: ResMut<PlacedToolAdjustment>,
+    mut notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
     catalog: Option<Res<ItemCatalog>>,
     placed_tools: Query<(Entity, &GlobalTransform, &PlacedToolProp)>,
     mut angle_requests: MessageWriter<TotalStationAnglesSet>,
@@ -516,7 +517,10 @@ fn total_station_controller(
     }
     if !window_open {
         controller.close();
-        adjustment.finish();
+        crate::tool_placement::finish_adjustment_with_notification(
+            &mut adjustment,
+            notifications.as_deref_mut(),
+        );
         crate::logging::note("surveying", "Total Station controller closed");
     }
 }
