@@ -158,14 +158,29 @@ struct StreamBatch {
     meshes: BTreeMap<ChunkCoord, Mesh>,
 }
 
+/// Tag async terrain results so work from before a reset cannot be applied.
+struct StreamTaskResult {
+    generation: u64,
+    result: Result<StreamBatch, String>,
+}
+
 #[derive(Resource)]
 struct WorldStream {
     generator: Option<GeneratedWorld>,
     active_center: ChunkCoord,
     active_radius: u32,
-    task: Option<Task<Result<StreamBatch, String>>>,
+    generation: u64,
+    active_generation: u64,
+    reset_notification_generation: Option<u64>,
+    task: Option<Task<StreamTaskResult>>,
     requested: Option<(ChunkCoord, u32)>,
     startup_error: Option<String>,
+}
+
+#[derive(Default, Resource)]
+pub(crate) struct WorldResetControl {
+    pub(crate) confirmation_open: bool,
+    pub(crate) requested: bool,
 }
 
 /// Identifies a terrain entity rendered from one persistent world chunk.
@@ -243,16 +258,20 @@ impl Plugin for WorldTerrainPlugin {
                 generator,
                 active_center: settings.center,
                 active_radius: radius,
+                generation: 0,
+                active_generation: 0,
+                reset_notification_generation: None,
                 task: None,
                 requested: None,
                 startup_error,
             })
-            .add_systems(Startup, (spawn_world_terrain, notify_world_startup_error))
-            .add_systems(Update, stream_world);
+            .init_resource::<WorldResetControl>()
+            .add_systems(Startup, (spawn_world_terrain, notify_world_startup_status))
+            .add_systems(Update, (process_world_reset, stream_world).chain());
     }
 }
 
-fn notify_world_startup_error(
+fn notify_world_startup_status(
     stream: Res<WorldStream>,
     settings: Res<WorldTerrainSettings>,
     neighborhood: Res<WorldChunkNeighborhood>,
@@ -269,6 +288,89 @@ fn notify_world_startup_error(
                 crate::notifications::NotificationLevel::Error,
                 "No terrain is available at the starting location. Check the game log.",
             );
+        } else if settings.enabled {
+            notifications.notify_with_level(
+                crate::notifications::NotificationLevel::Success,
+                "World loaded successfully.",
+            );
+        }
+    }
+}
+
+/// Replace the seed and clear saved chunks, restoring them if saving fails.
+fn regenerate_world(
+    settings: &WorldTerrainSettings,
+    generator: &GeneratedWorld,
+) -> Result<(GeneratedWorld, Option<String>), String> {
+    let store = WorldChunkStore::new(&settings.world_dir);
+    let backup = store.stage_chunks_for_reset()?;
+    let regenerated = match generator.reseed_and_save(&settings.world_dir) {
+        Ok(regenerated) => regenerated,
+        Err(error) => {
+            return match store.restore_staged_chunks(backup.as_deref()) {
+                Ok(()) => Err(error),
+                Err(restore_error) => Err(format!("{error}; {restore_error}")),
+            };
+        }
+    };
+    let cleanup_warning = store.discard_staged_chunks(backup.as_deref()).err();
+    Ok((regenerated, cleanup_warning))
+}
+
+fn process_world_reset(
+    settings: Res<WorldTerrainSettings>,
+    mut reset: ResMut<WorldResetControl>,
+    mut stream: ResMut<WorldStream>,
+    mut notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
+) {
+    if !reset.requested {
+        return;
+    }
+    reset.requested = false;
+    if !settings.enabled || !settings.procedural {
+        if let Some(notifications) = &mut notifications {
+            notifications.notify_with_level(
+                crate::notifications::NotificationLevel::Error,
+                "World regeneration is only available in the expandable world.",
+            );
+        }
+        return;
+    }
+    let Some(generator) = stream.generator.as_ref() else {
+        if let Some(notifications) = &mut notifications {
+            notifications.notify_with_level(
+                crate::notifications::NotificationLevel::Error,
+                "The world could not be regenerated because its definition is unavailable.",
+            );
+        }
+        return;
+    };
+    match regenerate_world(&settings, generator) {
+        Ok((generator, cleanup_warning)) => {
+            stream.generator = Some(generator);
+            // Invalidate any in-flight neighborhood built from the previous seed.
+            stream.generation = stream.generation.wrapping_add(1);
+            stream.requested = None;
+            stream.startup_error = None;
+            stream.reset_notification_generation = Some(stream.generation);
+            if let Some(error) = cleanup_warning {
+                crate::logging::warning("world", &error);
+                if let Some(notifications) = &mut notifications {
+                    notifications.notify_with_level(
+                        crate::notifications::NotificationLevel::Warning,
+                        "The new world is ready, but some old chunk data could not be cleaned up.",
+                    );
+                }
+            }
+        }
+        Err(error) => {
+            crate::logging::error("world", &format!("Could not regenerate the world: {error}"));
+            if let Some(notifications) = &mut notifications {
+                notifications.notify_with_level(
+                    crate::notifications::NotificationLevel::Error,
+                    format!("The world could not be regenerated: {error}"),
+                );
+            }
         }
     }
 }
@@ -410,60 +512,83 @@ fn stream_world(
     if let Some(task) = &mut stream.task {
         if let Some(result) = future::block_on(future::poll_once(task)) {
             stream.task = None;
-            match result {
-                Ok(batch) if batch.target == target && batch.radius == radius => {
-                    for warning in &batch.neighborhood.warnings {
-                        crate::logging::warning("world", warning);
+            if result.generation != stream.generation {
+                stream.requested = None;
+            } else {
+                match result.result {
+                    Ok(batch) if batch.target == target && batch.radius == radius => {
+                        for warning in &batch.neighborhood.warnings {
+                            crate::logging::warning("world", warning);
+                        }
+                        let center_loaded = batch.neighborhood.chunks.contains_key(&target);
+                        if !center_loaded {
+                            if let Some(notifications) = &mut notifications {
+                                notifications.notify_with_level(
+                                    crate::notifications::NotificationLevel::Error,
+                                    "Terrain at your location could not be loaded. Check the game log.",
+                                );
+                            }
+                        }
+                        let mut pending = batch.meshes;
+                        for (entity, chunk, mut handle) in &mut chunks {
+                            if let Some(mesh) = pending.remove(&chunk.coord) {
+                                *handle = Mesh3d(meshes.add(mesh));
+                            } else {
+                                commands.entity(entity).despawn();
+                            }
+                        }
+                        if !pending.is_empty() {
+                            let material = world_terrain_material(&asset_server, &mut materials);
+                            for (coord, mesh) in pending {
+                                let x = (coord.x as i64 - settings.center.x as i64) as f32
+                                    * CHUNK_SIZE_METRES as f32;
+                                let z = (coord.z as i64 - settings.center.z as i64) as f32
+                                    * CHUNK_SIZE_METRES as f32;
+                                commands.spawn((
+                                    WorldTerrainChunk { coord },
+                                    Mesh3d(meshes.add(mesh)),
+                                    MeshMaterial3d(material.clone()),
+                                    Transform::from_xyz(x, 0.0, z),
+                                ));
+                            }
+                        }
+                        *neighborhood = batch.neighborhood;
+                        stream.active_center = target;
+                        stream.active_radius = radius;
+                        stream.active_generation = result.generation;
+                        stream.requested = None;
+                        if stream.reset_notification_generation == Some(result.generation) {
+                            stream.reset_notification_generation = None;
+                            if center_loaded {
+                                if let Some(notifications) = &mut notifications {
+                                    notifications.notify_with_level(
+                                        crate::notifications::NotificationLevel::Success,
+                                        "Your world has been regenerated with a new seed.",
+                                    );
+                                }
+                            }
+                        }
                     }
-                    if !batch.neighborhood.chunks.contains_key(&target) {
+                    Ok(_) => {
+                        stream.requested = None;
+                    }
+                    Err(error) => {
+                        crate::logging::error(
+                            "world",
+                            &format!("Could not stream terrain: {error}"),
+                        );
                         if let Some(notifications) = &mut notifications {
                             notifications.notify_with_level(
                                 crate::notifications::NotificationLevel::Error,
-                                "Terrain at your location could not be loaded. Check the game log.",
+                                format!("Could not load nearby terrain: {error}"),
                             );
                         }
-                    }
-                    let mut pending = batch.meshes;
-                    for (entity, chunk, mut handle) in &mut chunks {
-                        if let Some(mesh) = pending.remove(&chunk.coord) {
-                            *handle = Mesh3d(meshes.add(mesh));
-                        } else {
-                            commands.entity(entity).despawn();
+                        if stream.reset_notification_generation == Some(result.generation) {
+                            stream.reset_notification_generation = None;
                         }
+                        // Avoid retrying a failed request every frame.
+                        stream.requested = Some((target, radius));
                     }
-                    if !pending.is_empty() {
-                        let material = world_terrain_material(&asset_server, &mut materials);
-                        for (coord, mesh) in pending {
-                            let x = (coord.x as i64 - settings.center.x as i64) as f32
-                                * CHUNK_SIZE_METRES as f32;
-                            let z = (coord.z as i64 - settings.center.z as i64) as f32
-                                * CHUNK_SIZE_METRES as f32;
-                            commands.spawn((
-                                WorldTerrainChunk { coord },
-                                Mesh3d(meshes.add(mesh)),
-                                MeshMaterial3d(material.clone()),
-                                Transform::from_xyz(x, 0.0, z),
-                            ));
-                        }
-                    }
-                    *neighborhood = batch.neighborhood;
-                    stream.active_center = target;
-                    stream.active_radius = radius;
-                    stream.requested = None;
-                }
-                Ok(_) => {
-                    stream.requested = None;
-                }
-                Err(error) => {
-                    crate::logging::error("world", &format!("Could not stream terrain: {error}"));
-                    if let Some(notifications) = &mut notifications {
-                        notifications.notify_with_level(
-                            crate::notifications::NotificationLevel::Error,
-                            format!("Could not load nearby terrain: {error}"),
-                        );
-                    }
-                    // Avoid retrying a failed request every frame.
-                    stream.requested = Some((target, radius));
                 }
             }
         }
@@ -472,14 +597,20 @@ fn stream_world(
         stream.requested = None;
     }
     if stream.task.is_none()
-        && (target != stream.active_center || radius != stream.active_radius)
+        && (target != stream.active_center
+            || radius != stream.active_radius
+            || stream.generation != stream.active_generation)
         && stream.requested != Some((target, radius))
     {
         let settings = settings.clone();
         let generator = stream.generator.clone();
+        let generation = stream.generation;
         stream.requested = Some((target, radius));
         stream.task = Some(AsyncComputeTaskPool::get().spawn(async move {
-            build_batch(&settings, generator.as_ref(), target, radius)
+            StreamTaskResult {
+                generation,
+                result: build_batch(&settings, generator.as_ref(), target, radius),
+            }
         }));
     }
 }
@@ -674,6 +805,7 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<Image>()
             .init_asset::<TerrainPbrMaterial>()
+            .init_resource::<crate::notifications::NotificationCenter>()
             .insert_resource(settings)
             .insert_resource(GameConfiguration::default())
             .init_resource::<Driving>()
@@ -681,6 +813,10 @@ mod tests {
         let player = app.world_mut().spawn((Player, Transform::default())).id();
         app.update();
         assert_eq!(app.world().resource::<WorldChunkNeighborhood>().chunks.len(), 9);
+        assert!(app
+            .world()
+            .resource::<crate::notifications::NotificationCenter>()
+            .contains_message("World loaded successfully."));
         app.world_mut().get_mut::<Transform>(player).unwrap().translation.x = 1_000.0;
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -707,6 +843,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(app.world().resource::<WorldChunkNeighborhood>().chunks.len(), 25);
+
+        let center = ChunkCoord::new(1, 0);
+        let old_heights = app.world().resource::<WorldChunkNeighborhood>().chunks[&center]
+            .heights
+            .clone();
+        app.world_mut()
+            .resource_mut::<WorldResetControl>()
+            .requested = true;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.update();
+            let stream = app.world().resource::<WorldStream>();
+            if stream.generation > 0 && stream.active_generation == stream.generation {
+                break;
+            }
+            assert!(Instant::now() < deadline, "world regeneration did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_ne!(
+            app.world().resource::<WorldChunkNeighborhood>().chunks[&center].heights,
+            old_heights
+        );
+        assert!(app
+            .world()
+            .resource::<crate::notifications::NotificationCenter>()
+            .contains_message("Your world has been regenerated with a new seed."));
         std::fs::remove_dir_all(root).unwrap();
     }
 

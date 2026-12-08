@@ -36,6 +36,12 @@ result is ready. Temporary collision walls protect the edges of loaded areas.
 The camera's far plane follows the selected radius. The setting is saved in
 `game3d_settings.xml`; `--world-radius=N` overrides it for that launch.
 
+The Terrain page also lets players regenerate the expandable world. After
+confirmation, the game chooses a new seed, removes saved terrain and objects
+for that world, and rebuilds the nearby terrain. Player and career saves are
+kept. A success notification appears once the replacement terrain is ready;
+world load failures and reset errors are shown as notifications too.
+
 The cubic `ChunkCoord3` address uses 1 km along X, Y and Z with floor
 semantics, but current terrain storage and streaming are still horizontal
 heightfields. Vertical chunks, caves, overhangs, full 3D independent

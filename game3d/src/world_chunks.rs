@@ -419,6 +419,74 @@ impl WorldChunkStore {
         write_chunk_files(&dir, chunk)
     }
 
+    /// Move saved chunks aside so a failed world-definition write can restore them.
+    pub(crate) fn stage_chunks_for_reset(&self) -> Result<Option<PathBuf>, String> {
+        let chunks = self.world_dir.join("chunks");
+        match fs::symlink_metadata(&chunks) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(format!("could not inspect {}: {error}", chunks.display()));
+            }
+        }
+
+        loop {
+            let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let backup = self
+                .world_dir
+                .join(format!(".chunks-reset-{}-{sequence}", std::process::id()));
+            match fs::rename(&chunks, &backup) {
+                Ok(()) => return Ok(Some(backup)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(format!("could not stage saved chunks for reset: {error}"));
+                }
+            }
+        }
+    }
+
+    /// Restore the staged chunks after a reset could not be committed.
+    pub(crate) fn restore_staged_chunks(&self, backup: Option<&Path>) -> Result<(), String> {
+        let Some(backup) = backup else {
+            return Ok(());
+        };
+        let chunks = self.world_dir.join("chunks");
+        fs::rename(backup, &chunks).map_err(|error| {
+            format!(
+                "could not restore saved chunks from {}: {error}",
+                backup.display()
+            )
+        })
+    }
+
+    /// Permanently remove the old chunks once the new seed has been saved.
+    pub(crate) fn discard_staged_chunks(&self, backup: Option<&Path>) -> Result<(), String> {
+        let Some(backup) = backup else {
+            return Ok(());
+        };
+        let metadata = match fs::symlink_metadata(backup) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "could not inspect staged chunks at {}: {error}",
+                    backup.display()
+                ));
+            }
+        };
+        let result = if metadata.file_type().is_dir() && !metadata.file_type().is_symlink() {
+            fs::remove_dir_all(backup)
+        } else {
+            fs::remove_file(backup)
+        };
+        result.map_err(|error| {
+            format!(
+                "could not remove staged chunks at {}: {error}",
+                backup.display()
+            )
+        })
+    }
+
     /// Load the square neighbourhood around `center`. Missing chunks are
     /// expected and skipped; corrupt files warn and do not block good chunks.
     /// All loaded chunks use the same resolution so shared borders have the
@@ -754,6 +822,26 @@ mod tests {
         assert!(store.chunk_dir(coord).join("terrain.bin").is_file());
         assert!(!store.chunk_dir(coord).join("density.bin").exists());
         assert!(store.chunk_dir(coord).join("objects.ron").is_file());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn staged_chunk_reset_can_restore_or_discard_saved_world_data() {
+        let root = test_world_dir();
+        let store = WorldChunkStore::new(&root);
+        let coord = ChunkCoord::new(0, 0);
+        let chunk = WorldChunk::blank(coord, 2).unwrap();
+        store.save_chunk(&chunk).unwrap();
+
+        let backup = store.stage_chunks_for_reset().unwrap().unwrap();
+        assert!(store.load_chunk(coord).unwrap().is_none());
+        store.restore_staged_chunks(Some(&backup)).unwrap();
+        assert_eq!(store.load_chunk(coord).unwrap(), Some(chunk.clone()));
+
+        let backup = store.stage_chunks_for_reset().unwrap().unwrap();
+        assert!(store.load_chunk(coord).unwrap().is_none());
+        store.discard_staged_chunks(Some(&backup)).unwrap();
+        assert!(!backup.exists());
         fs::remove_dir_all(root).unwrap();
     }
 

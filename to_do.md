@@ -109,7 +109,7 @@
 - [x] Revamp Inventory Menu and system. Added side-by-side player and nearby panels with drag transfers, a name/type search, category colours, and the 50 kg carry limit. Until physical pickups and storage props exist, the item catalogue acts as the simulated nearby source and a save-persisted nearby stash receives returned items (see `docs/game3d_inventory.md`).
 - [ ] Fix the '`dirt_particles` expected 48 but got 58' error.
 - [ ] "Generated, explored, and modified" state isn't tracked. Without it, we can't tell a pristine chunk from one the player touched, so we can't do things like "only save chunks that changed" or fog-of-war maps. A tiny per-chunk flag or manifest would cover it cheaply.
-
+- [ ] Fix bug when you set your police wanted level, and get in a vehicle, the police will go to where your player was last on foot (before you got into the vehicle) and they will arrest you, even though you are no longer there.
 
 
 

@@ -4,6 +4,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk};
 
@@ -202,6 +203,14 @@ impl GeneratedWorld {
         )
     }
 
+    /// Persist a new seed while preserving this world's generation settings.
+    pub(crate) fn reseed_and_save(&self, directory: &Path) -> Result<Self, String> {
+        let mut regenerated = self.clone();
+        regenerated.seed = fresh_seed(self.seed)?;
+        write_atomic(&directory.join("world.xml"), &regenerated.to_xml())?;
+        Ok(regenerated)
+    }
+
     pub(crate) fn generate(&self, coord: ChunkCoord) -> Result<WorldChunk, String> {
         let mut chunk = WorldChunk::blank(coord, self.resolution)?;
         let (origin_x, origin_z) = coord.world_origin_metres();
@@ -345,6 +354,25 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Mix the clock, process ID and previous seed to produce a distinct world seed.
+fn fresh_seed(previous: u32) -> Result<u32, String> {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("could not read the system clock: {error}"))?
+        .as_nanos();
+    let mut value = timestamp as u64 ^ (timestamp >> 64) as u64;
+    value ^= u64::from(previous).wrapping_mul(0x9e3779b97f4a7c15);
+    value ^= u64::from(std::process::id());
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
+    let seed = (value ^ (value >> 31)) as u32;
+    Ok(if seed == previous {
+        previous.wrapping_add(1)
+    } else {
+        seed
+    })
+}
+
 fn layered_noise(x: f64, z: f64, wavelength: f64, octaves: u32, seed: u32) -> f64 {
     let mut value = 0.0;
     let mut weight = 0.5;
@@ -435,6 +463,35 @@ mod tests {
         assert_eq!(migrated.resolution, 48);
         assert_eq!(migrated.height_scale, 1_800.0);
         assert_eq!(migrated.biome_wavelength, 12_000.0);
+    }
+
+    #[test]
+    fn reseeding_persists_a_new_seed_and_preserves_generation_settings() {
+        let directory = std::env::temp_dir().join(format!(
+            "mtt-world-reseed-{}-{}",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let original = GeneratedWorld::parse(INITIAL_DEFINITION).unwrap();
+        let regenerated = original.reseed_and_save(&directory).unwrap();
+        let saved = GeneratedWorld::open(&directory).unwrap();
+
+        assert_ne!(regenerated.seed, original.seed);
+        assert_eq!(saved.seed, regenerated.seed);
+        assert_eq!(regenerated.resolution, original.resolution);
+        assert_eq!(regenerated.height_scale, original.height_scale);
+        assert_eq!(
+            regenerated.continent_wavelength,
+            original.continent_wavelength
+        );
+        assert_eq!(
+            regenerated.mountain_wavelength,
+            original.mountain_wavelength
+        );
+        assert_eq!(regenerated.detail_wavelength, original.detail_wavelength);
+        assert_eq!(regenerated.biome_wavelength, original.biome_wavelength);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

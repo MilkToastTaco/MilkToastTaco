@@ -105,6 +105,13 @@ impl NotificationCenter {
         });
     }
 
+    #[cfg(test)]
+    pub(crate) fn contains_message(&self, message: &str) -> bool {
+        self.notifications
+            .iter()
+            .any(|notification| notification.message == message)
+    }
+
     fn set_default_duration(&mut self, duration: Duration) {
         self.default_duration = duration;
     }

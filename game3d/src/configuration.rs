@@ -157,8 +157,12 @@ fn configuration_menu(
     mut config: ResMut<GameConfiguration>,
     mut save_menu: ResMut<crate::save_system::SaveGameMenu>,
     world_settings: Option<Res<crate::world_terrain::WorldTerrainSettings>>,
+    world_reset: Option<ResMut<crate::world_terrain::WorldResetControl>>,
 ) {
     if !menu.open {
+        if let Some(mut reset) = world_reset {
+            reset.confirmation_open = false;
+        }
         return;
     }
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -166,6 +170,14 @@ fn configuration_menu(
     };
     let mut is_open = menu.open;
     let mut category = menu.category;
+    let can_regenerate_world = world_reset.is_some()
+        && world_settings
+            .as_ref()
+            .is_some_and(|settings| settings.enabled && settings.procedural);
+    let mut confirmation_open = world_reset
+        .as_ref()
+        .is_some_and(|reset| reset.confirmation_open);
+    let mut reset_requested = false;
     egui::Window::new("Configuration (F3)")
         .id("mtt_game3d_configuration".into())
         .default_pos([24.0, 60.0])
@@ -241,6 +253,22 @@ fn configuration_menu(
                         if world_settings.as_ref().is_some_and(|settings| settings.radius_override) {
                             ui.weak("The command-line world radius overrides this setting for this session.");
                         }
+                        ui.separator();
+                        ui.heading("Expandable World");
+                        if ui
+                            .add_enabled(
+                                can_regenerate_world,
+                                egui::Button::new("Regenerate world..."),
+                            )
+                            .clicked()
+                        {
+                            confirmation_open = true;
+                        }
+                        if can_regenerate_world {
+                            ui.weak("Create a new world with a different terrain seed.");
+                        } else {
+                            ui.weak("World regeneration is available in the expandable world.");
+                        }
                     }
                     ConfigurationCategory::SaveGames => save_menu.draw(ui),
                     ConfigurationCategory::Hud => {
@@ -278,8 +306,47 @@ fn configuration_menu(
                 });
             });
         });
+    if is_open && confirmation_open {
+        let mut confirmation_is_open = true;
+        let mut confirm_reset = false;
+        let mut cancel_reset = false;
+        egui::Window::new("Regenerate expandable world?")
+            .id("mtt_game3d_world_reset_confirmation".into())
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut confirmation_is_open)
+            .show(ctx, |ui| {
+                ui.label("This creates a new terrain seed and removes saved terrain and objects for this world.");
+                ui.label("Your player and career saves will be kept.");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Regenerate world").clicked() {
+                        confirm_reset = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel_reset = true;
+                    }
+                });
+            });
+        if confirm_reset {
+            reset_requested = true;
+            confirmation_is_open = false;
+        }
+        if cancel_reset {
+            confirmation_is_open = false;
+        }
+        confirmation_open = confirmation_is_open;
+    } else {
+        confirmation_open = false;
+    }
     menu.open = is_open;
     menu.category = category;
+    if let Some(mut reset) = world_reset {
+        reset.confirmation_open = confirmation_open;
+        if reset_requested {
+            reset.requested = true;
+        }
+    }
 }
 
 fn persist_configuration(
