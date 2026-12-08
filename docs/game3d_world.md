@@ -3,16 +3,26 @@
 The default 3D game starts in a procedural world. Its versioned definition
 is copied from `data/world3d.xml` into the user's
 `MilkToastTaco/maps/default/world.xml` when first created. On Windows this is
-under `%APPDATA%`. The saved seed, resolution, amplitude and wavelength are
-used on later launches; changing the shipped defaults does not change an
-existing world. Unsupported or invalid definitions produce an error instead
-of silently generating a different world. Version 1's generation algorithm
-must remain stable; future algorithm changes need a new version and migration
-policy.
+under `%APPDATA%`. Version 3 creates broad plains, eroded valleys and
+seed-shaped mountain ranges, with smaller-scale surface detail. Its
+continent, mountain, detail and biome wavelengths are stored with the seed
+and resolution. Temperature varies by latitude and elevation; seeded
+moisture shapes nearby transitions between cold, forest and plains ground
+cover. Steep slopes and high elevations expose rock, with snow blending over
+cold high peaks.
 
-Terrain is a deterministic heightfield sampled in global metre coordinates.
-The same seed and coordinates regenerate the same heights, including shared
-chunk edges. Existing stored `chunks/<x>_<z>/terrain.bin` and `objects.ron`
+Existing version 1 and 2 definitions are upgraded when opened. Their seed
+and resolution are preserved, and version 3's defaults are used for the
+rebalanced landforms and biome scale; stored terrain chunks still take
+precedence and are never replaced by generated terrain. Future algorithm
+changes need a new version and an explicit migration policy. Unsupported or
+invalid definitions produce an error instead of silently generating a
+different world.
+
+Terrain and climate are deterministic heightfields sampled in global metre
+coordinates. The same seed and coordinates regenerate the same heights and
+ground-cover weights, including shared chunk edges. Existing stored
+`chunks/<x>_<z>/terrain.bin` and `objects.ron`
 take precedence; corrupt chunks are skipped with a warning and are never
 replaced with generated terrain. Missing chunks are generated in memory,
 not written to disk. Conflicting saved edges are reconciled in memory only.

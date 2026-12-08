@@ -77,7 +77,11 @@
   continuous edge normals. World mode leaves the existing map/editor data untouched
   and disables the map-local sculpt editor. The default world streams
   terrain around the player or occupied vehicle; see `docs/game3d_world.md`.
-  Editing persistent world chunks remains future work.
+  The generated landscape has broad plains, valleys and seed-shaped mountain
+  ranges; latitude, elevation and moisture blend cold, forest and plains
+  ground textures, exposed stone and snowy peaks. Existing version 1 and 2
+  world definitions keep their seed and resolution when upgraded. Editing
+  persistent world chunks remains future work.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,

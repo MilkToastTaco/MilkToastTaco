@@ -38,6 +38,15 @@ pub(crate) struct TerrainMaterialExtension {
     #[texture(106)]
     #[sampler(107)]
     rock: Handle<Image>,
+    #[texture(108)]
+    #[sampler(109)]
+    snow: Handle<Image>,
+    #[texture(110)]
+    #[sampler(111)]
+    cold_grass: Handle<Image>,
+    #[texture(112)]
+    #[sampler(113)]
+    forest_grass: Handle<Image>,
 }
 
 impl MaterialExtension for TerrainMaterialExtension {
@@ -76,11 +85,26 @@ pub fn rebuild_density_chunk_mesh(
     Ok(())
 }
 
-// Shared by map terrain and persistent world chunks so both blend the same
-// repeating surface textures with a consistent material.
+// Authored maps keep their original rock texture; persistent-world terrain
+// selects the mountain stone texture while sharing the same shader setup.
 pub(crate) fn terrain_material(
     asset_server: &AssetServer,
     materials: &mut Assets<TerrainPbrMaterial>,
+) -> Handle<TerrainPbrMaterial> {
+    terrain_material_with_rock(asset_server, materials, false)
+}
+
+pub(crate) fn world_terrain_material(
+    asset_server: &AssetServer,
+    materials: &mut Assets<TerrainPbrMaterial>,
+) -> Handle<TerrainPbrMaterial> {
+    terrain_material_with_rock(asset_server, materials, true)
+}
+
+fn terrain_material_with_rock(
+    asset_server: &AssetServer,
+    materials: &mut Assets<TerrainPbrMaterial>,
+    world_rock: bool,
 ) -> Handle<TerrainPbrMaterial> {
     let repeating_texture = |path| {
         asset_server
@@ -103,7 +127,14 @@ pub(crate) fn terrain_material(
             sand: repeating_texture("3D/textures/Dirt/Dirt_18-512x512.png"),
             dirt: repeating_texture("3D/textures/Dirt/Dirt_01-512x512.png"),
             grass: repeating_texture("3D/textures/Grass/Grass_10-512x512.png"),
-            rock: repeating_texture("3D/textures/Stone/Stone_01-512x512.png"),
+            rock: repeating_texture(if world_rock {
+                "3D/textures/Stone/Stone_09-512x512.png"
+            } else {
+                "3D/textures/Stone/Stone_01-512x512.png"
+            }),
+            snow: repeating_texture("3D/textures/Elements/Elements_16-512x512.png"),
+            cold_grass: repeating_texture("3D/textures/Grass/Grass_01-512x512.png"),
+            forest_grass: repeating_texture("3D/textures/Grass/Grass_12-512x512.png"),
         },
     })
 }

@@ -5,6 +5,7 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
 use super::{TerrainConfig, MAX_RESOLUTION, MIN_RESOLUTION};
+use crate::generated_world::GeneratedWorld;
 use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
 
 pub(crate) const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
@@ -81,8 +82,8 @@ pub fn chunk_origin(config: &TerrainConfig, coord: IVec2) -> Vec2 {
 /// `resolution` quads per side (clamped to [`MIN_RESOLUTION`]
 /// ..=[`MAX_RESOLUTION`] so a wild config can't allocate the moon).
 /// Vertex colour channels carry sand/dirt/grass/rock blend weights; planar
-/// UVs use world-space coordinates so texture detail remains consistent
-/// across chunk boundaries. Kept for tests and previews; gameplay tiles
+/// UVs use world-space coordinates and UV1 carries neutral climate, keeping
+/// authored-map textures unchanged. Gameplay tiles
 /// [`build_chunk_mesh`] instead.
 pub fn build_terrain_mesh(config: &TerrainConfig, source: &dyn HeightSource) -> Mesh {
     build_grid(
@@ -113,10 +114,20 @@ pub fn build_chunk_mesh(config: &TerrainConfig, source: &dyn HeightSource, coord
 /// The returned mesh is centred on the chunk midpoint (local x/z from
 /// -500..=500 m). Loaded neighbours provide the outside samples used for
 /// central-difference normals, so both sides of a shared edge shade alike.
+/// Its colour weights distinguish low ground, grass and exposed rock.
 pub fn build_world_chunk_mesh(
     chunk: &WorldChunk,
     chunks: &std::collections::BTreeMap<ChunkCoord, WorldChunk>,
     height_range: (f32, f32),
+) -> Result<Mesh, String> {
+    build_world_chunk_mesh_with_climate(chunk, chunks, height_range, None)
+}
+
+pub(crate) fn build_world_chunk_mesh_with_climate(
+    chunk: &WorldChunk,
+    chunks: &std::collections::BTreeMap<ChunkCoord, WorldChunk>,
+    height_range: (f32, f32),
+    climate: Option<&GeneratedWorld>,
 ) -> Result<Mesh, String> {
     chunk.validate()?;
     let resolution = chunk.resolution.min(MAX_WORLD_MESH_RESOLUTION) as usize;
@@ -157,6 +168,7 @@ pub fn build_world_chunk_mesh(
     let mut positions = Vec::with_capacity(side * side);
     let mut normals = Vec::with_capacity(side * side);
     let mut uvs = Vec::with_capacity(side * side);
+    let mut climate_uvs = Vec::with_capacity(side * side);
     let mut colors = Vec::with_capacity(side * side);
     let (min_height, max_height) = height_range;
     let height_span = (max_height - min_height).max(f32::EPSILON);
@@ -218,6 +230,8 @@ pub fn build_world_chunk_mesh(
             )
             .normalize();
             let h01 = ((height - min_height) / height_span).clamp(0.0, 1.0);
+            let world_x = chunk.coord.x as f64 * CHUNK_SIZE_METRES + local_x;
+            let world_z = chunk.coord.z as f64 * CHUNK_SIZE_METRES + local_z;
             positions.push([
                 ix as f32 * spacing - CHUNK_SIZE_METRES as f32 * 0.5,
                 height,
@@ -228,11 +242,32 @@ pub fn build_world_chunk_mesh(
                 local_x as f32 * TERRAIN_TEXTURE_SCALE,
                 local_z as f32 * TERRAIN_TEXTURE_SCALE,
             ]);
-            colors.push(surface_weights(h01));
+            climate_uvs.push(climate.map_or([1.0, 0.0], |world| {
+                world.climate(world_x, world_z, f64::from(height))
+            }));
+            colors.push(world_surface_weights(h01, normal.y));
         }
     }
 
-    Ok(build_grid_mesh(positions, normals, uvs, colors, resolution))
+    Ok(build_grid_mesh(
+        positions,
+        normals,
+        uvs,
+        climate_uvs,
+        colors,
+        resolution,
+    ))
+}
+
+fn world_surface_weights(height: f32, normal_y: f32) -> [f32; 4] {
+    let h = height.clamp(0.0, 1.0);
+    let slope = 1.0 - normal_y.clamp(0.0, 1.0);
+    let rock = smooth_blend((h - 0.58) / 0.24).max(smooth_blend((slope - 0.08) / 0.28));
+    let sand = smooth_blend((0.055 - h) / 0.04) * (1.0 - rock);
+    let remaining = (1.0 - rock - sand).max(0.0);
+    let dirt = 0.18 * remaining;
+    let grass = remaining - dirt;
+    [sand, dirt, grass, rock]
 }
 
 // Shared grid builder: `origin` is the tile's min corner, `size` its
@@ -320,13 +355,21 @@ fn build_grid(
         }
     }
 
-    build_grid_mesh(positions, normals, uvs, colors, res)
+    build_grid_mesh(
+        positions,
+        normals,
+        uvs,
+        vec![[1.0, 0.0]; n * n],
+        colors,
+        res,
+    )
 }
 
 fn build_grid_mesh(
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    climate_uvs: Vec<[f32; 2]>,
     colors: Vec<[f32; 4]>,
     resolution: usize,
 ) -> Mesh {
@@ -338,6 +381,7 @@ fn build_grid_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, climate_uvs);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     mesh.insert_indices(grid_indices(resolution, side));
     mesh
@@ -404,6 +448,7 @@ mod tests {
             attr_row4(&mesh, Mesh::ATTRIBUTE_COLOR, 0),
             surface_weights(0.2)
         );
+        assert_eq!(attr_row2(&mesh, Mesh::ATTRIBUTE_UV_1, 0), [1.0, 0.0]);
         // Every index points at a real vertex.
         for i in idx.iter() {
             assert!(i < 25, "index {} out of range", i);
@@ -663,6 +708,45 @@ mod tests {
             let west_uv = attr_row2(&west_mesh, Mesh::ATTRIBUTE_UV_0, west_edge);
             let east_uv = attr_row2(&east_mesh, Mesh::ATTRIBUTE_UV_0, east_edge);
             assert_eq!(west_uv[0] - east_uv[0], 350.0);
+        }
+    }
+
+    #[test]
+    fn persistent_chunk_climate_and_surface_weights_are_smooth_and_bounded() {
+        use crate::generated_world::GeneratedWorld;
+        use crate::world_chunks::{ChunkCoord, WorldChunk};
+        use std::collections::BTreeMap;
+
+        let world = GeneratedWorld::parse(include_str!("../../../data/world3d.xml")).unwrap();
+        let west_coord = ChunkCoord::new(4, -2);
+        let east_coord = ChunkCoord::new(5, -2);
+        let west = WorldChunk::blank(west_coord, 2).unwrap();
+        let east = WorldChunk::blank(east_coord, 2).unwrap();
+        let chunks = BTreeMap::from([(west_coord, west.clone()), (east_coord, east.clone())]);
+        let west_mesh =
+            build_world_chunk_mesh_with_climate(&west, &chunks, world.height_range(), Some(&world))
+                .unwrap();
+        let east_mesh =
+            build_world_chunk_mesh_with_climate(&east, &chunks, world.height_range(), Some(&world))
+                .unwrap();
+        let side = west.resolution as usize + 1;
+        for row in 0..side {
+            let west_edge = row * side + side - 1;
+            let east_edge = row * side;
+            assert_eq!(
+                attr_row2(&west_mesh, Mesh::ATTRIBUTE_UV_1, west_edge),
+                attr_row2(&east_mesh, Mesh::ATTRIBUTE_UV_1, east_edge)
+            );
+        }
+
+        let plains = world_surface_weights(0.25, 1.0);
+        assert!(plains[2] > plains[3]);
+        let summit = world_surface_weights(0.95, 1.0);
+        assert!(summit[3] > 0.9);
+        for height in (0..=100).map(|step| step as f32 / 100.0) {
+            let weights = world_surface_weights(height, 0.85);
+            assert!((weights.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+            assert!(weights.iter().all(|weight| (0.0..=1.0).contains(weight)));
         }
     }
 

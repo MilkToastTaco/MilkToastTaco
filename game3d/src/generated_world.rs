@@ -1,20 +1,27 @@
-//! Deterministic baseline terrain for the experimental expandable world.
+//! Deterministic terrain and climate for the expandable world.
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk};
+
+const DEFAULT_DEFINITION: &str = include_str!("../../data/world3d.xml");
+static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
-const INITIAL_DEFINITION: &str = include_str!("../../data/world3d.xml");
+const INITIAL_DEFINITION: &str = DEFAULT_DEFINITION;
 
 #[derive(Clone, Debug)]
 pub(crate) struct GeneratedWorld {
     seed: u32,
     resolution: u32,
     height_scale: f64,
-    wavelength: f64,
+    continent_wavelength: f64,
+    mountain_wavelength: f64,
+    detail_wavelength: f64,
+    biome_wavelength: f64,
 }
 
 impl GeneratedWorld {
@@ -29,8 +36,17 @@ impl GeneratedWorld {
         let path = directory.join("world.xml");
         match fs::read_to_string(&path) {
             Ok(xml) => {
-                return Self::parse(&xml)
-                    .map_err(|error| format!("invalid {}: {error}", path.display()))
+                let world = Self::parse(&xml)
+                    .map_err(|error| format!("invalid {}: {error}", path.display()))?;
+                let document = roxmltree::Document::parse(&xml)
+                    .map_err(|error| format!("invalid {}: {error}", path.display()))?;
+                if matches!(
+                    document.root_element().attribute("version"),
+                    Some("1" | "2")
+                ) {
+                    write_atomic(&path, &world.to_xml())?;
+                }
+                return Ok(world);
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(format!("could not read {}: {error}", path.display())),
@@ -64,31 +80,101 @@ impl GeneratedWorld {
         Self::parse(&xml).map_err(|error| format!("invalid {}: {error}", path.display()))
     }
 
-    fn parse(xml: &str) -> Result<Self, String> {
+    pub(crate) fn parse(xml: &str) -> Result<Self, String> {
         let doc = roxmltree::Document::parse(xml).map_err(|error| error.to_string())?;
         let root = doc.root_element();
-        if !root.has_tag_name("world") || root.attribute("version") != Some("1") {
+        if !root.has_tag_name("world") {
             return Err("unsupported world definition or generation version".into());
         }
         let number = |name| {
             root.attribute(name)
                 .ok_or_else(|| format!("missing {name}"))
         };
+        let version = number("version")?;
         let seed = number("seed")?.parse().map_err(|_| "invalid seed")?;
         let resolution: u32 = number("resolution")?
             .parse()
             .map_err(|_| "invalid resolution")?;
+        if !(1..=128).contains(&resolution) {
+            return Err("world generation parameters are out of range".into());
+        }
+        if version == "1" {
+            let old_height_scale: f64 = number("height_scale")?
+                .parse()
+                .map_err(|_| "invalid height_scale")?;
+            let old_wavelength: f64 = number("wavelength")?
+                .parse()
+                .map_err(|_| "invalid wavelength")?;
+            if !old_height_scale.is_finite()
+                || !(0.0..=1_000.0).contains(&old_height_scale)
+                || !old_wavelength.is_finite()
+                || !(100.0..=1_000_000.0).contains(&old_wavelength)
+            {
+                return Err("world generation parameters are out of range".into());
+            }
+            let mut defaults = Self::parse(DEFAULT_DEFINITION)?;
+            defaults.seed = seed;
+            defaults.resolution = resolution;
+            return Ok(defaults);
+        }
+        if version == "2" {
+            let old_height_scale: f64 = number("height_scale")?
+                .parse()
+                .map_err(|_| "invalid height_scale")?;
+            let old_continent_wavelength: f64 = number("continent_wavelength")?
+                .parse()
+                .map_err(|_| "invalid continent_wavelength")?;
+            let old_mountain_wavelength: f64 = number("mountain_wavelength")?
+                .parse()
+                .map_err(|_| "invalid mountain_wavelength")?;
+            let old_detail_wavelength: f64 = number("detail_wavelength")?
+                .parse()
+                .map_err(|_| "invalid detail_wavelength")?;
+            if !old_height_scale.is_finite()
+                || !(500.0..=5_000.0).contains(&old_height_scale)
+                || !old_continent_wavelength.is_finite()
+                || !(20_000.0..=500_000.0).contains(&old_continent_wavelength)
+                || !old_mountain_wavelength.is_finite()
+                || !(5_000.0..=80_000.0).contains(&old_mountain_wavelength)
+                || !old_detail_wavelength.is_finite()
+                || !(500.0..=10_000.0).contains(&old_detail_wavelength)
+            {
+                return Err("world generation parameters are out of range".into());
+            }
+            let mut defaults = Self::parse(DEFAULT_DEFINITION)?;
+            defaults.seed = seed;
+            defaults.resolution = resolution;
+            return Ok(defaults);
+        }
+        if version != "3" {
+            return Err("unsupported world definition or generation version".into());
+        }
+
         let height_scale: f64 = number("height_scale")?
             .parse()
             .map_err(|_| "invalid height_scale")?;
-        let wavelength: f64 = number("wavelength")?
+        let continent_wavelength: f64 = number("continent_wavelength")?
             .parse()
-            .map_err(|_| "invalid wavelength")?;
-        if !(1..=128).contains(&resolution)
-            || !height_scale.is_finite()
-            || !(0.0..=1000.0).contains(&height_scale)
-            || !wavelength.is_finite()
-            || !(100.0..=1_000_000.0).contains(&wavelength)
+            .map_err(|_| "invalid continent_wavelength")?;
+        let mountain_wavelength: f64 = number("mountain_wavelength")?
+            .parse()
+            .map_err(|_| "invalid mountain_wavelength")?;
+        let detail_wavelength: f64 = number("detail_wavelength")?
+            .parse()
+            .map_err(|_| "invalid detail_wavelength")?;
+        let biome_wavelength: f64 = number("biome_wavelength")?
+            .parse()
+            .map_err(|_| "invalid biome_wavelength")?;
+        if !height_scale.is_finite()
+            || !(500.0..=5_000.0).contains(&height_scale)
+            || !continent_wavelength.is_finite()
+            || !(20_000.0..=500_000.0).contains(&continent_wavelength)
+            || !mountain_wavelength.is_finite()
+            || !(5_000.0..=80_000.0).contains(&mountain_wavelength)
+            || !detail_wavelength.is_finite()
+            || !(500.0..=10_000.0).contains(&detail_wavelength)
+            || !biome_wavelength.is_finite()
+            || !(4_000.0..=100_000.0).contains(&biome_wavelength)
         {
             return Err("world generation parameters are out of range".into());
         }
@@ -96,8 +182,24 @@ impl GeneratedWorld {
             seed,
             resolution,
             height_scale,
-            wavelength,
+            continent_wavelength,
+            mountain_wavelength,
+            detail_wavelength,
+            biome_wavelength,
         })
+    }
+
+    fn to_xml(&self) -> String {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<world version=\"3\" seed=\"{}\" resolution=\"{}\" height_scale=\"{}\" continent_wavelength=\"{}\" mountain_wavelength=\"{}\" detail_wavelength=\"{}\" biome_wavelength=\"{}\" />\n",
+            self.seed,
+            self.resolution,
+            self.height_scale,
+            self.continent_wavelength,
+            self.mountain_wavelength,
+            self.detail_wavelength,
+            self.biome_wavelength
+        )
     }
 
     pub(crate) fn generate(&self, coord: ChunkCoord) -> Result<WorldChunk, String> {
@@ -114,22 +216,159 @@ impl GeneratedWorld {
         Ok(chunk)
     }
 
-    fn height(&self, x: f64, z: f64) -> f64 {
-        let mut height = 0.0;
-        let mut weight = 0.5;
-        let mut sum = 0.0;
-        for octave in 0..4 {
-            let frequency = (1_u32 << octave) as f64 / self.wavelength;
-            height += value_noise(
-                x * frequency,
-                z * frequency,
-                self.seed.wrapping_add(octave * 101),
-            ) * weight;
-            sum += weight;
-            weight *= 0.5;
-        }
-        height / sum * self.height_scale
+    pub(crate) fn climate(&self, x: f64, z: f64, height: f64) -> [f32; 2] {
+        let latitude_cooling = (z.abs() / 5_500_000.0 * 0.45).clamp(0.0, 0.7);
+        let temperature = (0.82 - latitude_cooling - height / 3_000.0).clamp(0.0, 1.0);
+        let local_moisture = value_noise(
+            x / self.biome_wavelength + 0.37,
+            z / self.biome_wavelength + 0.61,
+            self.seed.wrapping_add(811),
+        );
+        let regional_moisture = value_noise(
+            x / (self.biome_wavelength * 4.0) + 0.23,
+            z / (self.biome_wavelength * 4.0) + 0.77,
+            self.seed.wrapping_add(919),
+        );
+        let moisture = (local_moisture * 0.62 + regional_moisture * 0.38).clamp(0.0, 1.0);
+        [temperature as f32, moisture as f32]
     }
+
+    fn height(&self, x: f64, z: f64) -> f64 {
+        let continent = layered_noise(
+            x,
+            z,
+            self.continent_wavelength,
+            3,
+            self.seed.wrapping_add(17),
+        );
+        let region = smoothstep(0.48, 0.68, continent);
+        let detail = layered_noise(x, z, self.detail_wavelength, 3, self.seed.wrapping_add(211));
+
+        let warp_x = (value_noise(
+            x / (self.continent_wavelength * 0.7),
+            z / (self.continent_wavelength * 0.7),
+            self.seed.wrapping_add(313),
+        ) - 0.5)
+            * self.mountain_wavelength
+            * 2.0;
+        let warp_z = (value_noise(
+            x / (self.continent_wavelength * 0.7),
+            z / (self.continent_wavelength * 0.7),
+            self.seed.wrapping_add(419),
+        ) - 0.5)
+            * self.mountain_wavelength
+            * 2.0;
+        let angle = f64::from(self.seed % 10_000) / 10_000.0 * std::f64::consts::TAU;
+        let (sin, cos) = angle.sin_cos();
+        let warped_x = x + warp_x;
+        let warped_z = z + warp_z;
+        let range_x = warped_x * cos + warped_z * sin;
+        let range_z = -warped_x * sin + warped_z * cos;
+        let primary_ridge = ridged_noise(
+            range_x / (self.mountain_wavelength * 4.0),
+            range_z / self.mountain_wavelength,
+            self.seed.wrapping_add(521),
+        );
+        let cross_ridge = ridged_noise(
+            (x + z) / (self.mountain_wavelength * 3.0),
+            (z - x) / (self.mountain_wavelength * 1.4),
+            self.seed.wrapping_add(631),
+        );
+        let ridge = (primary_ridge * 0.8 + cross_ridge * 0.2).powf(1.6);
+        let mountains = region * ridge * self.height_scale * 0.82;
+
+        let valley_noise = value_noise(
+            x / (self.continent_wavelength * 0.42),
+            z / (self.continent_wavelength * 0.42),
+            self.seed.wrapping_add(743),
+        );
+        let valley = 1.0 - smoothstep(0.015, 0.11, (valley_noise - 0.5).abs());
+        let valley_cut = valley * (18.0 + mountains * 0.075);
+        let plains =
+            30.0 + continent * self.height_scale * 0.08 + detail * self.height_scale * 0.02;
+
+        (plains + mountains - valley_cut).clamp(0.0, self.height_scale)
+    }
+}
+
+fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
+    let mut temporary_path;
+    let mut file;
+    loop {
+        let sequence = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        temporary_path = path.with_extension(format!("xml.tmp-{}-{sequence}", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary_path)
+        {
+            Ok(created) => {
+                file = created;
+                break;
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "could not create {}: {error}",
+                    temporary_path.display()
+                ));
+            }
+        }
+    }
+    if let Err(error) = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        drop(file);
+        let cleanup = fs::remove_file(&temporary_path);
+        return match cleanup {
+            Ok(()) => Err(format!("could not write {}: {error}", path.display())),
+            Err(cleanup) => Err(format!(
+                "could not write {}: {error}; could not remove temporary file {}: {cleanup}",
+                path.display(),
+                temporary_path.display()
+            )),
+        };
+    }
+    drop(file);
+    if let Err(error) = fs::rename(&temporary_path, path) {
+        let cleanup = fs::remove_file(&temporary_path);
+        return match cleanup {
+            Ok(()) => Err(format!("could not replace {}: {error}", path.display())),
+            Err(cleanup) => Err(format!(
+                "could not replace {}: {error}; could not remove temporary file {}: {cleanup}",
+                path.display(),
+                temporary_path.display()
+            )),
+        };
+    }
+    Ok(())
+}
+
+fn layered_noise(x: f64, z: f64, wavelength: f64, octaves: u32, seed: u32) -> f64 {
+    let mut value = 0.0;
+    let mut weight = 0.5;
+    let mut total_weight = 0.0;
+    for octave in 0..octaves {
+        let frequency = (1_u32 << octave) as f64 / wavelength;
+        value += value_noise(
+            x * frequency,
+            z * frequency,
+            seed.wrapping_add(octave * 101),
+        ) * weight;
+        total_weight += weight;
+        weight *= 0.5;
+    }
+    value / total_weight
+}
+
+fn ridged_noise(x: f64, z: f64, seed: u32) -> f64 {
+    1.0 - (2.0 * value_noise(x, z, seed) - 1.0).abs()
+}
+
+fn smoothstep(low: f64, high: f64, value: f64) -> f64 {
+    let t = ((value - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn value_noise(x: f64, z: f64, seed: u32) -> f64 {
@@ -176,15 +415,47 @@ mod tests {
     }
 
     #[test]
+    fn migrates_version_one_without_changing_seed_or_resolution() {
+        let old = r#"<world version="1" seed="42" resolution="32" height_scale="120" wavelength="4000" />"#;
+        let migrated = GeneratedWorld::parse(old).unwrap();
+        assert_eq!(migrated.seed, 42);
+        assert_eq!(migrated.resolution, 32);
+        assert_eq!(migrated.height_scale, 1_800.0);
+        assert_eq!(
+            GeneratedWorld::parse(&migrated.to_xml()).unwrap().seed,
+            migrated.seed
+        );
+    }
+
+    #[test]
+    fn migrates_version_two_without_changing_seed_or_resolution() {
+        let old = r#"<world version="2" seed="57" resolution="48" height_scale="2200" continent_wavelength="120000" mountain_wavelength="18000" detail_wavelength="2500" />"#;
+        let migrated = GeneratedWorld::parse(old).unwrap();
+        assert_eq!(migrated.seed, 57);
+        assert_eq!(migrated.resolution, 48);
+        assert_eq!(migrated.height_scale, 1_800.0);
+        assert_eq!(migrated.biome_wavelength, 12_000.0);
+    }
+
+    #[test]
     fn rejects_unknown_generation_versions_and_invalid_values() {
-        assert!(GeneratedWorld::parse(
-            &INITIAL_DEFINITION.replace("version=\"1\"", "version=\"2\"")
-        )
-        .is_err());
-        assert!(GeneratedWorld::parse(
-            &INITIAL_DEFINITION.replace("resolution=\"64\"", "resolution=\"0\"")
-        )
-        .is_err());
+        assert!(
+            GeneratedWorld::parse(&INITIAL_DEFINITION.replace("version=\"3\"", "version=\"4\""))
+                .is_err()
+        );
+        assert!(
+            GeneratedWorld::parse(
+                &INITIAL_DEFINITION.replace("resolution=\"64\"", "resolution=\"0\"")
+            )
+            .is_err()
+        );
+        assert!(
+            GeneratedWorld::parse(
+                &INITIAL_DEFINITION
+                    .replace("mountain_wavelength=\"10000\"", "mountain_wavelength=\"1\"")
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -198,5 +469,88 @@ mod tests {
             original.generate(coord).unwrap().heights,
             other.generate(coord).unwrap().heights
         );
+    }
+
+    #[test]
+    fn version_three_has_regional_relief_and_climate_transitions() {
+        let world = GeneratedWorld::parse(INITIAL_DEFINITION).unwrap();
+        let mut heights = Vec::new();
+        for z in -12..=12 {
+            for x in -12..=12 {
+                heights.push(world.height(f64::from(x) * 4_000.0, f64::from(z) * 4_000.0));
+            }
+        }
+        let minimum = heights.iter().copied().fold(f64::INFINITY, f64::min);
+        let maximum = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(maximum - minimum > 300.0);
+        assert!(minimum < 400.0);
+        assert!(maximum > 800.0, "observed maximum: {maximum}");
+        let mut nearby_heights = Vec::new();
+        for z in -4..=4 {
+            for x in -4..=4 {
+                nearby_heights.push(world.height(f64::from(x) * 1_000.0, f64::from(z) * 1_000.0));
+            }
+        }
+        let nearby_minimum = nearby_heights.iter().copied().fold(f64::INFINITY, f64::min);
+        let nearby_maximum = nearby_heights
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            nearby_maximum - nearby_minimum > 50.0,
+            "nearby relief was only {} m",
+            nearby_maximum - nearby_minimum
+        );
+
+        let warm = world.climate(0.0, 0.0, 100.0);
+        let cold = world.climate(0.0, 4_500_000.0, 100.0);
+        let nearby_biome = world.climate(0.0, 5_000.0, 100.0);
+        assert!(warm[0] > cold[0]);
+        assert!((0.0..=1.0).contains(&warm[1]));
+        assert!((warm[1] - nearby_biome[1]).abs() > 0.08);
+    }
+
+    #[test]
+    fn version_one_world_definition_is_rewritten_on_open() {
+        let directory = std::env::temp_dir().join(format!(
+            "mtt-world-v1-migration-{}-{}",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("world.xml");
+        fs::write(
+            &path,
+            r#"<world version="1" seed="42" resolution="32" height_scale="120" wavelength="4000" />"#,
+        )
+        .unwrap();
+        let migrated = GeneratedWorld::open(&directory).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(migrated.seed, 42);
+        assert!(saved.contains("version=\"3\""));
+        assert!(saved.contains("seed=\"42\""));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn version_two_world_definition_is_rewritten_on_open() {
+        let directory = std::env::temp_dir().join(format!(
+            "mtt-world-v3-migration-{}-{}",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("world.xml");
+        fs::write(
+            &path,
+            r#"<world version="2" seed="57" resolution="48" height_scale="2200" continent_wavelength="120000" mountain_wavelength="18000" detail_wavelength="2500" />"#,
+        )
+        .unwrap();
+        let migrated = GeneratedWorld::open(&directory).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(migrated.seed, 57);
+        assert!(saved.contains("version=\"3\""));
+        assert!(saved.contains("seed=\"57\""));
+        fs::remove_dir_all(directory).unwrap();
     }
 }

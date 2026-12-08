@@ -14,7 +14,10 @@ use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 use crate::configuration::GameConfiguration;
 use crate::generated_world::GeneratedWorld;
 use crate::player::Player;
-use crate::terrain::{mesh::build_world_chunk_mesh, terrain_material, TerrainPbrMaterial};
+use crate::terrain::{
+    mesh::build_world_chunk_mesh_with_climate, terrain_material, world_terrain_material,
+    TerrainPbrMaterial,
+};
 use crate::vehicle::Driving;
 use crate::world_chunks::{
     reconcile_shared_vertices, ChunkCoord, WorldChunk, WorldChunkNeighborhood, WorldChunkStore,
@@ -331,7 +334,7 @@ fn build_batch(
     );
     let mut meshes = BTreeMap::new();
     for (coord, chunk) in &neighborhood.chunks {
-        match build_world_chunk_mesh(chunk, &neighborhood.chunks, range) {
+        match build_world_chunk_mesh_with_climate(chunk, &neighborhood.chunks, range, generator) {
             Ok(mesh) => {
                 meshes.insert(*coord, mesh);
             }
@@ -429,7 +432,7 @@ fn stream_world(
                         }
                     }
                     if !pending.is_empty() {
-                        let material = terrain_material(&asset_server, &mut materials);
+                        let material = world_terrain_material(&asset_server, &mut materials);
                         for (coord, mesh) in pending {
                             let x = (coord.x as i64 - settings.center.x as i64) as f32
                                 * CHUNK_SIZE_METRES as f32;
@@ -515,7 +518,12 @@ fn spawn_world_terrain(
             ),
         );
         let started = Instant::now();
-        let result = build_world_chunk_mesh(chunk, &neighborhood.chunks, (height_min, height_max));
+        let result = build_world_chunk_mesh_with_climate(
+            chunk,
+            &neighborhood.chunks,
+            (height_min, height_max),
+            stream.as_ref().and_then(|stream| stream.generator.as_ref()),
+        );
         let mesh = match result {
             Ok(mesh) => mesh,
             Err(error) => {
