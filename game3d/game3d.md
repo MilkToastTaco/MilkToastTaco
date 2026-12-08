@@ -175,8 +175,9 @@
   while credit-card purchases add to debt. The Shop includes the Surveyor's
   Total Station. Move it into an active
   inventory slot, open the `X` Radial Menu and choose **Place Total Station**.
-  Aim the first-person preview and right-click to place the static model;
-  press `Esc` to cancel. When nearby, use the Radial Menu's **Pick Up
+  Aim the first-person preview; press `Q` or `E` to rotate it in 15-degree
+  steps, right-click to place the model, or press `Esc` to cancel. When nearby,
+  use the Radial Menu's **Pick Up
   Surveyor's Total Station** option to return it to inventory, or choose
   **Adjust Total Station**. Use `Up`/`Down` to tilt the head and `Left`/`Right`
   to rotate the alidade through 360 degrees, both in 0.25-degree steps.
@@ -185,9 +186,9 @@
   adjustment and restores movement; closing the controller does the same. A
   green notification confirms when the adjustment is complete. Successful
   Shop checkouts also show a green notification after the items are added to
-  your inventory. While deployed, it is marked
-  **Currently Placed** and cannot be used. Placed models are not saved yet, so
-  loading a save returns them to inventory. To survey, choose **Activate Total
+  your inventory. Placed tools and storage containers now save their position
+  and rotation. While deployed, it is marked **Currently Placed** and cannot
+  be used. To survey, choose **Activate Total
   Station**, select a pole within 500 metres and press **Activate Laser**. The
   controller shows a visible red beam, distance, elevation and angles; it
   fine-aims automatically when the beam is within one metre of the prism

@@ -20,6 +20,7 @@ use crate::world_terrain::WorldTerrainSettings;
 const FALLBACK_PLACEMENT_DISTANCE: f32 = 3.5;
 const MAX_PLACEMENT_RAY_DISTANCE: f32 = 16.0;
 const PLACEMENT_RAY_STEP: f32 = 0.25;
+const PLACEMENT_ROTATION_STEP_DEGREES: f32 = 15.0;
 pub(crate) const PLACED_TOOL_PICKUP_RANGE: f32 = 3.0;
 pub(crate) const STATION_AUTO_AIM_TOLERANCE_METERS: f32 = 1.0;
 const HEAD_ANGLE_STEP_DEGREES: f32 = 0.25;
@@ -40,6 +41,8 @@ pub(crate) struct ToolPlacementState {
     active_slot: Option<usize>,
     preview_entity: Option<Entity>,
     preview_position: Option<Vec3>,
+    rotation_offset_degrees: f32,
+    preview_rotation_degrees: Option<f32>,
     previous_camera_mode: Option<CameraMode>,
 }
 
@@ -232,6 +235,8 @@ fn begin_item_placement(
         state.player = Some(action.player);
         state.active_slot = Some(action.active_slot);
         state.preview_position = None;
+        state.rotation_offset_degrees = 0.0;
+        state.preview_rotation_degrees = None;
         state.previous_camera_mode = Some(*camera_mode);
         *camera_mode = CameraMode::First;
         state.preview_entity = Some(
@@ -310,6 +315,7 @@ fn find_placement_point(
 }
 
 fn update_preview_transform(
+    keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<ToolPlacementState>,
     cameras: Query<&Transform, With<FollowCamera>>,
     heights: Option<Res<TerrainHeights>>,
@@ -322,21 +328,40 @@ fn update_preview_transform(
     }
     let Some(entity) = state.preview_entity else {
         state.preview_position = None;
+        state.preview_rotation_degrees = None;
         return;
     };
+    state.rotation_offset_degrees = next_placement_rotation(state.rotation_offset_degrees, &keys);
     let (Ok(camera), Some(heights), Ok(mut preview)) =
         (cameras.single(), heights, previews.get_mut(entity))
     else {
         state.preview_position = None;
+        state.preview_rotation_degrees = None;
         return;
     };
     let point = find_placement_point(camera, &heights, chunks.as_deref(), settings.as_deref());
     state.preview_position = point;
     if let Some(point) = point {
-        let yaw = camera.rotation.to_euler(EulerRot::YXZ).0;
+        let yaw =
+            camera.rotation.to_euler(EulerRot::YXZ).0 + state.rotation_offset_degrees.to_radians();
+        let rotation_degrees = yaw.to_degrees().rem_euclid(FULL_ROTATION_DEGREES);
+        state.preview_rotation_degrees = Some(rotation_degrees);
         preview.translation = point;
-        preview.rotation = Quat::from_rotation_y(yaw);
+        preview.rotation = Quat::from_rotation_y(rotation_degrees.to_radians());
+    } else {
+        state.preview_rotation_degrees = None;
     }
+}
+
+fn next_placement_rotation(current: f32, keys: &ButtonInput<KeyCode>) -> f32 {
+    let delta = if keys.just_pressed(KeyCode::KeyQ) {
+        -PLACEMENT_ROTATION_STEP_DEGREES
+    } else if keys.just_pressed(KeyCode::KeyE) {
+        PLACEMENT_ROTATION_STEP_DEGREES
+    } else {
+        0.0
+    };
+    next_frame_rotation(current, delta)
 }
 
 fn apply_preview_materials(
@@ -390,6 +415,9 @@ fn confirm_placement(
     if !buttons.just_pressed(MouseButton::Right) || state.preview_position.is_none() {
         return;
     }
+    let Some(rotation_degrees) = state.preview_rotation_degrees else {
+        return;
+    };
     let (Some(player), Some(active_slot), Some(item_id)) =
         (state.player, state.active_slot, state.item_id)
     else {
@@ -419,7 +447,7 @@ fn confirm_placement(
             PlacedToolProp {
                 item_id,
                 owner: player,
-                rotation_degrees: 0.0,
+                rotation_degrees,
                 head_angle_degrees: 0.0,
             },
             NewlyPlacedToolProp,
@@ -453,6 +481,7 @@ fn confirm_placement(
                 .id(),
         );
         state.preview_position = None;
+        state.preview_rotation_degrees = None;
         crate::logging::note(
             "tool_placement",
             &format!("Placement preview continued for item {item_id}"),
@@ -473,6 +502,8 @@ fn confirm_placement(
     state.active_slot = None;
     state.preview_entity = None;
     state.preview_position = None;
+    state.rotation_offset_degrees = 0.0;
+    state.preview_rotation_degrees = None;
     state.previous_camera_mode = None;
 }
 
@@ -1114,12 +1145,12 @@ fn placement_controls(
         .unwrap_or("Item");
     let hint = if state.allow_player_movement {
         format!(
-            "{item_name}  |  WASD to move, mouse to look  |  Right-click to place  |  Enter/Esc to finish"
+            "{item_name}  |  WASD to move, mouse to look  |  Q/E rotate 15 deg  |  Right-click to place  |  Enter/Esc to finish"
         )
     } else if state.preview_position.is_some() {
-        format!("{item_name}  |  Right-click to place  |  Esc to cancel")
+        format!("{item_name}  |  Q/E rotate 15 deg  |  Right-click to place  |  Esc to cancel")
     } else {
-        format!("{item_name}  |  Aim toward the ground  |  Esc to cancel")
+        format!("{item_name}  |  Aim toward the ground  |  Q/E rotate 15 deg  |  Esc to cancel")
     };
     egui::Area::new("mtt_game3d_tool_placement_controls".into())
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -28.0])
@@ -1370,6 +1401,7 @@ mod tests {
         state.active_slot = Some(0);
         state.preview_entity = Some(preview);
         state.preview_position = Some(Vec3::ZERO);
+        state.preview_rotation_degrees = Some(45.0);
         state.previous_camera_mode = Some(CameraMode::Third);
         *app.world_mut().resource_mut::<CameraMode>() = CameraMode::First;
         (player, preview)
@@ -1415,6 +1447,11 @@ mod tests {
             inventory.placed_items().collect::<Vec<_>>(),
             vec![(9005, 1)]
         );
+        assert!(app.world().iter_entities().any(|entity| {
+            entity
+                .get::<PlacedToolProp>()
+                .is_some_and(|placed| placed.rotation_degrees == 45.0)
+        }));
 
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
@@ -1422,9 +1459,11 @@ mod tests {
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
             .press(MouseButton::Right);
-        app.world_mut()
-            .resource_mut::<ToolPlacementState>()
-            .preview_position = Some(Vec3::X);
+        {
+            let mut state = app.world_mut().resource_mut::<ToolPlacementState>();
+            state.preview_position = Some(Vec3::X);
+            state.preview_rotation_degrees = Some(45.0);
+        }
         app.world_mut().run_schedule(Update);
 
         let state = app.world().resource::<ToolPlacementState>();
@@ -1634,6 +1673,17 @@ mod tests {
             0.0
         );
         assert_eq!(next_frame_rotation(0.0, 360.0), 0.0);
+    }
+
+    #[test]
+    fn build_mode_q_and_e_rotate_in_fifteen_degree_steps() {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::KeyQ);
+        assert_eq!(next_placement_rotation(0.0, &keys), 345.0);
+
+        keys.clear();
+        keys.press(KeyCode::KeyE);
+        assert_eq!(next_placement_rotation(345.0, &keys), 0.0);
     }
 
     #[test]

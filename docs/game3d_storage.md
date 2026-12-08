@@ -4,7 +4,8 @@ Storage Containers are placeable inventories that let players keep items in
 the world. Buy one in the **P** Shop for **$250**, move it to an active slot,
 open the **X** Radial Menu and choose **Place Storage Container**. The normal
 hologram follows the player's view; movement and mouse-look remain available
-while placing, and right-click places the container.
+while placing. Press **Q** or **E** to rotate the hologram in 15-degree steps,
+then right-click to place the container.
 
 When a player is within 3 m, the container appears in the **Nearby inventories**
 panel of the **I** Inventory menu. Drag an item from general inventory or an
@@ -17,10 +18,10 @@ Use the nearby container's radial **Pick Up Storage Container** option to
 retrieve an empty crate. Containers with any contents cannot be picked up; the
 game displays a warning notification until they have been emptied.
 
-Placed Storage Containers keep their position and contents in named saves.
-When a save is loaded, containers and their contents are restored using the
-current item catalogue; invalid saved entries are skipped with a warning.
-Other placed tools keep their existing save behavior.
+Placed tools and Storage Containers keep their positions and rotations in
+named saves. When a save is loaded, they are restored using the current item
+catalogue; invalid saved entries are skipped with a warning. Storage Containers
+also retain their contents.
 
 The item definition in `data/items.xml` sets its model, price, placement
 controls and storage capacity. The shop listing in `data/shop3d.xml` controls

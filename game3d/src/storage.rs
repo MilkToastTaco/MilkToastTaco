@@ -1,4 +1,4 @@
-//! Placeable storage containers and their item-capacity rules.
+//! Persistent state for placed tools and storage container item-capacity rules.
 
 use std::collections::BTreeMap;
 
@@ -140,72 +140,78 @@ impl StorageContainerInventory {
     }
 }
 
-pub(crate) struct SavedStorageContainer {
-    pub(crate) inventory: StorageContainerInventory,
+pub(crate) struct SavedPlacedTool {
+    pub(crate) item_id: i32,
+    pub(crate) inventory: Option<StorageContainerInventory>,
     transform: Transform,
     rotation_degrees: f32,
     head_angle_degrees: f32,
 }
 
-pub(crate) fn save_placed_containers(
-    world: &World,
-    owner: Entity,
-) -> Result<serde_json::Value, String> {
-    let mut containers = Vec::new();
+pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_json::Value, String> {
+    let mut tools = Vec::new();
     for entity in world.iter_entities() {
-        let (Some(storage), Some(placed), Some(transform)) = (
-            entity.get::<StorageContainerInventory>(),
-            entity.get::<PlacedToolProp>(),
-            entity.get::<Transform>(),
-        ) else {
+        let (Some(placed), Some(transform)) =
+            (entity.get::<PlacedToolProp>(), entity.get::<Transform>())
+        else {
             continue;
         };
         if placed.owner != owner {
             continue;
         }
-        if placed.item_id != storage.item_id {
+        let storage = entity.get::<StorageContainerInventory>();
+        if storage.is_some_and(|storage| placed.item_id != storage.item_id) {
             return Err(format!(
-                "storage container {} has mismatched placed-item data",
+                "placed tool {} has mismatched storage-item data",
                 entity.id()
             ));
         }
-        if !transform.is_finite() {
+        if !transform.is_finite()
+            || !transform.rotation.is_finite()
+            || transform.rotation.length_squared() <= f32::EPSILON
+            || !placed.rotation_degrees.is_finite()
+            || !placed.head_angle_degrees.is_finite()
+        {
             return Err(format!(
-                "storage container {} has an invalid transform",
+                "placed tool {} has invalid transform data",
                 entity.id()
             ));
         }
-        containers.push(serde_json::json!({
-            "storage": storage.save_state(),
+        let mut saved_tool = serde_json::json!({
+            "item_id": placed.item_id,
             "translation": [transform.translation.x, transform.translation.y, transform.translation.z],
             "rotation": [transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w],
             "scale": [transform.scale.x, transform.scale.y, transform.scale.z],
             "rotation_degrees": placed.rotation_degrees,
             "head_angle_degrees": placed.head_angle_degrees,
-        }));
+        });
+        if let Some(storage) = storage {
+            saved_tool["storage"] = storage.save_state();
+        }
+        tools.push(saved_tool);
     }
-    Ok(serde_json::Value::Array(containers))
+    Ok(serde_json::Value::Array(tools))
 }
 
-pub(crate) fn parse_saved_containers(
+pub(crate) fn parse_saved_placed_tools(
     catalog: &ItemCatalog,
     state: &serde_json::Value,
-) -> Vec<SavedStorageContainer> {
-    let Some(containers) = state.as_array() else {
+) -> Vec<SavedPlacedTool> {
+    let Some(tools) = state.as_array() else {
         crate::logging::warning(
             "storage",
-            "save contains an invalid storage containers list; skipping it",
+            "save contains an invalid placed tools list; skipping it",
         );
         return Vec::new();
     };
-    containers
+    tools
         .iter()
-        .filter_map(|entry| match parse_saved_container(catalog, entry) {
-            Ok(container) => Some(container),
+        .filter_map(|entry| match parse_saved_placed_tool(catalog, entry) {
+            Ok(tool) => Some(tool),
             Err(error) => {
                 crate::logging::warning(
                     "storage",
-                    &format!("Skipping invalid saved storage container: {error}"),
+                    &format!("Skipping invalid saved placed tool: {error}"),
                 );
                 None
             }
@@ -213,46 +219,64 @@ pub(crate) fn parse_saved_containers(
         .collect()
 }
 
-fn parse_saved_container(
+fn parse_saved_placed_tool(
     catalog: &ItemCatalog,
     state: &serde_json::Value,
-) -> Result<SavedStorageContainer, String> {
-    let inventory = StorageContainerInventory::from_saved_state(catalog, &state["storage"])?;
-    if catalog
-        .get(inventory.item_id())
-        .and_then(|item| item.placement_model.as_deref())
-        .is_none()
-    {
-        return Err("container's placement model is unavailable".to_string());
-    }
+) -> Result<SavedPlacedTool, String> {
+    let item_id = state
+        .get("item_id")
+        .or_else(|| {
+            state
+                .get("storage")
+                .and_then(|storage| storage.get("item_id"))
+        })
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|item_id| i32::try_from(item_id).ok())
+        .ok_or_else(|| "placed tool has an invalid item id".to_string())?;
+    let item = catalog
+        .get(item_id)
+        .filter(|item| item.placement_model.is_some())
+        .ok_or_else(|| format!("placed item {item_id} has no placement model"))?;
+    let inventory = match (item.storage_capacity_kg, state.get("storage")) {
+        (Some(_), Some(storage_state)) => {
+            let inventory = StorageContainerInventory::from_saved_state(catalog, storage_state)?;
+            if inventory.item_id() != item_id {
+                return Err("storage contents belong to a different item".to_string());
+            }
+            Some(inventory)
+        }
+        (Some(capacity), None) if capacity.is_finite() && capacity > 0.0 => {
+            Some(StorageContainerInventory::new(item_id, capacity))
+        }
+        (Some(_), None) => {
+            return Err("storage item has an invalid capacity".to_string());
+        }
+        (None, Some(_)) => {
+            return Err("non-storage item contains saved storage data".to_string());
+        }
+        (None, None) => None,
+    };
     let translation = value_f32_array::<3>(&state["translation"])
-        .ok_or_else(|| "container has an invalid position".to_string())?;
+        .ok_or_else(|| "placed tool has an invalid position".to_string())?;
     let rotation = value_f32_array::<4>(&state["rotation"])
-        .ok_or_else(|| "container has an invalid rotation".to_string())?;
+        .ok_or_else(|| "placed tool has an invalid rotation".to_string())?;
     let scale = value_f32_array::<3>(&state["scale"])
         .filter(|scale| scale.iter().all(|value| *value > 0.0))
-        .ok_or_else(|| "container has an invalid scale".to_string())?;
-    let rotation_degrees = state["rotation_degrees"]
-        .as_f64()
-        .map(|value| value as f32)
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| "container has an invalid heading".to_string())?;
-    let head_angle_degrees = state["head_angle_degrees"]
-        .as_f64()
-        .map(|value| value as f32)
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| "container has an invalid head angle".to_string())?;
+        .ok_or_else(|| "placed tool has an invalid scale".to_string())?;
+    let rotation_degrees = saved_angle(state, "rotation_degrees")?;
+    let head_angle_degrees = saved_angle(state, "head_angle_degrees")?;
     let mut transform = Transform::from_xyz(translation[0], translation[1], translation[2]);
     transform.rotation = Quat::from_xyzw(rotation[0], rotation[1], rotation[2], rotation[3]);
     if !transform.rotation.is_finite() || transform.rotation.length_squared() <= f32::EPSILON {
-        return Err("container has an invalid rotation".to_string());
+        return Err("placed tool has an invalid rotation".to_string());
     }
     transform.rotation = transform.rotation.normalize();
     transform.scale = Vec3::from_array(scale);
     if !transform.is_finite() {
-        return Err("container has an invalid transform".to_string());
+        return Err("placed tool has an invalid transform".to_string());
     }
-    Ok(SavedStorageContainer {
+    Ok(SavedPlacedTool {
+        item_id,
         inventory,
         transform,
         rotation_degrees,
@@ -275,59 +299,74 @@ fn value_f32_array<const N: usize>(value: &serde_json::Value) -> Option<[f32; N]
     parsed.try_into().ok()
 }
 
-pub(crate) fn restore_placed_containers(
+fn saved_angle(state: &serde_json::Value, name: &str) -> Result<f32, String> {
+    state.get(name).map_or(Ok(0.0), |value| {
+        value
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("placed tool has an invalid {name}"))
+    })
+}
+
+pub(crate) fn restore_placed_tools(
     world: &mut World,
     owner: Entity,
     catalog: &ItemCatalog,
-    containers: Vec<SavedStorageContainer>,
+    tools: Vec<SavedPlacedTool>,
 ) -> Result<(), String> {
-    if !containers.is_empty() && world.get_resource::<AssetServer>().is_none() {
-        return Err("asset server is unavailable for restoring storage containers".to_string());
+    if !tools.is_empty() && world.get_resource::<AssetServer>().is_none() {
+        return Err("asset server is unavailable for restoring placed tools".to_string());
     }
-    for container in &containers {
-        let item_id = container.inventory.item_id();
+    for tool in &tools {
         if catalog
-            .get(item_id)
+            .get(tool.item_id)
             .and_then(|item| item.placement_model.as_deref())
             .is_none()
         {
-            return Err(format!("storage item {item_id} has no placement model"));
+            return Err(format!(
+                "placed item {} has no placement model",
+                tool.item_id
+            ));
         }
     }
     let existing = world
         .iter_entities()
         .filter_map(|entity| {
             let placed = entity.get::<PlacedToolProp>()?;
-            (placed.owner == owner && entity.contains::<StorageContainerInventory>())
-                .then_some(entity.id())
+            (placed.owner == owner).then_some(entity.id())
         })
         .collect::<Vec<_>>();
     for entity in existing {
         world.despawn(entity);
     }
-    if containers.is_empty() {
+    if tools.is_empty() {
         return Ok(());
     }
     let asset_server = world.resource::<AssetServer>().clone();
-    for container in containers {
-        let item_id = container.inventory.item_id;
+    for tool in tools {
+        let item_id = tool.item_id;
         let model_path = catalog
             .get(item_id)
             .and_then(|item| item.placement_model.as_deref())
-            .ok_or_else(|| format!("storage item {item_id} has no placement model"))?;
-        world.spawn((
-            WorldAssetRoot(
-                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model_path.to_string())),
-            ),
-            container.transform,
-            PlacedToolProp {
-                item_id,
-                owner,
-                rotation_degrees: container.rotation_degrees,
-                head_angle_degrees: container.head_angle_degrees,
-            },
-            container.inventory,
-        ));
+            .ok_or_else(|| format!("placed item {item_id} has no placement model"))?;
+        let entity = world
+            .spawn((
+                WorldAssetRoot(
+                    asset_server.load(GltfAssetLabel::Scene(0).from_asset(model_path.to_string())),
+                ),
+                tool.transform,
+                PlacedToolProp {
+                    item_id,
+                    owner,
+                    rotation_degrees: tool.rotation_degrees,
+                    head_angle_degrees: tool.head_angle_degrees,
+                },
+            ))
+            .id();
+        if let Some(inventory) = tool.inventory {
+            world.entity_mut(entity).insert(inventory);
+        }
     }
     Ok(())
 }
@@ -380,7 +419,8 @@ mod tests {
                 <item><item_name>Light part</item_name><item_id>1</item_id><weight>50</weight></item>
                 <item><item_name>Heavy part</item_name><item_id>2</item_id><weight>100.01</weight></item>
                 <item><item_name>Storage Container</item_name><item_id>9007</item_id><weight>10</weight>
-                    <storage_capacity_kg>150</storage_capacity_kg></item>
+                    <storage_capacity_kg>150</storage_capacity_kg>
+                    <placement_model>3D/misc/mtt_storage_crate_military_green1.glb</placement_model></item>
             </items>"#,
         )
     }
@@ -418,6 +458,33 @@ mod tests {
             "items": { "999": 1 }
         });
         assert!(StorageContainerInventory::from_saved_state(&catalog, &unknown).is_err());
+    }
+
+    #[test]
+    fn legacy_storage_container_records_load_as_placed_tools() {
+        let legacy = serde_json::json!([{
+            "storage": { "item_id": 9007, "items": { "1": 1 } },
+            "translation": [1.0, 0.0, 2.0],
+            "rotation": [0.0, 0.0, 0.258819, 0.965926],
+            "scale": [1.0, 1.0, 1.0],
+            "rotation_degrees": 30.0,
+            "head_angle_degrees": 0.0
+        }]);
+
+        let placed = parse_saved_placed_tools(&catalog(), &legacy);
+
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0].item_id, 9007);
+        assert_eq!(placed[0].rotation_degrees, 30.0);
+        assert_eq!(
+            placed[0]
+                .inventory
+                .as_ref()
+                .unwrap()
+                .items()
+                .collect::<Vec<_>>(),
+            vec![(1, 1)]
+        );
     }
 
     #[test]

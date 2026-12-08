@@ -986,11 +986,11 @@ pub(crate) fn save_state(world: &World) -> Result<Value, String> {
     let nearby = world
         .get_resource::<NearbyInventory>()
         .ok_or_else(|| "nearby inventory is not initialized".to_string())?;
-    let storage_containers = crate::storage::save_placed_containers(world, player)?;
+    let placed_tools = crate::storage::save_placed_tools(world, player)?;
     Ok(serde_json::json!({
         "player": player_inventory,
         "nearby": nearby.save_state(),
-        "storage_containers": storage_containers,
+        "placed_tools": placed_tools,
     }))
 }
 
@@ -1004,24 +1004,27 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         .cloned()
         .ok_or_else(|| "item catalog is not initialized".to_string())?;
     let player_state = state.get("player").unwrap_or(state);
-    let saved_containers = state
-        .get("storage_containers")
-        .map(|containers| crate::storage::parse_saved_containers(&catalog, containers))
+    let saved_placed_tools = state
+        .get("placed_tools")
+        .or_else(|| state.get("storage_containers"))
+        .map(|tools| crate::storage::parse_saved_placed_tools(&catalog, tools))
         .unwrap_or_default();
-    if !saved_containers.is_empty() && world.get_resource::<AssetServer>().is_none() {
-        return Err("asset server is unavailable for restoring storage containers".to_string());
+    if !saved_placed_tools.is_empty() && world.get_resource::<AssetServer>().is_none() {
+        return Err("asset server is unavailable for restoring placed tools".to_string());
     }
     let mut player_state = player_state.clone();
-    let mut stored_container_counts = BTreeMap::<i32, u32>::new();
-    for container in &saved_containers {
-        let item_id = container.inventory.item_id();
-        let quantity = stored_container_counts.entry(item_id).or_default();
+    let mut saved_placed_counts = BTreeMap::<i32, u32>::new();
+    for tool in &saved_placed_tools {
+        let quantity = saved_placed_counts.entry(tool.item_id).or_default();
         *quantity = quantity
             .checked_add(1)
-            .ok_or_else(|| "too many saved storage containers".to_string())?;
+            .ok_or_else(|| "too many saved placed tools".to_string())?;
     }
-    if let Some(placed) = player_state.get_mut("placed").and_then(Value::as_object_mut) {
-        for (item_id, count) in &stored_container_counts {
+    if let Some(placed) = player_state
+        .get_mut("placed")
+        .and_then(Value::as_object_mut)
+    {
+        for (item_id, count) in &saved_placed_counts {
             let key = item_id.to_string();
             let Some(quantity) = placed
                 .get(&key)
@@ -1045,14 +1048,14 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         let mut inventory = world
             .get_mut::<PlayerInventory>(player)
             .ok_or_else(|| "player inventory is not initialized".to_string())?;
-        for (item_id, count) in &stored_container_counts {
+        for (item_id, count) in &saved_placed_counts {
             let quantity = inventory
                 .placed
                 .get(item_id)
                 .copied()
                 .unwrap_or_default()
                 .checked_add(*count)
-                .ok_or_else(|| format!("placed storage container count overflow for item {item_id}"))?;
+                .ok_or_else(|| format!("placed item count overflow for item {item_id}"))?;
             inventory.placed.insert(*item_id, quantity);
         }
     }
@@ -1064,7 +1067,7 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         .get_resource_mut::<NearbyInventory>()
         .ok_or_else(|| "nearby inventory is not initialized".to_string())?
         .load_state(&catalog, &nearby_state);
-    crate::storage::restore_placed_containers(world, player, &catalog, saved_containers)?;
+    crate::storage::restore_placed_tools(world, player, &catalog, saved_placed_tools)?;
     Ok(())
 }
 
@@ -3225,10 +3228,14 @@ mod tests {
     }
 
     #[test]
-    fn inventory_save_provider_restores_storage_container_position_and_contents() {
+    fn inventory_save_provider_restores_placed_tools_and_rotations() {
         let catalog = parse_item_catalog(
             r#"<items>
                 <item><item_name>Item</item_name><item_id>1</item_id><weight>2</weight></item>
+                <item><item_name>Total Station</item_name><item_id>9003</item_id>
+                    <weight>4</weight>
+                    <placement_model>3D/misc/mtt_total_station_improved2_with_seperate_head_parts.glb</placement_model>
+                </item>
                 <item><item_name>Storage Container</item_name><item_id>9007</item_id>
                     <weight>10</weight><storage_capacity_kg>150</storage_capacity_kg>
                     <placement_model>3D/misc/mtt_storage_crate_military_green1.glb</placement_model>
@@ -3239,20 +3246,32 @@ mod tests {
         source_world.insert_resource(catalog.clone());
         source_world.insert_resource(NearbyInventory::default());
         let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 9003, 1).unwrap();
         inventory.add(&catalog, 9007, 1).unwrap();
-        assert!(inventory.move_to_active(9007, 0));
-        inventory.place_from_active(0, 9007).unwrap();
-        let player = source_world
-            .spawn((crate::player::Player, inventory))
-            .id();
+        assert!(inventory.move_to_active(9003, 0));
+        assert!(inventory.move_to_active(9007, 1));
+        inventory.place_from_active(0, 9003).unwrap();
+        inventory.place_from_active(1, 9007).unwrap();
+        let player = source_world.spawn((crate::player::Player, inventory)).id();
+        source_world.spawn((
+            Transform::from_xyz(-3.0, 0.0, 8.0)
+                .with_rotation(Quat::from_rotation_y(120.0_f32.to_radians())),
+            PlacedToolProp {
+                item_id: 9003,
+                owner: player,
+                rotation_degrees: 120.0,
+                head_angle_degrees: 4.5,
+            },
+        ));
         let mut container = StorageContainerInventory::new(9007, 150.0);
         container.add_one(&catalog, 1).unwrap();
         source_world.spawn((
-            Transform::from_xyz(12.0, 2.0, -4.0),
+            Transform::from_xyz(12.0, 2.0, -4.0)
+                .with_rotation(Quat::from_rotation_y(90.0_f32.to_radians())),
             PlacedToolProp {
                 item_id: 9007,
                 owner: player,
-                rotation_degrees: 0.0,
+                rotation_degrees: 90.0,
                 head_angle_degrees: 0.0,
             },
             container,
@@ -3264,9 +3283,7 @@ mod tests {
             .add_plugins(MinimalPlugins)
             .add_plugins(bevy::asset::AssetPlugin::default())
             .add_plugins(bevy::world_serialization::WorldSerializationPlugin);
-        restored_app
-            .world_mut()
-            .insert_resource(catalog.clone());
+        restored_app.world_mut().insert_resource(catalog.clone());
         restored_app
             .world_mut()
             .insert_resource(NearbyInventory::default());
@@ -3276,20 +3293,49 @@ mod tests {
             .id();
         load_state(restored_app.world_mut(), &saved).unwrap();
 
-        let (position, contents) = restored_app
+        let (position, rotation, heading, contents) = restored_app
             .world()
             .iter_entities()
             .find_map(|entity| {
                 let transform = entity.get::<Transform>()?;
+                let placed = entity.get::<PlacedToolProp>()?;
+                if placed.item_id != 9007 {
+                    return None;
+                }
                 let storage = entity.get::<StorageContainerInventory>()?;
                 Some((
                     transform.translation,
+                    transform.rotation,
+                    placed.rotation_degrees,
                     storage.items().collect::<Vec<_>>(),
                 ))
             })
             .expect("storage container restored");
         assert_eq!(position, Vec3::new(12.0, 2.0, -4.0));
+        assert!(rotation.abs_diff_eq(Quat::from_rotation_y(90.0_f32.to_radians()), 1e-5));
+        assert_eq!(heading, 90.0);
         assert_eq!(contents, vec![(1, 1)]);
+        let (station_position, station_rotation, station_heading, station_tilt) = restored_app
+            .world()
+            .iter_entities()
+            .find_map(|entity| {
+                let placed = entity.get::<PlacedToolProp>()?;
+                if placed.item_id != 9003 {
+                    return None;
+                }
+                let transform = entity.get::<Transform>()?;
+                Some((
+                    transform.translation,
+                    transform.rotation,
+                    placed.rotation_degrees,
+                    placed.head_angle_degrees,
+                ))
+            })
+            .expect("Total Station restored");
+        assert_eq!(station_position, Vec3::new(-3.0, 0.0, 8.0));
+        assert!(station_rotation.abs_diff_eq(Quat::from_rotation_y(120.0_f32.to_radians()), 1e-5));
+        assert_eq!(station_heading, 120.0);
+        assert_eq!(station_tilt, 4.5);
         assert_eq!(
             restored_app
                 .world()
@@ -3297,7 +3343,7 @@ mod tests {
                 .unwrap()
                 .placed_items()
                 .collect::<Vec<_>>(),
-            vec![(9007, 1)]
+            vec![(9003, 1), (9007, 1)]
         );
     }
 
