@@ -595,63 +595,7 @@ impl LauncherApp {
         }
     }
 
-    /// Spawn the 2D game for a profile. There is no save slot any more —
-    /// the profile carries its own save, so only `--profile=` is passed.
-    fn launch_game_with_save(&mut self, mode_arg: &str, profile_id: Option<u8>) {
-        match profile_id {
-            Some(pid) => {
-                self.status_message = format!(
-                    "Launching Milk Toast Taco ({}, profile #{})...",
-                    mode_arg, pid
-                );
-            }
-            None => {
-                self.status_message = format!("Launching Milk Toast Taco ({})...", mode_arg);
-            }
-        }
-
-        let root = game_root();
-        let game_exe = find_game_binary_in(&root);
-        let mut cmd = Command::new(&game_exe);
-        cmd.arg(format!("--mode={}", mode_arg));
-        if let Some(pid) = profile_id {
-            cmd.arg(format!("--profile={}", pid));
-        }
-        // Run from the game root so the game's data/ auto-discovery works
-        // no matter where the launcher binary lives.
-        cmd.current_dir(&root);
-        prepare_child_process(&mut cmd);
-        let result = cmd.spawn();
-
-        match result {
-            Ok(_) => {
-                self.status_message = match profile_id {
-                    Some(pid) => {
-                        format!("Game launched in {} mode (profile #{})!", mode_arg, pid)
-                    }
-                    None => format!("Game launched in {} mode!", mode_arg),
-                };
-                // The game is up — close the launcher so it doesn't linger
-                // behind the game window. `update` picks this up next frame.
-                self.quit_after_launch = true;
-            }
-            Err(e) => {
-                let program = game_exe
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| game_exe.display().to_string());
-                self.status_details = Some(format!(
-                    "Executable: {}\nWorking directory: {}\nError: {}",
-                    game_exe.display(),
-                    root.display(),
-                    e
-                ));
-                self.status_message = format!("Failed to launch {program}: {e}");
-            }
-        }
-    }
-
-    /// Spawn the experimental 3D game without selecting a classic profile.
+    /// Spawn the experimental 3D game without selecting a player profile.
     fn launch_experimental_3d(&mut self) {
         let root = game_root();
         let Some(game_exe) = find_game3d_binary(&root) else {
@@ -858,34 +802,6 @@ impl LauncherApp {
 
     // --- Profiles are saves (saves/profile_<id>/save.xml) ---
 
-    /// Play a profile: the game loads that profile's one save.
-    fn play_profile(&mut self, id: u8) {
-        if !self.profiles.iter().any(|p| p.id == id) {
-            self.profile_error = "That profile no longer exists.".to_string();
-            return;
-        }
-        // Classic is the current supported game mode.
-        self.launch_game_with_save("classic", Some(id));
-    }
-
-    /// Play the active profile (used by the main "Play (Classic)" button).
-    fn play_active_profile(&mut self) {
-        let Some(pid) = self.active_profile_id else {
-            self.status_message =
-                "No profile selected — create/select a profile first!".to_string();
-            self.show_profile_menu = true;
-            return;
-        };
-        if !self.profiles.iter().any(|p| p.id == pid) {
-            self.active_profile_id = None;
-            self.status_message =
-                "Selected profile no longer exists — pick another one.".to_string();
-            self.show_profile_menu = true;
-            return;
-        }
-        self.play_profile(pid);
-    }
-
     /// Re-read every profile's save file from disk (after a create/rename).
     fn refresh_profile_saves(&mut self) {
         for profile in self.profiles.iter_mut() {
@@ -1027,56 +943,6 @@ fn find_modding_toolkit_binary_in(
     None
 }
 
-fn find_game_binary_in(root: &Path) -> PathBuf {
-    #[cfg(windows)]
-    const EXE: &str = "mtt_game.exe";
-    #[cfg(not(windows))]
-    const EXE: &str = "mtt_game";
-    // Pre-rename binary name (package was `game_new` before the workspace
-    // cleanup) — keeps existing dev builds launching after the rename.
-    #[cfg(windows)]
-    const LEGACY_EXE: &str = "game_new.exe";
-    #[cfg(not(windows))]
-    const LEGACY_EXE: &str = "game_new";
-    // Workspace builds land in <root>/target/... (the workspace target dir).
-    // Per-crate <root>/game/target/... paths are pre-workspace leftovers,
-    // kept as fallbacks so old dev builds still launch. Packaged releases put
-    // the game binary next to the launcher.
-    for rel in [
-        format!("target/debug/{}", EXE),
-        format!("target/release/{}", EXE),
-        format!("game/target/debug/{}", EXE),
-        format!("game/target/release/{}", EXE),
-        format!("game/target/debug/{}", LEGACY_EXE),
-        format!("game/target/release/{}", LEGACY_EXE),
-        EXE.to_string(),
-    ] {
-        let candidate = root.join(&rel);
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    // Compile-time dev fallback: <root>/launcher -> <root>/target/... and
-    // the legacy <root>/game/target/... layout.
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if let Some(root_parent) = manifest.parent() {
-        for profile in ["debug", "release"] {
-            for exe in [EXE, LEGACY_EXE] {
-                for target_dir in ["target", "game/target"] {
-                    let candidate = root_parent
-                        .join(target_dir)
-                        .join(profile)
-                        .join(exe);
-                    if candidate.is_file() {
-                        return candidate;
-                    }
-                }
-            }
-        }
-    }
-    PathBuf::from("./milk_toast_taco")
-}
-
 #[cfg(windows)]
 const GAME3D_EXECUTABLE_NAME: &str = "mtt_game3d.exe";
 #[cfg(not(windows))]
@@ -1169,29 +1035,6 @@ mod release_bundle_tests {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-    }
-
-    #[test]
-    fn finds_game_binary_next_to_the_launcher_in_a_release_bundle() {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock")
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "mtt-launcher-release-bundle-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&root).expect("temporary release bundle");
-        let expected = root.join(if cfg!(windows) {
-            "mtt_game.exe"
-        } else {
-            "mtt_game"
-        });
-        std::fs::write(&expected, []).expect("fake game executable");
-
-        assert_eq!(find_game_binary_in(&root), expected);
-
-        std::fs::remove_dir_all(root).expect("remove temporary release bundle");
     }
 
     #[test]
@@ -3044,7 +2887,29 @@ impl eframe::App for LauncherApp {
             );
         }
 
-        // Very top bar: profile button pinned to the top-right corner.
+        // Keep the Game2D notice above the profile controls and launcher logo.
+        egui::TopBottomPanel::top("game2d_notice_banner")
+            .frame(
+                egui::Frame::none().fill(egui::Color32::from_rgb(255, 220, 90)),
+            )
+            .show(ctx, |ui| {
+                ui.add_space(6.0);
+                let banner_text = egui::RichText::new(
+                    "From MTT V0.2.0, Game2D will no longer be supported. If you'd like to access it, please download Milk Toast Taco V0.1.0.",
+                )
+                .strong()
+                .color(egui::Color32::BLACK);
+                let mut banner_job = egui::WidgetText::from(banner_text).into_layout_job(
+                    ui.style(),
+                    egui::FontSelection::Default,
+                    egui::Align::Center,
+                );
+                banner_job.halign = egui::Align::Center;
+                ui.add(egui::Label::new(banner_job).wrap(true));
+                ui.add_space(6.0);
+            });
+
+        // Profile button pinned to the top-right corner.
         egui::TopBottomPanel::top("profile_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3089,7 +2954,6 @@ impl eframe::App for LauncherApp {
             let mut close_menu = false;
             let mut select: Option<u8> = None;
             let mut delete: Option<u8> = None;
-            let mut play: Option<u8> = None;
             let mut rename: Option<u8> = None;
             let mut rename_confirm: Option<u8> = None;
             let mut create = false;
@@ -3107,7 +2971,7 @@ impl eframe::App for LauncherApp {
                     ));
                     ui.label(
                         egui::RichText::new(
-                            "Each profile has its own save — pick one and press Play.",
+                            "Manage your profiles and legacy Game2D saves here.",
                         )
                         .small()
                         .weak(),
@@ -3136,9 +3000,6 @@ impl eframe::App for LauncherApp {
                                                 }
                                                 if ui.small_button("Rename").clicked() {
                                                     rename = Some(p.id);
-                                                }
-                                                if ui.small_button("▶ Play").clicked() {
-                                                    play = Some(p.id);
                                                 }
                                                 if is_active {
                                                     ui.add_enabled(
@@ -3179,14 +3040,7 @@ impl eframe::App for LauncherApp {
                                                 );
                                             }
                                             None => {
-                                                ui.label(
-                                                    egui::RichText::new(
-                                                        "no save yet — one is created the first time you play",
-                                                    )
-                                                    .small()
-                                                    .weak()
-                                                    .italics(),
-                                                );
+                                                ui.label(egui::RichText::new("no save yet").small().weak().italics());
                                             }
                                         }
                                     });
@@ -3298,11 +3152,6 @@ impl eframe::App for LauncherApp {
             if create {
                 self.create_profile();
             }
-            // Play last so its status message isn't overwritten by the
-            // other actions above.
-            if let Some(id) = play {
-                self.play_profile(id);
-            }
             if close_menu {
                 self.show_profile_menu = false;
                 self.profile_error.clear();
@@ -3329,7 +3178,7 @@ impl eframe::App for LauncherApp {
                 // Left Column: Navigation & Action Menu
                 columns[0].vertical(|ui| {
                     ui.add_space(10.0);
-                    ui.label(egui::RichText::new("GAME MODES").heading().small());
+                    ui.label(egui::RichText::new("PLAY").heading().small());
                     ui.separator();
 
                     if ui
@@ -3340,15 +3189,6 @@ impl eframe::App for LauncherApp {
                         .clicked()
                     {
                         self.launch_experimental_3d();
-                    }
-                    ui.add_space(6.0);
-                    if ui
-                        .add_sized([220.0, 32.0], egui::Button::new("Play (Classic)"))
-                        .clicked()
-                    {
-                        // One profile = one save: the active profile IS the
-                        // save, so there is nothing to pick.
-                        self.play_active_profile();
                     }
                     ui.add_space(15.0);
                     ui.label(egui::RichText::new("SETTINGS & COMMUNITY").heading().small());

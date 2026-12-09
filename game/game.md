@@ -1,5 +1,28 @@
 # This is Milk Toast Taco itself (`mtt_game`, Bevy 2D).
 
+
+
+
+
+## Legacy Game2D Notice — v0.2.0
+
+Starting with Milk Toast Taco v0.2.0, the legacy `game2d/` implementation is no longer supported as a playable game.
+
+The `game2d/` directory will remain in the repository because certain components and systems are still used by the newer `game3d/` implementation.
+
+However, significant changes to shared infrastructure, including the `data/` directory, dependencies, resources and other internal systems, mean that the original Game2D implementation may no longer compile or function correctly.
+
+There are no guarantees that Game2D will remain playable in future releases.
+
+**Development priority has shifted entirely to `game3d/`.**
+
+The legacy Game2D source code is retained for compatibility with existing systems, reference and historical purposes.
+
+
+
+
+
+
 - Launched from the Launcher (`launcher/`) — the launcher spawns
   `target/{debug,release}/mtt_game(.exe)` with
   `--mode= --profile=` args. The selected profile's wallet is loaded and
