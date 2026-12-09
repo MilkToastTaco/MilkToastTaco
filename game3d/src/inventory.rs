@@ -13,6 +13,7 @@ use crate::fire_tools::{
     ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
+use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
@@ -1602,6 +1603,7 @@ fn radial_menu(
     mut contexts: EguiContexts,
     catalog: Option<Res<ItemCatalog>>,
     mut menu: ResMut<RadialMenu>,
+    mut receipt_viewer: ResMut<ReceiptViewer>,
     extinguisher: Option<Res<ExtinguisherEquipment>>,
     head_adjustment: Res<PlacedToolAdjustment>,
     players: Query<(Entity, &Transform, &PlayerInventory), With<crate::player::Player>>,
@@ -1886,6 +1888,9 @@ fn radial_menu(
     }
     menu.selected_slot = selected_slot;
     if let Some((item_id, action_id)) = selected_action {
+        if item_id == PAPER_RECEIPT_ITEM_ID && action_id == VIEW_RECEIPT_ACTION {
+            receipt_viewer.open = true;
+        }
         selected_actions.write(ItemRadialActionSelected {
             player,
             item_id,
@@ -2674,6 +2679,41 @@ mod tests {
     }
 
     #[test]
+    fn paper_receipt_is_usable_carryable_and_storable() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Paper Receipt</item_name><item_id>9010</item_id>
+                    <weight>0</weight><category>document</category>
+                    <radial_options><option id="view_receipt" label="View Receipt"/></radial_options>
+                </item>
+                <item><item_name>Storage Container</item_name><item_id>9007</item_id>
+                    <weight>1</weight><storage_capacity_kg>10</storage_capacity_kg></item>
+            </items>"#,
+        );
+        let receipt = catalog.get(PAPER_RECEIPT_ITEM_ID).unwrap();
+        assert_eq!(
+            catalog.radial_options(receipt.id)[0].id,
+            VIEW_RECEIPT_ACTION
+        );
+
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, PAPER_RECEIPT_ITEM_ID, 2).unwrap();
+        assert!(inventory.move_to_active(PAPER_RECEIPT_ITEM_ID, 0));
+        assert_eq!(inventory.total_weight_kg(&catalog), 0.0);
+
+        let mut container = StorageContainerInventory::new(9007, 10.0);
+        transfer_active_to_container(&mut inventory, &mut container, &catalog, 0).unwrap();
+        transfer_player_storage_to_container(
+            &mut inventory,
+            &mut container,
+            &catalog,
+            PAPER_RECEIPT_ITEM_ID,
+        )
+        .unwrap();
+        assert_eq!(container.items().collect::<Vec<_>>(), vec![(9010, 2)]);
+    }
+
+    #[test]
     fn item_categories_drive_case_insensitive_search_and_type_colours() {
         let catalog = catalog();
         let bread = catalog.get(1).unwrap();
@@ -3007,6 +3047,12 @@ mod tests {
             Some("3D/misc/mtt_canister_lighter_1.glb")
         );
         assert_eq!(catalog.radial_options(9009)[0].label, "Put Down");
+        let receipt = catalog.get(PAPER_RECEIPT_ITEM_ID).expect("paper receipt");
+        assert_eq!(receipt.weight_kg, 0.0);
+        assert_eq!(
+            catalog.radial_options(PAPER_RECEIPT_ITEM_ID)[0].id,
+            VIEW_RECEIPT_ACTION
+        );
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
             "Adjust Prism Pole"

@@ -3,14 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::editor::EditorState;
 use crate::finance_menu::FinanceMenu;
+use crate::game_time::{GameDateTime, GameTime};
 use crate::inventory::{InventoryMenu, ItemCatalog, PlayerInventory, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::notifications::{NotificationCenter, NotificationLevel};
+use crate::ownership::{OwnershipIdentity, OwnershipRegistry, PurchaseLine, PAPER_RECEIPT_ITEM_ID};
 use crate::performance::PerformancePanel;
 use crate::radio::WalkieTalkieState;
 use crate::tool_placement::ToolPlacementState;
@@ -297,6 +300,19 @@ fn cart_total(products: &[ShopProduct], cart: &BTreeMap<String, u32>) -> Result<
     })
 }
 
+struct PurchaseContext<'a> {
+    ownership: &'a mut OwnershipRegistry,
+    purchaser: OwnershipIdentity,
+    purchased_at: GameDateTime,
+}
+
+#[derive(SystemParam)]
+struct ShopPurchaseResources<'w> {
+    wallet: Option<ResMut<'w, Wallet>>,
+    ownership: ResMut<'w, OwnershipRegistry>,
+    clock: Option<Res<'w, GameTime>>,
+}
+
 fn purchase_cart(
     products: &[ShopProduct],
     cart: &BTreeMap<String, u32>,
@@ -304,6 +320,7 @@ fn purchase_cart(
     inventory: &mut PlayerInventory,
     wallet: &mut Wallet,
     account_id: &str,
+    context: PurchaseContext<'_>,
 ) -> Result<f64, String> {
     if cart.is_empty() {
         return Err("Your cart is empty.".to_string());
@@ -312,6 +329,7 @@ fn purchase_cart(
     let total = cart_total(products, cart)?;
     // Stage every item before charging so a failed checkout cannot partially deliver the cart.
     let mut staged_inventory = inventory.clone();
+    let mut purchase_lines = Vec::new();
     let mut purchased_items = Vec::new();
     for (product_id, quantity) in cart {
         let product = products
@@ -338,7 +356,23 @@ fn purchase_cart(
         }
         staged_inventory.add(item_catalog, item_id, *quantity)?;
         purchased_items.push(format!("{} x{}", item.name, quantity));
+        purchase_lines.push(PurchaseLine {
+            asset_type: "inventory_item".to_string(),
+            asset_type_id: item_id.to_string(),
+            display_name: item.name.clone(),
+            shop_product_id: product.id.clone(),
+            quantity: *quantity,
+            unit_price: product.price,
+        });
     }
+
+    staged_inventory.add(item_catalog, PAPER_RECEIPT_ITEM_ID, 1)?;
+    let mut staged_ownership = context.ownership.clone();
+    staged_ownership.register_purchase(
+        &context.purchaser,
+        context.purchased_at,
+        &purchase_lines,
+    )?;
 
     if total > 0.0 {
         wallet.system_mut().pay_with_card(
@@ -349,6 +383,7 @@ fn purchase_cart(
         )?;
     }
     *inventory = staged_inventory;
+    *context.ownership = staged_ownership;
     Ok(total)
 }
 
@@ -374,7 +409,7 @@ fn shop_menu(
     mut notifications: Option<ResMut<NotificationCenter>>,
     shop: Option<Res<ShopCatalog>>,
     items: Option<Res<ItemCatalog>>,
-    mut wallet: Option<ResMut<Wallet>>,
+    mut purchase_resources: ShopPurchaseResources<'_>,
     mut players: Query<&mut PlayerInventory, With<crate::player::Player>>,
 ) {
     if !menu.open {
@@ -384,7 +419,8 @@ fn shop_menu(
     let Ok(ctx) = contexts.ctx_mut() else {
         return;
     };
-    let accounts = wallet
+    let accounts = purchase_resources
+        .wallet
         .as_deref()
         .map(|wallet| wallet.accounts(GAME3D_PLAYER_OWNER))
         .unwrap_or_default();
@@ -572,7 +608,7 @@ fn shop_menu(
                     && total.is_some()
                     && selected.is_some()
                     && players.iter().next().is_some()
-                    && wallet.is_some();
+                    && purchase_resources.wallet.is_some();
                 if ui
                     .add_enabled(can_confirm, egui::Button::new("Buy Cart"))
                     .clicked()
@@ -584,7 +620,7 @@ fn shop_menu(
                         .sum::<u64>();
                     let result = match (
                         players.iter_mut().next(),
-                        wallet.as_deref_mut(),
+                        purchase_resources.wallet.as_deref_mut(),
                         account,
                     ) {
                         (Some(mut inventory), Some(wallet), Some(account)) => purchase_cart(
@@ -594,6 +630,18 @@ fn shop_menu(
                             &mut inventory,
                             wallet,
                             &account.card_id,
+                            PurchaseContext {
+                                ownership: &mut purchase_resources.ownership,
+                                purchaser: OwnershipIdentity {
+                                    id: GAME3D_PLAYER_OWNER.to_string(),
+                                    name: "Player".to_string(),
+                                },
+                                purchased_at: purchase_resources
+                                    .clock
+                                    .as_deref()
+                                    .map(GameTime::date_time)
+                                    .unwrap_or_default(),
+                            },
                         )
                         .map(|amount| {
                             let item_word = if item_count == 1 { "item" } else { "items" };
@@ -655,8 +703,23 @@ mod tests {
                     <weight>4</weight><category>tool</category></item>
                 <item><item_name>Survey Prism Pole</item_name><item_id>9004</item_id>
                     <weight>2</weight><category>tool</category></item>
+                <item><item_name>Paper Receipt</item_name><item_id>9010</item_id>
+                    <weight>0</weight><category>document</category>
+                    <radial_options><option id="view_receipt" label="View Receipt"/></radial_options>
+                </item>
             </items>"#,
         )
+    }
+
+    fn purchase_context(ownership: &mut OwnershipRegistry) -> PurchaseContext<'_> {
+        PurchaseContext {
+            ownership,
+            purchaser: OwnershipIdentity {
+                id: GAME3D_PLAYER_OWNER.to_string(),
+                name: "Player".to_string(),
+            },
+            purchased_at: GameDateTime::default(),
+        }
     }
 
     fn cart_with(product_id: &str, quantity: u32) -> BTreeMap<String, u32> {
@@ -759,6 +822,7 @@ mod tests {
             .remove(0);
         let mut inventory = PlayerInventory::default();
         let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
         let account = wallet
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Debit)
             .unwrap();
@@ -775,12 +839,29 @@ mod tests {
             &mut inventory,
             &mut wallet,
             &account.card_id,
+            purchase_context(&mut ownership),
         )
         .unwrap();
 
         assert_eq!(wallet.balance(GAME3D_PLAYER_OWNER), 0.0);
         assert!((wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance - 300.0).abs() < f64::EPSILON);
-        assert_eq!(inventory.item_type_count(), 1);
+        assert_eq!(inventory.item_type_count(), 2);
+        assert_eq!(
+            inventory.general_items().collect::<Vec<_>>(),
+            vec![(9003, 1), (9010, 1)]
+        );
+        assert_eq!(ownership.assets().count(), 1);
+        assert_eq!(ownership.receipts().count(), 1);
+        let receipt = ownership.receipts().next().unwrap();
+        assert_eq!(receipt.purchaser.id, GAME3D_PLAYER_OWNER);
+        assert_eq!(receipt.purchaser.name, "Player");
+        assert_eq!(receipt.purchased_at, GameDateTime::default());
+        assert_eq!(receipt.lines[0].display_name, "Surveyor's Total Station");
+        assert_eq!(receipt.lines[0].asset_type_id, "9003");
+        assert_eq!(receipt.lines[0].quantity, 1);
+        assert_eq!(receipt.lines[0].unit_price, 1200.0);
+        assert_eq!(receipt.lines[0].total_price, 1200.0);
+        assert_eq!(receipt.lines[0].asset_ids.len(), 1);
     }
 
     #[test]
@@ -793,6 +874,7 @@ mod tests {
             .remove(0);
         let mut inventory = PlayerInventory::default();
         let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
         let account = wallet
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
@@ -804,11 +886,12 @@ mod tests {
             &mut inventory,
             &mut wallet,
             &account.card_id,
+            purchase_context(&mut ownership),
         )
         .unwrap();
 
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, product.price);
-        assert_eq!(inventory.item_type_count(), 1);
+        assert_eq!(inventory.item_type_count(), 2);
     }
 
     #[test]
@@ -823,6 +906,7 @@ mod tests {
             .expect("prism pole product");
         let mut inventory = PlayerInventory::default();
         let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
         let account = wallet
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
@@ -834,13 +918,14 @@ mod tests {
             &mut inventory,
             &mut wallet,
             &account.card_id,
+            purchase_context(&mut ownership),
         )
         .unwrap();
 
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 130.0);
         assert_eq!(
             inventory.general_items().collect::<Vec<_>>(),
-            vec![(9004, 1)]
+            vec![(9004, 1), (9010, 1)]
         );
     }
 
@@ -854,6 +939,7 @@ mod tests {
             .remove(0);
         let mut inventory = PlayerInventory::default();
         let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
         let account = wallet
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Debit)
             .unwrap();
@@ -866,11 +952,14 @@ mod tests {
             &mut inventory,
             &mut wallet,
             &account.card_id,
+            purchase_context(&mut ownership),
         )
         .is_err());
         assert_eq!(wallet.balance(GAME3D_PLAYER_OWNER), 1000.0);
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 0.0);
         assert_eq!(inventory.item_type_count(), 0);
+        assert_eq!(ownership.assets().count(), 0);
+        assert_eq!(ownership.receipts().count(), 0);
     }
 
     #[test]
@@ -888,6 +977,7 @@ mod tests {
             .remove(0);
         let mut inventory = PlayerInventory::default();
         let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
         let account = wallet
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
@@ -899,6 +989,7 @@ mod tests {
             &mut inventory,
             &mut wallet,
             &account.card_id,
+            purchase_context(&mut ownership),
         )
         .is_err());
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 0.0);
@@ -937,6 +1028,7 @@ mod tests {
         let item_catalog = item_catalog();
         let mut inventory = PlayerInventory::default();
         let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
         let account = wallet
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Debit)
             .unwrap();
@@ -957,6 +1049,7 @@ mod tests {
             &mut inventory,
             &mut wallet,
             &account.card_id,
+            purchase_context(&mut ownership),
         )
         .unwrap();
 
@@ -964,7 +1057,26 @@ mod tests {
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 470.0);
         assert_eq!(
             inventory.general_items().collect::<Vec<_>>(),
-            vec![(9003, 2), (9004, 1)]
+            vec![(9003, 2), (9004, 1), (9010, 1)]
+        );
+        assert_eq!(ownership.assets().count(), 3);
+        let receipt = ownership.receipts().next().unwrap();
+        assert_eq!(receipt.total_price, 2530.0);
+        assert_eq!(
+            receipt
+                .lines
+                .iter()
+                .map(|line| line.asset_ids.len())
+                .sum::<usize>(),
+            3
+        );
+        assert_eq!(
+            receipt
+                .lines
+                .iter()
+                .map(|line| line.total_price)
+                .sum::<f64>(),
+            receipt.total_price
         );
     }
 
@@ -981,6 +1093,7 @@ mod tests {
         );
         let mut inventory = PlayerInventory::default();
         let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
         let account = wallet
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
@@ -996,10 +1109,13 @@ mod tests {
             &mut inventory,
             &mut wallet,
             &account.card_id,
+            purchase_context(&mut ownership),
         )
         .is_err());
 
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 0.0);
         assert_eq!(inventory.item_type_count(), 0);
+        assert_eq!(ownership.assets().count(), 0);
+        assert_eq!(ownership.receipts().count(), 0);
     }
 }

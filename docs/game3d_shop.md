@@ -12,8 +12,16 @@ Debit purchases use the balance loaded onto that card; credit purchases add to
 the account's debt. Debit cards can be funded from wallet cash in the **B**
 Finances menu. Checkout checks the combined cart against the player's
 carry-weight limit before charging the selected account and adding the items
-to general inventory. Your cart stays available if you close and reopen the
-shop.
+to general inventory. Each completed checkout registers every purchased unit
+separately and adds one Paper Receipt to general inventory. Move the receipt
+into an active slot and use **View Receipt** in the **X** Radial Menu to see
+the in-game time, purchaser, item IDs, quantities, prices and registered asset
+IDs. Your cart stays available if you close and reopen the shop.
+
+The receipt is a document for reference; gameplay reads legal ownership from
+the separate registry, not from the receipt or the current inventory contents.
+The first ownership integration covers purchasable inventory items only. See
+the [Game3D Ownership guide](game3d_ownership.md).
 
 ## Shop data
 

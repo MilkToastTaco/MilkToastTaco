@@ -33,6 +33,7 @@ use inventory::InventoryPlugin;
 use jobs::{JobBoardMenu, JobPlugin};
 use maps::MapsPlugin;
 use notifications::NotificationPlugin;
+use ownership::OwnershipPlugin;
 use police::PolicePlugin;
 use player::PlayerPlugin;
 use player_stats::PlayerStatsPlugin;
@@ -68,6 +69,7 @@ pub mod jobs;
 pub mod logging;
 pub mod maps;
 pub mod notifications;
+pub mod ownership;
 mod performance;
 mod police;
 mod radio;
@@ -361,6 +363,7 @@ pub fn run() {
             VehicleMenuPlugin,
             ExcavatorPlugin,
             FinancePlugin,
+            OwnershipPlugin,
             InventoryPlugin,
             PlayerStatsPlugin,
         ))

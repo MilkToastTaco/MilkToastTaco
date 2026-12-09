@@ -47,6 +47,7 @@ bevy_firefly = "0.19"
 tracing = "0.1"
 tracing-log = "0.2"
 tracing-subscriber = "0.3"
+uuid = { version = "1", features = ["v4"] }
 
 # Keep 3D terrain and its physics dependencies responsive in debug builds.
 # Other workspace crates retain the normal development profile.

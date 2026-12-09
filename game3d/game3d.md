@@ -186,9 +186,13 @@
   adjustment and restores movement; closing the controller does the same. A
   green notification confirms when the adjustment is complete. Successful
   Shop checkouts also show a green notification after the items are added to
-  your inventory. Placed tools and storage containers now save their position
-  and rotation. While deployed, it is marked **Currently Placed** and cannot
-  be used. To survey, choose **Activate Total
+  your inventory and add a Paper Receipt. Move it to an active slot and use
+  **View Receipt** in the `X` Radial Menu to see item prices, in-game purchase
+  time and unique asset IDs. Shop-bought inventory items have separate
+  registered ownership records; receipts are informational and do not decide
+  ownership. See `docs/game3d_ownership.md`. Placed tools and storage
+  containers now save their position and rotation. While deployed, it is
+  marked **Currently Placed** and cannot be used. To survey, choose **Activate Total
   Station**, select a pole within 500 metres and press **Activate Laser**. The
   controller shows a visible red beam, distance, elevation and angles; it
   fine-aims automatically when the beam is within one metre of the prism

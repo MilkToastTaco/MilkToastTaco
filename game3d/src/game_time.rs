@@ -3,7 +3,8 @@
 use std::fmt;
 
 use bevy::prelude::*;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 /// Default clock settings for a new world.
 pub const DEFAULT_START_HOUR: f32 = 10.0;
@@ -12,7 +13,7 @@ const DAYS_PER_MONTH: u64 = 30;
 const MONTHS_PER_YEAR: u64 = 12;
 
 /// Calendar date and clock time at one instant in the Game3D world.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameDateTime {
     pub year: u64,
     pub month: u8,

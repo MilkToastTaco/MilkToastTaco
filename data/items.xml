@@ -559,4 +559,22 @@
             <tag>placeable</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Paper Receipt</item_name>
+        <item_id>9010</item_id>
+        <item_description>A record of a shop purchase and the items' registered asset IDs.</item_description>
+        <weight>0</weight>
+        <category>document</category>
+        <radial_options>
+            <option id="view_receipt" label="View Receipt"/>
+        </radial_options>
+        <radial_controls>
+            <control>Move the receipt to an active slot and use the X Radial Menu to view it</control>
+        </radial_controls>
+        <tags>
+            <tag>document</tag>
+            <tag>receipt</tag>
+        </tags>
+    </item>
 </items>

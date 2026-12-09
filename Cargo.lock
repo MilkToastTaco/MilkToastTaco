@@ -5187,6 +5187,7 @@ dependencies = [
  "roxmltree",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

@@ -67,6 +67,13 @@ placing; right-click to set it down. When you are within 3 m, its inventory
 appears in **Nearby inventories**. A container must be empty before you can
 pick it up from the radial menu.
 
+Each successful Shop checkout also adds a light **Paper Receipt** to your
+inventory. It can be moved to an active slot or stored in a nearby container.
+Choose **View Receipt** from the **X** Radial Menu to read its purchase date
+and time, item names and IDs, quantities, prices, total and unique asset IDs.
+See the [Game3D Ownership guide](game3d_ownership.md) for how receipts relate
+to registered ownership.
+
 Items define their radial options in `data/items.xml`:
 
 ```xml
