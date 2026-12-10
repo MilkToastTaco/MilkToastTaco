@@ -513,7 +513,7 @@ The overall goal is for MTT to be a modular platform: players choose which parts
 
 
 
-**## Maps & The MTT World:**
+## Maps & The MTT World:
 
 Maps in Milk Toast Taco are the world. A map is not necessarily a predefined rectangle with a fixed number of chunks. Instead, an MTT world can expand as the player explores it.
 
@@ -622,3 +622,33 @@ A map contains its world definition, generation seed and settings, terrain, hand
 A map does **not** contain player career progress, company finances, inventory or other save-specific information. Those belong to the relevant game save.
 
 The exact on-disk chunk format and division between generated data, cached data and persistent modifications can be established as the world-generation and persistence systems are implemented.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Milk Toast Taco Multiplayer:
+
+Milk Toast Taco multiplayer will be located under `game3d/src/networking/`, and it will use a *server-authoritative* architecture.
+As part of the First Stage of MTT Multiplayer, it will be *LAN Only* (So local network multiplayer only...)
+
+And so the workflow should go like this:
+1. Player opens the MTT Launcher, and selects under the 'Tools' section, to 'Launch Multiplayer Dedicated Server'.
+2. This will then open the **Milk Toast Taco Dedicated Server** Tool. In this tool, they will be able to configure things about their server (server name, max players, etc), and then click 'Start Server'.
+3. Once the server is running, the Dedicated Server tool will show current players, their names, current server load, server performance, and other handy stats.
+4. For a player to connect, they can open the MTT Launcher, and there will be a new play option for 'Play Multiplayer'. If they click this, it will show them a list of avalible local MTT Servers on there Local network.
+5. They can then select the server they would like to join and click 'Join'.
+6. They will load into `game3d/` and they will be able to see the other players, and they are officially in Multiplayer!
