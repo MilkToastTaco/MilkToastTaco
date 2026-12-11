@@ -1,5 +1,6 @@
 # This file outlines the Milk Toast Taco Modding system.
 Currently, most of this is **NOT** implemented, and should be treated more as a guide for me (and agents)
+For what is *Currently implemented*, view [Modding.md](MODDING.md).
 
 The MTT Repo is a **Long Term** Goal. Not to be implemented in the near future.
 The launcher's `MTT Repo` section currently lists manually installed mods; there
@@ -15,13 +16,16 @@ and `game3d/` do not yet activate mods or wire in game APIs. See
 `docs/mml_runtime.md` for the supported language slice and runtime boundary.
 
 
-## Definition of a Milk Toast Taco Mod
+## Definition of User Created Milk Toast Taco Content.
 Milk Toast Taco has 3 categories of user created content.
 Plugins, Creations, and Mods.
 
 And contary to what people might think, THEY ARE DIFFRENT! And no, its not confusing at all.
 
-A plugin is the most complex form of user created content for MTT. They consist of actual Rust code which communicates with the actual game. Very technical, very powerful. (Not distrebuted on the MTT repo for this reason, use at your own risk. The MTT Plugin system is not implemented yet)
+A plugin is the most complex form of user created content for MTT. ~~They consist of actual Rust code which communicates with the actual game. Very technical, very powerful. (Not distrebuted on the MTT repo for this reason, use at your own risk. The MTT Plugin system is not implemented yet)~~
+A plugin for MTT will use a new `Plugin` system, implemented by `Modding/`. A plugin will be located in `\AppData\Roaming\MilkToastTaco\plugins\` (alongside `mods\`), and a plugin is a folder, consisting of a `plugin.xml`, which outlines things like Plugin Name, Plugin Author, Plugin version, etc.
+
+
 
 A Mod is in the middle. A Mod uses a standardized MTT modding framework (Be that the **Official** MTT modding framework, or future community made ones. Think Minecraft Fabric/Forge/Neoforge, but ... with more Taco smell :D).
 Mods can add any of the following:
