@@ -110,7 +110,7 @@
 - [ ] Fix the '`dirt_particles` expected 48 but got 58' error.
 - [ ] "Generated, explored, and modified" state isn't tracked. Without it, we can't tell a pristine chunk from one the player touched, so we can't do things like "only save chunks that changed" or fog-of-war maps. A tiny per-chunk flag or manifest would cover it cheaply.
 - [ ] Fix bug when you set your police wanted level, and get in a vehicle, the police will go to where your player was last on foot (before you got into the vehicle) and they will arrest you, even though you are no longer there.
-
+- [ ] Add Universal Command system to `game3d/`. Diffrent systems can register commands to this system, with each command having a 'system' parameter and a command name parameter, so a command could look like this: `vehicle.spawn_vehicle`. and commands can have values assigned to them also, so you could do `vehicle.spawn_vehicle 'pickup_truck'` (These are just examples, not an actual vehicle system command 😂) and command values could be strings, booleans, or numbers. There should also be a `F4` 'Command Console' in `game3d/`, where you can open it and send commands, and also view your recently sent commands. There should also be command suggestions too. Maybe in future, mods could add new commands? and commands could maybe even execute `.mml` scripts!
 
 
 
