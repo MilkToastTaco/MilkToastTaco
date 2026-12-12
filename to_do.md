@@ -73,7 +73,7 @@
 
 
 ## 3D related:
-- [ ] Connect the separate Game3D vehicle-definition catalogue to gameplay, asset loading, physics and MML script hooks when the modular vehicle runtime is ready. Built-in and recognized folder-mod packages now load into the catalog at startup; packages support purchase prices and globally reusable parts, including package-to-package references and graceful warnings for missing dependencies.
+- [x] Connect the separate Game3D vehicle-definition catalogue to gameplay, asset loading, physics and MML script hooks when the modular vehicle runtime is ready. Built-in and recognized folder-mod packages now load into the catalog at startup; packages support purchase prices and globally reusable parts, including package-to-package references and graceful warnings for missing dependencies.
 - [x] Add Volumetric editing (Via the world editor) + Volumetric persistance (Save and load actual density fields instead of converting back into height grids.) — done: the map editor has 3D Add/Carve brushes and persists canonical density fields; legacy heightmaps remain loadable, with a projected CSV kept for compatibility.
 - [x] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.
 - [x] Add Performance benchmarking system. Will write to log relevent information about performance when starting/loading. (EG. Density generation time, Surface Nets meshing time, Mesh upload time, Chunk loading time, Memory per chunk, Triangle count, Etc.)
@@ -147,8 +147,8 @@
 - [x] Improve the Launchers Mod Repository section — it now shows installed community plugins, lets players enable/disable mods, open the install folder or plugin browser, and clearly explains that online catalogue downloads are not available yet.
 - [x] Remove the experimental 3D option from the launcher.
 - [ ] Add Help section to launcher, where the player will get a breif overview of the diffrences between mods/plugins/creations, and a few other key MTT points.
-- [ ] Add back the Experimental 3d option to the launcher.
-- [ ] Remove all current entries from the launchers `tools` section, and add a new option to launch the Modding Toolkit.
+- [x] Add back the Experimental 3d option to the launcher.
+- [x] Remove all current entries from the launchers `tools` section, and add a new option to launch the Modding Toolkit.
 
 
 
