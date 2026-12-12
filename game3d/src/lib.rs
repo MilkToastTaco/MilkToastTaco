@@ -19,9 +19,10 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use std::path::{Path, PathBuf};
 
+use command_console::{CommandConsolePlugin, CommandConsoleState};
 use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
 use dirt_particles::DirtParticlePlugin;
 use editor::{EditorPlugin, EditorState};
@@ -34,17 +35,17 @@ use jobs::{JobBoardMenu, JobPlugin};
 use maps::MapsPlugin;
 use notifications::NotificationPlugin;
 use ownership::OwnershipPlugin;
-use police::PolicePlugin;
 use player::PlayerPlugin;
 use player_stats::PlayerStatsPlugin;
+use police::PolicePlugin;
 use radio::{RadioPlugin, WalkieTalkieState};
 use save_system::SaveSystemPlugin;
 use shop::{ShopMenu, ShopPlugin};
 use sky::SkyPlugin;
 use storage::StoragePlugin;
+use surveying::{SurveyingController, SurveyingPlugin};
 use terrain::TerrainPlugin;
 use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementState};
-use surveying::{SurveyingController, SurveyingPlugin};
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
@@ -55,6 +56,7 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 // folders / sculpt panel), not inline here — they are meant to grow
 // (smooth voxels, vehicles, editor tools, ...) without touching this file.
 mod benchmark;
+pub mod command_console;
 pub mod companies;
 mod configuration;
 mod dirt_particles;
@@ -62,8 +64,8 @@ pub mod editor;
 mod excavator;
 mod finance_menu;
 mod fire_tools;
-mod generated_world;
 pub mod game_time;
+mod generated_world;
 pub mod inventory;
 pub mod jobs;
 pub mod logging;
@@ -71,22 +73,22 @@ pub mod maps;
 pub mod notifications;
 pub mod ownership;
 mod performance;
-mod police;
-mod radio;
-mod storage;
 pub mod physics;
 pub mod player;
 pub mod player_stats;
+mod police;
+mod radio;
 pub mod roads;
 pub mod save_system;
 pub mod shop;
 pub mod sky;
+mod storage;
 pub mod surveying;
 pub mod terrain;
-mod tool_placement;
 mod terrain_deformation;
 pub mod time_of_day;
 mod tire_tracks;
+mod tool_placement;
 pub mod vehicle;
 pub mod vehicle_definitions;
 mod vehicle_menu;
@@ -102,6 +104,13 @@ struct SurveyingEscape<'w> {
     adjustment: ResMut<'w, PlacedToolAdjustment>,
     notifications: Option<ResMut<'w, crate::notifications::NotificationCenter>>,
     walkie_talkie: ResMut<'w, WalkieTalkieState>,
+}
+
+#[derive(SystemParam)]
+struct CommandConsoleEscape<'w> {
+    console: ResMut<'w, CommandConsoleState>,
+    keyboard_blocked: ResMut<'w, player::UiKeyboardBlocked>,
+    camera_mode: ResMut<'w, player::CameraMode>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -120,7 +129,7 @@ fn quit_on_esc(
     mut shop: ResMut<ShopMenu>,
     mut placement: ResMut<ToolPlacementState>,
     mut surveying_escape: SurveyingEscape,
-    mut camera_mode: ResMut<player::CameraMode>,
+    mut console_escape: CommandConsoleEscape,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
@@ -143,7 +152,7 @@ fn quit_on_esc(
             tool_placement::cancel_tool_placement(
                 &mut commands,
                 &mut placement,
-                &mut camera_mode,
+                &mut console_escape.camera_mode,
             );
             if let Ok(mut cursor) = cursors.single_mut() {
                 cursor.grab_mode = CursorGrabMode::None;
@@ -153,6 +162,11 @@ fn quit_on_esc(
         }
         if surveying_escape.walkie_talkie.open {
             surveying_escape.walkie_talkie.open = false;
+            return;
+        }
+        if console_escape.console.open {
+            console_escape.console.close();
+            console_escape.keyboard_blocked.0 = false;
             return;
         }
         if let Ok(mut cursor) = cursors.single_mut() {
@@ -380,6 +394,7 @@ pub fn run() {
             EguiPlugin::default(),
             EditorPlugin,
             NotificationPlugin,
+            CommandConsolePlugin,
             FrameTimeDiagnosticsPlugin::default(),
         ))
         .add_systems(EguiPrimaryContextPass, fps_overlay)

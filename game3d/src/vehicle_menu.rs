@@ -1,8 +1,9 @@
 //! In-game garage menu for spawning the available Game3D vehicles.
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
+use crate::command_console::{CommandRegistry, CommandValue};
 use crate::excavator::Excavator;
 use crate::player::UiKeyboardBlocked;
 use crate::vehicle::Vehicle;
@@ -26,12 +27,44 @@ pub(crate) struct VehicleMenuPlugin;
 impl Plugin for VehicleMenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VehicleMenu>()
+            .init_resource::<CommandRegistry>()
             .add_message::<VehicleSpawnRequested>()
+            .add_systems(Startup, register_vehicle_commands)
             .add_systems(
                 EguiPrimaryContextPass,
                 (toggle_vehicle_menu, vehicle_menu).chain(),
             );
     }
+}
+
+fn register_vehicle_commands(mut registry: ResMut<CommandRegistry>) {
+    if let Err(error) = registry.register(
+        "vehicle.spawn_vehicle",
+        "Request a Kei Truck or excavator spawn.",
+        spawn_vehicle_command,
+    ) {
+        crate::logging::error(
+            "commands",
+            &format!("Could not register vehicle.spawn_vehicle: {error}"),
+        );
+    }
+}
+
+fn spawn_vehicle_command(world: &mut World, arguments: &[CommandValue]) -> Result<String, String> {
+    let [CommandValue::String(vehicle)] = arguments else {
+        return Err("usage: vehicle.spawn_vehicle 'kei_truck'|'excavator'".to_string());
+    };
+    let (kind, label) = match vehicle.as_str() {
+        "kei_truck" => (VehicleKind::KeiTruck, "Kei Truck"),
+        "excavator" => (VehicleKind::Excavator, "excavator"),
+        _ => {
+            return Err(format!(
+                "unknown vehicle '{vehicle}'; choose 'kei_truck' or 'excavator'"
+            ));
+        }
+    };
+    world.write_message(VehicleSpawnRequested(kind));
+    Ok(format!("Requested a {label} spawn."))
 }
 
 fn toggle_vehicle_menu(
@@ -104,6 +137,26 @@ fn vehicle_menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spawn_command_accepts_only_supported_vehicle_names() {
+        let mut world = World::new();
+        world.init_resource::<Messages<VehicleSpawnRequested>>();
+
+        assert_eq!(
+            spawn_vehicle_command(&mut world, &[CommandValue::String("kei_truck".to_string())],)
+                .unwrap(),
+            "Requested a Kei Truck spawn."
+        );
+        assert!(
+            spawn_vehicle_command(
+                &mut world,
+                &[CommandValue::String("pickup_truck".to_string())],
+            )
+            .is_err()
+        );
+        assert!(spawn_vehicle_command(&mut world, &[CommandValue::Boolean(true)]).is_err());
+    }
 
     #[test]
     fn v_toggles_the_vehicle_menu_only_when_keyboard_is_free() {

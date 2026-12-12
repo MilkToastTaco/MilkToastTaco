@@ -151,7 +151,7 @@ fn toggle_panel(
 }
 
 fn performance_toggle_requested(keys: &ButtonInput<KeyCode>, typing: bool) -> bool {
-    !typing && keys.just_pressed(KeyCode::F4)
+    !typing && keys.just_pressed(KeyCode::F5)
 }
 
 fn display_fps(value: Option<f64>) -> String {
@@ -174,7 +174,7 @@ fn performance_panel(
     let current = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|diagnostic| diagnostic.smoothed());
-    egui::Window::new("Performance (F4)")
+    egui::Window::new("Performance (F5)")
         .id("mtt_game3d_performance".into())
         .default_pos([24.0, 60.0])
         .default_width(510.0)
@@ -276,15 +276,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn performance_shortcut_is_f4_and_ignored_while_typing() {
-        let mut f4 = ButtonInput::<KeyCode>::default();
-        f4.press(KeyCode::F4);
-        assert!(performance_toggle_requested(&f4, false));
-        assert!(!performance_toggle_requested(&f4, true));
+    fn performance_shortcut_is_f5_and_ignored_while_typing() {
+        let mut f5 = ButtonInput::<KeyCode>::default();
+        f5.press(KeyCode::F5);
+        assert!(performance_toggle_requested(&f5, false));
+        assert!(!performance_toggle_requested(&f5, true));
 
-        let mut p = ButtonInput::<KeyCode>::default();
-        p.press(KeyCode::KeyP);
-        assert!(!performance_toggle_requested(&p, false));
+        f5.reset_all();
+        f5.press(KeyCode::F4);
+        assert!(!performance_toggle_requested(&f5, false));
     }
 
     #[test]
