@@ -16,6 +16,8 @@ Welcome to Milk Toast Taco! I honestly don't know how you found this... but you'
 
 **Jump to:** [What is MTT?](#what-is-milk-toast-taco) · [Install](#install-windows) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Story](#the-story) · [License](#license)
 
+**If your looking for Open Source Engine 2, go [Here](ose2/OSE2.md)**
+
 ---
 
 > [!IMPORTANT]
