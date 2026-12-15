@@ -241,3 +241,4 @@ Never remove existing completion log entries.
 [2:09PM/09/12/2026] - Removed the Game2D (Classic) launch paths from the Launcher while keeping profile and legacy-save management. Added a notice directing players to Milk Toast Taco V0.1.0 and updated Patch Note #50.
 [2:13PM/09/12/2026] - Restyled the Game2D support notice as a full-width yellow banner with bold black text above the profile controls and launcher logo.
 [3:17PM/12/12/2026] - Game3D Universal Command system: typed command registry and parser, F4 console with history and suggestions, vehicle-spawn commands, command documentation, and Performance panel moved to F5.
+[11:29AM/15/12/2026] - Reworked the OSE2 overview around the user's vision for a deeply moddable simulation engine, editor, game/mod packages, MML, multiplayer, and MTT ties. Clearly marked these as concept-stage goals rather than implemented features.
