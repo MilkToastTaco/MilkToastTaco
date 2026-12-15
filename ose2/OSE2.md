@@ -29,4 +29,9 @@ To launch or edit a game in **OSE2**, simply place your games `.ose2pack` file i
 
 You can also install **OSE 2 Mods**, by placing compatible `.ose2mod` files into your OSE installations `mods/` folder.   
 A OSE2 Game can depend on cirtain mods, Mods can also depend on other mods. Mods *can not* depend on *games*.
-A mod 
+
+
+
+
+## Stuff for me:
+- OSE2 should NOT rely on **Bevy**!

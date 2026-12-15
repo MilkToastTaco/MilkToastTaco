@@ -112,6 +112,7 @@
 - [ ] Fix bug when you set your police wanted level, and get in a vehicle, the police will go to where your player was last on foot (before you got into the vehicle) and they will arrest you, even though you are no longer there.
 - [x] Add Universal Command system to `game3d/`. Different systems can register `system.command` names and typed string, boolean, or number values. The `F4` Command Console provides recent command history and suggestions, including vehicle spawning; `F5` now opens the Performance panel. MML script execution remains future work.
 - [ ] Unify game3ds save systems (Existing save system + Persistant 3d worlds) and streamline the whole system. There should now not be any seperate saves, every game Profile (selected in the Launcher) can have multible worlds (under MTTs appdata `worlds/`), and when you first open Game3d, you do not load into the game but are met with a menu to select a world to load (automattically displays any avalible worlds). And Then in the F3 menu, a button to "Return to Main Menu".
+- [ ] Fix console in game3d. it currently maggically resizes to the max width of the screen and trying to make it smaller, it just goes right back.
 
 
 

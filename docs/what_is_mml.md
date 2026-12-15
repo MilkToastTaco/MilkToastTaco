@@ -6,3 +6,4 @@ It can also be **Many Mods Logic** format.
 - [MML Runtime](../docs/mml_runtime.md)
 - [MMT Editor](../docs/mmt_editor.md)
 - [Mod Loader](../docs/mod_loader.md)
+- [MML Baseline](../modding_toolkit/templates/mml_baseline.mml)
