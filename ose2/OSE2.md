@@ -59,4 +59,4 @@ These are ambitions, not promises about what is currently implemented or when it
 
 ## License
 
-OSE2 is identified as GPL v3. See the [GNU General Public License, version 3](https://www.gnu.org/licenses/gpl-3.0.html).
+OSE2 is covered under the same license as **Milk Toast Taco**, included [here.](../LICENSE.md).
