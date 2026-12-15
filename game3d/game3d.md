@@ -111,7 +111,12 @@
   `B` opens Finances, `J` opens the Job Board, `P` opens the Shop,
   `I` opens Inventory, and `X` opens the on-foot Radial Menu.
   `Esc` or clicking outside it
-  closes the Radial Menu.
+  closes the Radial Menu. A gamepad left stick walks, right stick looks,
+  `A` jumps, and `X` enters or exits nearby vehicles. `Y` opens the Radial
+  Menu; use the right stick to highlight a segment and `A` to select it.
+  `B` closes the Radial Menu. In a vehicle, `RT` accelerates, `LT` brakes
+  and reverses, the left stick steers, `Y` switches the camera view, and
+  `B` rights the vehicle. Keyboard and mouse controls remain available.
   Typing in a UI field pauses on-foot movement and jumping.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
@@ -120,7 +125,7 @@
   the Vehicles menu when you want them. While driving the excavator, `Q`/`E`
   swing the upper body, Numpad `8`/`2` raise and lower the boom, Numpad `6`/`4`
   move the stick, and Numpad `9`/`7` curl and uncurl the bucket. Stop and press
-  `F` to exit the excavator.
+  `F` or gamepad `X` to exit the excavator; its arm controls remain keyboard-only.
   The free vehicle view uses captured mouse look and slowly turns behind the
   moving car. `Esc` frees the mouse first, then closes any open menu (including
   Vehicles, Inventory and the Radial Menu) before quitting. `T` regrows
@@ -225,7 +230,8 @@
   emit an `ItemRadialActionSelected` message for gameplay systems to handle;
   placeable tools use these actions to enter placement mode, with nearby
   placed tools adding pickup options. Opening the menu releases the mouse and
-  pauses walking; clicking outside the ring closes it.
+  pauses walking; clicking outside the ring closes it. Gamepad `Y` opens it,
+  the right stick highlights a segment, `A` selects, and `B` closes it.
 - World Editor (`src/editor.rs` — authored-map terrain sculpt panel): launch an
   authored map such as `--map=default_hills` and press `F2`,
   the walker freezes and the camera becomes an orbit rig (`RMB`-drag orbit,

@@ -4,12 +4,15 @@ use std::f32::consts::FRAC_PI_2;
 use std::fs;
 
 use avian3d::prelude::*;
+use bevy::ecs::system::SystemParam;
+use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 use bevy_egui::{egui, EguiContexts};
 use serde_json::Value;
 
 use crate::editor::EditorState;
+use crate::gamepad_input::{button_just_pressed, left_stick, trigger_axis};
 use crate::maps::{find_maps_dir, TerrainHeights};
 use crate::player::{
     LookAngles, Player, PlayerVelocity, UiKeyboardBlocked, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET,
@@ -18,6 +21,14 @@ use crate::terrain::{HeightSource, TerrainChunk, TerrainConfig};
 use crate::vehicle_menu::{VehicleKind, VehicleMenu, VehicleSpawnRequested};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
+
+#[derive(SystemParam)]
+pub(crate) struct VehicleInteractionInput<'w, 's> {
+    gamepads: Query<'w, 's, &'static Gamepad>,
+    radial: Res<'w, crate::inventory::RadialMenu>,
+    editor: Res<'w, EditorState>,
+    keyboard_blocked: Res<'w, UiKeyboardBlocked>,
+}
 
 const ENTRY_DISTANCE: f32 = 3.2;
 pub(crate) const REST_HEIGHT: f32 = 0.85;
@@ -28,6 +39,20 @@ const MODEL_WHEELBASE: f32 = 5.315_353;
 const MODEL_TRACK: f32 = 4.0;
 // The authored wheel node's effective radius is approximately 0.9513 m.
 const WHEEL_MODEL_RADIUS: f32 = 0.9513;
+
+fn throttle_input(keys: &ButtonInput<KeyCode>, trigger: f32) -> f32 {
+    ((keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32
+        - (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as i8 as f32
+        + trigger)
+        .clamp(-1.0, 1.0)
+}
+
+fn steering_input(keys: &ButtonInput<KeyCode>, stick_x: f32) -> f32 {
+    ((keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft)) as i8 as f32
+        - (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as i8 as f32
+        - stick_x)
+        .clamp(-1.0, 1.0)
+}
 
 #[derive(Resource, Default)]
 pub struct Driving {
@@ -700,6 +725,7 @@ fn steering_step(angle: f32, input: f32, speed: f32, dt: f32, config: &VehicleCo
 pub(crate) fn drive_vehicles(
     time: Res<Time<Fixed>>,
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
     vehicle_menu: Res<VehicleMenu>,
@@ -719,14 +745,13 @@ pub(crate) fn drive_vehicles(
         }
         let active = !vehicle_menu.open;
         let throttle = if active {
-            (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32
-                - (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as i8 as f32
+            throttle_input(&keys, trigger_axis(&gamepads))
         } else {
             0.0
         };
         let steer = if active {
-            (keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft)) as i8 as f32
-                - (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as i8 as f32
+            let stick = left_stick(&gamepads);
+            steering_input(&keys, stick.x)
         } else {
             0.0
         };
@@ -890,8 +915,7 @@ pub(crate) fn sync_vehicle_physics(
 pub(crate) fn interact_vehicle(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
-    editor: Res<EditorState>,
-    keyboard_blocked: Res<UiKeyboardBlocked>,
+    input: VehicleInteractionInput,
     mut driving: ResMut<Driving>,
     config: Res<VehicleConfig>,
     terrain: Res<TerrainConfig>,
@@ -912,13 +936,17 @@ pub(crate) fn interact_vehicle(
     >,
 ) {
     driving.interaction_handled = false;
+    let gamepad_interact = button_just_pressed(&input.gamepads, GamepadButton::West);
     let interaction_pressed = match driving.vehicle {
-        Some(entity) if excavators.get(entity).is_ok() => keys.just_pressed(KeyCode::KeyF),
-        _ => keys.just_pressed(KeyCode::KeyE),
+        Some(entity) if excavators.get(entity).is_ok() => {
+            keys.just_pressed(KeyCode::KeyF) || gamepad_interact
+        }
+        _ => keys.just_pressed(KeyCode::KeyE) || gamepad_interact,
     };
-    if editor.open
+    if input.editor.open
+        || input.radial.open
         || !interaction_pressed
-        || keyboard_blocked.0
+        || input.keyboard_blocked.0
     {
         return;
     }
@@ -988,6 +1016,7 @@ pub(crate) fn interact_vehicle(
 pub(crate) fn vehicle_hint(
     mut contexts: EguiContexts,
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
     editor: Res<EditorState>,
     world_settings: Option<Res<WorldTerrainSettings>>,
     vehicle_menu: Res<VehicleMenu>,
@@ -1009,11 +1038,11 @@ pub(crate) fn vehicle_hint(
     let text = if let Some(entity) = driving.vehicle {
         vehicles.get(entity).ok().map(|(_, _, velocity)| {
             if excavators.get(entity).is_ok() {
-                "W/S: drive  |  A/D: steer  |  C: camera  |  Q/E: body  |  Num 8/2: boom  |  Num 6/4: stick  |  Num 9/7: bucket  |  F: exit"
+                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  Q/E: body  |  Num 8/2: boom  |  Num 6/4: stick  |  Num 9/7: bucket  |  F/X: exit"
             } else if velocity.0.length() > 1.0 {
-                "W/S: drive and brake  |  A/D: steer  |  C: camera  |  Stop to exit (E)"
+                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  B: right vehicle  |  Stop to exit (E/X)"
             } else {
-                "W/S: drive and brake  |  A/D: steer  |  C: camera  |  E: exit"
+                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  B: right vehicle  |  E/X: exit"
             }
         })
     } else {
@@ -1024,15 +1053,19 @@ pub(crate) fn vehicle_hint(
                     vehicle.translation.distance(player.translation) <= ENTRY_DISTANCE
                 })
                 .then_some(if world_settings.as_ref().is_some_and(|settings| settings.enabled) {
-                    "E: enter vehicle"
+                    "E/X: enter vehicle"
                 } else {
-                    "E: enter vehicle  |  F2: World Editor"
+                    "E/X: enter vehicle  |  F2: World Editor"
                 })
         })
     };
     if let (Some(text), Ok(ctx)) = (text, contexts.ctx_mut()) {
         let in_vehicle = driving.vehicle.is_some();
-        if in_vehicle && !ctx.egui_wants_keyboard_input() && keys.just_pressed(KeyCode::KeyR) {
+        if in_vehicle
+            && !ctx.egui_wants_keyboard_input()
+            && (keys.just_pressed(KeyCode::KeyR)
+                || button_just_pressed(&gamepads, GamepadButton::East))
+        {
             reset.0 = true;
         }
         egui::Area::new(egui::Id::new("vehicle_hint"))
@@ -1130,6 +1163,20 @@ mod tests {
     #[test]
     fn vehicle_speed_readout_uses_horizontal_speed_in_kilometres_per_hour() {
         assert_eq!(vehicle_speed_kmh(Vec3::new(3.0, 40.0, 4.0)), 18.0);
+    }
+
+    #[test]
+    fn gamepad_throttle_and_steering_preserve_keyboard_controls() {
+        let mut keys = ButtonInput::default();
+        assert_eq!(throttle_input(&keys, 0.75), 0.75);
+        assert_eq!(throttle_input(&keys, -0.5), -0.5);
+        keys.press(KeyCode::KeyW);
+        assert_eq!(throttle_input(&keys, 0.75), 1.0);
+
+        keys.reset_all();
+        assert_eq!(steering_input(&keys, 0.8), -0.8);
+        keys.press(KeyCode::KeyA);
+        assert!((steering_input(&keys, 0.8) - 0.2).abs() < 1e-6);
     }
 
     #[test]

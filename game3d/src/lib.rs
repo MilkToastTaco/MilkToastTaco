@@ -64,6 +64,7 @@ pub mod editor;
 mod excavator;
 mod finance_menu;
 mod fire_tools;
+mod gamepad_input;
 pub mod game_time;
 mod generated_world;
 pub mod inventory;

@@ -5,6 +5,7 @@ use std::f32::consts::{PI, TAU};
 use std::path::{Component, Path, PathBuf};
 
 use bevy::ecs::system::SystemParam;
+use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
@@ -13,6 +14,7 @@ use crate::fire_tools::{
     ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
+use crate::gamepad_input::{self, button_just_pressed};
 use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
@@ -594,6 +596,7 @@ pub(crate) struct InventoryMenu {
 pub(crate) struct RadialMenu {
     pub(crate) open: bool,
     selected_slot: usize,
+    controller_selection: Option<RadialSegment>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1413,6 +1416,7 @@ fn ensure_player_inventory(
 #[allow(clippy::too_many_arguments)]
 fn toggle_radial_menu(
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
     mut contexts: EguiContexts,
     driving: Res<crate::vehicle::Driving>,
     editor: Res<crate::editor::EditorState>,
@@ -1438,6 +1442,7 @@ fn toggle_radial_menu(
         && !performance.open;
     if !can_open {
         menu.open = false;
+        menu.controller_selection = None;
         return;
     }
 
@@ -1445,8 +1450,16 @@ fn toggle_radial_menu(
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_keyboard_input())
         .unwrap_or(true);
-    if radial_toggle_requested(&keys, typing, menu.open, can_open) {
+    if radial_toggle_requested(
+        &keys,
+        typing,
+        menu.open,
+        can_open,
+        button_just_pressed(&gamepads, GamepadButton::North),
+        button_just_pressed(&gamepads, GamepadButton::East),
+    ) {
         menu.open = !menu.open;
+        menu.controller_selection = None;
     }
 }
 
@@ -1455,8 +1468,13 @@ fn radial_toggle_requested(
     typing: bool,
     is_open: bool,
     on_foot: bool,
+    controller_toggle: bool,
+    controller_back: bool,
 ) -> bool {
-    keys.just_pressed(KeyCode::KeyX) && on_foot && (!typing || is_open)
+    let can_toggle = on_foot && (!typing || is_open);
+    (keys.just_pressed(KeyCode::KeyX) && can_toggle)
+        || (controller_toggle && can_toggle)
+        || (controller_back && is_open)
 }
 
 fn initial_radial_slot(inventory: &PlayerInventory, selected_slot: usize) -> usize {
@@ -1503,6 +1521,20 @@ fn radial_segment_at(
     } else {
         None
     }
+}
+
+fn radial_segment_from_stick(stick: Vec2, option_count: usize) -> Option<RadialSegment> {
+    if stick == Vec2::ZERO {
+        return None;
+    }
+    let center = egui::pos2(0.0, 0.0);
+    radial_segment_at(
+        center,
+        center + egui::vec2(stick.x, -stick.y),
+        0.0,
+        1.1,
+        option_count,
+    )
 }
 
 fn radial_click_is_outside(center: egui::Pos2, point: egui::Pos2, outer_radius: f32) -> bool {
@@ -1601,6 +1633,7 @@ fn radial_label(text: &str, max_chars: usize, max_lines: usize) -> String {
 #[allow(clippy::too_many_arguments)]
 fn radial_menu(
     mut contexts: EguiContexts,
+    gamepads: Query<&Gamepad>,
     catalog: Option<Res<ItemCatalog>>,
     mut menu: ResMut<RadialMenu>,
     mut receipt_viewer: ResMut<ReceiptViewer>,
@@ -1679,6 +1712,19 @@ fn radial_menu(
         .map(|item| item.radial_controls.as_slice())
         .unwrap_or_default();
     let option_count = options.len();
+    if let Some(segment) =
+        radial_segment_from_stick(gamepad_input::right_stick(&gamepads), option_count)
+    {
+        menu.controller_selection = Some(segment);
+    }
+    if matches!(
+        menu.controller_selection,
+        Some(RadialSegment::ItemOption(index)) if index >= option_count
+    ) {
+        menu.controller_selection = None;
+    }
+    let controller_selection = menu.controller_selection;
+    let controller_confirm = button_just_pressed(&gamepads, GamepadButton::South);
     let mut clicked_segment = None;
     let mut clicked_outside = false;
     let mut selected_action = None;
@@ -1696,9 +1742,10 @@ fn radial_menu(
             let inner_radius = 86.0;
             let outer_radius = 242.0;
             let label_radius = (inner_radius + outer_radius) * 0.5;
-            let hovered_segment = ui.ctx().pointer_hover_pos().and_then(|point| {
+            let pointer_segment = ui.ctx().pointer_hover_pos().and_then(|point| {
                 radial_segment_at(center, point, inner_radius, outer_radius, option_count)
             });
+            let hovered_segment = controller_selection.or(pointer_segment);
 
             for slot in 0..ACTIVE_SLOT_COUNT {
                 let start_angle = PI + PI * slot as f32 / ACTIVE_SLOT_COUNT as f32;
@@ -1826,7 +1873,7 @@ fn radial_menu(
             painter.text(
                 center + egui::vec2(0.0, 30.0),
                 egui::Align2::CENTER_CENTER,
-                "X / Esc to close",
+                "Y / B / Esc to close  |  A select  |  Right stick choose",
                 egui::FontId::proportional(11.0),
                 egui::Color32::GRAY,
             );
@@ -1858,13 +1905,23 @@ fn radial_menu(
 
     if clicked_outside {
         menu.open = false;
+        menu.controller_selection = None;
         return;
+    }
+
+    if controller_confirm {
+        clicked_segment = Some(
+            controller_selection.unwrap_or(RadialSegment::ActiveSlot(selected_slot)),
+        );
     }
 
     let mut selected_slot = selected_slot;
     if let Some(segment) = clicked_segment {
         match segment {
-            RadialSegment::ActiveSlot(slot) => selected_slot = slot,
+            RadialSegment::ActiveSlot(slot) => {
+                selected_slot = slot;
+                menu.controller_selection = Some(RadialSegment::ActiveSlot(slot));
+            }
             RadialSegment::ItemOption(index) => {
                 if let Some(option) = options.get(index) {
                     if option.id == PICK_UP_PLACED_TOOL_ACTION {
@@ -1919,6 +1976,9 @@ fn radial_menu(
             target_entity,
         });
         menu.open = false;
+    }
+    if !menu.open {
+        menu.controller_selection = None;
     }
 }
 
@@ -3465,10 +3525,18 @@ mod tests {
     fn radial_menu_uses_x_only_on_foot_and_selects_an_occupied_slot() {
         let mut keys = ButtonInput::default();
         keys.press(KeyCode::KeyX);
-        assert!(radial_toggle_requested(&keys, false, false, true));
-        assert!(!radial_toggle_requested(&keys, true, false, true));
-        assert!(radial_toggle_requested(&keys, true, true, true));
-        assert!(!radial_toggle_requested(&keys, false, false, false));
+        assert!(radial_toggle_requested(
+            &keys, false, false, true, false, false
+        ));
+        assert!(!radial_toggle_requested(
+            &keys, true, false, true, false, false
+        ));
+        assert!(radial_toggle_requested(
+            &keys, true, true, true, false, false
+        ));
+        assert!(!radial_toggle_requested(
+            &keys, false, false, false, false, false
+        ));
 
         let catalog = catalog();
         let mut inventory = PlayerInventory::default();
@@ -3478,6 +3546,23 @@ mod tests {
         inventory.add(&catalog, 2, 1).unwrap();
         assert!(inventory.move_to_active(2, 3));
         assert_eq!(initial_radial_slot(&inventory, 3), 3);
+    }
+
+    #[test]
+    fn radial_menu_opens_with_y_and_b_closes_it() {
+        let keys = ButtonInput::default();
+        assert!(radial_toggle_requested(
+            &keys, false, false, true, true, false
+        ));
+        assert!(!radial_toggle_requested(
+            &keys, false, false, false, true, false
+        ));
+        assert!(radial_toggle_requested(
+            &keys, false, true, true, false, true
+        ));
+        assert!(!radial_toggle_requested(
+            &keys, false, false, true, false, true
+        ));
     }
 
     #[test]
@@ -3502,6 +3587,20 @@ mod tests {
             radial_segment_at(center, point_at(PI / 2.0, 150.0), 80.0, 220.0, 0),
             None
         );
+    }
+
+    #[test]
+    fn right_stick_selects_the_radial_ring_half_and_segment() {
+        assert_eq!(
+            radial_segment_from_stick(Vec2::Y, 2),
+            Some(RadialSegment::ActiveSlot(2))
+        );
+        assert_eq!(
+            radial_segment_from_stick(Vec2::NEG_Y, 2),
+            Some(RadialSegment::ItemOption(1))
+        );
+        assert_eq!(radial_segment_from_stick(Vec2::ZERO, 2), None);
+        assert_eq!(radial_segment_from_stick(Vec2::NEG_Y, 0), None);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! On-foot player: smoothed WASD walker glued to the terrain + switchable
-//! first/third-person camera with mouse look.
+//! On-foot player: smoothed keyboard/gamepad walker glued to the terrain +
+//! switchable first/third-person camera with mouse or gamepad look.
 //!
 //! Kinematic arcade movement with swept collision and acceleration:
 //! velocity ramps toward the wish direction (acceleration on the ground,
@@ -12,10 +12,11 @@
 //!
 //! Cameras: `C` toggles first-person eyes (`EYE_HEIGHT` over the feet,
 //! body hidden) and a smoothed third-person boom behind the head. Both are
-//! steered by the same mouse-look yaw/pitch, and movement is always
-//! camera-relative, so `W` means "away from me". Click captures the mouse
-//! for looking; `Esc` releases it first, then closes menus before quitting,
-//! and opening the editor (`E`) always releases it for the orbit rig.
+//! steered by the same look yaw/pitch, and movement is always camera-relative,
+//! so `W` means "away from me". Click captures the mouse for looking; the
+//! gamepad right stick looks without capture. `Esc` releases the mouse first,
+//! then closes menus before quitting, and opening the editor (`E`) always
+//! releases it for the orbit rig.
 //!
 //! All the math helpers are pure (no Bevy) so movement stays unit-tested
 //! without opening a window.
@@ -25,6 +26,7 @@ use std::f32::consts::{PI, TAU};
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
+use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -32,6 +34,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
 use crate::editor::EditorState;
+use crate::gamepad_input;
 use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
@@ -270,11 +273,13 @@ fn saved_vec3(state: &Value, key: &str) -> Result<Vec3, String> {
 /// Read the WASD/arrows wish direction (x = strafe, y = forward/back).
 /// Camera-relative at use time: W means away from the viewer.
 /// Normalised so diagonals don't sprint for free. Pure for testability.
-fn wish_dir(keys: &ButtonInput<KeyCode>) -> Vec2 {
+fn wish_dir(keys: &ButtonInput<KeyCode>, left_stick: Vec2) -> Vec2 {
     let x = (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as i8 as f32
-        - (keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft)) as i8 as f32;
+        - (keys.pressed(KeyCode::KeyA) || keys.pressed(KeyCode::ArrowLeft)) as i8 as f32
+        + left_stick.x;
     let y = (keys.pressed(KeyCode::KeyS) || keys.pressed(KeyCode::ArrowDown)) as i8 as f32
-        - (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32;
+        - (keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32
+        - left_stick.y;
     let dir = Vec2::new(x, y);
     if dir.length_squared() > 1.0 {
         dir.normalize()
@@ -329,6 +334,18 @@ fn apply_look(yaw: f32, pitch: f32, dx: f32, dy: f32) -> (f32, f32) {
     let yaw = (yaw - dx * LOOK_SENS).rem_euclid(TAU);
     let pitch = (pitch - dy * LOOK_SENS).clamp(-PITCH_LIMIT, PITCH_LIMIT);
     (yaw, pitch)
+}
+
+fn camera_toggle_requested(
+    keys: &ButtonInput<KeyCode>,
+    in_vehicle: bool,
+    gamepad_toggle: bool,
+) -> bool {
+    keys.just_pressed(KeyCode::KeyC) || (in_vehicle && gamepad_toggle)
+}
+
+fn jump_requested(keys: &ButtonInput<KeyCode>, gamepad_jump: bool) -> bool {
+    keys.just_pressed(KeyCode::Space) || gamepad_jump
 }
 
 /// Look direction for a yaw/pitch pair (unit length). Pure for testability.
@@ -483,6 +500,12 @@ struct PlayerMovementBlockers<'w> {
     head_adjustment: Res<'w, PlacedToolAdjustment>,
 }
 
+#[derive(SystemParam)]
+struct PlayerInputState<'w, 's> {
+    gamepads: Query<'w, 's, &'static Gamepad>,
+    keyboard_blocked: Res<'w, UiKeyboardBlocked>,
+}
+
 fn update_camera_keyboard(
     mut contexts: EguiContexts,
     mut blocked: ResMut<UiKeyboardBlocked>,
@@ -508,6 +531,7 @@ fn update_camera_keyboard(
 #[allow(clippy::too_many_arguments)]
 fn toggle_camera_mode(
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
     blocked: Res<UiKeyboardBlocked>,
@@ -531,7 +555,11 @@ fn toggle_camera_mode(
         || placement.active
         || head_adjustment.active
         || blocked.0
-        || !keys.just_pressed(KeyCode::KeyC)
+        || !camera_toggle_requested(
+            &keys,
+            driving.vehicle.is_some(),
+            gamepad_input::button_just_pressed(&gamepads, GamepadButton::North),
+        )
     {
         return;
     }
@@ -615,6 +643,8 @@ fn lock_cursor(
 #[allow(clippy::too_many_arguments)]
 fn look_player(
     time: Res<Time>,
+    gamepads: Query<&Gamepad>,
+    keyboard_blocked: Res<UiKeyboardBlocked>,
     mut motion: MessageReader<MouseMotion>,
     editor: Res<EditorState>,
     radial: Res<RadialMenu>,
@@ -667,6 +697,20 @@ fn look_player(
             }
         } else {
             (look.yaw, look.pitch) = apply_look(look.yaw, look.pitch, event.delta.x, event.delta.y);
+        }
+    }
+    let right_stick = gamepad_input::right_stick(&gamepads);
+    if right_stick != Vec2::ZERO && !keyboard_blocked.0 {
+        let dx = right_stick.x * gamepad_input::CAMERA_LOOK_SPEED * time.delta_secs();
+        let dy = -right_stick.y * gamepad_input::CAMERA_LOOK_SPEED * time.delta_secs();
+        if driving.vehicle.is_some() {
+            if vehicle_camera.mode == VehicleCameraMode::Free {
+                (vehicle_camera.yaw, vehicle_camera.pitch) =
+                    apply_look(vehicle_camera.yaw, vehicle_camera.pitch, dx, dy);
+                moved = true;
+            }
+        } else {
+            (look.yaw, look.pitch) = apply_look(look.yaw, look.pitch, dx, dy);
         }
     }
     if let Some(vehicle) = driving.vehicle {
@@ -740,6 +784,7 @@ fn sweep_player(
 fn move_player(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
+    input: PlayerInputState,
     terrain: Query<&Terrain>,
     heights: Res<TerrainHeights>,
     world_settings: Option<Res<WorldTerrainSettings>>,
@@ -747,7 +792,6 @@ fn move_player(
     editor: Res<EditorState>,
     inventory: Res<InventoryMenu>,
     radial: Res<RadialMenu>,
-    keyboard_blocked: Res<UiKeyboardBlocked>,
     look: Res<LookAngles>,
     driving: Res<Driving>,
     mode: Res<CameraMode>,
@@ -762,7 +806,7 @@ fn move_player(
     if editor.open
         || inventory.open
         || radial.open
-        || keyboard_blocked.0
+        || input.keyboard_blocked.0
         || driving.vehicle.is_some()
     {
         return;
@@ -787,7 +831,7 @@ fn move_player(
         }
     };
     let dt = time.delta_secs();
-    let wish = wish_dir(&keys);
+    let wish = wish_dir(&keys, gamepad_input::left_stick(&input.gamepads));
     let world_wish = camera_relative_wish(wish, look.yaw);
     let speed = move_speed(&keys);
 
@@ -813,7 +857,12 @@ fn move_player(
 
         // Jump off the ground (Space). Checked before integration so the
         // take-off speed survives this frame's gravity.
-        if grounded && keys.just_pressed(KeyCode::Space) {
+        if grounded
+            && jump_requested(
+                &keys,
+                gamepad_input::button_just_pressed(&input.gamepads, GamepadButton::South),
+            )
+        {
             velocity.0.y = JUMP_SPEED;
             crate::logging::note("player", "Player jumped");
         }
@@ -1108,6 +1157,24 @@ mod tests {
     }
 
     #[test]
+    fn gamepad_camera_toggle_is_vehicle_only() {
+        let keys = ButtonInput::default();
+        assert!(camera_toggle_requested(&keys, true, true));
+        assert!(!camera_toggle_requested(&keys, false, true));
+        assert!(!camera_toggle_requested(&keys, false, false));
+    }
+
+    #[test]
+    fn gamepad_jump_shares_the_keyboard_grounded_jump_path() {
+        let keys = ButtonInput::default();
+        assert!(jump_requested(&keys, true));
+        assert!(!jump_requested(&keys, false));
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::Space);
+        assert!(jump_requested(&keys, false));
+    }
+
+    #[test]
     fn free_vehicle_look_holds_when_stopped_and_preserves_walking_look() {
         let mut app = camera_input_app();
         let vehicle = app.world_mut().spawn((
@@ -1392,25 +1459,48 @@ mod tests {
     // W is up-screen (-z), D is +x; diagonals come out normalised.
     #[test]
     fn wish_dir_maps_keys() {
-        assert_eq!(wish_dir(&held(&[KeyCode::KeyW])), Vec2::new(0.0, -1.0));
-        assert_eq!(wish_dir(&held(&[KeyCode::KeyS])), Vec2::new(0.0, 1.0));
-        assert_eq!(wish_dir(&held(&[KeyCode::KeyA])), Vec2::new(-1.0, 0.0));
-        assert_eq!(wish_dir(&held(&[KeyCode::KeyD])), Vec2::new(1.0, 0.0));
-        assert_eq!(wish_dir(&held(&[])), Vec2::ZERO);
-        let diag = wish_dir(&held(&[KeyCode::KeyW, KeyCode::KeyD]));
+        assert_eq!(
+            wish_dir(&held(&[KeyCode::KeyW]), Vec2::ZERO),
+            Vec2::new(0.0, -1.0)
+        );
+        assert_eq!(
+            wish_dir(&held(&[KeyCode::KeyS]), Vec2::ZERO),
+            Vec2::new(0.0, 1.0)
+        );
+        assert_eq!(
+            wish_dir(&held(&[KeyCode::KeyA]), Vec2::ZERO),
+            Vec2::new(-1.0, 0.0)
+        );
+        assert_eq!(
+            wish_dir(&held(&[KeyCode::KeyD]), Vec2::ZERO),
+            Vec2::new(1.0, 0.0)
+        );
+        assert_eq!(wish_dir(&held(&[]), Vec2::ZERO), Vec2::ZERO);
+        let diag = wish_dir(
+            &held(&[KeyCode::KeyW, KeyCode::KeyD]),
+            Vec2::ZERO,
+        );
         assert!((diag.length() - 1.0).abs() < 1e-6, "diag {:?}", diag);
+        assert_eq!(
+            wish_dir(&held(&[]), Vec2::new(0.0, 1.0)),
+            Vec2::new(0.0, -1.0)
+        );
+        assert_eq!(
+            wish_dir(&held(&[]), Vec2::new(1.0, 0.0)),
+            Vec2::new(1.0, 0.0)
+        );
     }
 
     // Arrows mirror WASD.
     #[test]
     fn arrows_mirror_wasd() {
         assert_eq!(
-            wish_dir(&held(&[KeyCode::ArrowUp])),
-            wish_dir(&held(&[KeyCode::KeyW]))
+            wish_dir(&held(&[KeyCode::ArrowUp]), Vec2::ZERO),
+            wish_dir(&held(&[KeyCode::KeyW]), Vec2::ZERO)
         );
         assert_eq!(
-            wish_dir(&held(&[KeyCode::ArrowLeft])),
-            wish_dir(&held(&[KeyCode::KeyA]))
+            wish_dir(&held(&[KeyCode::ArrowLeft]), Vec2::ZERO),
+            wish_dir(&held(&[KeyCode::KeyA]), Vec2::ZERO)
         );
     }
 
