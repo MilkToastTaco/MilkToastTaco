@@ -4,6 +4,8 @@
   button spawns `target/{debug,release}/mtt_game3d(.exe)` with no args
   (it takes none yet; shows a friendly status if the binary isn't built).
 - Or run directly: `cargo run -p mtt_game3d`
+- Game3D uses the theme selected from **Launcher > Themes**. Add XML themes
+  under `%APPDATA%\MilkToastTaco\themes\`; see `docs/themes.md` for the format.
 - Current state is an experimental 3D game: a walker
   over rolling hills, with Bevy's physically based Earth atmosphere, a moving
   shadow-casting sun, and ambient light that changes from day through twilight

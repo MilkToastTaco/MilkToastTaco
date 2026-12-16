@@ -5183,6 +5183,7 @@ dependencies = [
  "mtt_game",
  "mtt_logging",
  "mtt_modding",
+ "mtt_theme",
  "ron",
  "roxmltree",
  "serde",
@@ -5199,6 +5200,7 @@ dependencies = [
  "image 0.24.9",
  "mtt_logging",
  "mtt_modding",
+ "mtt_theme",
  "roxmltree",
  "serde",
  "serde_json",
@@ -5232,6 +5234,13 @@ dependencies = [
  "rfd",
  "roxmltree",
  "zip",
+]
+
+[[package]]
+name = "mtt_theme"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
 ]
 
 [[package]]

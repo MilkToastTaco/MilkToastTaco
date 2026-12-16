@@ -138,6 +138,7 @@ pub fn show_vehicle_creator_window(
     open: &mut bool,
     state: &mut VehicleCreatorState,
     workspace: &Path,
+    theme: &mtt_theme::Theme,
 ) {
     if !*open {
         return;
@@ -149,6 +150,7 @@ pub fn show_vehicle_creator_window(
             .with_inner_size([900.0, 760.0])
             .with_min_inner_size([680.0, 560.0]),
         |ctx, class| {
+            crate::theme_ui::apply(ctx, theme);
             if class == egui::ViewportClass::Embedded {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     vehicle_creator_contents(ui, ctx, state, workspace);
@@ -710,6 +712,7 @@ pub fn show_vector_art_window(
     open: &mut bool,
     state: &mut VectorArtState,
     workspace: &Path,
+    theme: &mtt_theme::Theme,
 ) {
     if !*open {
         return;
@@ -721,6 +724,7 @@ pub fn show_vector_art_window(
             .with_inner_size([940.0, 780.0])
             .with_min_inner_size([680.0, 560.0]),
         |ctx, class| {
+            crate::theme_ui::apply(ctx, theme);
             if class == egui::ViewportClass::Embedded {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     vector_art_contents(ui, ctx, state, workspace);

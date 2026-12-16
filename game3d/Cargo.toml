@@ -24,3 +24,4 @@ ron = "0.12.2"
 mtt_logging = { path = "../logging" }
 mtt_game = { path = "../game" }
 mtt_modding = { path = "../modding" }
+mtt_theme = { path = "../theme" }

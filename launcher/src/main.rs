@@ -10,6 +10,8 @@ mod bridge;
 mod patch_notes;
 // Plugin system backend (data/plugins/<official|community>/*/plugin.xml).
 mod plugins;
+// Shared theme catalog plus the Launcher-specific egui adapter.
+mod theme_ui;
 // Shared, game-independent mod discovery (per-user folders and ZIP archives).
 use mtt_modding as modding;
 mod tools;
@@ -189,6 +191,10 @@ struct LauncherApp {
     /// Profile currently being renamed in the profile menu (None = not renaming).
     renaming_profile_id: Option<u8>,
     rename_profile_name: String,
+    // --- Shared Launcher + Game3D theme selection ---
+    theme_catalog: mtt_theme::ThemeCatalog,
+    show_theme_menu: bool,
+    theme_error: String,
     // Set after a successful game spawn so `update` closes the launcher
     // window on the next frame (the game replaces the launcher).
     quit_after_launch: bool,
@@ -246,6 +252,9 @@ impl Default for LauncherApp {
             profile_error: String::new(),
             renaming_profile_id: None,
             rename_profile_name: String::new(),
+            theme_catalog: mtt_theme::ThemeCatalog::default(),
+            show_theme_menu: false,
+            theme_error: String::new(),
             quit_after_launch: false,
             patch_notes: Vec::new(),
             patch_notes_error: String::new(),
@@ -276,6 +285,10 @@ impl LauncherApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::default();
         app.logo_texture = load_logo_texture(&cc.egui_ctx);
+        match mtt_theme::ThemeCatalog::load() {
+            Ok(catalog) => app.theme_catalog = catalog,
+            Err(error) => app.theme_error = error,
+        }
         let (profiles, active_id) = load_launcher_profiles();
         app.profiles = profiles;
         app.active_profile_id = active_id;
@@ -650,6 +663,58 @@ impl LauncherApp {
         match self.active_profile_name() {
             Some(name) => format!("👤 {} ▾", name),
             None => "👤 Profiles ▾".to_string(),
+        }
+    }
+
+    /// Reload installed themes and their shared selection from the user folder.
+    fn refresh_themes(&mut self) {
+        match self.theme_catalog.refresh() {
+            Ok(()) => self.theme_error.clear(),
+            Err(error) => self.theme_error = error,
+        }
+    }
+
+    /// Save a valid installed theme selection for both applications.
+    fn select_theme(&mut self, id: &str) {
+        match self.theme_catalog.select_theme(id) {
+            Ok(()) => {
+                self.theme_error.clear();
+                self.status_message = format!(
+                    "Theme '{}' is active in the Launcher and selected for the next Game3D launch.",
+                    self.theme_catalog.active_theme().name
+                );
+            }
+            Err(error) => self.theme_error = error,
+        }
+    }
+
+    /// Open the per-user XML theme install folder in the platform file browser.
+    fn open_themes_folder(&mut self) {
+        if self.theme_catalog.themes_directory().as_os_str().is_empty() {
+            self.refresh_themes();
+        }
+        let directory = self.theme_catalog.themes_directory().to_path_buf();
+        if directory.as_os_str().is_empty() {
+            self.status_message =
+                format!("Could not locate the themes folder: {}", self.theme_error);
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        let mut command = Command::new("explorer");
+        #[cfg(target_os = "macos")]
+        let mut command = Command::new("open");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let mut command = Command::new("xdg-open");
+        command.arg(&directory);
+        prepare_child_process(&mut command);
+        match command.spawn() {
+            Ok(_) => self.status_message = "Opened the themes folder.".to_string(),
+            Err(error) => {
+                self.status_message = format!(
+                    "Could not open themes folder '{}': {error}",
+                    directory.display()
+                );
+            }
         }
     }
 
@@ -2293,7 +2358,7 @@ impl LauncherApp {
     /// Big Plugin Browser window (separate OS window, ~920x600).
     /// Called every frame while `show_plugin_browser` is set; the viewport
     /// closes itself via the OS close button (tracked with close_requested).
-    fn show_plugin_browser_window(&mut self, ctx: &egui::Context) {
+    fn show_plugin_browser_window(&mut self, ctx: &egui::Context, theme: &mtt_theme::Theme) {
         // Close button on the OS window clears the flag next frame.
         ctx.show_viewport_immediate(
             egui::ViewportId::from_hash_of("mtt-plugin-browser"),
@@ -2302,6 +2367,7 @@ impl LauncherApp {
                 .with_inner_size([920.0, 600.0])
                 .with_min_inner_size([720.0, 440.0]),
             |ctx, class| {
+                theme_ui::apply(ctx, theme);
                 if class == egui::ViewportClass::Embedded {
                     // Backend without multi-viewport support: fall back to a
                     // large modal inside the launcher window.
@@ -2311,7 +2377,6 @@ impl LauncherApp {
                     });
                     return;
                 }
-                ctx.set_visuals(egui::Visuals::dark());
                 if ctx.input(|i| i.viewport().close_requested()) {
                     self.show_plugin_browser = false;
                 }
@@ -2459,7 +2524,7 @@ impl LauncherApp {
         }
     }
 
-    fn show_mod_repo_window(&mut self, ctx: &egui::Context) {
+    fn show_mod_repo_window(&mut self, ctx: &egui::Context, theme: &mtt_theme::Theme) {
         let mut actions = Vec::new();
         let mut refresh_requested = false;
         ctx.show_viewport_immediate(
@@ -2469,6 +2534,7 @@ impl LauncherApp {
                 .with_inner_size([1040.0, 720.0])
                 .with_min_inner_size([780.0, 520.0]),
             |ctx, class| {
+                theme_ui::apply(ctx, theme);
                 if class == egui::ViewportClass::Embedded {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.label("Multi-window not supported here — showing the mod manager:");
@@ -2477,7 +2543,6 @@ impl LauncherApp {
                     self.render_mod_uninstall_confirmation(ctx);
                     return;
                 }
-                ctx.set_visuals(egui::Visuals::dark());
                 if ctx.input(|input| input.viewport().close_requested()) {
                     self.show_mod_repo_window = false;
                 }
@@ -2854,7 +2919,8 @@ fn mod_matches_search(installed_mod: &modding::InstalledMod, needle: &str) -> bo
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.set_visuals(egui::Visuals::dark());
+        let theme = self.theme_catalog.active_theme().clone();
+        theme_ui::apply(ctx, &theme);
 
         // Game spawned successfully — hand off by closing the launcher.
         if self.quit_after_launch {
@@ -2865,10 +2931,10 @@ impl eframe::App for LauncherApp {
         // Big Plugin Browser lives in its own OS window (viewport) so it
         // can be far larger than the fixed-size launcher window.
         if self.show_plugin_browser {
-            self.show_plugin_browser_window(ctx);
+            self.show_plugin_browser_window(ctx, &theme);
         }
         if self.show_mod_repo_window {
-            self.show_mod_repo_window(ctx);
+            self.show_mod_repo_window(ctx, &theme);
         }
         if self.show_vehicle_creator {
             tools::show_vehicle_creator_window(
@@ -2876,6 +2942,7 @@ impl eframe::App for LauncherApp {
                 &mut self.show_vehicle_creator,
                 &mut self.vehicle_creator,
                 &game_root(),
+                &theme,
             );
         }
         if self.show_vector_art {
@@ -2884,6 +2951,7 @@ impl eframe::App for LauncherApp {
                 &mut self.show_vector_art,
                 &mut self.vector_art,
                 &game_root(),
+                &theme,
             );
         }
 
@@ -2916,6 +2984,9 @@ impl eframe::App for LauncherApp {
                     if ui.small_button(self.profile_button_label()).clicked() {
                         self.show_profile_menu = !self.show_profile_menu;
                         self.profile_error.clear();
+                    }
+                    if ui.small_button("🎨 Themes").clicked() {
+                        self.show_theme_menu = !self.show_theme_menu;
                     }
                 });
             });
@@ -3155,6 +3226,97 @@ impl eframe::App for LauncherApp {
             if close_menu {
                 self.show_profile_menu = false;
                 self.profile_error.clear();
+            }
+        }
+
+        // Theme styling changes egui chrome while explicit HUD/menu painting
+        // retains its authored colors.
+        if self.show_theme_menu {
+            let mut selected_theme = None;
+            let mut refresh = false;
+            let mut open_folder = false;
+            let mut close = false;
+            egui::Window::new("🎨 Themes")
+                .collapsible(false)
+                .resizable(false)
+                .default_width(360.0)
+                .show(ctx, |ui| {
+                    ui.label("Choose a theme for the Launcher and Game3D.");
+                    ui.label(
+                        egui::RichText::new(
+                            "Install XML theme files in the themes folder, then refresh.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                    ui.separator();
+                    for theme in &self.theme_catalog.themes {
+                        if ui
+                            .radio(theme.id == self.theme_catalog.active_id, &theme.name)
+                            .clicked()
+                        {
+                            selected_theme = Some(theme.id.clone());
+                        }
+                        if theme.id == self.theme_catalog.active_id
+                            && !theme.description.is_empty()
+                        {
+                            ui.label(egui::RichText::new(&theme.description).small().weak());
+                        }
+                        if theme.id == self.theme_catalog.active_id
+                            && !theme.author.is_empty()
+                            && !theme.builtin
+                        {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "By {} · version {}",
+                                    theme.author, theme.version
+                                ))
+                                .small()
+                                .weak(),
+                            );
+                        }
+                    }
+                    if !self.theme_catalog.warnings.is_empty() {
+                        ui.separator();
+                        for warning in &self.theme_catalog.warnings {
+                            ui.label(
+                                egui::RichText::new(warning)
+                                    .small()
+                                    .color(ui.visuals().warn_fg_color),
+                            );
+                        }
+                    }
+                    if !self.theme_error.is_empty() {
+                        ui.label(
+                            egui::RichText::new(&self.theme_error)
+                                .small()
+                                .color(ui.visuals().error_fg_color),
+                        );
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Open themes folder").clicked() {
+                            open_folder = true;
+                        }
+                        if ui.button("Refresh").clicked() {
+                            refresh = true;
+                        }
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            if let Some(id) = selected_theme {
+                self.select_theme(&id);
+            }
+            if refresh {
+                self.refresh_themes();
+            }
+            if open_folder {
+                self.open_themes_folder();
+            }
+            if close {
+                self.show_theme_menu = false;
             }
         }
 

@@ -12,3 +12,4 @@ serde = { workspace = true } # Bridge protocol types
 serde_json = { workspace = true } # Python <-> Rust JSONL bridge (src/bridge.rs)
 mtt_logging = { path = "../logging" }
 mtt_modding = { path = "../modding" }
+mtt_theme = { path = "../theme" }

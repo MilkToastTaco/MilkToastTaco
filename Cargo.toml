@@ -23,7 +23,7 @@
 # Run the 3D demo:    `cargo run -p mtt_game3d`
 
 [workspace]
-members = ["launcher", "game", "game3d", "logging", "modding", "modding_toolkit"]
+members = ["launcher", "game", "game3d", "logging", "modding", "modding_toolkit", "theme"]
 # Bare `cargo run` / `cargo build` / `cargo test` target the launcher,
 # which is the main entry point (it spawns the game itself).
 default-members = ["launcher"]

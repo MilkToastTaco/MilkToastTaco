@@ -1,0 +1,8 @@
+[package]
+name = "mtt_theme"
+version = "0.1.0"
+edition = "2021"
+description = "Shared XML theme discovery and selection for Milk Toast Taco."
+
+[dependencies]
+roxmltree = { workspace = true }

@@ -87,6 +87,7 @@ mod storage;
 pub mod surveying;
 pub mod terrain;
 mod terrain_deformation;
+mod theme;
 pub mod time_of_day;
 mod tire_tracks;
 mod tool_placement;
@@ -301,6 +302,7 @@ pub fn run() {
     let log_path = logging::path();
     mtt_logging::install_panic_hook_at("Game3D", log_path.clone());
     logging::note("startup", "Experimental 3D game starting");
+    let active_theme = theme::load_active_theme();
     let world_settings = match WorldTerrainSettings::from_args(&args) {
         Ok(settings) => settings,
         Err(error) => {
@@ -323,6 +325,7 @@ pub fn run() {
         Path::new(env!("CARGO_MANIFEST_DIR")),
     );
     App::new()
+        .insert_resource(theme::ActiveTheme(active_theme))
         .insert_resource(world_settings)
         .insert_resource(Time::<Fixed>::from_hz(120.0))
         .insert_resource(ClearColor(Color::BLACK))
@@ -350,6 +353,8 @@ pub fn run() {
                     ..default()
                 }),
         )
+        .add_plugins(EguiPlugin::default())
+        .add_systems(EguiPrimaryContextPass, theme::apply_active_theme)
         .add_plugins(PhysicsPlugins::default())
         .add_plugins(VehicleDefinitionsPlugin)
         // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
@@ -392,7 +397,6 @@ pub fn run() {
             FireToolsPlugin,
         ))
         .add_plugins((
-            EguiPlugin::default(),
             EditorPlugin,
             NotificationPlugin,
             CommandConsolePlugin,
