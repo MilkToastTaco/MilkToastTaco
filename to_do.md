@@ -113,7 +113,7 @@
 - [x] Add Universal Command system to `game3d/`. Different systems can register `system.command` names and typed string, boolean, or number values. The `F4` Command Console provides recent command history and suggestions, including vehicle spawning; `F5` now opens the Performance panel. MML script execution remains future work.
 - [ ] Unify game3ds save systems (Existing save system + Persistant 3d worlds) and streamline the whole system. There should now not be any seperate saves, every game Profile (selected in the Launcher) can have multible worlds (under MTTs appdata `worlds/`), and when you first open Game3d, you do not load into the game but are met with a menu to select a world to load (automattically displays any avalible worlds). And Then in the F3 menu, a button to "Return to Main Menu".
 - [ ] Fix console in game3d. it currently maggically resizes to the max width of the screen and trying to make it smaller, it just goes right back.
-
+- [ ] New universal game3d local/Global chat system (Probbably usefull for future multiplayer RP?). Simmilar to Voice Chat, but with text. So players can type into there Chat (A menu in the bottom left) and send messages. And these messages will ONLY be visible to other players within a set range of them (15~ meters, servers should be able to eventually configure this, when servers exist that is..) Players should also be able to `/global` before there message, and then that message will be sent to ALL players in a multiplayer game, no matter their location / distance. (Also configurable by servers) When a player sends a local message, the text should also float above the players character for awhile, so nearby players can easily see that that player said something.
 
 
 ## Official Modding Framework
