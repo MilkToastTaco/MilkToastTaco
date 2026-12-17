@@ -520,7 +520,7 @@ pub(crate) struct SaveSystemPlugin;
 impl Plugin for SaveSystemPlugin {
     fn build(&self, app: &mut App) {
         let mut registry = Game3dSaveRegistry::default();
-        let providers: [(&str, SaveFn, LoadFn); 9] = [
+        let providers: [(&str, SaveFn, LoadFn); 10] = [
             (
                 "companies",
                 Arc::new(crate::companies::save_state),
@@ -556,6 +556,11 @@ impl Plugin for SaveSystemPlugin {
                 "vehicle",
                 Arc::new(crate::vehicle::save_state),
                 Arc::new(crate::vehicle::load_state),
+            ),
+            (
+                "wires",
+                Arc::new(crate::wires::save_state),
+                Arc::new(crate::wires::load_state),
             ),
             (
                 "wallet",

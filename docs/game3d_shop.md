@@ -4,7 +4,8 @@ Press **P** to open the Game3D Shop. Products are listed by the categories in
 `data/shop3d.xml`, with prices in game dollars. The shop sells the Surveyor's
 Total Station for **$1,200**, the Survey Prism Pole for **$130**, Surveyor Pegs
 for **$10 each**, Walkie Talkies for **$130**, and Storage Containers for
-**$250**. Choose **Add to Cart** on each product to build your order. The cart
+**$250**, Wire Cable for **$30 each**, and Wire Removers for **$15**. Choose
+**Add to Cart** on each product to build your order. The cart
 shows each item's quantity and price; choose **Remove one** to remove a single
 unit. Select a personal bank account and choose **Buy Cart** to purchase
 everything together.
@@ -61,6 +62,9 @@ active as long as the selected slot still contains the item.
 The shop loader skips malformed products while retaining valid entries.
 Product types are open identifiers; item purchases are supported now, while
 other product types are reserved for future shop additions.
+
+Wire Cable and the Wire Remover are described in the
+[Game3D Wire guide](game3d_wires.md).
 
 ## Using the Total Station
 

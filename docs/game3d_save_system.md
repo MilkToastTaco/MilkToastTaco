@@ -43,6 +43,8 @@ calendar dates were added load at Year 1, Month 1, Day 1; older company
 history entries remain available with an unknown timestamp. The time provider
 restores the current hour and date, whether the day/night cycle is running,
 and its day length.
+Placed wire points, their coloured connections and the remaining independent
+wire sections are saved with the current named game.
 Loading ownership data restores records as saved; it does not infer owners
 from inventory or issue new records from receipt documents.
 The wallet provider uses the shared bank-wallet snapshot; company balances are

@@ -22,6 +22,9 @@ use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
     PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
 };
+use crate::wires::{
+    EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState,
+};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -1427,6 +1430,7 @@ fn toggle_radial_menu(
     shop: Res<ShopMenu>,
     walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
+    wire_mode: Option<Res<WireModeState>>,
     mut menu: ResMut<RadialMenu>,
     head_adjustment: Res<PlacedToolAdjustment>,
 ) {
@@ -1436,6 +1440,7 @@ fn toggle_radial_menu(
         && !shop.open
         && !walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         && !placement.active
+        && !wire_mode.as_ref().is_some_and(|state| state.active)
         && !head_adjustment.active
         && !finances.open
         && !configuration.open
@@ -1638,6 +1643,7 @@ fn radial_menu(
     mut menu: ResMut<RadialMenu>,
     mut receipt_viewer: ResMut<ReceiptViewer>,
     extinguisher: Option<Res<ExtinguisherEquipment>>,
+    wire_mode: Option<Res<WireModeState>>,
     head_adjustment: Res<PlacedToolAdjustment>,
     players: Query<(Entity, &Transform, &PlayerInventory), With<crate::player::Player>>,
     placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
@@ -1687,6 +1693,12 @@ fn radial_menu(
                 .is_some_and(|state| state.is_equipped_for(player, selected_slot))
     });
     update_extinguisher_radial_option(&mut options, extinguisher_is_equipped);
+    update_wire_remover_radial_option(
+        &mut options,
+        wire_mode
+            .as_deref()
+            .is_some_and(|state| state.remover_equipped_for(player)),
+    );
     if let Some((_, item_id)) = nearby_placed_tool {
         if let Some(item) = catalog.get(item_id) {
             options.push(ItemRadialOption {
@@ -1993,6 +2005,17 @@ fn update_extinguisher_radial_option(options: &mut Vec<ItemRadialOption>, equipp
     });
 }
 
+fn update_wire_remover_radial_option(options: &mut Vec<ItemRadialOption>, equipped: bool) {
+    if !equipped {
+        return;
+    }
+    options.retain(|option| option.id != EQUIP_WIRE_REMOVER_ACTION);
+    options.push(ItemRadialOption {
+        id: UNEQUIP_WIRE_REMOVER_ACTION.to_string(),
+        label: "Unequip Wire Remover".to_string(),
+    });
+}
+
 fn placed_tool_adjustment_option(item: &ItemDefinition) -> Option<ItemRadialOption> {
     if item.placement_adjustable_node.is_some()
         && item.placement_max_tilt_degrees.is_some()
@@ -2059,6 +2082,7 @@ struct InventoryToggleBlockers<'w> {
     shop: Res<'w, ShopMenu>,
     walkie_talkie: Option<Res<'w, WalkieTalkieState>>,
     placement: Res<'w, ToolPlacementState>,
+    wire_mode: Option<Res<'w, WireModeState>>,
     head_adjustment: Res<'w, PlacedToolAdjustment>,
 }
 
@@ -2080,6 +2104,10 @@ fn toggle_inventory_menu(
             .as_ref()
             .is_some_and(|radio| radio.open)
         && !blockers.placement.active
+        && !blockers
+            .wire_mode
+            .as_ref()
+            .is_some_and(|state| state.active)
         && !blockers.head_adjustment.active
     {
         menu.open = !menu.open;
@@ -3113,6 +3141,26 @@ mod tests {
             catalog.radial_options(PAPER_RECEIPT_ITEM_ID)[0].id,
             VIEW_RECEIPT_ACTION
         );
+        let wire_cable = catalog.get(9011).expect("wire cable");
+        assert_eq!(catalog.radial_options(wire_cable.id)[0].id, "place_wire");
+        assert_eq!(wire_cable.radial_controls.len(), 2);
+        let wire_remover = catalog.get(9012).expect("wire remover");
+        assert_eq!(
+            catalog.radial_options(wire_remover.id)[0].id,
+            EQUIP_WIRE_REMOVER_ACTION
+        );
+        let mut remover_options = catalog.radial_options(wire_remover.id).to_vec();
+        update_wire_remover_radial_option(&mut remover_options, true);
+        assert_eq!(
+            remover_options.last(),
+            Some(&ItemRadialOption {
+                id: UNEQUIP_WIRE_REMOVER_ACTION.to_string(),
+                label: "Unequip Wire Remover".to_string()
+            })
+        );
+        assert!(remover_options
+            .iter()
+            .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
             "Adjust Prism Pole"

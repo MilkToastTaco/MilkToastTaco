@@ -1,0 +1,984 @@
+//! Terrain-following wire placement, removal and named-save persistence.
+
+use std::collections::BTreeMap;
+
+use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use serde_json::Value;
+
+use crate::inventory::{ItemRadialActionSelected, PlayerInventory};
+use crate::maps::TerrainHeights;
+use crate::notifications::{NotificationCenter, NotificationLevel};
+use crate::player::{FollowCamera, Player};
+use crate::tool_placement::{find_placement_point, terrain_height};
+use crate::vehicle::Driving;
+use crate::world_chunks::WorldChunkNeighborhood;
+use crate::world_terrain::WorldTerrainSettings;
+
+pub(crate) const WIRE_CABLE_ITEM_ID: i32 = 9011;
+pub(crate) const WIRE_REMOVER_ITEM_ID: i32 = 9012;
+pub(crate) const PLACE_WIRE_ACTION: &str = "place_wire";
+pub(crate) const EQUIP_WIRE_REMOVER_ACTION: &str = "equip_wire_remover";
+pub(crate) const UNEQUIP_WIRE_REMOVER_ACTION: &str = "unequip_wire_remover";
+
+const NODE_SNAP_DISTANCE_METERS: f32 = 0.6;
+const WIRE_PICK_DISTANCE_METERS: f32 = 0.35;
+const TERRAIN_CLEARANCE_METERS: f32 = 0.08;
+const MAX_TERRAIN_SAMPLES: usize = 512;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum WireColor {
+    Red,
+    Black,
+    #[default]
+    Green,
+}
+
+impl WireColor {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Red => "red",
+            Self::Black => "black",
+            Self::Green => "green",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "red" => Some(Self::Red),
+            "black" => Some(Self::Black),
+            "green" => Some(Self::Green),
+            _ => None,
+        }
+    }
+
+    fn render(self) -> Color {
+        match self {
+            Self::Red => Color::srgb(0.95, 0.12, 0.10),
+            Self::Black => Color::srgb(0.20, 0.22, 0.24),
+            Self::Green => Color::srgb(0.12, 0.85, 0.25),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Red => "Red",
+            Self::Black => "Black",
+            Self::Green => "Green",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum PendingWirePoint {
+    Existing(u64),
+    New(Vec3),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WireSegment {
+    start: u64,
+    end: u64,
+    color: WireColor,
+}
+
+/// Stores the world points and independently removable connections between them.
+#[derive(Resource, Clone, Debug)]
+pub(crate) struct WireNetwork {
+    points: BTreeMap<u64, Vec3>,
+    segments: BTreeMap<u64, WireSegment>,
+    next_point_id: u64,
+    next_segment_id: u64,
+}
+
+impl Default for WireNetwork {
+    fn default() -> Self {
+        Self {
+            points: BTreeMap::new(),
+            segments: BTreeMap::new(),
+            next_point_id: 1,
+            next_segment_id: 1,
+        }
+    }
+}
+
+impl WireNetwork {
+    fn point(&self, id: u64) -> Option<Vec3> {
+        self.points.get(&id).copied()
+    }
+
+    fn nearest_point(&self, position: Vec3, max_distance: f32) -> Option<u64> {
+        self.points
+            .iter()
+            .filter_map(|(id, point)| {
+                let distance_squared = horizontal_distance_squared(*point, position);
+                (distance_squared <= max_distance.powi(2)).then_some((*id, distance_squared))
+            })
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+            .map(|(id, _)| id)
+    }
+
+    fn nearest_segment(&self, position: Vec3, max_distance: f32) -> Option<u64> {
+        self.segments
+            .iter()
+            .filter_map(|(id, segment)| {
+                let start = self.point(segment.start)?;
+                let end = self.point(segment.end)?;
+                let distance_squared = point_segment_distance_squared_xz(position, start, end);
+                (distance_squared <= max_distance.powi(2)).then_some((*id, distance_squared))
+            })
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+            .map(|(id, _)| id)
+    }
+
+    /// Stage the new nodes and sections so a malformed path never leaves half a wire behind.
+    fn add_path(&mut self, path: &[PendingWirePoint], colors: &[WireColor]) -> Result<(), String> {
+        if path.len() < 2 || colors.len() != path.len() - 1 {
+            return Err("a wire needs at least two points and one color per section".to_string());
+        }
+
+        let mut staged = self.clone();
+        let mut point_ids = Vec::with_capacity(path.len());
+        for point in path {
+            let id = match point {
+                PendingWirePoint::Existing(id) if staged.points.contains_key(id) => *id,
+                PendingWirePoint::Existing(_) => {
+                    return Err("a selected wire point is no longer available".to_string());
+                }
+                PendingWirePoint::New(position) if position.is_finite() => {
+                    let id = staged.next_point_id;
+                    staged.next_point_id = id
+                        .checked_add(1)
+                        .ok_or_else(|| "wire point IDs are exhausted".to_string())?;
+                    staged.points.insert(id, *position);
+                    id
+                }
+                PendingWirePoint::New(_) => {
+                    return Err("wire points must have finite positions".to_string());
+                }
+            };
+            if point_ids.last() == Some(&id) {
+                return Err("a wire section cannot connect a point to itself".to_string());
+            }
+            point_ids.push(id);
+        }
+
+        for (index, pair) in point_ids.windows(2).enumerate() {
+            let id = staged.next_segment_id;
+            staged.next_segment_id = id
+                .checked_add(1)
+                .ok_or_else(|| "wire section IDs are exhausted".to_string())?;
+            staged.segments.insert(
+                id,
+                WireSegment {
+                    start: pair[0],
+                    end: pair[1],
+                    color: colors[index],
+                },
+            );
+        }
+        *self = staged;
+        Ok(())
+    }
+
+    fn remove_segment(&mut self, id: u64) -> bool {
+        self.segments.remove(&id).is_some()
+    }
+
+    fn to_value(&self) -> Value {
+        let points = self
+            .points
+            .iter()
+            .map(|(id, position)| {
+                serde_json::json!({
+                    "id": id,
+                    "position": [position.x, position.y, position.z],
+                })
+            })
+            .collect::<Vec<_>>();
+        let segments = self
+            .segments
+            .iter()
+            .map(|(id, segment)| {
+                serde_json::json!({
+                    "id": id,
+                    "start": segment.start,
+                    "end": segment.end,
+                    "color": segment.color.as_str(),
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::json!({ "version": 1, "points": points, "segments": segments })
+    }
+
+    /// Restore valid nodes and connections while skipping damaged individual entries.
+    fn from_value(state: &Value) -> Result<Self, String> {
+        if !state.is_object() {
+            return Err("wire save section must be an object".to_string());
+        }
+
+        let mut network = Self::default();
+        if let Some(points) = state.get("points").and_then(Value::as_array) {
+            for point in points {
+                let parsed = point
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .filter(|id| *id > 0 && *id < u64::MAX)
+                    .zip(point.get("position").and_then(parse_vec3));
+                let Some((id, position)) = parsed else {
+                    crate::logging::warning("wires", "Skipped an invalid saved wire point");
+                    continue;
+                };
+                if network.points.contains_key(&id) {
+                    crate::logging::warning(
+                        "wires",
+                        &format!("Skipped duplicate saved wire point {id}"),
+                    );
+                    continue;
+                }
+                network.points.insert(id, position);
+            }
+        }
+
+        if let Some(segments) = state.get("segments").and_then(Value::as_array) {
+            for segment in segments {
+                let parsed = segment
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .filter(|id| *id > 0 && *id < u64::MAX)
+                    .zip(segment.get("start").and_then(Value::as_u64))
+                    .zip(segment.get("end").and_then(Value::as_u64))
+                    .zip(
+                        segment
+                            .get("color")
+                            .and_then(Value::as_str)
+                            .and_then(WireColor::parse),
+                    )
+                    .map(|(((id, start), end), color)| (id, start, end, color));
+                let Some((id, start, end, color)) = parsed else {
+                    crate::logging::warning("wires", "Skipped an invalid saved wire section");
+                    continue;
+                };
+                if start == end
+                    || !network.points.contains_key(&start)
+                    || !network.points.contains_key(&end)
+                {
+                    crate::logging::warning(
+                        "wires",
+                        &format!("Skipped saved wire section {id} with missing endpoints"),
+                    );
+                    continue;
+                }
+                if network.segments.contains_key(&id) {
+                    crate::logging::warning(
+                        "wires",
+                        &format!("Skipped duplicate saved wire section {id}"),
+                    );
+                    continue;
+                }
+                network
+                    .segments
+                    .insert(id, WireSegment { start, end, color });
+            }
+        }
+
+        network.next_point_id = network
+            .points
+            .keys()
+            .next_back()
+            .and_then(|id| id.checked_add(1))
+            .unwrap_or(1);
+        network.next_segment_id = network
+            .segments
+            .keys()
+            .next_back()
+            .and_then(|id| id.checked_add(1))
+            .unwrap_or(1);
+        Ok(network)
+    }
+}
+
+fn parse_vec3(value: &Value) -> Option<Vec3> {
+    let coordinates = value.as_array()?;
+    if coordinates.len() != 3 {
+        return None;
+    }
+    let position = Vec3::new(
+        coordinates[0].as_f64()? as f32,
+        coordinates[1].as_f64()? as f32,
+        coordinates[2].as_f64()? as f32,
+    );
+    position.is_finite().then_some(position)
+}
+
+fn horizontal_distance_squared(left: Vec3, right: Vec3) -> f32 {
+    Vec2::new(left.x - right.x, left.z - right.z).length_squared()
+}
+
+fn point_segment_distance_squared_xz(point: Vec3, start: Vec3, end: Vec3) -> f32 {
+    let point = Vec2::new(point.x, point.z);
+    let start = Vec2::new(start.x, start.z);
+    let end = Vec2::new(end.x, end.z);
+    let section = end - start;
+    let fraction = if section.length_squared() <= f32::EPSILON {
+        0.0
+    } else {
+        ((point - start).dot(section) / section.length_squared()).clamp(0.0, 1.0)
+    };
+    point.distance_squared(start + section * fraction)
+}
+
+/// Active placement preview and the player's equipped wire-removal tool.
+#[derive(Resource, Default)]
+pub(crate) struct WireModeState {
+    pub(crate) active: bool,
+    pub(crate) finish_requested: bool,
+    player: Option<Entity>,
+    active_slot: Option<usize>,
+    points: Vec<PendingWirePoint>,
+    section_colors: Vec<WireColor>,
+    current_color: WireColor,
+    preview_position: Option<Vec3>,
+    snapped_node: Option<u64>,
+    target_segment: Option<u64>,
+    remover_player: Option<Entity>,
+    remover_slot: Option<usize>,
+}
+
+impl WireModeState {
+    pub(crate) fn remover_equipped_for(&self, player: Entity) -> bool {
+        self.remover_player == Some(player) && self.remover_slot.is_some()
+    }
+
+    fn clear_placement(&mut self) {
+        self.active = false;
+        self.finish_requested = false;
+        self.player = None;
+        self.active_slot = None;
+        self.points.clear();
+        self.section_colors.clear();
+        self.current_color = WireColor::Green;
+        self.preview_position = None;
+        self.snapped_node = None;
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WirePlugin;
+
+impl Plugin for WirePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<WireModeState>()
+            .init_resource::<WireNetwork>()
+            .add_systems(
+                Update,
+                (handle_wire_actions, update_wire_mode, draw_wires).chain(),
+            )
+            .add_systems(EguiPrimaryContextPass, wire_mode_controls);
+    }
+}
+
+/// Start placement or equip the remover only while the matching item is active.
+fn handle_wire_actions(
+    mut actions: MessageReader<ItemRadialActionSelected>,
+    mut state: ResMut<WireModeState>,
+    players: Query<&PlayerInventory, With<Player>>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
+) {
+    for action in actions.read() {
+        let active_stack = players
+            .get(action.player)
+            .ok()
+            .and_then(|inventory| inventory.active_slots().get(action.active_slot))
+            .and_then(Option::as_ref);
+        let matches =
+            active_stack.is_some_and(|stack| stack.item_id == action.item_id && stack.quantity > 0);
+        if !matches {
+            crate::logging::warning(
+                "wires",
+                "Ignored a radial action because its item is no longer in the selected slot",
+            );
+            continue;
+        }
+
+        match (action.item_id, action.action_id.as_str()) {
+            (WIRE_CABLE_ITEM_ID, PLACE_WIRE_ACTION) if !state.active => {
+                state.clear_placement();
+                state.active = true;
+                state.player = Some(action.player);
+                state.active_slot = Some(action.active_slot);
+                if let Some(notifications) = notifications.as_deref_mut() {
+                    notifications.notify_with_level(
+                        NotificationLevel::Info,
+                        "Wire mode: aim at the ground and left-click to add points.",
+                    );
+                }
+            }
+            (WIRE_REMOVER_ITEM_ID, EQUIP_WIRE_REMOVER_ACTION) => {
+                state.remover_player = Some(action.player);
+                state.remover_slot = Some(action.active_slot);
+                if let Some(notifications) = notifications.as_deref_mut() {
+                    notifications.notify_with_level(
+                        NotificationLevel::Success,
+                        "Wire Remover equipped. Aim at a wire section and right-click to remove it.",
+                    );
+                }
+            }
+            (WIRE_REMOVER_ITEM_ID, UNEQUIP_WIRE_REMOVER_ACTION)
+                if state.remover_equipped_for(action.player) =>
+            {
+                state.remover_player = None;
+                state.remover_slot = None;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Track the terrain aim point, accept wire points, and handle equipped-tool removal.
+#[allow(clippy::too_many_arguments)]
+fn update_wire_mode(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    driving: Res<Driving>,
+    mut state: ResMut<WireModeState>,
+    mut network: ResMut<WireNetwork>,
+    mut players: Query<(&Transform, &mut PlayerInventory), With<Player>>,
+    cameras: Query<&Transform, With<FollowCamera>>,
+    cursors: Query<&CursorOptions, With<PrimaryWindow>>,
+    heights: Option<Res<TerrainHeights>>,
+    chunks: Option<Res<WorldChunkNeighborhood>>,
+    settings: Option<Res<WorldTerrainSettings>>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
+) {
+    let target = cameras.single().ok().and_then(|camera| {
+        heights.as_deref().and_then(|heights| {
+            find_placement_point(camera, heights, chunks.as_deref(), settings.as_deref())
+        })
+    });
+
+    if state.active {
+        state.target_segment = None;
+        let (Some(player), Some(active_slot)) = (state.player, state.active_slot) else {
+            crate::logging::warning("wires", "Wire mode lost its player or active slot");
+            state.clear_placement();
+            return;
+        };
+        let Ok((_, mut inventory)) = players.get_mut(player) else {
+            crate::logging::warning("wires", "Wire mode ended because its player is unavailable");
+            state.clear_placement();
+            return;
+        };
+
+        if let Some(target) = target {
+            let snapped = network.nearest_point(target, NODE_SNAP_DISTANCE_METERS);
+            state.preview_position = Some(
+                snapped
+                    .and_then(|id| {
+                        network
+                            .point(id)
+                            .map(|point| Vec3::new(point.x, target.y, point.z))
+                    })
+                    .unwrap_or(target),
+            );
+            state.snapped_node = snapped;
+        } else {
+            state.preview_position = None;
+            state.snapped_node = None;
+        }
+
+        if keys.just_pressed(KeyCode::Digit1) || keys.just_pressed(KeyCode::Numpad1) {
+            state.current_color = WireColor::Red;
+        } else if keys.just_pressed(KeyCode::Digit2) || keys.just_pressed(KeyCode::Numpad2) {
+            state.current_color = WireColor::Black;
+        } else if keys.just_pressed(KeyCode::Digit3) || keys.just_pressed(KeyCode::Numpad3) {
+            state.current_color = WireColor::Green;
+        }
+
+        if state.finish_requested
+            || keys.just_pressed(KeyCode::Enter)
+            || keys.just_pressed(KeyCode::NumpadEnter)
+        {
+            finish_wire_mode(
+                &mut state,
+                &mut network,
+                Some(&mut inventory),
+                notifications.as_deref_mut(),
+            );
+            return;
+        }
+
+        if mouse.just_pressed(MouseButton::Left) {
+            let Some(position) = state.preview_position else {
+                return;
+            };
+            let available_cables = inventory
+                .active_slots()
+                .get(active_slot)
+                .and_then(Option::as_ref)
+                .filter(|stack| stack.item_id == WIRE_CABLE_ITEM_ID)
+                .map(|stack| stack.quantity)
+                .unwrap_or_default();
+            let snapped_node = state.snapped_node;
+            if state.points.is_empty() {
+                state.points.push(
+                    snapped_node
+                        .map(PendingWirePoint::Existing)
+                        .unwrap_or(PendingWirePoint::New(position)),
+                );
+            } else {
+                if state.section_colors.len() >= available_cables as usize {
+                    if let Some(notifications) = notifications.as_deref_mut() {
+                        notifications.notify_with_level(
+                            NotificationLevel::Warning,
+                            "No Wire Cable remains in the active slot.",
+                        );
+                    }
+                    return;
+                }
+                if snapped_node.is_some()
+                    && state.points.last().is_some_and(|last| {
+                        matches!(last, PendingWirePoint::Existing(id) if Some(*id) == snapped_node)
+                    })
+                {
+                    return;
+                }
+                let current_color = state.current_color;
+                state.section_colors.push(current_color);
+                state.points.push(
+                    snapped_node
+                        .map(PendingWirePoint::Existing)
+                        .unwrap_or(PendingWirePoint::New(position)),
+                );
+            }
+        }
+        return;
+    }
+
+    state.preview_position = target;
+    state.snapped_node = None;
+    state.target_segment = None;
+    let (Some(player), Some(slot)) = (state.remover_player, state.remover_slot) else {
+        return;
+    };
+    if driving.vehicle.is_some() {
+        return;
+    }
+    let Ok((_, inventory)) = players.get_mut(player) else {
+        state.remover_player = None;
+        state.remover_slot = None;
+        return;
+    };
+    let remover_is_active = inventory
+        .active_slots()
+        .get(slot)
+        .and_then(Option::as_ref)
+        .is_some_and(|stack| stack.item_id == WIRE_REMOVER_ITEM_ID && stack.quantity > 0);
+    if !remover_is_active {
+        state.remover_player = None;
+        state.remover_slot = None;
+        return;
+    }
+    let Some(target) = target else {
+        return;
+    };
+    state.target_segment = network.nearest_segment(target, WIRE_PICK_DISTANCE_METERS);
+    let cursor_is_locked = cursors
+        .single()
+        .is_ok_and(|cursor| cursor.grab_mode == CursorGrabMode::Locked);
+    if mouse.just_pressed(MouseButton::Right) && cursor_is_locked {
+        if let Some(segment) = state.target_segment.take() {
+            if network.remove_segment(segment) {
+                if let Some(notifications) = notifications.as_deref_mut() {
+                    notifications
+                        .notify_with_level(NotificationLevel::Success, "Wire section removed.");
+                }
+            }
+        }
+    }
+}
+
+/// Commit a complete route and its cable cost together, or leave both unchanged.
+fn finish_wire_mode(
+    state: &mut WireModeState,
+    network: &mut WireNetwork,
+    inventory: Option<&mut PlayerInventory>,
+    notifications: Option<&mut NotificationCenter>,
+) {
+    let edge_count = state.section_colors.len();
+    let result = if edge_count == 0 {
+        Ok("No wire sections placed.".to_string())
+    } else if state.points.len() != edge_count + 1 {
+        Err("The wire path is incomplete.".to_string())
+    } else if let Some(inventory) = inventory {
+        let Some(slot) = state.active_slot else {
+            state.clear_placement();
+            return;
+        };
+        let mut staged_inventory = inventory.clone();
+        let stack_matches = staged_inventory
+            .active_slots()
+            .get(slot)
+            .and_then(Option::as_ref)
+            .is_some_and(|stack| {
+                stack.item_id == WIRE_CABLE_ITEM_ID && stack.quantity >= edge_count as u32
+            });
+        if !stack_matches {
+            Err("The active slot no longer has enough Wire Cable.".to_string())
+        } else {
+            let mut staged_network = network.clone();
+            match staged_network.add_path(&state.points, &state.section_colors) {
+                Ok(()) => {
+                    let consumed = (0..edge_count).all(|_| staged_inventory.drop_from_active(slot));
+                    if !consumed {
+                        Err("Could not consume Wire Cable from the active slot.".to_string())
+                    } else {
+                        *inventory = staged_inventory;
+                        *network = staged_network;
+                        Ok(format!(
+                            "Placed {} wire section{}.",
+                            edge_count,
+                            if edge_count == 1 { "" } else { "s" }
+                        ))
+                    }
+                }
+                Err(error) => Err(error),
+            }
+        }
+    } else {
+        Err("The player inventory is unavailable; the wire was not placed.".to_string())
+    };
+
+    if let Some(notifications) = notifications {
+        match result {
+            Ok(message) => notifications.notify_with_level(NotificationLevel::Success, &message),
+            Err(message) => notifications.notify_with_level(NotificationLevel::Warning, &message),
+        }
+    } else if let Err(message) = result {
+        crate::logging::warning("wires", &message);
+    }
+    state.clear_placement();
+}
+
+/// Draw saved and in-progress wire as short terrain-sampled sections.
+fn draw_wires(
+    mut gizmos: Gizmos,
+    network: Res<WireNetwork>,
+    state: Res<WireModeState>,
+    heights: Option<Res<TerrainHeights>>,
+    chunks: Option<Res<WorldChunkNeighborhood>>,
+    settings: Option<Res<WorldTerrainSettings>>,
+) {
+    for (id, segment) in &network.segments {
+        let (Some(start), Some(end)) = (network.point(segment.start), network.point(segment.end))
+        else {
+            continue;
+        };
+        let color = if state.target_segment == Some(*id) {
+            Color::srgb(1.0, 0.95, 0.1)
+        } else {
+            segment.color.render()
+        };
+        draw_ground_following_line(
+            &mut gizmos,
+            start,
+            end,
+            color,
+            heights.as_deref(),
+            chunks.as_deref(),
+            settings.as_deref(),
+        );
+    }
+
+    for position in network.points.values() {
+        draw_wire_point(
+            &mut gizmos,
+            ground_position(
+                *position,
+                heights.as_deref(),
+                chunks.as_deref(),
+                settings.as_deref(),
+            ),
+            Color::srgb(0.3, 0.9, 0.35),
+        );
+    }
+
+    if !state.active {
+        return;
+    }
+    let pending_positions = state
+        .points
+        .iter()
+        .filter_map(|point| match point {
+            PendingWirePoint::Existing(id) => network.point(*id),
+            PendingWirePoint::New(position) => Some(*position),
+        })
+        .collect::<Vec<_>>();
+    for (index, pair) in pending_positions.windows(2).enumerate() {
+        draw_ground_following_line(
+            &mut gizmos,
+            pair[0],
+            pair[1],
+            state
+                .section_colors
+                .get(index)
+                .copied()
+                .unwrap_or(state.current_color)
+                .render(),
+            heights.as_deref(),
+            chunks.as_deref(),
+            settings.as_deref(),
+        );
+    }
+    for point in &pending_positions {
+        draw_wire_point(
+            &mut gizmos,
+            ground_position(
+                *point,
+                heights.as_deref(),
+                chunks.as_deref(),
+                settings.as_deref(),
+            ),
+            Color::srgb(1.0, 0.9, 0.2),
+        );
+    }
+    if let (Some(start), Some(end)) = (pending_positions.last().copied(), state.preview_position) {
+        draw_ground_following_line(
+            &mut gizmos,
+            start,
+            end,
+            state.current_color.render(),
+            heights.as_deref(),
+            chunks.as_deref(),
+            settings.as_deref(),
+        );
+    }
+    if let Some(position) = state.preview_position {
+        draw_wire_point(
+            &mut gizmos,
+            position + Vec3::Y * TERRAIN_CLEARANCE_METERS,
+            Color::srgb(0.1, 1.0, 0.2),
+        );
+    }
+}
+
+fn ground_position(
+    position: Vec3,
+    heights: Option<&TerrainHeights>,
+    chunks: Option<&WorldChunkNeighborhood>,
+    settings: Option<&WorldTerrainSettings>,
+) -> Vec3 {
+    let y = heights
+        .and_then(|heights| terrain_height(heights, chunks, settings, position.x, position.z))
+        .unwrap_or(position.y);
+    Vec3::new(position.x, y + TERRAIN_CLEARANCE_METERS, position.z)
+}
+
+fn draw_ground_following_line(
+    gizmos: &mut Gizmos,
+    start: Vec3,
+    end: Vec3,
+    color: Color,
+    heights: Option<&TerrainHeights>,
+    chunks: Option<&WorldChunkNeighborhood>,
+    settings: Option<&WorldTerrainSettings>,
+) {
+    let horizontal_length = Vec2::new(end.x - start.x, end.z - start.z).length();
+    let sample_count = (horizontal_length.ceil() as usize).clamp(1, MAX_TERRAIN_SAMPLES);
+    let mut previous = ground_position(start, heights, chunks, settings);
+    for sample in 1..=sample_count {
+        let fraction = sample as f32 / sample_count as f32;
+        let point = start.lerp(end, fraction);
+        let next = ground_position(point, heights, chunks, settings);
+        gizmos.line(previous, next, color);
+        previous = next;
+    }
+}
+
+fn draw_wire_point(gizmos: &mut Gizmos, position: Vec3, color: Color) {
+    let half_width = 0.12;
+    gizmos.line(
+        position - Vec3::X * half_width,
+        position + Vec3::X * half_width,
+        color,
+    );
+    gizmos.line(
+        position - Vec3::Z * half_width,
+        position + Vec3::Z * half_width,
+        color,
+    );
+}
+
+fn wire_mode_controls(
+    mut contexts: EguiContexts,
+    state: Res<WireModeState>,
+    network: Res<WireNetwork>,
+    players: Query<&PlayerInventory, With<Player>>,
+) {
+    if !state.active && state.remover_player.is_none() {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    egui::Area::new("mtt_game3d_wire_controls".into())
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -26.0])
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                if state.active {
+                    let cable_count = state
+                        .player
+                        .and_then(|player| players.get(player).ok())
+                        .and_then(|inventory| {
+                            state.active_slot.and_then(|slot| {
+                                inventory.active_slots().get(slot).and_then(Option::as_ref)
+                            })
+                        })
+                        .filter(|stack| stack.item_id == WIRE_CABLE_ITEM_ID)
+                        .map(|stack| stack.quantity)
+                        .unwrap_or_default();
+                    ui.label(format!(
+                        "WIRE MODE  |  {}  |  {} cable(s) left  |  Left-click: point  |  1/2/3: colour  |  Enter/Esc: confirm",
+                        state.current_color.label(),
+                        cable_count.saturating_sub(state.section_colors.len() as u32),
+                    ));
+                    ui.label(format!("Points: {}  |  Existing points: {}", state.points.len(), network.points.len()));
+                } else {
+                    ui.label("WIRE REMOVER  |  Aim at a section and right-click to remove it.");
+                }
+            });
+        });
+}
+
+/// Snapshot the wire graph for the active Game3D named save.
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    world
+        .get_resource::<WireNetwork>()
+        .map(WireNetwork::to_value)
+        .ok_or_else(|| "wire network is not initialized".to_string())
+}
+
+/// Replace the current wire graph with the valid entries from a save section.
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    let network = WireNetwork::from_value(state)?;
+    let mut current = world
+        .get_resource_mut::<WireNetwork>()
+        .ok_or_else(|| "wire network is not initialized".to_string())?;
+    *current = network;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventory::parse_item_catalog;
+
+    fn cable_catalog() -> crate::inventory::ItemCatalog {
+        parse_item_catalog(
+            r#"<items>
+                <item><item_name>Wire Cable</item_name><item_id>9011</item_id>
+                    <weight>0.2</weight><category>tool</category></item>
+            </items>"#,
+        )
+    }
+
+    fn sample_path() -> (Vec<PendingWirePoint>, Vec<WireColor>) {
+        (
+            vec![
+                PendingWirePoint::New(Vec3::new(1.0, 0.0, 2.0)),
+                PendingWirePoint::New(Vec3::new(4.0, 0.0, 2.0)),
+                PendingWirePoint::New(Vec3::new(4.0, 0.0, 6.0)),
+            ],
+            vec![WireColor::Red, WireColor::Green],
+        )
+    }
+
+    #[test]
+    fn wire_paths_create_independent_sections_and_remove_only_the_target() {
+        let mut network = WireNetwork::default();
+        let (path, colors) = sample_path();
+        network.add_path(&path, &colors).unwrap();
+        assert_eq!(network.points.len(), 3);
+        assert_eq!(network.segments.len(), 2);
+        let removed = network
+            .nearest_segment(Vec3::new(2.0, 0.0, 2.1), 0.2)
+            .unwrap();
+        assert!(network.remove_segment(removed));
+        assert_eq!(network.segments.len(), 1);
+        assert_eq!(network.points.len(), 3);
+    }
+
+    #[test]
+    fn wire_path_addition_is_atomic_for_invalid_points() {
+        let mut network = WireNetwork::default();
+        let invalid = vec![
+            PendingWirePoint::New(Vec3::ZERO),
+            PendingWirePoint::Existing(999),
+        ];
+        assert!(network.add_path(&invalid, &[WireColor::Black]).is_err());
+        assert!(network.points.is_empty());
+        assert!(network.segments.is_empty());
+    }
+
+    #[test]
+    fn wire_saves_round_trip_and_skip_bad_sections() {
+        let (path, colors) = sample_path();
+        let mut network = WireNetwork::default();
+        network.add_path(&path, &colors).unwrap();
+        let mut state = network.to_value();
+        state["segments"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "id": 99,
+                "start": 404,
+                "end": 405,
+                "color": "blue",
+            }));
+
+        let restored = WireNetwork::from_value(&state).unwrap();
+        assert_eq!(restored.points, network.points);
+        assert_eq!(restored.segments.len(), 2);
+        assert_eq!(restored.next_point_id, network.next_point_id);
+
+        let mut world = World::new();
+        world.insert_resource(restored);
+        let saved = save_state(&world).unwrap();
+        world.insert_resource(WireNetwork::default());
+        load_state(&mut world, &saved).unwrap();
+        assert_eq!(
+            world.resource::<WireNetwork>().segments.len(),
+            network.segments.len()
+        );
+    }
+
+    #[test]
+    fn confirming_a_path_consumes_one_cable_per_section() {
+        let catalog = cable_catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, WIRE_CABLE_ITEM_ID, 3).unwrap();
+        for _ in 0..3 {
+            assert!(inventory.move_to_active(WIRE_CABLE_ITEM_ID, 0));
+        }
+        let mut state = WireModeState {
+            active: true,
+            active_slot: Some(0),
+            ..default()
+        };
+        (state.points, state.section_colors) = sample_path();
+        let mut network = WireNetwork::default();
+
+        finish_wire_mode(&mut state, &mut network, Some(&mut inventory), None);
+
+        assert!(!state.active);
+        assert_eq!(network.segments.len(), 2);
+        assert_eq!(
+            inventory.active_slots()[0]
+                .as_ref()
+                .map(|stack| stack.quantity),
+            Some(1)
+        );
+    }
+}

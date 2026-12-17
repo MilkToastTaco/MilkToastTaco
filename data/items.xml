@@ -577,4 +577,45 @@
             <tag>receipt</tag>
         </tags>
     </item>
+
+    <item>
+        <item_name>Wire Cable</item_name>
+        <item_id>9011</item_id>
+        <value>30</value>
+        <item_description>A length of cable for laying visible wire connections.</item_description>
+        <weight>0.2</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place_wire" label="Place Wire"/>
+        </radial_options>
+        <radial_controls>
+            <control>Left-click to add a point; Enter or Esc to confirm the wire</control>
+            <control>Walk with WASD; press 1, 2 or 3 to choose red, black or green</control>
+        </radial_controls>
+        <tags>
+            <tag>tool</tag>
+            <tag>wire</tag>
+        </tags>
+    </item>
+
+    <item>
+        <item_name>Wire Remover</item_name>
+        <item_id>9012</item_id>
+        <value>15</value>
+        <item_description>A tool for removing one section of laid wire at a time.</item_description>
+        <weight>0.3</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="equip_wire_remover" label="Equip Wire Remover"/>
+        </radial_options>
+        <radial_controls>
+            <control>Aim at a wire section and right-click to remove it</control>
+            <control>Choose Unequip Wire Remover from the Radial Menu to stop</control>
+        </radial_controls>
+        <tags>
+            <tag>tool</tag>
+            <tag>wire</tag>
+        </tags>
+    </item>
+
 </items>

@@ -49,6 +49,7 @@ use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementSta
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
+use wires::{WireModeState, WirePlugin};
 use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
 // The terrain + player + map + editor systems live in their own modules
@@ -95,6 +96,7 @@ pub mod vehicle;
 pub mod vehicle_definitions;
 mod vehicle_menu;
 pub mod wallet;
+mod wires;
 pub mod world_chunks;
 pub mod world_coords;
 pub mod world_terrain;
@@ -113,6 +115,7 @@ struct CommandConsoleEscape<'w> {
     console: ResMut<'w, CommandConsoleState>,
     keyboard_blocked: ResMut<'w, player::UiKeyboardBlocked>,
     camera_mode: ResMut<'w, player::CameraMode>,
+    wire_state: Option<ResMut<'w, WireModeState>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -135,6 +138,12 @@ fn quit_on_esc(
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
+        if let Some(state) = console_escape.wire_state.as_deref_mut() {
+            if state.active {
+                state.finish_requested = true;
+                return;
+            }
+        }
         if surveying_escape.controller.open {
             surveying_escape.controller.close();
             tool_placement::finish_adjustment_with_notification(
@@ -395,6 +404,7 @@ pub fn run() {
             SurveyingPlugin,
             RadioPlugin,
             FireToolsPlugin,
+            WirePlugin,
         ))
         .add_plugins((
             EditorPlugin,

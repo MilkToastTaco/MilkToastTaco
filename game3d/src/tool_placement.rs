@@ -259,7 +259,8 @@ fn begin_item_placement(
     }
 }
 
-fn terrain_height(
+/// Read the terrain surface used by both model placement and wire rendering.
+pub(crate) fn terrain_height(
     heights: &TerrainHeights,
     chunks: Option<&WorldChunkNeighborhood>,
     settings: Option<&WorldTerrainSettings>,
@@ -273,7 +274,8 @@ fn terrain_height(
     }
 }
 
-fn find_placement_point(
+/// Find the camera's ground aim point, falling back a short distance ahead.
+pub(crate) fn find_placement_point(
     camera: &Transform,
     heights: &TerrainHeights,
     chunks: Option<&WorldChunkNeighborhood>,

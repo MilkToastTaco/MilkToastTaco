@@ -19,6 +19,7 @@ use crate::radio::WalkieTalkieState;
 use crate::tool_placement::ToolPlacementState;
 use crate::vehicle_menu::VehicleMenu;
 use crate::wallet::{Account, CardKind, Wallet, GAME3D_PLAYER_OWNER};
+use crate::wires::WireModeState;
 
 const MAX_PRODUCT_PRICE: f64 = 1.0e15;
 
@@ -229,6 +230,7 @@ fn toggle_shop_menu(
     jobs: Res<JobBoardMenu>,
     walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
+    wire_mode: Option<Res<WireModeState>>,
 ) {
     let typing = contexts
         .ctx_mut()
@@ -253,6 +255,7 @@ fn toggle_shop_menu(
         || jobs.open
         || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         || placement.active
+        || wire_mode.as_ref().is_some_and(|state| state.active)
     {
         return;
     }
@@ -753,7 +756,7 @@ mod tests {
         let xml = std::fs::read_to_string(path).expect("read shop catalog");
         let (catalog, warnings) = ShopCatalog::from_xml(&xml).unwrap();
         assert!(warnings.is_empty());
-        assert_eq!(catalog.products.len(), 7);
+        assert_eq!(catalog.products.len(), 9);
         let total_station = catalog
             .products
             .iter()
@@ -796,6 +799,18 @@ mod tests {
             .find(|product| product.item_id == Some(9009))
             .expect("lighter product");
         assert_eq!(lighter.price, 199.0);
+        let wire_cable = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9011))
+            .expect("wire cable product");
+        assert_eq!(wire_cable.price, 30.0);
+        let wire_remover = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9012))
+            .expect("wire remover product");
+        assert_eq!(wire_remover.price, 15.0);
     }
 
     #[test]

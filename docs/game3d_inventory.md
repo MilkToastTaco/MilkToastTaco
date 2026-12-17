@@ -67,6 +67,14 @@ placing; right-click to set it down. When you are within 3 m, its inventory
 appears in **Nearby inventories**. A container must be empty before you can
 pick it up from the radial menu.
 
+Buy Wire Cable for **$30 each**, move it into an active slot and choose
+**Place Wire** from the radial menu. Left-click to mark points along the
+terrain, walk and look around between points, then press **Enter** or **Esc**
+to finish. Each connection uses one cable. The Wire Remover costs **$15**;
+equip it from its radial option, aim at a wire section and right-click to
+remove just that section. See the [Game3D Wire guide](game3d_wires.md) for
+colours and save details.
+
 Each successful Shop checkout also adds a light **Paper Receipt** to your
 inventory. It can be moved to an active slot or stored in a nearby container.
 Choose **View Receipt** from the **X** Radial Menu to read its purchase date

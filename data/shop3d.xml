@@ -29,5 +29,13 @@
                  type="item"
                  item_id="9009"
                  price="199"/>
+        <product id="wire_cable"
+                 type="item"
+                 item_id="9011"
+                 price="30"/>
+        <product id="wire_remover"
+                 type="item"
+                 item_id="9012"
+                 price="15"/>
     </category>
 </shop>

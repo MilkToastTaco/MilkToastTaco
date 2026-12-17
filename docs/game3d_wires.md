@@ -1,0 +1,34 @@
+# Game3D Wires
+
+The Game3D Wire system lets you lay visible connections over the terrain.
+Wires are decorative for now; their colours do not affect gameplay.
+
+## Buying and placing wire
+
+Buy **Wire Cable** from the **P** Shop for **$30 per cable**, move the cable
+stack into an active inventory slot, and choose **Place Wire** from the **X**
+Radial Menu. The terrain marker follows where the camera is aiming.
+
+Left-click to set the first point, then walk and look around to place more.
+Each connection between two points uses one cable from the active stack. Press
+**Enter** or **Esc** to finish and keep the path; a path needs at least two
+points. While placing, press **1** for red, **2** for black or **3** for green.
+The selected colour applies to the next connection.
+
+Points close to existing wire points snap to them, so a new path can branch
+from an existing connection. The preview and finished wire follow the current
+terrain surface. Wires and their points remain visible after leaving wire mode.
+
+## Removing a section
+
+Buy a **Wire Remover** from the **P** Shop for **$15**, move it into an active
+slot, and choose **Equip Wire Remover** from the **X** Radial Menu. Aim at a
+wire section; it highlights when targeted. Right-click to remove only that
+section. The remaining connections and points stay in place. Choose
+**Unequip Wire Remover** from its radial option when finished.
+
+## Saving
+
+Wire points, section endpoints and colours are included in Game3D named saves.
+Loading a save restores the network, so individual sections can still be
+removed or extended afterward.

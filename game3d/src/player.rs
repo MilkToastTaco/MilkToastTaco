@@ -46,6 +46,7 @@ use crate::terrain::{HeightSource, Terrain, TerrainChunk};
 use crate::tool_placement::{PlacedToolAdjustment, ToolPlacementState};
 use crate::vehicle::{Driving, Vehicle, VehicleState};
 use crate::vehicle_menu::VehicleMenu;
+use crate::wires::WireModeState;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
@@ -541,6 +542,7 @@ fn toggle_camera_mode(
     shop: Res<ShopMenu>,
     walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
+    wire_mode: Option<Res<WireModeState>>,
     head_adjustment: Res<PlacedToolAdjustment>,
     mut mode: ResMut<CameraMode>,
     mut vehicle_camera: ResMut<VehicleCamera>,
@@ -553,6 +555,7 @@ fn toggle_camera_mode(
         || shop.open
         || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         || placement.active
+        || wire_mode.as_ref().is_some_and(|state| state.active)
         || head_adjustment.active
         || blocked.0
         || !camera_toggle_requested(
@@ -604,6 +607,7 @@ fn lock_cursor(
     shop: Res<ShopMenu>,
     walkie_talkie: Option<Res<WalkieTalkieState>>,
     placement: Res<ToolPlacementState>,
+    wire_mode: Option<Res<WireModeState>>,
     head_adjustment: Res<PlacedToolAdjustment>,
     mut contexts: EguiContexts,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
@@ -611,7 +615,7 @@ fn lock_cursor(
     let Ok(mut cursor) = cursors.single_mut() else {
         return;
     };
-    if placement.active {
+    if placement.active || wire_mode.as_ref().is_some_and(|state| state.active) {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
         return;
