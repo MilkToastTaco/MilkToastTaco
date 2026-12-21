@@ -11,7 +11,8 @@ moisture shapes nearby transitions between cold, forest and plains ground
 cover. Steep slopes and high elevations expose rock, with snow blending over
 cold high peaks. The same deterministic climate drives tree placement:
 warm, moist lowlands grow trees, while dry, cold and high-altitude biomes
-remain treeless or more sparsely covered.
+remain treeless or more sparsely covered. Player temperature also uses the
+regional climate and sampled terrain elevation, so higher ground is colder.
 
 Existing version 1 and 2 definitions are upgraded when opened. Their seed
 and resolution are preserved, and version 3's defaults are used for the

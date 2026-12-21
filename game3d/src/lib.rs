@@ -44,6 +44,7 @@ use shop::{ShopMenu, ShopPlugin};
 use sky::SkyPlugin;
 use storage::StoragePlugin;
 use surveying::{SurveyingController, SurveyingPlugin};
+use temperature::TemperaturePlugin;
 use terrain::TerrainPlugin;
 use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementState};
 use vehicle::VehiclePlugin;
@@ -86,6 +87,7 @@ pub mod shop;
 pub mod sky;
 mod storage;
 pub mod surveying;
+pub mod temperature;
 pub mod terrain;
 mod terrain_deformation;
 mod theme;
@@ -382,6 +384,7 @@ pub fn run() {
             GameTimePlugin,
             SkyPlugin,
         ))
+        .add_plugins(TemperaturePlugin)
         .add_plugins(trees::ProceduralTreesPlugin)
         .add_plugins(PolicePlugin)
         .add_plugins((

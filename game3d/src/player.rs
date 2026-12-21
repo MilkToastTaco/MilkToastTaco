@@ -450,6 +450,7 @@ fn spawn_player(
     commands.spawn((
         Player,
         PlayerStats::default(),
+        crate::temperature::PlayerTemperature::default(),
         PlayerHeading(0.0),
         PlayerVelocity::default(),
         RigidBody::Kinematic,

@@ -7,7 +7,9 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::configuration::GameConfiguration;
 use crate::player::Player;
+use crate::temperature::PlayerTemperature;
 
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerStats {
@@ -176,8 +178,12 @@ impl Plugin for PlayerStatsPlugin {
     }
 }
 
-fn render_player_stats(mut contexts: EguiContexts, players: Query<&PlayerStats, With<Player>>) {
-    let Some(stats) = players.iter().next() else {
+fn render_player_stats(
+    mut contexts: EguiContexts,
+    configuration: Res<GameConfiguration>,
+    players: Query<(&PlayerStats, Option<&PlayerTemperature>), With<Player>>,
+) {
+    let Some((stats, temperature)) = players.iter().next() else {
         return;
     };
     let Ok(ctx) = contexts.ctx_mut() else {
@@ -195,6 +201,17 @@ fn render_player_stats(mut contexts: EguiContexts, players: Query<&PlayerStats, 
                 .show(ui, |ui| {
                     ui.set_min_width(230.0);
                     ui.heading(egui::RichText::new("Player").color(egui::Color32::WHITE));
+                    if configuration.show_altitude {
+                        if let Some(temperature) = temperature {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Altitude: {:.0} m",
+                                    temperature.altitude_m()
+                                ))
+                                .color(egui::Color32::WHITE),
+                            );
+                        }
+                    }
                     for stat in stats.iter() {
                         ui.horizontal(|ui| {
                             ui.add_sized(
@@ -232,10 +249,26 @@ fn stat_bar_color(id: &str, progress: f32) -> egui::Color32 {
 
 fn temperature_bar_color(progress: f32) -> egui::Color32 {
     let heat = progress.clamp(0.0, 1.0);
+    let (start, end, amount) = if heat <= 0.5 {
+        (
+            egui::Color32::from_rgb(70, 155, 220),
+            egui::Color32::from_rgb(65, 185, 90),
+            heat * 2.0,
+        )
+    } else {
+        (
+            egui::Color32::from_rgb(65, 185, 90),
+            egui::Color32::from_rgb(220, 65, 65),
+            (heat - 0.5) * 2.0,
+        )
+    };
+    let blend = |from: u8, to: u8| {
+        (f32::from(from) + (f32::from(to) - f32::from(from)) * amount).round() as u8
+    };
     egui::Color32::from_rgb(
-        (255.0 * heat).round() as u8,
-        (255.0 * (1.0 - heat)).round() as u8,
-        0,
+        blend(start.r(), end.r()),
+        blend(start.g(), end.g()),
+        blend(start.b(), end.b()),
     )
 }
 
@@ -280,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn status_bars_have_distinct_colors_and_temperature_blends_green_to_red() {
+    fn status_bars_have_distinct_colors_and_temperature_blends_cold_to_hot() {
         assert_eq!(
             stat_bar_color("health", 0.5),
             egui::Color32::from_rgb(220, 65, 65)
@@ -291,15 +324,15 @@ mod tests {
         );
         assert_eq!(
             temperature_bar_color(0.0),
-            egui::Color32::from_rgb(0, 255, 0)
-        );
-        assert_eq!(
-            temperature_bar_color(1.0),
-            egui::Color32::from_rgb(255, 0, 0)
+            egui::Color32::from_rgb(70, 155, 220)
         );
         assert_eq!(
             temperature_bar_color(0.5),
-            egui::Color32::from_rgb(128, 128, 0)
+            egui::Color32::from_rgb(65, 185, 90)
+        );
+        assert_eq!(
+            temperature_bar_color(1.0),
+            egui::Color32::from_rgb(220, 65, 65)
         );
     }
 

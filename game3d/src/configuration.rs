@@ -16,6 +16,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) show_time: bool,
     pub(crate) show_date: bool,
     pub(crate) show_fps: bool,
+    pub(crate) show_altitude: bool,
     pub(crate) notification_duration_seconds: u32,
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
@@ -68,6 +69,7 @@ impl Default for GameConfiguration {
             show_time: true,
             show_date: true,
             show_fps: true,
+            show_altitude: false,
             notification_duration_seconds: 5,
             radio_message_duration_seconds: 3,
             wanted_level: 0,
@@ -291,6 +293,7 @@ fn configuration_menu(
                         ui.checkbox(&mut config.show_time, "Show Time widget");
                         ui.checkbox(&mut config.show_date, "Show Date widget");
                         ui.checkbox(&mut config.show_fps, "Show FPS widget");
+                        ui.checkbox(&mut config.show_altitude, "Show altitude reading");
                     }
                     ConfigurationCategory::Notifications => {
                         ui.heading("Notifications");
@@ -556,6 +559,11 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         show_time: bool_attribute(root.attribute("show_time"), "show_time", defaults.show_time),
         show_date: bool_attribute(root.attribute("show_date"), "show_date", defaults.show_date),
         show_fps: bool_attribute(root.attribute("show_fps"), "show_fps", defaults.show_fps),
+        show_altitude: bool_attribute(
+            root.attribute("show_altitude"),
+            "show_altitude",
+            defaults.show_altitude,
+        ),
         notification_duration_seconds,
         radio_message_duration_seconds,
         wanted_level,
@@ -595,6 +603,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
          tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
          show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
+         show_altitude=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
          tree_scale_variation=\"{}\" tree_collisions_enabled=\"{}\" />\n",
@@ -605,6 +614,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.show_time,
         configuration.show_date,
         configuration.show_fps,
+        configuration.show_altitude,
         configuration.notification_duration_seconds,
         configuration.radio_message_duration_seconds,
         configuration.wanted_level,
@@ -686,6 +696,7 @@ mod tests {
             show_time: false,
             show_date: true,
             show_fps: false,
+            show_altitude: true,
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
             wanted_level: 6,
@@ -708,6 +719,7 @@ mod tests {
         assert!(parsed.show_time);
         assert!(!parsed.show_date);
         assert!(!parsed.show_fps);
+        assert!(!parsed.show_altitude);
         assert_eq!(parsed.notification_duration_seconds, 5);
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
@@ -719,6 +731,7 @@ mod tests {
         assert!(legacy.show_time);
         assert!(legacy.show_date);
         assert!(legacy.show_fps);
+        assert!(!legacy.show_altitude);
         assert!(legacy.dirt_particles_enabled);
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);
