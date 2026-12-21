@@ -635,6 +635,7 @@
             <control>Choose Use Drone, then right-click to place it; press Esc to cancel</control>
             <control>Walk within 3 metres and choose Fly Drone to pilot it</control>
         </radial_controls>
+        <placement_autolevel>true</placement_autolevel>
         <placement_model>3D/misc/mtt_drone_generic_1.glb</placement_model>
         <placement_allow_movement>true</placement_allow_movement>
         <tags>
