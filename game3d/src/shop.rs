@@ -706,6 +706,8 @@ mod tests {
                     <weight>4</weight><category>tool</category></item>
                 <item><item_name>Survey Prism Pole</item_name><item_id>9004</item_id>
                     <weight>2</weight><category>tool</category></item>
+                <item><item_name>Generic Drone</item_name><item_id>9013</item_id>
+                    <weight>0.8</weight><category>tool</category></item>
                 <item><item_name>Paper Receipt</item_name><item_id>9010</item_id>
                     <weight>0</weight><category>document</category>
                     <radial_options><option id="view_receipt" label="View Receipt"/></radial_options>
@@ -756,7 +758,7 @@ mod tests {
         let xml = std::fs::read_to_string(path).expect("read shop catalog");
         let (catalog, warnings) = ShopCatalog::from_xml(&xml).unwrap();
         assert!(warnings.is_empty());
-        assert_eq!(catalog.products.len(), 9);
+        assert_eq!(catalog.products.len(), 10);
         let total_station = catalog
             .products
             .iter()
@@ -811,6 +813,12 @@ mod tests {
             .find(|product| product.item_id == Some(9012))
             .expect("wire remover product");
         assert_eq!(wire_remover.price, 15.0);
+        let drone = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9013))
+            .expect("generic drone product");
+        assert_eq!(drone.price, 700.0);
     }
 
     #[test]
@@ -941,6 +949,43 @@ mod tests {
         assert_eq!(
             inventory.general_items().collect::<Vec<_>>(),
             vec![(9004, 1), (9010, 1)]
+        );
+    }
+
+    #[test]
+    fn generic_drone_purchase_adds_it_to_inventory_for_700_dollars() {
+        let item_catalog = item_catalog();
+        let shop_path = discover_shop_xml().expect("repository data/shop3d.xml");
+        let shop_xml = std::fs::read_to_string(shop_path).expect("read shop catalog");
+        let product = ShopCatalog::from_xml(&shop_xml)
+            .unwrap()
+            .0
+            .products
+            .into_iter()
+            .find(|product| product.item_id == Some(9013))
+            .expect("generic drone product");
+        let mut inventory = PlayerInventory::default();
+        let mut wallet = Wallet::default();
+        let mut ownership = OwnershipRegistry::default();
+        let account = wallet
+            .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
+            .unwrap();
+
+        purchase_cart(
+            std::slice::from_ref(&product),
+            &cart_with(&product.id, 1),
+            &item_catalog,
+            &mut inventory,
+            &mut wallet,
+            &account.card_id,
+            purchase_context(&mut ownership),
+        )
+        .unwrap();
+
+        assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 700.0);
+        assert_eq!(
+            inventory.general_items().collect::<Vec<_>>(),
+            vec![(9010, 1), (9013, 1)]
         );
     }
 

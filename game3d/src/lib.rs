@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use command_console::{CommandConsolePlugin, CommandConsoleState};
 use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
 use dirt_particles::DirtParticlePlugin;
+use drone::DronePlugin;
 use editor::{EditorPlugin, EditorState};
 use excavator::ExcavatorPlugin;
 use finance_menu::{FinanceMenu, FinancePlugin};
@@ -62,6 +63,7 @@ pub mod command_console;
 pub mod companies;
 mod configuration;
 mod dirt_particles;
+mod drone;
 pub mod editor;
 mod excavator;
 mod finance_menu;
@@ -125,6 +127,7 @@ struct CommandConsoleEscape<'w> {
 #[allow(clippy::too_many_arguments)]
 fn handle_escape(
     keys: Res<ButtonInput<KeyCode>>,
+    mut drone_flight: Option<ResMut<drone::DroneFlightState>>,
     mut commands: Commands,
     mut editor: ResMut<EditorState>,
     mut finances: ResMut<FinanceMenu>,
@@ -141,6 +144,12 @@ fn handle_escape(
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if keys.just_pressed(KeyCode::Escape) {
+        if drone_flight
+            .as_deref_mut()
+            .is_some_and(drone::DroneFlightState::consume_escape)
+        {
+            return;
+        }
         if let Some(state) = console_escape.wire_state.as_deref_mut() {
             if state.active {
                 state.finish_requested = true;
@@ -428,6 +437,7 @@ pub fn run() {
             FinancePlugin,
             OwnershipPlugin,
             InventoryPlugin,
+            DronePlugin,
             PlayerStatsPlugin,
         ))
         .add_plugins((

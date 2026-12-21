@@ -181,8 +181,12 @@ impl Plugin for PlayerStatsPlugin {
 fn render_player_stats(
     mut contexts: EguiContexts,
     configuration: Res<GameConfiguration>,
+    drone_flight: Option<Res<crate::drone::DroneFlightState>>,
     players: Query<(&PlayerStats, Option<&PlayerTemperature>), With<Player>>,
 ) {
+    if drone_flight.as_ref().is_some_and(|flight| flight.active) {
+        return;
+    }
     let Some((stats, temperature)) = players.iter().next() else {
         return;
     };

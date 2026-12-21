@@ -500,6 +500,7 @@ fn update_world_camera_clip(
 struct PlayerMovementBlockers<'w> {
     placement: Res<'w, ToolPlacementState>,
     head_adjustment: Res<'w, PlacedToolAdjustment>,
+    drone_flight: Option<Res<'w, crate::drone::DroneFlightState>>,
 }
 
 #[derive(SystemParam)]
@@ -523,6 +524,10 @@ fn update_camera_keyboard(
         || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
         || movement_blockers.placement.blocks_player_movement()
         || movement_blockers.head_adjustment.active
+        || movement_blockers
+            .drone_flight
+            .as_ref()
+            .is_some_and(|flight| flight.active)
         || contexts
             .ctx_mut()
             .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -946,6 +951,7 @@ fn move_player(
 fn follow_camera(
     time: Res<Time>,
     players: Query<&Transform, With<Player>>,
+    drone_flight: Option<Res<crate::drone::DroneFlightState>>,
     editor: Res<EditorState>,
     mode: Res<CameraMode>,
     look: Res<LookAngles>,
@@ -958,6 +964,9 @@ fn follow_camera(
     mut cameras: Query<&mut Transform, (With<FollowCamera>, Without<Player>)>,
     mut bodies: Query<&mut Visibility, With<Player>>,
 ) {
+    if drone_flight.as_ref().is_some_and(|flight| flight.active) {
+        return;
+    }
     // Yields to the editor's orbit rig while open.
     if editor.open {
         return;

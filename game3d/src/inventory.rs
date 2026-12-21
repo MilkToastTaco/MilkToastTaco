@@ -32,6 +32,8 @@ const PICK_UP_PLACED_TOOL_ACTION: &str = "mtt_pick_up_placed_tool";
 const ADJUST_PLACED_TOOL_ACTION: &str = "mtt_adjust_placed_tool";
 const ACTIVATE_TOTAL_STATION_ACTION: &str = "mtt_activate_total_station";
 const TOTAL_STATION_ITEM_ID: i32 = 9003;
+pub(crate) const GENERIC_DRONE_ITEM_ID: i32 = 9013;
+const ACTIVATE_DRONE_ACTION: &str = "mtt_fly_drone";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDefinition {
@@ -1680,6 +1682,14 @@ fn radial_menu(
             (entity, transform.translation, tool.item_id, tool.owner)
         }),
     );
+    let nearby_drone = placed_tool_nearby_for_item(
+        player,
+        player_transform.translation,
+        GENERIC_DRONE_ITEM_ID,
+        placed_tools.iter().map(|(entity, transform, tool)| {
+            (entity, transform.translation, tool.item_id, tool.owner)
+        }),
+    );
     let selected_slot = initial_radial_slot(inventory, menu.selected_slot);
     let active_stack = inventory.active_slots()[selected_slot].as_ref();
     let selected_item = active_stack.and_then(|stack| catalog.get(stack.item_id));
@@ -1718,6 +1728,12 @@ fn radial_menu(
         options.push(ItemRadialOption {
             id: ACTIVATE_TOTAL_STATION_ACTION.to_string(),
             label: "Activate Total Station".to_string(),
+        });
+    }
+    if nearby_drone.is_some() {
+        options.push(ItemRadialOption {
+            id: ACTIVATE_DRONE_ACTION.to_string(),
+            label: "Fly Drone".to_string(),
         });
     }
     let controls = selected_item
@@ -1946,6 +1962,10 @@ fn radial_menu(
                         }
                     } else if option.id == ACTIVATE_TOTAL_STATION_ACTION {
                         if let Some((target, item_id)) = nearby_total_station {
+                            selected_activation = Some((target, item_id));
+                        }
+                    } else if option.id == ACTIVATE_DRONE_ACTION {
+                        if let Some((target, item_id)) = nearby_drone {
                             selected_activation = Some((target, item_id));
                         }
                     } else if let Some(item) = selected_item {
@@ -3161,6 +3181,18 @@ mod tests {
         assert!(remover_options
             .iter()
             .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
+        let drone = catalog
+            .get(GENERIC_DRONE_ITEM_ID)
+            .expect("generic drone item");
+        assert_eq!(drone.name, "Generic Drone");
+        assert_eq!(
+            drone.placement_model.as_deref(),
+            Some("3D/misc/mtt_drone_generic_1.glb")
+        );
+        assert_eq!(
+            catalog.radial_options(GENERIC_DRONE_ITEM_ID)[0].label,
+            "Use Drone"
+        );
         assert_eq!(
             placed_tool_adjustment_option(prism_pole).unwrap().label,
             "Adjust Prism Pole"
@@ -3329,6 +3361,39 @@ mod tests {
         );
 
         assert_eq!(selected, Some((station, TOTAL_STATION_ITEM_ID)));
+    }
+
+    #[test]
+    fn radial_activation_target_only_selects_owned_drones_within_three_metres() {
+        let mut world = World::new();
+        let drone = world.spawn_empty().id();
+        let far_drone = world.spawn_empty().id();
+        let other_owner_drone = world.spawn_empty().id();
+        let player = world.spawn_empty().id();
+        let other_player = world.spawn_empty().id();
+        let selected = placed_tool_nearby_for_item(
+            player,
+            Vec3::ZERO,
+            GENERIC_DRONE_ITEM_ID,
+            vec![
+                (drone, Vec3::new(2.9, 0.0, 0.0), GENERIC_DRONE_ITEM_ID, player),
+                (
+                    far_drone,
+                    Vec3::new(PLACED_TOOL_PICKUP_RANGE + 0.1, 0.0, 0.0),
+                    GENERIC_DRONE_ITEM_ID,
+                    player,
+                ),
+                (
+                    other_owner_drone,
+                    Vec3::new(0.5, 0.0, 0.0),
+                    GENERIC_DRONE_ITEM_ID,
+                    other_player,
+                ),
+            ]
+            .into_iter(),
+        );
+
+        assert_eq!(selected, Some((drone, GENERIC_DRONE_ITEM_ID)));
     }
 
     #[test]

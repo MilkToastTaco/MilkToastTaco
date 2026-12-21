@@ -618,4 +618,27 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>Generic Drone</item_name>
+        <item_id>9013</item_id>
+        <value>700</value>
+        <item_description>A compact quadcopter you can place, pilot in FPV, and pick up again.</item_description>
+        <weight>0.8</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Use Drone"/>
+        </radial_options>
+        <radial_controls>
+            <control>Choose Use Drone, then right-click to place it; press Esc to cancel</control>
+            <control>Walk within 3 metres and choose Fly Drone to pilot it</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_drone_generic_1.glb</placement_model>
+        <placement_allow_movement>true</placement_allow_movement>
+        <tags>
+            <tag>tool</tag>
+            <tag>drone</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
+
 </items>

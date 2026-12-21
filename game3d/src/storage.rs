@@ -177,11 +177,15 @@ pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_js
                 entity.id()
             ));
         }
+        let saved_transform = entity
+            .get::<crate::drone::Drone>()
+            .map(|drone| drone.grounded_transform(transform))
+            .unwrap_or(*transform);
         let mut saved_tool = serde_json::json!({
             "item_id": placed.item_id,
-            "translation": [transform.translation.x, transform.translation.y, transform.translation.z],
-            "rotation": [transform.rotation.x, transform.rotation.y, transform.rotation.z, transform.rotation.w],
-            "scale": [transform.scale.x, transform.scale.y, transform.scale.z],
+            "translation": [saved_transform.translation.x, saved_transform.translation.y, saved_transform.translation.z],
+            "rotation": [saved_transform.rotation.x, saved_transform.rotation.y, saved_transform.rotation.z, saved_transform.rotation.w],
+            "scale": [saved_transform.scale.x, saved_transform.scale.y, saved_transform.scale.z],
             "rotation_degrees": placed.rotation_degrees,
             "head_angle_degrees": placed.head_angle_degrees,
         });

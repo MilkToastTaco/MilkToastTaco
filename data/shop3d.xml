@@ -37,5 +37,9 @@
                  type="item"
                  item_id="9012"
                  price="15"/>
+        <product id="generic_drone"
+                 type="item"
+                 item_id="9013"
+                 price="700"/>
     </category>
 </shop>

@@ -215,6 +215,12 @@
   and hold the left mouse button to spray harmless white particles. Open the
   radial menu again and choose **Unequip Fire Extinguisher** to put it away.
   The lighter has no ignition effect yet. See `docs/game3d_fire_tools.md`.
+  Buy the **Generic Drone** from the Shop for $700, put it in an active slot,
+  and choose **Use Drone** from the Radial Menu to place it. Walk within three
+  metres, choose **Fly Drone**, and pilot with **W/A/S/D** and **Up/Down**.
+  Press **Esc** to land it below its current position; its FPV HUD shows
+  altitude and speed, and the player stats panel returns when you land. See
+  `docs/game3d_drone.md`.
 - The `B` Finances menu manages personal bank accounts, transfers, credit
   payments, personal loans and fees, and lets the player create and manage
   company funds and loans. Company loans are borrowed into and repaid from
