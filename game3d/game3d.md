@@ -137,14 +137,18 @@
   categories. Notifications appear in the top-right corner, newest first,
   fade out automatically, and can be given a custom lifetime by gameplay
   systems. The Notifications category sets their default display time from
-  1 to 15 seconds. HUD
+  1 to 15 seconds and can enable or disable the successful auto-save notice
+  (enabled by default). HUD
   toggles show or hide the Time, Date, and FPS readouts independently. Terrain,
   HUD, notification, and frame-limit settings persist in the user's
   `game3d_settings.xml` file
   (`%APPDATA%\MilkToastTaco\game3d_settings.xml` on Windows). Save Games
   creates named `.sav` files and discovers saves to load; on Windows they
   are stored under `%APPDATA%\MilkToastTaco\saves3d\`; see
-  `docs/game3d_save_system.md` for the provider and file details. The Terrain
+  `docs/game3d_save_system.md` for the provider and file details. The World
+  category can set periodic auto-saves from 15 seconds to 10 minutes, or
+  disable them; they default to 60 seconds. Manual saves, exit saves, and
+  saves when returning to the Launcher are unaffected. The Terrain
   category has switches for driving terrain deformation, tyre tracks, and dirt
   particles. All three are enabled by default. Turning deformation or tracks
   off stops new ruts or marks from being created, while existing changes

@@ -15,7 +15,11 @@ use serde_json::Value;
 const SAVE_VERSION: u32 = 1;
 const MAX_SAVE_NAME_LENGTH: usize = 32;
 const WORLD_STATE_SAVE_NAME: &str = "world_state";
-const WORLD_AUTOSAVE_INTERVAL_SECONDS: f32 = 60.0;
+
+#[derive(Resource, Default)]
+struct AutoSaveTimer {
+    elapsed: f32,
+}
 
 type SaveFn = Arc<dyn Fn(&World) -> Result<Value, String> + Send + Sync>;
 type LoadFn = Arc<dyn Fn(&mut World, &Value) -> Result<(), String> + Send + Sync>;
@@ -566,6 +570,7 @@ impl Plugin for SaveSystemPlugin {
         app.insert_resource(registry)
             .insert_resource(manager)
             .init_resource::<SaveGameMenu>()
+            .init_resource::<AutoSaveTimer>()
             .add_systems(PostStartup, load_world_state)
             .add_systems(
                 Update,
@@ -671,20 +676,56 @@ fn process_save_operation(world: &mut World) {
     }
 }
 
-fn autosave_world_state(
-    time: Res<Time>,
-    manager: Res<Game3dSaveManager>,
-    registry: Res<Game3dSaveRegistry>,
-    mut elapsed: Local<f32>,
-    world: &World,
-) {
-    *elapsed += time.delta_secs();
-    if *elapsed < WORLD_AUTOSAVE_INTERVAL_SECONDS {
+fn autosave_world_state(world: &mut World) {
+    let delta_secs = world.resource::<Time>().delta_secs();
+    let configuration = *world.resource::<crate::configuration::GameConfiguration>();
+    let should_save = {
+        let mut timer = world.resource_mut::<AutoSaveTimer>();
+        autosave_due(&mut timer.elapsed, delta_secs, &configuration)
+    };
+    if !should_save {
         return;
     }
+
+    let manager = world.resource::<Game3dSaveManager>().clone();
+    let registry = world.resource::<Game3dSaveRegistry>().clone();
+    match manager.save_world(&registry, world) {
+        Ok(_) => {
+            let mut notifications =
+                world.resource_mut::<crate::notifications::NotificationCenter>();
+            notify_autosave_success(&configuration, &mut notifications);
+        }
+        Err(error) => crate::logging::warning("save", &error),
+    }
+}
+
+fn autosave_due(
+    elapsed: &mut f32,
+    delta_secs: f32,
+    configuration: &crate::configuration::GameConfiguration,
+) -> bool {
+    if !configuration.auto_save_enabled {
+        *elapsed = 0.0;
+        return false;
+    }
+
+    *elapsed += delta_secs;
+    if *elapsed < configuration.auto_save_interval_seconds as f32 {
+        return false;
+    }
     *elapsed = 0.0;
-    if let Err(error) = manager.save_world(&registry, world) {
-        crate::logging::warning("save", &error);
+    true
+}
+
+fn notify_autosave_success(
+    configuration: &crate::configuration::GameConfiguration,
+    notifications: &mut crate::notifications::NotificationCenter,
+) {
+    if configuration.auto_save_notifications_enabled {
+        notifications.notify_with_level(
+            crate::notifications::NotificationLevel::Success,
+            "World auto-saved.",
+        );
     }
 }
 
@@ -708,6 +749,44 @@ fn save_world_on_exit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn periodic_autosave_uses_configured_interval_and_can_be_disabled() {
+        let mut configuration = crate::configuration::GameConfiguration {
+            auto_save_interval_seconds: 15,
+            ..default()
+        };
+        let mut elapsed = 0.0;
+
+        assert!(!autosave_due(&mut elapsed, 14.0, &configuration));
+        assert!(autosave_due(&mut elapsed, 1.0, &configuration));
+
+        configuration.auto_save_enabled = false;
+        elapsed = 14.0;
+        assert!(!autosave_due(&mut elapsed, 30.0, &configuration));
+        assert_eq!(elapsed, 0.0);
+
+        configuration.auto_save_enabled = true;
+        assert!(!autosave_due(&mut elapsed, 14.0, &configuration));
+        assert!(autosave_due(&mut elapsed, 1.0, &configuration));
+    }
+
+    #[test]
+    fn autosave_notification_respects_configuration() {
+        let configuration = crate::configuration::GameConfiguration::default();
+        let mut notifications = crate::notifications::NotificationCenter::default();
+
+        notify_autosave_success(&configuration, &mut notifications);
+        assert!(notifications.contains_message("World auto-saved."));
+
+        let configuration = crate::configuration::GameConfiguration {
+            auto_save_notifications_enabled: false,
+            ..configuration
+        };
+        let mut notifications = crate::notifications::NotificationCenter::default();
+        notify_autosave_success(&configuration, &mut notifications);
+        assert!(!notifications.contains_message("World auto-saved."));
+    }
 
     #[test]
     fn custom_world_save_folders_separate_origins_and_world_directories() {

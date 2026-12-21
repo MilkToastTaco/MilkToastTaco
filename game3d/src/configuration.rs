@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
+pub(crate) const AUTO_SAVE_INTERVAL_MIN_SECONDS: u32 = 15;
+pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
+
 #[derive(Debug, Resource, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GameConfiguration {
     pub(crate) terrain_deformation_enabled: bool,
@@ -17,6 +20,9 @@ pub(crate) struct GameConfiguration {
     pub(crate) show_date: bool,
     pub(crate) show_fps: bool,
     pub(crate) show_altitude: bool,
+    pub(crate) auto_save_enabled: bool,
+    pub(crate) auto_save_interval_seconds: u32,
+    pub(crate) auto_save_notifications_enabled: bool,
     pub(crate) notification_duration_seconds: u32,
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
@@ -71,6 +77,9 @@ impl Default for GameConfiguration {
             show_date: true,
             show_fps: true,
             show_altitude: false,
+            auto_save_enabled: true,
+            auto_save_interval_seconds: 60,
+            auto_save_notifications_enabled: true,
             notification_duration_seconds: 5,
             radio_message_duration_seconds: 3,
             wanted_level: 0,
@@ -290,6 +299,24 @@ fn configuration_menu(
                         }
                     }
                     ConfigurationCategory::World => {
+                        ui.heading("Automatic saves");
+                        ui.checkbox(&mut config.auto_save_enabled, "Enable periodic auto-saves");
+                        ui.add_enabled_ui(config.auto_save_enabled, |ui| {
+                            ui.add(
+                                egui::Slider::new(
+                                    &mut config.auto_save_interval_seconds,
+                                    AUTO_SAVE_INTERVAL_MIN_SECONDS
+                                        ..=AUTO_SAVE_INTERVAL_MAX_SECONDS,
+                                )
+                                .text("Auto-save interval (seconds)")
+                                .integer()
+                                .step_by(15.0),
+                            );
+                        });
+                        ui.weak(
+                            "Manual saves and saves on exit or when returning to the Launcher are unaffected.",
+                        );
+                        ui.separator();
                         save_menu.draw(ui, world_identity.as_deref());
                     }
                     ConfigurationCategory::Hud => {
@@ -301,6 +328,10 @@ fn configuration_menu(
                     }
                     ConfigurationCategory::Notifications => {
                         ui.heading("Notifications");
+                        ui.checkbox(
+                            &mut config.auto_save_notifications_enabled,
+                            "Show auto-save notifications",
+                        );
                         ui.add(
                             egui::Slider::new(&mut config.notification_duration_seconds, 1..=15)
                                 .text("Display time (seconds)")
@@ -475,6 +506,21 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
+    let auto_save_interval_seconds = match root.attribute("auto_save_interval_seconds") {
+        None => defaults.auto_save_interval_seconds,
+        Some(raw) => match raw.parse::<u32>().ok().filter(|value| {
+            (AUTO_SAVE_INTERVAL_MIN_SECONDS..=AUTO_SAVE_INTERVAL_MAX_SECONDS).contains(value)
+        }) {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid auto_save_interval_seconds={raw:?}; using the default."),
+                );
+                defaults.auto_save_interval_seconds
+            }
+        },
+    };
     let radio_message_duration_seconds = match root.attribute("radio_message_duration_seconds") {
         None => defaults.radio_message_duration_seconds,
         Some(raw) => match raw
@@ -568,6 +614,17 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "show_altitude",
             defaults.show_altitude,
         ),
+        auto_save_enabled: bool_attribute(
+            root.attribute("auto_save_enabled"),
+            "auto_save_enabled",
+            defaults.auto_save_enabled,
+        ),
+        auto_save_interval_seconds,
+        auto_save_notifications_enabled: bool_attribute(
+            root.attribute("auto_save_notifications_enabled"),
+            "auto_save_notifications_enabled",
+            defaults.auto_save_notifications_enabled,
+        ),
         notification_duration_seconds,
         radio_message_duration_seconds,
         wanted_level,
@@ -613,6 +670,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
          show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
          show_altitude=\"{}\" \
+         auto_save_enabled=\"{}\" auto_save_interval_seconds=\"{}\" \
+         auto_save_notifications_enabled=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
          tree_scale_variation=\"{}\" tree_collisions_enabled=\"{}\" \
@@ -625,6 +684,9 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.show_date,
         configuration.show_fps,
         configuration.show_altitude,
+        configuration.auto_save_enabled,
+        configuration.auto_save_interval_seconds,
+        configuration.auto_save_notifications_enabled,
         configuration.notification_duration_seconds,
         configuration.radio_message_duration_seconds,
         configuration.wanted_level,
@@ -708,6 +770,9 @@ mod tests {
             show_date: true,
             show_fps: false,
             show_altitude: true,
+            auto_save_enabled: false,
+            auto_save_interval_seconds: 300,
+            auto_save_notifications_enabled: false,
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
             wanted_level: 6,
@@ -721,7 +786,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="900" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="900" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -732,6 +797,9 @@ mod tests {
         assert!(!parsed.show_date);
         assert!(!parsed.show_fps);
         assert!(!parsed.show_altitude);
+        assert!(parsed.auto_save_enabled);
+        assert_eq!(parsed.auto_save_interval_seconds, 60);
+        assert!(parsed.auto_save_notifications_enabled);
         assert_eq!(parsed.notification_duration_seconds, 5);
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
@@ -745,6 +813,9 @@ mod tests {
         assert!(legacy.show_date);
         assert!(legacy.show_fps);
         assert!(!legacy.show_altitude);
+        assert!(legacy.auto_save_enabled);
+        assert_eq!(legacy.auto_save_interval_seconds, 60);
+        assert!(legacy.auto_save_notifications_enabled);
         assert!(legacy.dirt_particles_enabled);
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);
