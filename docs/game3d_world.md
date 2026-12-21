@@ -47,8 +47,11 @@ distance around the player where tree models are kept loaded (50–800 m,
 you return. `Vary tree sizes (±5%)` adds stable per-tree scale variation and
 is enabled by default. `Tree branch collisions` is also enabled by default;
 it uses only the GLB's `Mesh_0` branch mesh, leaving leaves non-colliding.
+`Enable tree culling` hides tree scenes outside active 3D camera frustums; it
+is enabled by default and can be toggled in F3 Terrain settings. Off-screen
+trees remain loaded so their collision behavior is unchanged.
 The branch collider stays under the tree's static body, preserving the model's
-position and scale. All three tree settings are saved with the rest of the
+position and scale. All four tree settings are saved with the rest of the
 configuration.
 
 The Terrain page also lets players regenerate the expandable world. After

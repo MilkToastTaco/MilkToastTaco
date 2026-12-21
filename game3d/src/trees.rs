@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 
 use avian3d::prelude::{Collider, RigidBody};
+use bevy::camera::primitives::{Frustum, Sphere};
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
@@ -17,6 +19,8 @@ const TREE_MODEL: &str = "3D/trees/tree_new_full_lod1.glb";
 const TREE_CELL_SIZE: f64 = 48.0;
 const TREE_SCALE_VARIATION: f32 = 0.05;
 const TREE_BRANCH_NODE: &str = "Mesh_0";
+const TREE_CULLING_CENTER_Y: f32 = 10.0;
+const TREE_CULLING_RADIUS: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct TreeCell {
@@ -65,6 +69,12 @@ impl Plugin for ProceduralTreesPlugin {
                 .add_systems(
                     Update,
                     (update_procedural_trees, update_tree_branch_collisions),
+                )
+                .add_systems(
+                    PostUpdate,
+                    update_tree_culling
+                        .after(VisibilitySystems::UpdateFrusta)
+                        .before(VisibilitySystems::VisibilityPropagate),
                 );
         }
     }
@@ -210,6 +220,43 @@ fn update_tree_branch_collisions(
     }
 }
 
+/// Hide whole tree scenes outside active camera frustums without unloading
+/// their colliders or disrupting the existing distance-based scene streaming.
+fn update_tree_culling(
+    configuration: Res<GameConfiguration>,
+    cameras: Query<(&Frustum, &Camera), With<Camera3d>>,
+    mut trees: Query<(&GlobalTransform, &mut Visibility), With<ProceduralTree>>,
+) {
+    let active_frustums: Vec<_> = cameras
+        .iter()
+        .filter(|(_, camera)| camera.is_active)
+        .map(|(frustum, _)| frustum)
+        .collect();
+
+    for (transform, mut visibility) in &mut trees {
+        let visible = !configuration.tree_culling_enabled
+            || active_frustums.is_empty()
+            || tree_intersects_any_frustum(transform, &active_frustums);
+        *visibility = if visible {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+fn tree_intersects_any_frustum(transform: &GlobalTransform, frustums: &[&Frustum]) -> bool {
+    let (scale, _, translation) = transform.to_scale_rotation_translation();
+    let scale = scale.abs().max_element();
+    let bounds = Sphere {
+        center: (translation + Vec3::Y * TREE_CULLING_CENTER_Y * scale).into(),
+        radius: TREE_CULLING_RADIUS * scale,
+    };
+    frustums
+        .iter()
+        .any(|frustum| frustum.intersects_sphere(&bounds, true))
+}
+
 fn tree_placements(
     world: &GeneratedWorld,
     neighborhood: &WorldChunkNeighborhood,
@@ -322,6 +369,7 @@ mod tests {
 
     use super::*;
     use avian3d::prelude::{PhysicsPlugins, ShapeCastConfig, SpatialQuery, SpatialQueryFilter};
+    use bevy::camera::{CameraProjection, PerspectiveProjection};
     use bevy::ecs::system::SystemState;
     use bevy::time::TimeUpdateStrategy;
 
@@ -342,6 +390,53 @@ mod tests {
         assert_eq!(hash, repeated_hash);
         let scale = 1.0 + ((hash_unit(hash, 4) as f32 * 2.0) - 1.0) * TREE_SCALE_VARIATION;
         assert!((0.95..=1.05).contains(&scale));
+    }
+
+    #[test]
+    fn tree_culling_uses_the_camera_frustum_and_tree_bounds() {
+        let camera_transform = GlobalTransform::from(Transform::from_xyz(0.0, 10.0, 0.0));
+        let frustum = PerspectiveProjection::default().compute_frustum(&camera_transform);
+        let frustums = [&frustum];
+        let on_screen = GlobalTransform::from(Transform::from_xyz(0.0, 0.0, -20.0));
+        let off_screen = GlobalTransform::from(Transform::from_xyz(100.0, 0.0, -20.0));
+
+        assert!(tree_intersects_any_frustum(&on_screen, &frustums));
+        assert!(!tree_intersects_any_frustum(&off_screen, &frustums));
+    }
+
+    #[test]
+    fn tree_culling_hides_off_screen_trees_and_can_be_disabled() {
+        let camera_transform = GlobalTransform::from(Transform::from_xyz(0.0, 10.0, 0.0));
+        let frustum = PerspectiveProjection::default().compute_frustum(&camera_transform);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GameConfiguration::default())
+            .add_systems(Update, update_tree_culling);
+        let camera = app.world_mut().spawn((Camera3d::default(), frustum)).id();
+        app.world_mut().get_mut::<Camera>(camera).unwrap().is_active = true;
+        let tree = app
+            .world_mut()
+            .spawn((
+                ProceduralTree,
+                GlobalTransform::from(Transform::from_xyz(100.0, 0.0, -20.0)),
+                Visibility::Visible,
+            ))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(tree),
+            Some(&Visibility::Hidden)
+        );
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .tree_culling_enabled = false;
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(tree),
+            Some(&Visibility::Visible)
+        );
     }
 
     #[test]

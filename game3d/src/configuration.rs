@@ -24,6 +24,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) tree_view_distance_m: u32,
     pub(crate) tree_scale_variation: bool,
     pub(crate) tree_collisions_enabled: bool,
+    pub(crate) tree_culling_enabled: bool,
 }
 
 impl GameConfiguration {
@@ -77,6 +78,7 @@ impl Default for GameConfiguration {
             tree_view_distance_m: 300,
             tree_scale_variation: true,
             tree_collisions_enabled: true,
+            tree_culling_enabled: true,
         }
     }
 }
@@ -267,6 +269,8 @@ fn configuration_menu(
                         ui.weak("Trees disappear when they are farther away than this.");
                         ui.checkbox(&mut config.tree_scale_variation, "Vary tree sizes (±5%)");
                         ui.checkbox(&mut config.tree_collisions_enabled, "Tree branch collisions");
+                        ui.checkbox(&mut config.tree_culling_enabled, "Enable tree culling");
+                        ui.weak("Trees outside the camera view are not rendered.");
                         if world_settings.as_ref().is_some_and(|settings| settings.radius_override) {
                             ui.weak("The command-line world radius overrides this setting for this session.");
                         }
@@ -579,6 +583,11 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "tree_collisions_enabled",
             defaults.tree_collisions_enabled,
         ),
+        tree_culling_enabled: bool_attribute(
+            root.attribute("tree_culling_enabled"),
+            "tree_culling_enabled",
+            defaults.tree_culling_enabled,
+        ),
     })
 }
 
@@ -606,7 +615,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          show_altitude=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
-         tree_scale_variation=\"{}\" tree_collisions_enabled=\"{}\" />\n",
+         tree_scale_variation=\"{}\" tree_collisions_enabled=\"{}\" \
+         tree_culling_enabled=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
         configuration.dirt_particles_enabled,
@@ -621,7 +631,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.render_distance,
         configuration.tree_view_distance_m,
         configuration.tree_scale_variation,
-        configuration.tree_collisions_enabled
+        configuration.tree_collisions_enabled,
+        configuration.tree_culling_enabled
     )
 }
 
@@ -704,12 +715,13 @@ mod tests {
             tree_view_distance_m: 640,
             tree_scale_variation: false,
             tree_collisions_enabled: false,
+            tree_culling_enabled: false,
         };
         let xml = configuration_to_xml(&configuration);
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="900" tree_scale_variation="unknown" tree_collisions_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="900" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -727,6 +739,7 @@ mod tests {
         assert_eq!(parsed.tree_view_distance_m, 300);
         assert!(parsed.tree_scale_variation);
         assert!(parsed.tree_collisions_enabled);
+        assert!(parsed.tree_culling_enabled);
         let legacy = configuration_from_xml("<game3d_settings />").unwrap();
         assert!(legacy.show_time);
         assert!(legacy.show_date);
@@ -740,6 +753,7 @@ mod tests {
         assert_eq!(legacy.tree_view_distance_m, 300);
         assert!(legacy.tree_scale_variation);
         assert!(legacy.tree_collisions_enabled);
+        assert!(legacy.tree_culling_enabled);
         assert!(configuration_from_xml("<settings />").is_err());
     }
 }
