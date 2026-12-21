@@ -15,7 +15,11 @@ const MINIMUM_GROUND_CLEARANCE_METERS: f32 = 0.2;
 const MAX_HORIZONTAL_SPEED_METERS_PER_SECOND: f32 = 10.0;
 const MAX_VERTICAL_SPEED_METERS_PER_SECOND: f32 = 4.0;
 const HORIZONTAL_ACCELERATION: f32 = 5.0;
+const YAW_RATE_RADIANS_PER_SECOND: f32 = 1.6;
 const MAX_LEAN_RADIANS: f32 = 0.45;
+const STRAFE_LEAN_FACTOR: f32 = 0.7;
+const LANDING_ALTITUDE_LIMIT_METERS: f32 = 5.0;
+const PROPELLER_SPIN_RADIANS_PER_SECOND: f32 = 70.0;
 const FPV_FIELD_OF_VIEW_RADIANS: f32 = 100.0_f32.to_radians();
 
 #[derive(Component)]
@@ -42,6 +46,13 @@ impl Drone {
     }
 }
 
+#[derive(Component)]
+struct DronePropeller {
+    base_rotation: Quat,
+    phase: f32,
+    direction: f32,
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct DroneFlightState {
     pub(crate) active: bool,
@@ -56,7 +67,6 @@ pub(crate) struct DroneFlightState {
 impl DroneFlightState {
     pub(crate) fn consume_escape(&mut self) -> bool {
         if self.active {
-            self.landing_requested = true;
             self.escape_handled = true;
             true
         } else {
@@ -74,8 +84,10 @@ impl Plugin for DronePlugin {
                 Update,
                 (
                     initialize_placed_drones,
+                    attach_drone_propellers,
                     activate_drone,
                     update_drone_flight,
+                    animate_drone_propellers,
                 )
                     .chain(),
             )
@@ -92,6 +104,41 @@ fn initialize_placed_drones(
         if placed.item_id == GENERIC_DRONE_ITEM_ID {
             commands.entity(entity).insert(Drone::at(transform));
         }
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn attach_drone_propellers(
+    mut commands: Commands,
+    roots: Query<Entity, With<Drone>>,
+    children: Query<&Children>,
+    nodes: Query<(Entity, &Name, &Transform, Option<&DronePropeller>)>,
+) {
+    for root in &roots {
+        for entity in children.iter_descendants(root) {
+            let Ok((entity, name, transform, propeller)) = nodes.get(entity) else {
+                continue;
+            };
+            if propeller.is_some() {
+                continue;
+            }
+            let Some(direction) = propeller_direction(name.as_str()) else {
+                continue;
+            };
+            commands.entity(entity).insert(DronePropeller {
+                base_rotation: transform.rotation,
+                phase: 0.0,
+                direction,
+            });
+        }
+    }
+}
+
+fn propeller_direction(name: &str) -> Option<f32> {
+    match name {
+        "drone_prop1" | "drone_prop3" => Some(1.0),
+        "drone_prop2" | "drone_prop4" => Some(-1.0),
+        _ => None,
     }
 }
 
@@ -179,8 +226,13 @@ fn update_drone_flight(
     if !keys.just_pressed(KeyCode::Escape) {
         flight.escape_handled = false;
     } else if flight.active {
-        flight.landing_requested = true;
         flight.escape_handled = true;
+        if can_land_at_altitude(flight.altitude_meters) {
+            flight.landing_requested = true;
+        } else {
+            notifications
+                .notify_with_level(NotificationLevel::Warning, "You are too high to land.");
+        }
     }
     if !flight.active {
         return;
@@ -218,6 +270,8 @@ fn update_drone_flight(
     }
 
     let dt = time.delta_secs().clamp(0.0, 0.1);
+    drone.yaw = (drone.yaw + yaw_input(&keys) * YAW_RATE_RADIANS_PER_SECOND * dt)
+        .rem_euclid(std::f32::consts::TAU);
     let movement = movement_input(&keys);
     let yaw_rotation = Quat::from_rotation_y(drone.yaw);
     let horizontal_direction = yaw_rotation * Vec3::new(movement.x, 0.0, -movement.y);
@@ -251,6 +305,30 @@ fn update_drone_flight(
     for mut camera in &mut cameras {
         camera.translation = camera_position;
         camera.rotation = transform.rotation;
+    }
+}
+
+fn animate_drone_propellers(
+    time: Res<Time>,
+    flight: Res<DroneFlightState>,
+    children: Query<&Children>,
+    mut propellers: Query<(&mut Transform, &mut DronePropeller)>,
+) {
+    if !flight.active {
+        return;
+    }
+    let Some(drone) = flight.drone else {
+        return;
+    };
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    for entity in children.iter_descendants(drone) {
+        let Ok((mut transform, mut propeller)) = propellers.get_mut(entity) else {
+            continue;
+        };
+        propeller.phase = (propeller.phase
+            + PROPELLER_SPIN_RADIANS_PER_SECOND * propeller.direction * dt)
+            .rem_euclid(std::f32::consts::TAU);
+        transform.rotation = propeller.base_rotation * Quat::from_rotation_y(propeller.phase);
     }
 }
 
@@ -297,16 +375,25 @@ fn movement_input(keys: &ButtonInput<KeyCode>) -> Vec2 {
     movement
 }
 
+fn yaw_input(keys: &ButtonInput<KeyCode>) -> f32 {
+    f32::from(keys.pressed(KeyCode::ArrowLeft)) - f32::from(keys.pressed(KeyCode::ArrowRight))
+}
+
 fn vertical_input(keys: &ButtonInput<KeyCode>) -> f32 {
     f32::from(keys.pressed(KeyCode::ArrowUp)) - f32::from(keys.pressed(KeyCode::ArrowDown))
+}
+
+fn can_land_at_altitude(altitude_meters: f32) -> bool {
+    altitude_meters <= LANDING_ALTITUDE_LIMIT_METERS
 }
 
 fn drone_rotation(yaw: f32, velocity: Vec3) -> Quat {
     let local_velocity = Quat::from_rotation_y(-yaw) * velocity;
     let pitch = (local_velocity.z / MAX_HORIZONTAL_SPEED_METERS_PER_SECOND * MAX_LEAN_RADIANS)
         .clamp(-MAX_LEAN_RADIANS, MAX_LEAN_RADIANS);
-    let roll = (local_velocity.x / MAX_HORIZONTAL_SPEED_METERS_PER_SECOND * MAX_LEAN_RADIANS)
-        .clamp(-MAX_LEAN_RADIANS, MAX_LEAN_RADIANS);
+    let max_strafe_lean = MAX_LEAN_RADIANS * STRAFE_LEAN_FACTOR;
+    let roll = (-local_velocity.x / MAX_HORIZONTAL_SPEED_METERS_PER_SECOND * max_strafe_lean)
+        .clamp(-max_strafe_lean, max_strafe_lean);
     Quat::from_rotation_y(yaw) * Quat::from_euler(EulerRot::XYZ, pitch, 0.0, roll)
 }
 
@@ -354,7 +441,7 @@ fn render_drone_hud(mut contexts: EguiContexts, flight: Res<DroneFlightState>) {
     let Ok(context) = contexts.ctx_mut() else {
         return;
     };
-    let altitude_color = if flight.altitude_meters <= 5.0 {
+    let altitude_color = if can_land_at_altitude(flight.altitude_meters) {
         egui::Color32::LIGHT_GREEN
     } else {
         egui::Color32::WHITE
@@ -380,7 +467,7 @@ fn render_drone_hud(mut contexts: EguiContexts, flight: Res<DroneFlightState>) {
                         ))
                         .color(egui::Color32::WHITE),
                     );
-                    ui.weak("W/A/S/D move · Up/Down change altitude · Esc land");
+                    ui.weak("W/A/S/D move · Left/Right yaw · Up/Down altitude · Esc land");
                 });
         });
 }
@@ -405,6 +492,58 @@ mod tests {
                 .0
                 < 0.0
         );
+    }
+
+    #[test]
+    fn a_strafes_left_and_d_strafes_right() {
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyA);
+        assert_eq!(movement_input(&keys).x, -1.0);
+
+        keys.release(KeyCode::KeyA);
+        keys.press(KeyCode::KeyD);
+        assert_eq!(movement_input(&keys).x, 1.0);
+    }
+
+    #[test]
+    fn strafe_roll_opposes_velocity_and_is_reduced_by_thirty_percent() {
+        let (_, _, right_roll) =
+            drone_rotation(0.0, Vec3::X * MAX_HORIZONTAL_SPEED_METERS_PER_SECOND)
+                .to_euler(EulerRot::XYZ);
+        let (_, _, left_roll) =
+            drone_rotation(0.0, Vec3::NEG_X * MAX_HORIZONTAL_SPEED_METERS_PER_SECOND)
+                .to_euler(EulerRot::XYZ);
+
+        let expected_lean = MAX_LEAN_RADIANS * STRAFE_LEAN_FACTOR;
+        assert!((right_roll + expected_lean).abs() < 1e-6);
+        assert!((left_roll - expected_lean).abs() < 1e-6);
+    }
+
+    #[test]
+    fn left_right_arrows_yaw_in_opposite_directions() {
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::ArrowLeft);
+        assert_eq!(yaw_input(&keys), 1.0);
+
+        keys.release(KeyCode::ArrowLeft);
+        keys.press(KeyCode::ArrowRight);
+        assert_eq!(yaw_input(&keys), -1.0);
+    }
+
+    #[test]
+    fn landing_is_allowed_only_when_the_altitude_readout_is_green() {
+        assert!(can_land_at_altitude(5.0));
+        assert!(can_land_at_altitude(1.5));
+        assert!(!can_land_at_altitude(5.01));
+    }
+
+    #[test]
+    fn all_named_propellers_receive_alternating_spin_directions() {
+        assert_eq!(propeller_direction("drone_prop1"), Some(1.0));
+        assert_eq!(propeller_direction("drone_prop2"), Some(-1.0));
+        assert_eq!(propeller_direction("drone_prop3"), Some(1.0));
+        assert_eq!(propeller_direction("drone_prop4"), Some(-1.0));
+        assert_eq!(propeller_direction("body"), None);
     }
 
     #[test]
