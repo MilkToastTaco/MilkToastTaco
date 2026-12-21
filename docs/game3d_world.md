@@ -44,7 +44,10 @@ stream in and out. `F3 > Terrain > Tree view distance` controls the circular
 distance around the player where tree models are kept loaded (50–800 m,
 300 m by default). Tree instances beyond it are removed and re-created when
 you return. `Vary tree sizes (±5%)` adds stable per-tree scale variation and
-is enabled by default. Both settings are saved with the rest of the
+is enabled by default. `Tree branch collisions` is also enabled by default;
+it uses only the GLB's `Mesh_0` branch mesh, leaving leaves non-colliding.
+The branch collider stays under the tree's static body, preserving the model's
+position and scale. All three tree settings are saved with the rest of the
 configuration.
 
 The Terrain page also lets players regenerate the expandable world. After

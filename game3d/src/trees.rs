@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use avian3d::prelude::{Collider, RigidBody};
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
@@ -15,6 +16,7 @@ use crate::world_terrain::WorldTerrainSettings;
 const TREE_MODEL: &str = "3D/trees/tree_new_full_lod1.glb";
 const TREE_CELL_SIZE: f64 = 48.0;
 const TREE_SCALE_VARIATION: f32 = 0.05;
+const TREE_BRANCH_NODE: &str = "Mesh_0";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct TreeCell {
@@ -30,6 +32,9 @@ struct TreePlacement {
 #[derive(Component)]
 struct ProceduralTree;
 
+#[derive(Component)]
+struct TreeBranchCollider;
+
 #[derive(Resource, Default)]
 struct TreePopulation {
     entities: BTreeMap<TreeCell, Entity>,
@@ -38,6 +43,12 @@ struct TreePopulation {
     last_view_distance_m: Option<u32>,
     last_scale_variation: Option<bool>,
     last_seed: Option<u32>,
+}
+
+#[derive(Resource, Default)]
+struct TreeBranchColliderCache {
+    mesh: Option<AssetId<Mesh>>,
+    collider: Option<Collider>,
 }
 
 pub(crate) struct ProceduralTreesPlugin;
@@ -50,7 +61,11 @@ impl Plugin for ProceduralTreesPlugin {
             .is_some_and(|settings| settings.enabled && settings.procedural);
         if enabled {
             app.init_resource::<TreePopulation>()
-                .add_systems(Update, update_procedural_trees);
+                .init_resource::<TreeBranchColliderCache>()
+                .add_systems(
+                    Update,
+                    (update_procedural_trees, update_tree_branch_collisions),
+                );
         }
     }
 }
@@ -68,10 +83,7 @@ fn update_procedural_trees(
     transforms: Query<&Transform, (Without<Player>, Without<ProceduralTree>)>,
     asset_server: Res<AssetServer>,
     mut population: ResMut<TreePopulation>,
-    mut tree_transforms: Query<
-        &mut Transform,
-        (With<ProceduralTree>, Without<Player>),
-    >,
+    mut tree_transforms: Query<&mut Transform, (With<ProceduralTree>, Without<Player>)>,
 ) {
     let Some(world) = active_world.0.as_ref() else {
         return;
@@ -138,6 +150,64 @@ fn update_procedural_trees(
     population.last_view_distance_m = Some(configuration.tree_view_distance_m);
     population.last_scale_variation = Some(configuration.tree_scale_variation);
     population.last_seed = Some(world.seed());
+}
+
+/// Attach the cached branch collider beneath each tree's static body.
+/// Other GLB meshes, including the leaves, are never given colliders.
+fn update_tree_branch_collisions(
+    mut commands: Commands,
+    configuration: Res<GameConfiguration>,
+    roots: Query<Entity, With<ProceduralTree>>,
+    children: Query<&Children>,
+    branch_nodes: Query<(Entity, &Name, &Mesh3d, Option<&TreeBranchCollider>)>,
+    meshes: Res<Assets<Mesh>>,
+    mut cache: ResMut<TreeBranchColliderCache>,
+) {
+    for root in &roots {
+        for descendant in children.iter_descendants(root) {
+            let Ok((entity, name, mesh_handle, has_collider)) = branch_nodes.get(descendant) else {
+                continue;
+            };
+            if name.as_str() != TREE_BRANCH_NODE {
+                continue;
+            }
+            if !configuration.tree_collisions_enabled {
+                if has_collider.is_some() {
+                    commands
+                        .entity(entity)
+                        .remove::<(TreeBranchCollider, Collider)>();
+                }
+                continue;
+            }
+            if has_collider.is_some() {
+                continue;
+            }
+
+            let mesh_id = mesh_handle.0.id();
+            if cache.mesh != Some(mesh_id) {
+                let Some(mesh) = meshes.get(&mesh_handle.0) else {
+                    continue;
+                };
+                cache.mesh = Some(mesh_id);
+                cache.collider = Collider::trimesh_from_mesh(mesh);
+                if cache.collider.is_none() {
+                    crate::logging::warning(
+                        "trees",
+                        "Could not create a branch collider from the tree GLB Mesh_0 mesh.",
+                    );
+                }
+            }
+            if let Some(collider) = &cache.collider {
+                commands.entity(root).insert(RigidBody::Static);
+                commands
+                    .entity(entity)
+                    .insert((TreeBranchCollider, collider.clone()));
+            }
+        }
+        if !configuration.tree_collisions_enabled {
+            commands.entity(root).remove::<RigidBody>();
+        }
+    }
 }
 
 fn tree_placements(
@@ -248,7 +318,12 @@ fn mix64(mut value: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+    use avian3d::prelude::{PhysicsPlugins, ShapeCastConfig, SpatialQuery, SpatialQueryFilter};
+    use bevy::ecs::system::SystemState;
+    use bevy::time::TimeUpdateStrategy;
 
     #[test]
     fn climate_keeps_trees_out_of_dry_cold_and_high_biomes() {
@@ -314,5 +389,105 @@ mod tests {
         assert!(fixed_scale
             .values()
             .all(|tree| tree.transform.scale == Vec3::ONE));
+    }
+
+    #[test]
+    fn tree_collision_toggle_only_adds_a_collider_to_mesh_0() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .insert_resource(GameConfiguration::default())
+            .init_resource::<TreeBranchColliderCache>()
+            .add_systems(Update, update_tree_branch_collisions);
+        let branch_mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::new(1.0, 3.0, 1.0)));
+        let leaf_mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::new(4.0, 4.0, 4.0)));
+        let root = app.world_mut().spawn(ProceduralTree).id();
+        let branches = app
+            .world_mut()
+            .spawn((Name::new(TREE_BRANCH_NODE), Mesh3d(branch_mesh)))
+            .id();
+        let leaves = app
+            .world_mut()
+            .spawn((Name::new("Mesh_1"), Mesh3d(leaf_mesh)))
+            .id();
+        app.world_mut()
+            .entity_mut(root)
+            .add_children(&[branches, leaves]);
+
+        app.update();
+        assert!(app.world().get::<Collider>(branches).is_some());
+        assert!(app.world().get::<RigidBody>(branches).is_none());
+        assert!(app.world().get::<RigidBody>(root).is_some());
+        assert!(app.world().get::<Collider>(leaves).is_none());
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .tree_collisions_enabled = false;
+        app.update();
+        assert!(app.world().get::<Collider>(branches).is_none());
+        assert!(app.world().get::<RigidBody>(root).is_none());
+    }
+
+    #[test]
+    fn tree_branch_collider_is_visible_to_physics_queries() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )))
+        .insert_resource(GameConfiguration::default())
+        .init_resource::<TreeBranchColliderCache>()
+        .add_systems(Update, update_tree_branch_collisions);
+        let branch_mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::new(1.0, 3.0, 1.0)));
+        let root = app
+            .world_mut()
+            .spawn((ProceduralTree, Transform::from_scale(Vec3::splat(1.05))))
+            .id();
+        let scene_root = app.world_mut().spawn(Transform::default()).id();
+        let branch = app
+            .world_mut()
+            .spawn((
+                Name::new(TREE_BRANCH_NODE),
+                Mesh3d(branch_mesh),
+                Transform::from_xyz(0.0, 2.0, 0.0).with_scale(Vec3::splat(0.167)),
+            ))
+            .id();
+        app.world_mut().entity_mut(root).add_child(scene_root);
+        app.world_mut().entity_mut(scene_root).add_child(branch);
+
+        app.finish();
+        app.cleanup();
+        for _ in 0..10 {
+            app.update();
+        }
+
+        let mut state: SystemState<SpatialQuery> = SystemState::new(app.world_mut());
+        let spatial = state.get(app.world()).unwrap();
+        let player_capsule =
+            Collider::capsule(crate::player::BODY_RADIUS, crate::player::BODY_LENGTH);
+        let hit = spatial.cast_shape(
+            &player_capsule,
+            Vec3::new(-2.0, 2.1, 0.0),
+            Quat::IDENTITY,
+            Dir3::X,
+            &ShapeCastConfig::from_max_distance(4.0),
+            &SpatialQueryFilter::default(),
+        );
+        assert_eq!(hit.map(|hit| hit.entity), Some(branch));
     }
 }
