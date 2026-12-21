@@ -190,7 +190,7 @@ pub fn resolve_assets_dir(cwd: &Path, exe_dir: &Path, manifest_dir: &Path) -> Pa
 }
 
 // Bevy plugin that owns the 2D world: background color, camera, truck,
-// dots, plus the per-frame camera-follow and Esc-to-quit systems.
+// dots, plus the per-frame camera-follow and Escape-to-close-editor systems.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct ScenePlugin;
 
@@ -210,7 +210,7 @@ impl Plugin for ScenePlugin {
                 follow_camera_system,
                 speed_zoom_system,
                 sync_avatar_visibility_system,
-                quit_on_esc_system,
+                handle_escape_system,
             ),
         );
     }
@@ -562,15 +562,12 @@ fn speed_zoom_system(
     }
 }
 
-// Esc quits the renderer window (same as the overlay ❌ Close button) —
-// unless the Map Editor is open, where the first press only drops the
-// current selection/drag (cheap undo for a misclick) and the second press
-// closes the editor. Unsaved work is kept in memory either way.
-fn quit_on_esc_system(
+// Escape clears the current Map Editor selection/drag first, then closes the
+// editor. It never exits the game; use the window close button to quit.
+fn handle_escape_system(
     keys: Res<ButtonInput<KeyCode>>,
     mode: Option<ResMut<crate::map_editor::EditorMode>>,
     editor: Option<ResMut<crate::map_editor::EditorState>>,
-    mut exit: MessageWriter<AppExit>,
 ) {
     if !keys.just_pressed(KeyCode::Escape) {
         return;
@@ -578,7 +575,10 @@ fn quit_on_esc_system(
     if let Some(mut mode) = mode {
         if mode.active {
             if let Some(mut editor) = editor {
-                if editor.selected_point.is_some() || editor.selected_prop.is_some() || editor.dragging {
+                if editor.selected_point.is_some()
+                    || editor.selected_prop.is_some()
+                    || editor.dragging
+                {
                     editor.selected_point = None;
                     editor.selected_prop = None;
                     editor.dragging = false;
@@ -590,15 +590,28 @@ fn quit_on_esc_system(
                 }
             }
             mode.active = false;
-            return;
         }
     }
-    exit.write(AppExit::Success);
 }
 
 #[cfg(test)]
 mod scene_tests {
     use super::*;
+
+    #[test]
+    fn escape_does_not_request_app_exit() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .add_message::<AppExit>()
+            .add_systems(Update, handle_escape_system);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+
+        app.update();
+
+        assert!(app.world().resource::<Messages<AppExit>>().is_empty());
+    }
 
     #[test]
     fn default_args_point_at_ram_topdown() {

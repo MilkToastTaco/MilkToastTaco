@@ -52,7 +52,7 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PreviewRoadTile;
 
-// Editor on/off. Driving ([`crate::drive`]), camera follow and Esc-quit
+// Editor on/off. Driving ([`crate::drive`]), camera follow and Escape handling
 // ([`crate::scene`]) all yield while this is active.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EditorMode {

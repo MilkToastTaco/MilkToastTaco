@@ -5,7 +5,7 @@
 //!
 //! Launched from the `mtt_launcher` ("Play (Experimental 3D)" button,
 //! which spawns the `mtt_game3d` binary), or directly via
-//! `cargo run -p mtt_game3d`. `Esc` quits.
+//! `cargo run -p mtt_game3d`. Use the window close button to quit.
 //!
 //! [`run`] composes everything for the thin `src/main.rs` binary entry.
 //!
@@ -101,7 +101,7 @@ pub mod world_chunks;
 pub mod world_coords;
 pub mod world_terrain;
 
-// `Esc` gives back the mouse first, then closes an open menu before quitting.
+// Escape gives back the mouse first, then closes an open menu. It never quits.
 #[derive(SystemParam)]
 struct SurveyingEscape<'w> {
     controller: ResMut<'w, SurveyingController>,
@@ -119,10 +119,9 @@ struct CommandConsoleEscape<'w> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn quit_on_esc(
+fn handle_escape(
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
     mut editor: ResMut<EditorState>,
     mut finances: ResMut<FinanceMenu>,
     mut performance: ResMut<performance::PerformancePanel>,
@@ -206,9 +205,6 @@ fn quit_on_esc(
             job_board.open = false;
         } else if shop.open {
             shop.open = false;
-        } else {
-            logging::note("lifecycle", "Game exit requested");
-            exit.write(AppExit::Success);
         }
     }
 }
@@ -413,7 +409,7 @@ pub fn run() {
             FrameTimeDiagnosticsPlugin::default(),
         ))
         .add_systems(EguiPrimaryContextPass, fps_overlay)
-        .add_systems(Update, quit_on_esc)
+        .add_systems(Update, handle_escape)
         .add_systems(Startup, log_game_ready)
         .run();
 }
