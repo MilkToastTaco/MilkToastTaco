@@ -12,6 +12,7 @@ use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
 
 const DEFAULT_DEFINITION: &str = include_str!("../../data/world3d.xml");
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+static WORLD_SEED_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
 const INITIAL_DEFINITION: &str = DEFAULT_DEFINITION;
@@ -67,11 +68,13 @@ impl GeneratedWorld {
             .join("world3d.xml");
         let definition = fs::read_to_string(&definition_path)
             .map_err(|error| format!("could not read {}: {error}", definition_path.display()))?;
-        Self::parse(&definition)
+        let mut world = Self::parse(&definition)
             .map_err(|error| format!("invalid {}: {error}", definition_path.display()))?;
+        world.seed = fresh_seed(world.seed)?;
+        let personalized_definition = world.to_xml();
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
-                if let Err(error) = file.write_all(definition.as_bytes()) {
+                if let Err(error) = file.write_all(personalized_definition.as_bytes()) {
                     drop(file);
                     return match fs::remove_file(&path) {
                         Ok(()) => Err(format!("could not write {}: {error}", path.display())),
@@ -372,6 +375,9 @@ fn fresh_seed(previous: u32) -> Result<u32, String> {
     let mut value = timestamp as u64 ^ (timestamp >> 64) as u64;
     value ^= u64::from(previous).wrapping_mul(0x9e3779b97f4a7c15);
     value ^= u64::from(std::process::id());
+    value ^= WORLD_SEED_SEQUENCE
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_mul(0xd6e8feb86659fd93);
     value = (value ^ (value >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
     value = (value ^ (value >> 27)).wrapping_mul(0x94d049bb133111eb);
     let seed = (value ^ (value >> 31)) as u32;
@@ -504,24 +510,48 @@ mod tests {
     }
 
     #[test]
+    fn new_worlds_get_distinct_persistent_seeds_and_terrain() {
+        let root = std::env::temp_dir().join(format!(
+            "mtt-new-worlds-{}-{}",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let first_directory = root.join("first");
+        let second_directory = root.join("second");
+        let first = GeneratedWorld::open(&first_directory).unwrap();
+        let second = GeneratedWorld::open(&second_directory).unwrap();
+
+        assert_ne!(first.seed, second.seed);
+        assert_ne!(
+            first.generate(ChunkCoord::new(0, 0)).unwrap().heights,
+            second.generate(ChunkCoord::new(0, 0)).unwrap().heights
+        );
+        assert_eq!(
+            GeneratedWorld::open(&first_directory).unwrap().seed,
+            first.seed
+        );
+        assert_eq!(
+            GeneratedWorld::open(&second_directory).unwrap().seed,
+            second.seed
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn rejects_unknown_generation_versions_and_invalid_values() {
-        assert!(
-            GeneratedWorld::parse(&INITIAL_DEFINITION.replace("version=\"3\"", "version=\"4\""))
-                .is_err()
-        );
-        assert!(
-            GeneratedWorld::parse(
-                &INITIAL_DEFINITION.replace("resolution=\"64\"", "resolution=\"0\"")
-            )
-            .is_err()
-        );
-        assert!(
-            GeneratedWorld::parse(
-                &INITIAL_DEFINITION
-                    .replace("mountain_wavelength=\"10000\"", "mountain_wavelength=\"1\"")
-            )
-            .is_err()
-        );
+        assert!(GeneratedWorld::parse(
+            &INITIAL_DEFINITION.replace("version=\"3\"", "version=\"4\"")
+        )
+        .is_err());
+        assert!(GeneratedWorld::parse(
+            &INITIAL_DEFINITION.replace("resolution=\"64\"", "resolution=\"0\"")
+        )
+        .is_err());
+        assert!(GeneratedWorld::parse(
+            &INITIAL_DEFINITION
+                .replace("mountain_wavelength=\"10000\"", "mountain_wavelength=\"1\"")
+        )
+        .is_err());
     }
 
     #[test]

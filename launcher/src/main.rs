@@ -15,6 +15,7 @@ mod theme_ui;
 // Shared, game-independent mod discovery (per-user folders and ZIP archives).
 use mtt_modding as modding;
 mod tools;
+mod worlds;
 
 const MAX_PROFILES: usize = 20;
 const MAX_PROFILE_NAME_LEN: usize = 32;
@@ -191,13 +192,16 @@ struct LauncherApp {
     /// Profile currently being renamed in the profile menu (None = not renaming).
     renaming_profile_id: Option<u8>,
     rename_profile_name: String,
+    show_game3d_world_menu: bool,
+    game3d_world_profile_id: Option<u8>,
+    game3d_worlds: Vec<worlds::WorldEntry>,
+    pending_world_delete: Option<worlds::WorldEntry>,
+    new_game3d_world_name: String,
+    game3d_world_error: String,
     // --- Shared Launcher + Game3D theme selection ---
     theme_catalog: mtt_theme::ThemeCatalog,
     show_theme_menu: bool,
     theme_error: String,
-    // Set after a successful game spawn so `update` closes the launcher
-    // window on the next frame (the game replaces the launcher).
-    quit_after_launch: bool,
     // --- Patch notes (docs/patch_notes/DD_MM_YYYY.md, newest first) ---
     patch_notes: Vec<patch_notes::PatchNote>,
     patch_notes_error: String,
@@ -252,10 +256,15 @@ impl Default for LauncherApp {
             profile_error: String::new(),
             renaming_profile_id: None,
             rename_profile_name: String::new(),
+            show_game3d_world_menu: false,
+            game3d_world_profile_id: None,
+            game3d_worlds: Vec::new(),
+            pending_world_delete: None,
+            new_game3d_world_name: String::new(),
+            game3d_world_error: String::new(),
             theme_catalog: mtt_theme::ThemeCatalog::default(),
             show_theme_menu: false,
             theme_error: String::new(),
-            quit_after_launch: false,
             patch_notes: Vec::new(),
             patch_notes_error: String::new(),
             patch_notes_dir: String::new(),
@@ -608,8 +617,49 @@ impl LauncherApp {
         }
     }
 
-    /// Spawn the experimental 3D game without selecting a player profile.
-    fn launch_experimental_3d(&mut self) {
+    fn open_game3d_world_menu(&mut self) {
+        let Some(profile_id) = self.active_profile_id else {
+            self.status_message =
+                "Create or select a player profile before launching Game3D.".to_string();
+            return;
+        };
+        self.game3d_world_profile_id = Some(profile_id);
+        self.new_game3d_world_name.clear();
+        self.game3d_world_error.clear();
+        self.refresh_game3d_worlds();
+        self.show_game3d_world_menu = true;
+    }
+
+    fn refresh_game3d_worlds(&mut self) {
+        let Some(profile_id) = self.game3d_world_profile_id else {
+            return;
+        };
+        match worlds::list_worlds(profile_id) {
+            Ok(entries) => {
+                self.game3d_worlds = entries;
+                self.game3d_world_error.clear();
+            }
+            Err(error) => {
+                self.game3d_worlds.clear();
+                self.game3d_world_error = error;
+            }
+        }
+    }
+
+    /// Spawn the experimental 3D game in the selected Launcher profile world.
+    fn launch_experimental_3d(&mut self, world_id: &str) {
+        let Some(profile_id) = self.game3d_world_profile_id else {
+            self.game3d_world_error = "Select a Launcher profile first.".to_string();
+            return;
+        };
+        let world = match worlds::load_world(profile_id, world_id) {
+            Ok(world) => world,
+            Err(error) => {
+                self.game3d_world_error = error;
+                self.refresh_game3d_worlds();
+                return;
+            }
+        };
         let root = game_root();
         let Some(game_exe) = find_game3d_binary(&root) else {
             let manifest = root.join("game3d").join("Cargo.toml");
@@ -619,20 +669,22 @@ impl LauncherApp {
             ));
             self.status_message =
                 "Could not launch Play 3D (Experimental): the game has not been built.".to_string();
+            self.game3d_world_error = self.status_message.clone();
             return;
         };
 
-        self.status_message = "Launching Milk Toast Taco (experimental 3D)...".to_string();
-        self.status_details = None;
         let mut command = Command::new(&game_exe);
+        command.arg(format!("--profile-id={profile_id}"));
+        command.arg(format!("--world-id={}", world.id));
         // Game3D resolves maps and assets from the repository root.
         command.current_dir(&root);
         prepare_child_process(&mut command);
 
         match command.spawn() {
             Ok(_) => {
-                self.status_message = "Experimental 3D game launched!".to_string();
-                self.quit_after_launch = true;
+                self.status_message = format!("Launching Game3D world '{}'...", world.display_name);
+                self.status_details = None;
+                self.show_game3d_world_menu = false;
             }
             Err(error) => {
                 self.status_details = Some(format!(
@@ -646,7 +698,170 @@ impl LauncherApp {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| game_exe.display().to_string());
                 self.status_message = format!("Failed to launch {program}: {error}");
+                self.game3d_world_error = self.status_message.clone();
             }
+        }
+    }
+
+    fn render_game3d_world_menu(&mut self, ctx: &egui::Context) {
+        if !self.show_game3d_world_menu {
+            self.pending_world_delete = None;
+            return;
+        }
+        let Some(profile_id) = self.game3d_world_profile_id else {
+            self.show_game3d_world_menu = false;
+            self.pending_world_delete = None;
+            return;
+        };
+        let profile_name = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+            .unwrap_or_else(|| format!("Profile #{profile_id}"));
+        let worlds = self.game3d_worlds.clone();
+        let world_error = self.game3d_world_error.clone();
+        let world_name = &mut self.new_game3d_world_name;
+        let mut open = true;
+        let mut close_requested = false;
+        let mut refresh = false;
+        let mut selected_world = None;
+        let mut delete_requested = None;
+        let mut create_name = None;
+
+        egui::Window::new("Choose a Game3D World")
+            .id("mtt_game3d_world_picker".into())
+            .collapsible(false)
+            .resizable(false)
+            .default_width(430.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(format!("Worlds for profile #{profile_id} — {profile_name}"));
+                ui.horizontal(|ui| {
+                    if ui.button("Refresh").clicked() {
+                        refresh = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                    });
+                });
+                ui.separator();
+                if worlds.is_empty() {
+                    ui.label("No worlds yet. Create one below to get started.");
+                } else {
+                    egui::ScrollArea::vertical()
+                        .max_height(220.0)
+                        .show(ui, |ui| {
+                            for world in &worlds {
+                                ui.horizontal(|ui| {
+                                    ui.label(&world.display_name);
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button("Play").clicked() {
+                                                selected_world = Some(world.id.clone());
+                                            }
+                                            if ui
+                                                .button(
+                                                    egui::RichText::new("Delete").color(
+                                                        egui::Color32::from_rgb(255, 115, 115),
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                delete_requested = Some(world.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.separator();
+                            }
+                        });
+                }
+                ui.add_space(8.0);
+                ui.heading("Create a World");
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(world_name)
+                            .hint_text("World name")
+                            .desired_width(220.0),
+                    );
+                    if ui.button("Create and Play").clicked() {
+                        create_name = Some(world_name.trim().to_string());
+                    }
+                });
+                ui.weak("Terrain and game progress are stored together in each world.");
+                if !world_error.is_empty() {
+                    ui.colored_label(ui.visuals().error_fg_color, &world_error);
+                }
+            });
+
+        self.show_game3d_world_menu = open && !close_requested;
+        if !self.show_game3d_world_menu {
+            self.pending_world_delete = None;
+            return;
+        }
+        if refresh {
+            self.refresh_game3d_worlds();
+        }
+        if let Some(world_id) = selected_world {
+            self.launch_experimental_3d(&world_id);
+        } else if let Some(name) = create_name {
+            match worlds::create_world(profile_id, &name) {
+                Ok(world) => self.launch_experimental_3d(&world.id),
+                Err(error) => self.game3d_world_error = error,
+            }
+        }
+        if let Some(world) = delete_requested {
+            self.pending_world_delete = Some(world);
+        }
+        self.render_world_delete_confirmation(ctx, profile_id);
+    }
+
+    fn render_world_delete_confirmation(&mut self, ctx: &egui::Context, profile_id: u8) {
+        let Some(world) = self.pending_world_delete.clone() else {
+            return;
+        };
+        let mut open = true;
+        let mut cancel = false;
+        let mut confirm = false;
+        egui::Window::new("Delete world?")
+            .id("mtt_game3d_world_delete_confirmation".into())
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "Are you sure you want to delete '{}'?",
+                    world.display_name
+                ));
+                ui.label("This permanently deletes the world and all of its saved progress.");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("No").clicked() {
+                        cancel = true;
+                    }
+                    if ui
+                        .button(
+                            egui::RichText::new("Yes, Delete")
+                                .color(egui::Color32::from_rgb(255, 115, 115)),
+                        )
+                        .clicked()
+                    {
+                        confirm = true;
+                    }
+                });
+            });
+        if confirm {
+            self.pending_world_delete = None;
+            match worlds::delete_world(profile_id, &world.id) {
+                Ok(()) => self.refresh_game3d_worlds(),
+                Err(error) => self.game3d_world_error = error,
+            }
+        } else if cancel || !open {
+            self.pending_world_delete = None;
         }
     }
 
@@ -2922,12 +3137,6 @@ impl eframe::App for LauncherApp {
         let theme = self.theme_catalog.active_theme().clone();
         theme_ui::apply(ctx, &theme);
 
-        // Game spawned successfully — hand off by closing the launcher.
-        if self.quit_after_launch {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
-        }
-
         // Big Plugin Browser lives in its own OS window (viewport) so it
         // can be far larger than the fixed-size launcher window.
         if self.show_plugin_browser {
@@ -3350,7 +3559,7 @@ impl eframe::App for LauncherApp {
                         )
                         .clicked()
                     {
-                        self.launch_experimental_3d();
+                        self.open_game3d_world_menu();
                     }
                     ui.add_space(15.0);
                     ui.label(egui::RichText::new("SETTINGS & COMMUNITY").heading().small());
@@ -3898,6 +4107,7 @@ impl eframe::App for LauncherApp {
                 });
             });
         });
+        self.render_game3d_world_menu(ctx);
     }
 }
 

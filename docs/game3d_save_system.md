@@ -1,20 +1,20 @@
 # Game3D Save System
 
-Game3D uses named `.sav` files, separate from the profile-based save system
-used by the 2D game. Open Configuration with `F3`, choose **Save Games**, enter
-a name, and choose **Save game**. Names may contain letters, numbers, spaces,
-hyphens and underscores. A new name saves immediately; trying to save again
-under an existing name asks you to confirm before replacing it. The
-saved-games list discovers `.sav` files and provides a load button for each.
+Game3D now keeps player progress inside its selected world instead of creating
+separate named saves. Selecting **Play 3D (Experimental)** in the Launcher opens
+a world picker for the active profile, where players can start or create a
+world. On Windows, each world lives under
+`%APPDATA%\MilkToastTaco\worlds\profile_<id>\<world_id>\`; other platforms use
+their user-data directory. Terrain chunks, world metadata, placed objects,
+and one `world_state.sav` containing all registered player/career state share
+that folder.
 
-On Windows, authored-map files are stored in
-`%APPDATA%\MilkToastTaco\saves3d\<name>.sav`; the expandable world uses
-`%APPDATA%\MilkToastTaco\saves3d\expandable_world\<name>.sav` instead.
-Old map saves are not migrated to the expandable world. Other platforms use their user
-data directory under `MilkToastTaco/saves3d`. The `.sav` file is versioned XML
-using the shared save-value codec. Writes go through a temporary file before
-being published, and invalid or unreadable files remain visible in the list
-but report an error if loaded.
+Progress is automatically saved once per minute and when the game closes.
+Open `F3 > World` to save immediately or choose **Return to Launcher** to
+save and close Game3D. The Launcher remains open behind the game, ready to
+choose another world. Saves are versioned XML using the shared
+save-value codec. Writes go through a temporary file before being published.
+Older standalone Game3D `.sav` files are left untouched and are not imported.
 
 ## Provider registry
 
@@ -44,7 +44,7 @@ history entries remain available with an unknown timestamp. The time provider
 restores the current hour and date, whether the day/night cycle is running,
 and its day length.
 Placed wire points, their coloured connections and the remaining independent
-wire sections are saved with the current named game.
+wire sections are saved with the current world.
 Loading ownership data restores records as saved; it does not infer owners
 from inventory or issue new records from receipt documents.
 The wallet provider uses the shared bank-wallet snapshot; company balances are

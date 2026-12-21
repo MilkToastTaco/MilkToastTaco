@@ -7,12 +7,15 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
+use bevy::window::WindowCloseRequested;
 use bevy_egui::egui;
 use mtt_game::engine::engine_save_codec::{system_element_to_pair, value_to_xml};
 use serde_json::Value;
 
 const SAVE_VERSION: u32 = 1;
 const MAX_SAVE_NAME_LENGTH: usize = 32;
+const WORLD_STATE_SAVE_NAME: &str = "world_state";
+const WORLD_AUTOSAVE_INTERVAL_SECONDS: f32 = 60.0;
 
 type SaveFn = Arc<dyn Fn(&World) -> Result<Value, String> + Send + Sync>;
 type LoadFn = Arc<dyn Fn(&mut World, &Value) -> Result<(), String> + Send + Sync>;
@@ -223,6 +226,15 @@ impl Game3dSaveManager {
         Ok(path)
     }
 
+    /// Save this world's complete player and career state to one fixed file.
+    pub fn save_world(
+        &self,
+        registry: &Game3dSaveRegistry,
+        world: &World,
+    ) -> Result<PathBuf, String> {
+        self.save_game(WORLD_STATE_SAVE_NAME, true, registry, world)
+    }
+
     fn save_exists(&self, name: &str) -> Result<bool, String> {
         let clean_name = validate_save_name(name)?;
         Ok(find_existing_save(self.root()?, &clean_name)?.is_some())
@@ -252,6 +264,19 @@ impl Game3dSaveManager {
             restored_systems: report.restored,
             warnings: report.warnings,
         })
+    }
+
+    /// Load the world's unified game-state file, returning `None` for a new world.
+    pub fn load_world(
+        &self,
+        registry: &Game3dSaveRegistry,
+        world: &mut World,
+    ) -> Result<Option<GameLoadReport>, String> {
+        if !self.save_exists(WORLD_STATE_SAVE_NAME)? {
+            return Ok(None);
+        }
+        self.load_game(WORLD_STATE_SAVE_NAME, registry, world)
+            .map(Some)
     }
 }
 
@@ -416,92 +441,34 @@ fn parse_save(text: &str) -> Result<ParsedSave, String> {
 
 #[derive(Resource, Default)]
 pub(crate) struct SaveGameMenu {
-    pub(crate) name: String,
-    saves: Vec<SaveInfo>,
-    pending: Option<SaveOperation>,
-    overwrite_confirmation: Option<String>,
+    pending: Option<WorldSaveOperation>,
     status: Option<(bool, String)>,
 }
 
-enum SaveOperation {
-    Save { name: String, overwrite: bool },
-    Load(String),
-    Refresh,
+enum WorldSaveOperation {
+    Save,
+    ReturnToLauncher,
 }
 
 impl SaveGameMenu {
-    pub(crate) fn draw(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Save Games");
-        ui.label("Save and load your Game3D progress.");
-        ui.separator();
-
-        ui.label("Save name");
-        ui.text_edit_singleline(&mut self.name);
-        if let Err(error) = validate_save_name(&self.name) {
-            ui.weak(error);
+    pub(crate) fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        identity: Option<&crate::world_identity::WorldIdentity>,
+    ) {
+        ui.heading("World");
+        if let Some(identity) = identity {
+            ui.label(format!("Current world: {}", identity.display_name));
         } else {
-            ui.weak("Letters, numbers, spaces, hyphens, and underscores only.");
+            ui.label("World progress is stored together with its terrain.");
         }
-
-        let clean_name = validate_save_name(&self.name).ok();
-        let confirmed = clean_name
-            .as_deref()
-            .is_some_and(|name| self.overwrite_confirmation.as_deref() == Some(name));
-        if confirmed {
-            ui.colored_label(
-                egui::Color32::YELLOW,
-                "A save with this name already exists. Confirm to replace it.",
-            );
-            if ui
-                .add_enabled(clean_name.is_some(), egui::Button::new("Confirm overwrite"))
-                .clicked()
-            {
-                if let Some(name) = clean_name {
-                    self.pending = Some(SaveOperation::Save {
-                        name,
-                        overwrite: true,
-                    });
-                    self.overwrite_confirmation = None;
-                }
-            }
-        } else {
-            self.overwrite_confirmation = None;
-            if ui
-                .add_enabled(clean_name.is_some(), egui::Button::new("Save game"))
-                .clicked()
-            {
-                if let Some(name) = clean_name {
-                    self.pending = Some(SaveOperation::Save {
-                        name,
-                        overwrite: false,
-                    });
-                }
-            }
-        }
-
+        ui.label("Worlds save automatically every minute and when you close the game.");
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.heading("Load Game");
-            if ui.button("Refresh").clicked() {
-                self.pending = Some(SaveOperation::Refresh);
-            }
-        });
-        if self.saves.is_empty() {
-            ui.weak("No saved games found.");
-        } else {
-            egui::ScrollArea::vertical()
-                .max_height(220.0)
-                .show(ui, |ui| {
-                    for save in &self.saves {
-                        ui.horizontal(|ui| {
-                            ui.label(&save.display_name);
-                            ui.weak(format!("{}.sav", save.file_name));
-                            if ui.button("Load").clicked() {
-                                self.pending = Some(SaveOperation::Load(save.file_name.clone()));
-                            }
-                        });
-                    }
-                });
+        if ui.button("Save world now").clicked() {
+            self.pending = Some(WorldSaveOperation::Save);
+        }
+        if identity.is_some() && ui.button("Return to Launcher").clicked() {
+            self.pending = Some(WorldSaveOperation::ReturnToLauncher);
         }
         if let Some((success, message)) = &self.status {
             let color = if *success {
@@ -514,7 +481,7 @@ impl SaveGameMenu {
     }
 }
 
-/// Register built-in Game3D providers and process UI save/load requests.
+/// Register built-in Game3D state providers and world save lifecycle systems.
 pub(crate) struct SaveSystemPlugin;
 
 impl Plugin for SaveSystemPlugin {
@@ -578,18 +545,36 @@ impl Plugin for SaveSystemPlugin {
             }
         }
 
-        let mut manager = Game3dSaveManager::from_environment();
-        if let Some(settings) = app.world().get_resource::<crate::world_terrain::WorldTerrainSettings>()
-            .filter(|settings| settings.enabled) {
-            if let Some(root) = &mut manager.root {
-                *root = root.join(world_save_folder(settings));
+        let manager = if let Some(identity) = app
+            .world()
+            .get_resource::<crate::world_identity::WorldIdentity>()
+        {
+            Game3dSaveManager::new(identity.directory.clone())
+        } else {
+            let mut manager = Game3dSaveManager::from_environment();
+            if let Some(settings) = app
+                .world()
+                .get_resource::<crate::world_terrain::WorldTerrainSettings>()
+                .filter(|settings| settings.enabled)
+            {
+                if let Some(root) = &mut manager.root {
+                    *root = root.join(world_save_folder(settings));
+                }
             }
-        }
+            manager
+        };
         app.insert_resource(registry)
             .insert_resource(manager)
             .init_resource::<SaveGameMenu>()
-            .add_systems(Startup, refresh_save_list)
-            .add_systems(Update, process_save_operation);
+            .add_systems(PostStartup, load_world_state)
+            .add_systems(
+                Update,
+                (
+                    process_save_operation,
+                    autosave_world_state,
+                    save_world_on_exit,
+                ),
+            );
     }
 }
 
@@ -632,17 +617,17 @@ fn load_time(world: &mut World, state: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn refresh_save_list(mut menu: ResMut<SaveGameMenu>, manager: Res<Game3dSaveManager>) {
-    update_save_list(&mut menu, &manager);
-}
-
-fn update_save_list(menu: &mut SaveGameMenu, manager: &Game3dSaveManager) {
-    match manager.list_saves() {
-        Ok(saves) => menu.saves = saves,
-        Err(error) => {
-            crate::logging::warning("save", &error);
-            menu.status = Some((false, error));
+fn load_world_state(world: &mut World) {
+    let manager = world.resource::<Game3dSaveManager>().clone();
+    let registry = world.resource::<Game3dSaveRegistry>().clone();
+    match manager.load_world(&registry, world) {
+        Ok(Some(report)) if !report.warnings.is_empty() => {
+            for warning in report.warnings {
+                crate::logging::warning("save", &warning);
+            }
         }
+        Ok(_) => {}
+        Err(error) => crate::logging::warning("save", &error),
     }
 }
 
@@ -656,60 +641,67 @@ fn process_save_operation(world: &mut World) {
 
     let manager = world.resource::<Game3dSaveManager>().clone();
     match operation {
-        SaveOperation::Refresh => {
-            let mut menu = world.resource_mut::<SaveGameMenu>();
-            update_save_list(&mut menu, &manager);
-        }
-        SaveOperation::Save { name, overwrite } => {
-            if !overwrite {
-                match manager.save_exists(&name) {
-                    Ok(true) => {
-                        let mut menu = world.resource_mut::<SaveGameMenu>();
-                        menu.overwrite_confirmation = Some(name);
-                        menu.status = None;
-                        return;
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        world.resource_mut::<SaveGameMenu>().status = Some((false, error));
-                        return;
-                    }
-                }
-            }
+        WorldSaveOperation::Save => {
             let registry = world.resource::<Game3dSaveRegistry>().clone();
-            let result = manager.save_game(&name, overwrite, &registry, world);
+            let result = manager.save_world(&registry, world);
             let mut menu = world.resource_mut::<SaveGameMenu>();
             match result {
                 Ok(_) => {
-                    menu.status = Some((true, format!("Saved '{name}'.")));
-                    update_save_list(&mut menu, &manager);
+                    menu.status = Some((true, "World saved.".to_string()));
                 }
                 Err(error) => menu.status = Some((false, error)),
             }
         }
-        SaveOperation::Load(name) => {
-            let registry = world.resource::<Game3dSaveRegistry>().clone();
-            let result = manager.load_game(&name, &registry, world);
-            let mut menu = world.resource_mut::<SaveGameMenu>();
-            match result {
-                Ok(report) => {
-                    let warning_count = report.warnings.len();
-                    let message = if warning_count == 0 {
-                        format!(
-                            "Loaded '{}' ({} systems restored).",
-                            report.display_name, report.restored_systems
-                        )
-                    } else {
-                        format!(
-                            "Loaded '{}' ({} systems restored; {} warnings).",
-                            report.display_name, report.restored_systems, warning_count
-                        )
-                    };
-                    menu.status = Some((warning_count == 0, message));
+        WorldSaveOperation::ReturnToLauncher => {
+            if world
+                .get_resource::<crate::world_identity::WorldIdentity>()
+                .is_some()
+            {
+                let registry = world.resource::<Game3dSaveRegistry>().clone();
+                match manager.save_world(&registry, world) {
+                    Ok(_) => {
+                        world.write_message(AppExit::Success);
+                    }
+                    Err(error) => {
+                        world.resource_mut::<SaveGameMenu>().status = Some((false, error));
+                    }
                 }
-                Err(error) => menu.status = Some((false, error)),
             }
         }
+    }
+}
+
+fn autosave_world_state(
+    time: Res<Time>,
+    manager: Res<Game3dSaveManager>,
+    registry: Res<Game3dSaveRegistry>,
+    mut elapsed: Local<f32>,
+    world: &World,
+) {
+    *elapsed += time.delta_secs();
+    if *elapsed < WORLD_AUTOSAVE_INTERVAL_SECONDS {
+        return;
+    }
+    *elapsed = 0.0;
+    if let Err(error) = manager.save_world(&registry, world) {
+        crate::logging::warning("save", &error);
+    }
+}
+
+fn save_world_on_exit(
+    mut close_requests: MessageReader<WindowCloseRequested>,
+    mut app_exits: MessageReader<AppExit>,
+    manager: Res<Game3dSaveManager>,
+    registry: Res<Game3dSaveRegistry>,
+    world: &World,
+) {
+    let closing_window = close_requests.read().next().is_some();
+    let exiting_app = app_exits.read().next().is_some();
+    if !closing_window && !exiting_app {
+        return;
+    }
+    if let Err(error) = manager.save_world(&registry, world) {
+        crate::logging::error("save", &format!("could not save world on exit: {error}"));
     }
 }
 
@@ -861,41 +853,21 @@ mod tests {
     }
 
     #[test]
-    fn initial_save_only_requests_overwrite_on_a_later_save_attempt() {
-        let root = temp_dir("overwrite-prompt");
+    fn unified_world_state_round_trips_without_named_save_selection() {
+        let root = temp_dir("world-state");
+        let manager = Game3dSaveManager::new(&root);
+        let registry = counter_registry();
         let mut world = World::new();
-        world.insert_resource(Counter(1));
-        world.insert_resource(counter_registry());
-        world.insert_resource(Game3dSaveManager::new(&root));
-        world.insert_resource(SaveGameMenu::default());
-        world.resource_mut::<SaveGameMenu>().pending = Some(SaveOperation::Save {
-            name: "First Save".to_string(),
-            overwrite: false,
-        });
+        world.insert_resource(Counter(42));
 
-        process_save_operation(&mut world);
-        assert!(world
-            .resource::<Game3dSaveManager>()
-            .save_exists("First Save")
-            .unwrap());
-        assert!(world
-            .resource::<SaveGameMenu>()
-            .overwrite_confirmation
-            .is_none());
+        assert!(manager.load_world(&registry, &mut world).unwrap().is_none());
+        manager.save_world(&registry, &world).unwrap();
+        assert!(root.join("world_state.sav").is_file());
+        world.resource_mut::<Counter>().0 = 0;
+        let report = manager.load_world(&registry, &mut world).unwrap().unwrap();
 
-        world.resource_mut::<SaveGameMenu>().pending = Some(SaveOperation::Save {
-            name: "First Save".to_string(),
-            overwrite: false,
-        });
-        process_save_operation(&mut world);
-        assert_eq!(
-            world
-                .resource::<SaveGameMenu>()
-                .overwrite_confirmation
-                .as_deref(),
-            Some("First Save")
-        );
-
+        assert_eq!(world.resource::<Counter>().0, 42);
+        assert_eq!(report.restored_systems, 1);
         fs::remove_dir_all(root).unwrap();
     }
 

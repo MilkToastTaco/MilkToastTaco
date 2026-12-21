@@ -121,7 +121,7 @@ pub(crate) struct ConfigurationMenu {
 enum ConfigurationCategory {
     #[default]
     Terrain,
-    SaveGames,
+    World,
     Hud,
     Notifications,
     Police,
@@ -167,6 +167,7 @@ fn configuration_menu(
     mut config: ResMut<GameConfiguration>,
     mut save_menu: ResMut<crate::save_system::SaveGameMenu>,
     world_settings: Option<Res<crate::world_terrain::WorldTerrainSettings>>,
+    world_identity: Option<Res<crate::world_identity::WorldIdentity>>,
     world_reset: Option<ResMut<crate::world_terrain::WorldResetControl>>,
 ) {
     if !menu.open {
@@ -206,13 +207,10 @@ fn configuration_menu(
                         category = ConfigurationCategory::Terrain;
                     }
                     if ui
-                        .selectable_label(
-                            category == ConfigurationCategory::SaveGames,
-                            "Save Games",
-                        )
+                        .selectable_label(category == ConfigurationCategory::World, "World")
                         .clicked()
                     {
-                        category = ConfigurationCategory::SaveGames;
+                        category = ConfigurationCategory::World;
                     }
                     if ui
                         .selectable_label(category == ConfigurationCategory::Hud, "HUD")
@@ -291,7 +289,9 @@ fn configuration_menu(
                             ui.weak("World regeneration is available in the expandable world.");
                         }
                     }
-                    ConfigurationCategory::SaveGames => save_menu.draw(ui),
+                    ConfigurationCategory::World => {
+                        save_menu.draw(ui, world_identity.as_deref());
+                    }
                     ConfigurationCategory::Hud => {
                         ui.heading("HUD");
                         ui.checkbox(&mut config.show_time, "Show Time widget");

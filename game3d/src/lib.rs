@@ -102,6 +102,7 @@ pub mod wallet;
 mod wires;
 pub mod world_chunks;
 pub mod world_coords;
+mod world_identity;
 pub mod world_terrain;
 
 // Escape gives back the mouse first, then closes an open menu. It never quits.
@@ -310,8 +311,32 @@ pub fn run() {
     let log_path = logging::path();
     mtt_logging::install_panic_hook_at("Game3D", log_path.clone());
     logging::note("startup", "Experimental 3D game starting");
+    let profile_id = match world_identity::profile_id_from_args(&args) {
+        Ok(profile_id) => profile_id,
+        Err(error) => {
+            logging::error("world", &error);
+            return;
+        }
+    };
+    let world_id = match world_identity::world_id_from_args(&args) {
+        Ok(world_id) => world_id,
+        Err(error) => {
+            logging::error("world", &error);
+            return;
+        }
+    };
+    let world_identity = match world_id {
+        Some(id) => match world_identity::load_world(profile_id, &id) {
+            Ok(identity) => Some(identity),
+            Err(error) => {
+                logging::error("world", &error);
+                return;
+            }
+        },
+        None => None,
+    };
     let active_theme = theme::load_active_theme();
-    let world_settings = match WorldTerrainSettings::from_args(&args) {
+    let mut world_settings = match WorldTerrainSettings::from_args(&args) {
         Ok(settings) => settings,
         Err(error) => {
             logging::error(
@@ -321,6 +346,11 @@ pub fn run() {
             return;
         }
     };
+    if let Some(identity) = &world_identity {
+        world_settings.enabled = true;
+        world_settings.procedural = true;
+        world_settings.world_dir = identity.directory.clone();
+    }
     logging::note(
         "startup",
         &format!("Writing Markdown diagnostics to {}", log_path.display()),
@@ -332,8 +362,8 @@ pub fn run() {
         exe.parent().unwrap_or(&cwd),
         Path::new(env!("CARGO_MANIFEST_DIR")),
     );
-    App::new()
-        .insert_resource(theme::ActiveTheme(active_theme))
+    let mut app = App::new();
+    app.insert_resource(theme::ActiveTheme(active_theme))
         .insert_resource(world_settings)
         .insert_resource(Time::<Fixed>::from_hz(120.0))
         .insert_resource(ClearColor(Color::BLACK))
@@ -360,8 +390,11 @@ pub fn run() {
                     }),
                     ..default()
                 }),
-        )
-        .add_plugins(EguiPlugin::default())
+        );
+    if let Some(identity) = world_identity {
+        app.insert_resource(identity);
+    }
+    app.add_plugins(EguiPlugin::default())
         .add_systems(EguiPrimaryContextPass, theme::apply_active_theme)
         .add_plugins(PhysicsPlugins::default())
         .add_plugins(VehicleDefinitionsPlugin)

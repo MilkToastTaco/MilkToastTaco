@@ -1,12 +1,23 @@
 # Game3D expandable world
 
-The default 3D game starts in a procedural world. Its versioned definition
-is copied from `data/world3d.xml` into the user's
-`MilkToastTaco/maps/default/world.xml` when first created. On Windows this is
-under `%APPDATA%`. Version 3 creates broad plains, eroded valleys and
-seed-shaped mountain ranges, with smaller-scale surface detail. Its
-continent, mountain, detail and biome wavelengths are stored with the seed
-and resolution. Temperature varies by latitude and elevation; seeded
+Selecting **Play 3D (Experimental)** in the Launcher opens a world picker for
+the active profile, where players can start or create a world. Worlds are
+stored in
+`%APPDATA%/MilkToastTaco/worlds/profile_<id>/<world_id>/` on Windows (the
+platform's user-data directory is used elsewhere). Each world stores its
+metadata, generated terrain, placed objects, and one unified player/career
+state file in the same folder. The selected profile is passed from the
+Launcher; direct launches without a profile use profile 1.
+New world folders use the validated world name, and names are unique within
+each profile. Existing folders such as `world_0001` remain supported and are
+not renamed automatically.
+
+New worlds copy their versioned generation definition from `data/world3d.xml`
+into their own `world.xml` with a fresh seed, so each new world gets its own
+terrain. Existing worlds keep their saved seeds. Version 3 creates broad
+plains, eroded valleys and seed-shaped mountain ranges, with smaller-scale
+surface detail. Its continent, mountain, detail and biome wavelengths are
+stored with the seed and resolution. Temperature varies by latitude and elevation; seeded
 moisture shapes nearby transitions between cold, forest and plains ground
 cover. Steep slopes and high elevations expose rock, with snow blending over
 cold high peaks. The same deterministic climate drives tree placement:
@@ -76,6 +87,12 @@ Older saved chunk previews remain available using `--world-chunk=x,z` or
 `--world-latlon=lat,lon`, with optional `--world-dir=PATH`. These previews
 load existing chunks only and do not generate missing terrain.
 
-Named player saves for the expandable world are kept separately from the
-old map's saves. They store player and career state, not the world definition
-or terrain changes. There is no migration of old map saves to the new world.
+Open `F3 > World` to save immediately or choose **Return to Launcher** to
+close Game3D and return to the Launcher, which remains open behind it. Game
+progress is automatically saved once per minute and when the game closes;
+the same file stores player, inventory, vehicles, career, and other registered
+game state alongside the world's terrain chunks and placed objects. The
+Launcher picker lists worlds for the active profile and lets players create
+more. Choose **Delete** beside a world and confirm to permanently remove its
+folder and saved progress. Older standalone Game3D `.sav` files are left
+untouched and are not imported into the new world system.
