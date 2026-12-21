@@ -20,6 +20,8 @@ pub(crate) struct GameConfiguration {
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
     pub(crate) render_distance: u32,
+    pub(crate) tree_view_distance_m: u32,
+    pub(crate) tree_scale_variation: bool,
 }
 
 impl GameConfiguration {
@@ -69,6 +71,8 @@ impl Default for GameConfiguration {
             radio_message_duration_seconds: 3,
             wanted_level: 0,
             render_distance: 1,
+            tree_view_distance_m: 300,
+            tree_scale_variation: true,
         }
     }
 }
@@ -250,6 +254,14 @@ fn configuration_menu(
                                 .integer(),
                         );
                         ui.weak("Loads this many 1 km chunks around you in the expandable world.");
+                        ui.add(
+                            egui::Slider::new(&mut config.tree_view_distance_m, 50..=800)
+                                .text("Tree view distance (m)")
+                                .integer()
+                                .step_by(10.0),
+                        );
+                        ui.weak("Trees disappear when they are farther away than this.");
+                        ui.checkbox(&mut config.tree_scale_variation, "Vary tree sizes (±5%)");
                         if world_settings.as_ref().is_some_and(|settings| settings.radius_override) {
                             ui.weak("The command-line world radius overrides this setting for this session.");
                         }
@@ -500,6 +512,23 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
+    let tree_view_distance_m = match root.attribute("tree_view_distance_m") {
+        None => defaults.tree_view_distance_m,
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| (50..=800).contains(value))
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid tree_view_distance_m={raw:?}; using the default."),
+                );
+                defaults.tree_view_distance_m
+            }
+        },
+    };
     Ok(GameConfiguration {
         terrain_deformation_enabled: bool_attribute(
             root.attribute("terrain_deformation_enabled"),
@@ -524,6 +553,12 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         radio_message_duration_seconds,
         wanted_level,
         render_distance,
+        tree_view_distance_m,
+        tree_scale_variation: bool_attribute(
+            root.attribute("tree_scale_variation"),
+            "tree_scale_variation",
+            defaults.tree_scale_variation,
+        ),
     })
 }
 
@@ -549,7 +584,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
          show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
-         wanted_level=\"{}\" render_distance=\"{}\" />\n",
+         wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
+         tree_scale_variation=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
         configuration.dirt_particles_enabled,
@@ -560,7 +596,9 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.notification_duration_seconds,
         configuration.radio_message_duration_seconds,
         configuration.wanted_level,
-        configuration.render_distance
+        configuration.render_distance,
+        configuration.tree_view_distance_m,
+        configuration.tree_scale_variation
     )
 }
 
@@ -639,12 +677,14 @@ mod tests {
             radio_message_duration_seconds: 7,
             wanted_level: 6,
             render_distance: 3,
+            tree_view_distance_m: 640,
+            tree_scale_variation: false,
         };
         let xml = configuration_to_xml(&configuration);
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="900" tree_scale_variation="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -658,6 +698,8 @@ mod tests {
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
         assert_eq!(parsed.render_distance, 1);
+        assert_eq!(parsed.tree_view_distance_m, 300);
+        assert!(parsed.tree_scale_variation);
         let legacy = configuration_from_xml("<game3d_settings />").unwrap();
         assert!(legacy.show_time);
         assert!(legacy.show_date);
@@ -667,6 +709,8 @@ mod tests {
         assert_eq!(legacy.radio_message_duration_seconds, 3);
         assert_eq!(legacy.wanted_level, 0);
         assert_eq!(legacy.render_distance, 1);
+        assert_eq!(legacy.tree_view_distance_m, 300);
+        assert!(legacy.tree_scale_variation);
         assert!(configuration_from_xml("<settings />").is_err());
     }
 }

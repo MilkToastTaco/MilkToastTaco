@@ -92,6 +92,7 @@ mod theme;
 pub mod time_of_day;
 mod tire_tracks;
 mod tool_placement;
+mod trees;
 pub mod vehicle;
 pub mod vehicle_definitions;
 mod vehicle_menu;
@@ -381,6 +382,7 @@ pub fn run() {
             GameTimePlugin,
             SkyPlugin,
         ))
+        .add_plugins(trees::ProceduralTreesPlugin)
         .add_plugins(PolicePlugin)
         .add_plugins((
             wallet::WalletPlugin,

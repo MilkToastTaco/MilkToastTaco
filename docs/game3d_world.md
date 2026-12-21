@@ -9,7 +9,9 @@ continent, mountain, detail and biome wavelengths are stored with the seed
 and resolution. Temperature varies by latitude and elevation; seeded
 moisture shapes nearby transitions between cold, forest and plains ground
 cover. Steep slopes and high elevations expose rock, with snow blending over
-cold high peaks.
+cold high peaks. The same deterministic climate drives tree placement:
+warm, moist lowlands grow trees, while dry, cold and high-altitude biomes
+remain treeless or more sparsely covered.
 
 Existing version 1 and 2 definitions are upgraded when opened. Their seed
 and resolution are preserved, and version 3's defaults are used for the
@@ -35,6 +37,15 @@ run in the background, and old chunks and colliders are released when the
 result is ready. Temporary collision walls protect the edges of loaded areas.
 The camera's far plane follows the selected radius. The setting is saved in
 `game3d_settings.xml`; `--world-radius=N` overrides it for that launch.
+
+Trees in the expandable world use the `tree_new_full_lod1.glb` model and are
+placed from the world seed, so they stay in the same locations when chunks
+stream in and out. `F3 > Terrain > Tree view distance` controls the circular
+distance around the player where tree models are kept loaded (50–800 m,
+300 m by default). Tree instances beyond it are removed and re-created when
+you return. `Vary tree sizes (±5%)` adds stable per-tree scale variation and
+is enabled by default. Both settings are saved with the rest of the
+configuration.
 
 The Terrain page also lets players regenerate the expandable world. After
 confirmation, the game chooses a new seed, removes saved terrain and objects

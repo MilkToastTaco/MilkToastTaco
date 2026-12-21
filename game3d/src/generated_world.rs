@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk};
+use bevy::prelude::Resource;
+
+use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
 
 const DEFAULT_DEFINITION: &str = include_str!("../../data/world3d.xml");
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -25,7 +27,14 @@ pub(crate) struct GeneratedWorld {
     biome_wavelength: f64,
 }
 
+#[derive(Clone, Debug, Default, Resource)]
+pub(crate) struct ActiveGeneratedWorld(pub(crate) Option<GeneratedWorld>);
+
 impl GeneratedWorld {
+    pub(crate) fn seed(&self) -> u32 {
+        self.seed
+    }
+
     pub(crate) fn height_range(&self) -> (f32, f32) {
         (0.0, self.height_scale as f32)
     }

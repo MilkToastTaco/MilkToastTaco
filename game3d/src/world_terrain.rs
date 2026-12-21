@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
 use crate::configuration::GameConfiguration;
-use crate::generated_world::GeneratedWorld;
+use crate::generated_world::{ActiveGeneratedWorld, GeneratedWorld};
 use crate::player::Player;
 use crate::terrain::{
     mesh::build_world_chunk_mesh_with_climate, terrain_material, world_terrain_material,
@@ -212,6 +212,7 @@ impl Plugin for WorldTerrainPlugin {
         } else {
             None
         };
+        app.insert_resource(ActiveGeneratedWorld(generator.clone()));
         let radius = if settings.radius_override {
             settings.radius
         } else {
@@ -482,6 +483,7 @@ fn stream_world(
     asset_server: Res<AssetServer>,
     mut notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
     mut chunks: Query<(Entity, &WorldTerrainChunk, &mut Mesh3d)>,
+    mut active_world: ResMut<ActiveGeneratedWorld>,
 ) {
     if !settings.enabled || (settings.procedural && stream.generator.is_none()) {
         return;
@@ -553,6 +555,7 @@ fn stream_world(
                             }
                         }
                         *neighborhood = batch.neighborhood;
+                        active_world.0 = stream.generator.clone();
                         stream.active_center = target;
                         stream.active_radius = radius;
                         stream.active_generation = result.generation;
