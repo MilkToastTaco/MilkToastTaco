@@ -6,6 +6,8 @@ open the **X** Radial Menu and choose **Place Storage Container**. The normal
 hologram follows the player's view; movement and mouse-look remain available
 while placing. Press **Q** or **E** to rotate the hologram in 15-degree steps,
 then right-click to place the container.
+When its hologram is over uneven ground, the container automatically tilts to
+match the nearby slope and lifts slightly to avoid clipping into higher ground.
 
 When a player is within 3 m, the container appears in the **Nearby inventories**
 panel of the **I** Inventory menu. Drag an item from general inventory or an

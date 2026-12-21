@@ -58,7 +58,11 @@ Items with `placement_height_default_meters`, minimum, maximum, step, and an
 action label can adjust their placed model's vertical scale from its base;
 the base remains at the placement point. `placement_allow_movement` keeps
 walking enabled during placement, while `placement_repeat` keeps the preview
-active as long as the selected slot still contains the item.
+active as long as the selected slot still contains the item. Set
+`placement_autolevel` to `true` for objects that should tilt to the local
+terrain surface; the preview samples nearby ground and lifts the object enough
+to avoid clipping at its support points. It defaults to `false`, which keeps
+precision tools such as the Total Station and Survey Prism Pole upright.
 The shop loader skips malformed products while retaining valid entries.
 Product types are open identifiers; item purchases are supported now, while
 other product types are reserved for future shop additions.

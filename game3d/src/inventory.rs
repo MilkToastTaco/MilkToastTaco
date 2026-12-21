@@ -51,6 +51,7 @@ pub struct ItemDefinition {
     pub placement_height_max_meters: Option<f32>,
     pub placement_height_step_meters: Option<f32>,
     pub placement_height_action_label: Option<String>,
+    pub placement_autolevel: bool,
     pub placement_allow_movement: bool,
     pub placement_repeat: bool,
     pub storage_capacity_kg: Option<f64>,
@@ -1313,6 +1314,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
         }
         let placement_allow_movement = child_bool(&node, "placement_allow_movement", id);
         let placement_repeat = child_bool(&node, "placement_repeat", id);
+        let placement_autolevel = child_bool(&node, "placement_autolevel", id);
         let storage_capacity_kg = child_text(&node, "storage_capacity_kg").and_then(|value| {
             value
                 .parse::<f64>()
@@ -1344,6 +1346,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_height_max_meters,
                     placement_height_step_meters,
                     placement_height_action_label,
+                    placement_autolevel,
                     placement_allow_movement,
                     placement_repeat,
                     storage_capacity_kg,
@@ -3070,6 +3073,7 @@ mod tests {
             Some("total_station_sensor_and_optical_housing")
         );
         assert_eq!(total_station.placement_max_tilt_degrees, Some(15.0));
+        assert!(!total_station.placement_autolevel);
         assert_eq!(
             total_station.placement_rotating_node.as_deref(),
             Some("total_station_alidade_frame")
@@ -3086,6 +3090,7 @@ mod tests {
         assert_eq!(prism_pole.placement_height_min_meters, Some(1.0));
         assert_eq!(prism_pole.placement_height_max_meters, Some(3.0));
         assert_eq!(prism_pole.placement_height_step_meters, Some(0.01));
+        assert!(!prism_pole.placement_autolevel);
         assert_eq!(
             prism_pole.placement_height_action_label.as_deref(),
             Some("Adjust Prism Pole")
@@ -3112,6 +3117,7 @@ mod tests {
             Some("3D/misc/mtt_storage_crate_military_green1.glb")
         );
         assert_eq!(storage_container.storage_capacity_kg, Some(150.0));
+        assert!(storage_container.placement_autolevel);
         assert!(storage_container.placement_allow_movement);
         assert_eq!(
             catalog.radial_options(9007)[0].label,

@@ -21,6 +21,8 @@ const FALLBACK_PLACEMENT_DISTANCE: f32 = 3.5;
 const MAX_PLACEMENT_RAY_DISTANCE: f32 = 16.0;
 const PLACEMENT_RAY_STEP: f32 = 0.25;
 const PLACEMENT_ROTATION_STEP_DEGREES: f32 = 15.0;
+const AUTOLEVEL_SAMPLE_RADIUS_METERS: f32 = 1.0;
+const AUTOLEVEL_GROUND_CLEARANCE_METERS: f32 = 0.02;
 pub(crate) const PLACED_TOOL_PICKUP_RANGE: f32 = 3.0;
 pub(crate) const STATION_AUTO_AIM_TOLERANCE_METERS: f32 = 1.0;
 const HEAD_ANGLE_STEP_DEGREES: f32 = 0.25;
@@ -35,6 +37,7 @@ pub(crate) struct ToolPlacementState {
     pub(crate) active: bool,
     pub(crate) allow_player_movement: bool,
     repeat_placement: bool,
+    placement_autolevel: bool,
     model_path: Option<String>,
     item_id: Option<i32>,
     player: Option<Entity>,
@@ -230,6 +233,7 @@ fn begin_item_placement(
         state.active = true;
         state.allow_player_movement = item.placement_allow_movement;
         state.repeat_placement = item.placement_repeat;
+        state.placement_autolevel = item.placement_autolevel;
         state.model_path = Some(model_path.to_string());
         state.item_id = Some(action.item_id);
         state.player = Some(action.player);
@@ -348,11 +352,66 @@ fn update_preview_transform(
             camera.rotation.to_euler(EulerRot::YXZ).0 + state.rotation_offset_degrees.to_radians();
         let rotation_degrees = yaw.to_degrees().rem_euclid(FULL_ROTATION_DEGREES);
         state.preview_rotation_degrees = Some(rotation_degrees);
-        preview.translation = point;
-        preview.rotation = Quat::from_rotation_y(rotation_degrees.to_radians());
+        let yaw = rotation_degrees.to_radians();
+        if state.placement_autolevel {
+            if let Some((translation, rotation)) =
+                autolevel_placement_transform(point, yaw, |x, z| {
+                    terrain_height(&heights, chunks.as_deref(), settings.as_deref(), x, z)
+                })
+            {
+                preview.translation = translation;
+                preview.rotation = rotation;
+            } else {
+                preview.translation = point;
+                preview.rotation = Quat::from_rotation_y(yaw);
+            }
+        } else {
+            preview.translation = point;
+            preview.rotation = Quat::from_rotation_y(yaw);
+        }
     } else {
         state.preview_rotation_degrees = None;
     }
+}
+
+fn autolevel_placement_transform<F>(
+    point: Vec3,
+    yaw: f32,
+    mut sample_height: F,
+) -> Option<(Vec3, Quat)>
+where
+    F: FnMut(f32, f32) -> Option<f32>,
+{
+    let radius = AUTOLEVEL_SAMPLE_RADIUS_METERS;
+    let left = sample_height(point.x - radius, point.z)?;
+    let right = sample_height(point.x + radius, point.z)?;
+    let near = sample_height(point.x, point.z - radius)?;
+    let far = sample_height(point.x, point.z + radius)?;
+    if [left, right, near, far]
+        .iter()
+        .any(|height| !height.is_finite())
+    {
+        return None;
+    }
+
+    let normal = Vec3::new(left - right, 2.0 * radius, near - far).normalize();
+    let rotation = Quat::from_rotation_arc(Vec3::Y, normal) * Quat::from_rotation_y(yaw);
+    let mut clearance = 0.0_f32;
+    for step in 0..8 {
+        let angle = step as f32 * std::f32::consts::TAU / 8.0;
+        let local_offset = Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
+        let rotated_offset = rotation * local_offset;
+        let ground = sample_height(point.x + rotated_offset.x, point.z + rotated_offset.z)?;
+        if !ground.is_finite() {
+            return None;
+        }
+        clearance = clearance.max(ground - point.y - rotated_offset.y);
+    }
+
+    Some((
+        point + Vec3::Y * (clearance + AUTOLEVEL_GROUND_CLEARANCE_METERS),
+        rotation,
+    ))
 }
 
 fn next_placement_rotation(current: f32, keys: &ButtonInput<KeyCode>) -> f32 {
@@ -498,6 +557,7 @@ fn confirm_placement(
     state.active = false;
     state.allow_player_movement = false;
     state.repeat_placement = false;
+    state.placement_autolevel = false;
     state.model_path = None;
     state.item_id = None;
     state.player = None;
@@ -1097,11 +1157,14 @@ pub(crate) fn cancel_tool_placement(
     state.active = false;
     state.allow_player_movement = false;
     state.repeat_placement = false;
+    state.placement_autolevel = false;
     state.model_path = None;
     state.item_id = None;
     state.player = None;
     state.active_slot = None;
     state.preview_position = None;
+    state.preview_rotation_degrees = None;
+    state.rotation_offset_degrees = 0.0;
 }
 
 fn restore_placed_materials(
@@ -1422,6 +1485,32 @@ mod tests {
         let point = find_placement_point(&camera, &heights, None, None).unwrap();
         assert!(point.z < 0.0);
         assert!((point.y - heights.height(point.x, point.z)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn autolevel_aligns_the_model_with_a_sloped_terrain_plane() {
+        let point = Vec3::new(0.0, 3.0, 0.0);
+        let (translation, rotation) =
+            autolevel_placement_transform(point, 0.0, |x, z| Some(point.y + 0.25 * x - 0.1 * z))
+                .expect("all terrain samples exist");
+
+        let expected_up = Vec3::new(-0.25, 1.0, 0.1).normalize();
+        assert!((rotation * Vec3::Y).abs_diff_eq(expected_up, 1e-5));
+        assert!((translation.y - point.y - AUTOLEVEL_GROUND_CLEARANCE_METERS).abs() < 1e-4);
+    }
+
+    #[test]
+    fn autolevel_lifts_the_model_above_a_high_support_point() {
+        let (translation, _) = autolevel_placement_transform(Vec3::ZERO, 0.0, |x, z| {
+            Some(if x > 0.9 && x < 1.1 && z.abs() < 0.1 {
+                0.5
+            } else {
+                0.0
+            })
+        })
+        .expect("all terrain samples exist");
+
+        assert!(translation.y > 0.2);
     }
 
     #[test]
