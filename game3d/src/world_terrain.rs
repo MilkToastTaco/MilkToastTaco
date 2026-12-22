@@ -753,6 +753,11 @@ mod tests {
         assert_eq!(settings.center, ChunkCoord::new(-4, 12));
         assert_eq!(settings.world_dir, PathBuf::from("test-world"));
         assert_eq!(settings.radius, 2);
+
+        let maximum =
+            WorldTerrainSettings::from_args(&args(&["game", "--world-radius=15"])).unwrap();
+        assert_eq!(maximum.radius, MAX_NEIGHBORHOOD_RADIUS);
+        assert!(WorldTerrainSettings::from_args(&args(&["game", "--world-radius=16"])).is_err());
     }
 
     #[test]

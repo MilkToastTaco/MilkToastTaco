@@ -50,12 +50,14 @@ replaced with generated terrain. Missing chunks are generated in memory,
 not written to disk. Conflicting saved edges are reconciled in memory only.
 Generated, explored and modified state is not tracked yet.
 
-`F3 > Terrain > World render distance` chooses a radius of 1–4 chunks in
-each horizontal direction. Each chunk is 1 km wide. The player or occupied
-vehicle is the streaming focus; generation and meshing of a new neighbourhood
-run in the background, and old chunks and colliders are released when the
-result is ready. Temporary collision walls protect the edges of loaded areas.
-The camera's far plane follows the selected radius. The setting is saved in
+`F3 > Terrain > Chunk view distance` chooses a radius of 1–15 chunks in
+each horizontal direction. Each chunk is 1 km wide, so the maximum setting
+loads up to a 31 × 31 chunk area. Larger distances use substantially more
+memory and take longer to generate and mesh. The player or occupied vehicle
+is the streaming focus; generation and meshing of a new neighbourhood run in
+the background, and old chunks and colliders are released when the result is
+ready. Temporary collision walls protect the edges of loaded areas. The
+camera's far plane follows the selected radius. The setting is saved in
 `game3d_settings.xml`; `--world-radius=N` overrides it for that launch.
 
 Trees in the expandable world use the `tree_new_full_lod1.glb` model and are

@@ -1057,6 +1057,15 @@ mod tests {
             panic!("expected perspective camera");
         };
         assert_eq!(projection.far, 9_000.0);
+        app.world_mut()
+            .resource_mut::<crate::configuration::GameConfiguration>()
+            .render_distance = 15;
+        app.update();
+        let Projection::Perspective(projection) = app.world().get::<Projection>(camera).unwrap()
+        else {
+            panic!("expected perspective camera");
+        };
+        assert_eq!(projection.far, 25_500.0);
     }
 
     fn camera_input_app() -> App {

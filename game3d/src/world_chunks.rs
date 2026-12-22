@@ -564,7 +564,7 @@ impl WorldChunkStore {
 }
 
 /// Maximum number of chunks loaded outward from the centre on each axis.
-pub const MAX_NEIGHBORHOOD_RADIUS: u32 = 4;
+pub const MAX_NEIGHBORHOOD_RADIUS: u32 = 15;
 
 /// Loaded terrain area centered on one chunk. Meshes use the centre chunk's
 /// midpoint as local render origin to keep Bevy f32 transforms precise.

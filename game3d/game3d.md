@@ -68,7 +68,7 @@
   `terrain/mesh.rs`) can be previewed by launching with
   `--world-chunk=412,-873` or `--world-latlon=-31.95,115.86`. Optional
   `--world-dir=PATH` selects the world folder (default `world`) and
-  `--world-radius=N` overrides the F3 distance (at most 4). The default game
+  `--world-radius=N` overrides the F3 distance (at most 15). The default game
   instead starts in a seeded expandable world; use `--map=default_hills` for
   the old editable map. In chunk preview mode missing chunks are left unbuilt;
   unreadable chunks are skipped with a warning. Loaded height grids are meshed and placed
@@ -154,8 +154,10 @@
   off stops new ruts or marks from being created, while existing changes
   remain for the session; turning particles off clears the current puffs.
   The Performance section provides a frame limit from
-  1 to 100 FPS, starting at 60, and a world render distance of 1–4
-  one-kilometre chunks around the player in the expandable world.
+  1 to 100 FPS, starting at 60, and a chunk view distance of 1–15
+  one-kilometre chunks in each direction around the player in the expandable
+  world. The maximum setting can load a 31 × 31 chunk area and uses
+  substantially more memory and generation time.
 - The Police category sets the wanted level from 0 to 10. Setting it above
   zero brings in officers, one per wanted level. They search near the player's
   last known position, pursue when the player enters their 30-metre forward

@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
+use crate::world_chunks::MAX_NEIGHBORHOOD_RADIUS;
+
 pub(crate) const AUTO_SAVE_INTERVAL_MIN_SECONDS: u32 = 15;
 pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
 
@@ -262,11 +264,16 @@ fn configuration_menu(
                         );
                         ui.weak("Limits the game to this frame rate.");
                         ui.add(
-                            egui::Slider::new(&mut config.render_distance, 1..=4)
-                                .text("World render distance (chunks)")
+                            egui::Slider::new(
+                                &mut config.render_distance,
+                                1..=MAX_NEIGHBORHOOD_RADIUS,
+                            )
+                                .text("Chunk view distance (chunks)")
                                 .integer(),
                         );
-                        ui.weak("Loads this many 1 km chunks around you in the expandable world.");
+                        ui.weak(
+                            "Loads this many 1 km chunks in each direction (up to 31 x 31); higher settings use more memory and take longer to load.",
+                        );
                         ui.add(
                             egui::Slider::new(&mut config.tree_view_distance_m, 50..=800)
                                 .text("Tree view distance (m)")
@@ -560,7 +567,7 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         Some(raw) => match raw
             .parse::<u32>()
             .ok()
-            .filter(|value| (1..=4).contains(value))
+            .filter(|value| (1..=MAX_NEIGHBORHOOD_RADIUS).contains(value))
         {
             Some(value) => value,
             None => {
@@ -776,7 +783,7 @@ mod tests {
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
             wanted_level: 6,
-            render_distance: 3,
+            render_distance: 15,
             tree_view_distance_m: 640,
             tree_scale_variation: false,
             tree_collisions_enabled: false,
