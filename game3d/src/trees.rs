@@ -16,7 +16,7 @@ use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood};
 use crate::world_terrain::WorldTerrainSettings;
 
 const TREE_MODEL: &str = "3D/trees/tree_new_full_lod1.glb";
-const TREE_CELL_SIZE: f64 = 48.0;
+const TREE_CELL_SIZE: f64 = 24.0;
 const TREE_SCALE_VARIATION: f32 = 0.05;
 const TREE_BRANCH_NODE: &str = "Mesh_0";
 const TREE_CULLING_CENTER_Y: f32 = 10.0;
@@ -305,7 +305,10 @@ fn tree_placements(
                 continue;
             };
             let [temperature, moisture] = world.climate(world_x, world_z, f64::from(height));
-            if hash_unit(hash, 3) as f32 >= tree_probability(temperature, moisture, height) {
+            let forest_cover = world.forest_cover(world_x, world_z);
+            if hash_unit(hash, 3) as f32
+                >= tree_probability(temperature, moisture, height, forest_cover)
+            {
                 continue;
             }
 
@@ -334,14 +337,17 @@ fn tree_placements(
     placements
 }
 
-fn tree_probability(temperature: f32, moisture: f32, height: f32) -> f32 {
+fn tree_probability(temperature: f32, moisture: f32, height: f32, forest_cover: f32) -> f32 {
     if temperature < 0.16 || moisture < 0.28 || height > 2_500.0 {
         return 0.0;
     }
     let moisture_density = ((moisture - 0.28) / 0.52).clamp(0.0, 1.0).powf(1.25);
     let warmth = ((temperature - 0.16) / 0.44).clamp(0.0, 1.0);
     let elevation = ((2_600.0 - height) / 1_000.0).clamp(0.0, 1.0);
-    (0.92 * moisture_density * warmth * elevation).clamp(0.0, 0.92)
+    let forest_factor = ((forest_cover - 0.48) / 0.24).clamp(0.0, 1.0);
+    let forest_factor = forest_factor * forest_factor * (3.0 - 2.0 * forest_factor);
+    let biome_density = 0.08 + forest_factor * 0.82;
+    (moisture_density * warmth * elevation * biome_density).clamp(0.0, 0.92)
 }
 
 fn cell_hash(seed: u32, cell: TreeCell) -> u64 {
@@ -375,11 +381,20 @@ mod tests {
 
     #[test]
     fn climate_keeps_trees_out_of_dry_cold_and_high_biomes() {
-        assert_eq!(tree_probability(0.8, 0.2, 100.0), 0.0);
-        assert_eq!(tree_probability(0.1, 0.8, 100.0), 0.0);
-        assert_eq!(tree_probability(0.8, 0.8, 2_600.0), 0.0);
-        assert!(tree_probability(0.8, 0.8, 100.0) > 0.8);
-        assert!(tree_probability(0.8, 0.4, 100.0) < tree_probability(0.8, 0.8, 100.0));
+        assert_eq!(tree_probability(0.8, 0.2, 100.0, 1.0), 0.0);
+        assert_eq!(tree_probability(0.1, 0.8, 100.0, 1.0), 0.0);
+        assert_eq!(tree_probability(0.8, 0.8, 2_600.0, 1.0), 0.0);
+        assert!(tree_probability(0.8, 0.8, 100.0, 1.0) > 0.8);
+        assert!(tree_probability(0.8, 0.4, 100.0, 1.0) < tree_probability(0.8, 0.8, 100.0, 1.0));
+    }
+
+    #[test]
+    fn forests_are_dense_while_plains_keep_scattered_trees() {
+        let plains = tree_probability(0.8, 0.8, 100.0, 0.0);
+        let forest = tree_probability(0.8, 0.8, 100.0, 1.0);
+        assert!(plains > 0.0 && plains < 0.1);
+        assert!(forest > 0.8);
+        assert!(forest > plains * 10.0);
     }
 
     #[test]
@@ -463,7 +478,11 @@ mod tests {
             300,
             true,
         );
-        assert!(!placements.is_empty());
+        assert!(
+            placements.len() >= 40,
+            "expected many nearby trees, got {}",
+            placements.len()
+        );
         assert!(placements.values().all(|tree| {
             (0.95..=1.05).contains(&tree.transform.scale.x)
                 && tree

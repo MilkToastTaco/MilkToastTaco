@@ -304,6 +304,16 @@ impl GeneratedWorld {
         [temperature as f32, moisture as f32]
     }
 
+    /// A seeded regional vegetation layer creates broad forest patches within suitable climates.
+    pub(crate) fn forest_cover(&self, x: f64, z: f64) -> f32 {
+        let wavelength = (self.biome_wavelength * 0.15).max(500.0);
+        value_noise(
+            x / wavelength + 0.19,
+            z / wavelength + 0.73,
+            self.seed.wrapping_add(1_237),
+        ) as f32
+    }
+
     fn height(&self, x: f64, z: f64) -> f64 {
         let continent = layered_noise(
             x,
@@ -738,6 +748,23 @@ mod tests {
         assert!(warm[0] > cold[0]);
         assert!((0.0..=1.0).contains(&warm[1]));
         assert!((warm[1] - nearby_biome[1]).abs() > 0.08);
+    }
+
+    #[test]
+    fn forest_cover_is_seeded_and_varies_across_regions() {
+        let world = GeneratedWorld::parse(INITIAL_DEFINITION).unwrap();
+        let same_place = world.forest_cover(1_234.0, -5_678.0);
+        assert_eq!(same_place, world.forest_cover(1_234.0, -5_678.0));
+
+        let mut cover = Vec::new();
+        for z in (-8..=8).step_by(2) {
+            for x in (-8..=8).step_by(2) {
+                cover.push(world.forest_cover(f64::from(x) * 1_000.0, f64::from(z) * 1_000.0));
+            }
+        }
+        let minimum = cover.iter().copied().fold(f32::INFINITY, f32::min);
+        let maximum = cover.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(maximum - minimum > 0.35);
     }
 
     #[test]

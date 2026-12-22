@@ -23,11 +23,11 @@ large-scale landforms. The continent, mountain, detail, biome and surface
 detail wavelengths are stored with the seed and resolution. Temperature
 varies by latitude and elevation; seeded moisture shapes nearby transitions
 between cold, forest and plains ground cover. Steep slopes and high elevations
-expose rock, with snow blending over cold high peaks. The same deterministic
-climate drives tree placement: warm, moist lowlands grow trees, while dry,
-cold and high-altitude biomes remain treeless or more sparsely covered. Player
-temperature also uses the regional climate and sampled terrain elevation, so
-higher ground is colder.
+expose rock, with snow blending over cold high peaks. Trees use a separate
+seeded regional layer to form dense forest patches in suitable warm, moist
+lowlands, with a few scattered trees across plains; dry, cold and high-altitude
+biomes remain treeless or more sparsely covered. Player temperature also uses
+the regional climate and sampled terrain elevation, so higher ground is colder.
 
 Existing version 1 and 2 definitions are upgraded when opened. Their seed
 and resolution are preserved, and version 3's defaults are used for the
@@ -62,7 +62,9 @@ camera's far plane follows the selected radius. The setting is saved in
 
 Trees in the expandable world use the `tree_new_full_lod1.glb` model and are
 placed from the world seed, so they stay in the same locations when chunks
-stream in and out. `F3 > Terrain > Tree view distance` controls the circular
+stream in and out. Forest coverage follows broad seeded regions, with possible
+tree locations about 24 m apart; plains retain a much lower tree density.
+`F3 > Terrain > Tree view distance` controls the circular
 distance around the player where tree models are kept loaded (50–800 m,
 300 m by default). Tree instances beyond it are removed and re-created when
 you return. `Vary tree sizes (±5%)` adds stable per-tree scale variation and
