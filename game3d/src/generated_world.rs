@@ -19,6 +19,7 @@ const INITIAL_DEFINITION: &str = DEFAULT_DEFINITION;
 
 #[derive(Clone, Debug)]
 pub(crate) struct GeneratedWorld {
+    generation_version: u32,
     seed: u32,
     resolution: u32,
     height_scale: f64,
@@ -26,6 +27,8 @@ pub(crate) struct GeneratedWorld {
     mountain_wavelength: f64,
     detail_wavelength: f64,
     biome_wavelength: f64,
+    surface_detail_wavelength: f64,
+    surface_detail_amplitude: f64,
 }
 
 #[derive(Clone, Debug, Default, Resource)]
@@ -126,8 +129,11 @@ impl GeneratedWorld {
                 return Err("world generation parameters are out of range".into());
             }
             let mut defaults = Self::parse(DEFAULT_DEFINITION)?;
+            defaults.generation_version = 3;
             defaults.seed = seed;
             defaults.resolution = resolution;
+            defaults.surface_detail_wavelength = 0.0;
+            defaults.surface_detail_amplitude = 0.0;
             return Ok(defaults);
         }
         if version == "2" {
@@ -155,11 +161,14 @@ impl GeneratedWorld {
                 return Err("world generation parameters are out of range".into());
             }
             let mut defaults = Self::parse(DEFAULT_DEFINITION)?;
+            defaults.generation_version = 3;
             defaults.seed = seed;
             defaults.resolution = resolution;
+            defaults.surface_detail_wavelength = 0.0;
+            defaults.surface_detail_amplitude = 0.0;
             return Ok(defaults);
         }
-        if version != "3" {
+        if !matches!(version, "3" | "4") {
             return Err("unsupported world definition or generation version".into());
         }
 
@@ -178,6 +187,18 @@ impl GeneratedWorld {
         let biome_wavelength: f64 = number("biome_wavelength")?
             .parse()
             .map_err(|_| "invalid biome_wavelength")?;
+        let (surface_detail_wavelength, surface_detail_amplitude): (f64, f64) = if version == "4" {
+            (
+                number("surface_detail_wavelength")?
+                    .parse()
+                    .map_err(|_| "invalid surface_detail_wavelength")?,
+                number("surface_detail_amplitude")?
+                    .parse()
+                    .map_err(|_| "invalid surface_detail_amplitude")?,
+            )
+        } else {
+            (0.0, 0.0)
+        };
         if !height_scale.is_finite()
             || !(500.0..=5_000.0).contains(&height_scale)
             || !continent_wavelength.is_finite()
@@ -188,10 +209,16 @@ impl GeneratedWorld {
             || !(500.0..=10_000.0).contains(&detail_wavelength)
             || !biome_wavelength.is_finite()
             || !(4_000.0..=100_000.0).contains(&biome_wavelength)
+            || (version == "4"
+                && (!surface_detail_wavelength.is_finite()
+                    || !(100.0..=2_000.0).contains(&surface_detail_wavelength)
+                    || !surface_detail_amplitude.is_finite()
+                    || !(0.0..=100.0).contains(&surface_detail_amplitude)))
         {
             return Err("world generation parameters are out of range".into());
         }
         Ok(Self {
+            generation_version: if version == "4" { 4 } else { 3 },
             seed,
             resolution,
             height_scale,
@@ -199,26 +226,49 @@ impl GeneratedWorld {
             mountain_wavelength,
             detail_wavelength,
             biome_wavelength,
+            surface_detail_wavelength,
+            surface_detail_amplitude,
         })
     }
 
     fn to_xml(&self) -> String {
-        format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<world version=\"3\" seed=\"{}\" resolution=\"{}\" height_scale=\"{}\" continent_wavelength=\"{}\" mountain_wavelength=\"{}\" detail_wavelength=\"{}\" biome_wavelength=\"{}\" />\n",
-            self.seed,
-            self.resolution,
-            self.height_scale,
-            self.continent_wavelength,
-            self.mountain_wavelength,
-            self.detail_wavelength,
-            self.biome_wavelength
-        )
+        if self.generation_version >= 4 {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<world version=\"4\" seed=\"{}\" resolution=\"{}\" height_scale=\"{}\" continent_wavelength=\"{}\" mountain_wavelength=\"{}\" detail_wavelength=\"{}\" biome_wavelength=\"{}\" surface_detail_wavelength=\"{}\" surface_detail_amplitude=\"{}\" />\n",
+                self.seed,
+                self.resolution,
+                self.height_scale,
+                self.continent_wavelength,
+                self.mountain_wavelength,
+                self.detail_wavelength,
+                self.biome_wavelength,
+                self.surface_detail_wavelength,
+                self.surface_detail_amplitude
+            )
+        } else {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<world version=\"3\" seed=\"{}\" resolution=\"{}\" height_scale=\"{}\" continent_wavelength=\"{}\" mountain_wavelength=\"{}\" detail_wavelength=\"{}\" biome_wavelength=\"{}\" />\n",
+                self.seed,
+                self.resolution,
+                self.height_scale,
+                self.continent_wavelength,
+                self.mountain_wavelength,
+                self.detail_wavelength,
+                self.biome_wavelength
+            )
+        }
     }
 
-    /// Persist a new seed while preserving this world's generation settings.
+    /// Persist a new seed and upgrade legacy worlds to the current terrain detail.
     pub(crate) fn reseed_and_save(&self, directory: &Path) -> Result<Self, String> {
         let mut regenerated = self.clone();
         regenerated.seed = fresh_seed(self.seed)?;
+        if regenerated.generation_version < 4 {
+            let current_defaults = Self::parse(DEFAULT_DEFINITION)?;
+            regenerated.generation_version = current_defaults.generation_version;
+            regenerated.surface_detail_wavelength = current_defaults.surface_detail_wavelength;
+            regenerated.surface_detail_amplitude = current_defaults.surface_detail_amplitude;
+        }
         write_atomic(&directory.join("world.xml"), &regenerated.to_xml())?;
         Ok(regenerated)
     }
@@ -307,8 +357,21 @@ impl GeneratedWorld {
         let valley_cut = valley * (18.0 + mountains * 0.075);
         let plains =
             30.0 + continent * self.height_scale * 0.08 + detail * self.height_scale * 0.02;
+        // Add subtle seeded hills without changing the existing landform envelope.
+        let surface_detail = if self.generation_version >= 4 {
+            (layered_noise(
+                x,
+                z,
+                self.surface_detail_wavelength,
+                3,
+                self.seed.wrapping_add(947),
+            ) - 0.5)
+                * self.surface_detail_amplitude
+        } else {
+            0.0
+        };
 
-        (plains + mountains - valley_cut).clamp(0.0, self.height_scale)
+        (plains + mountains - valley_cut + surface_detail).clamp(0.0, self.height_scale)
     }
 }
 
@@ -506,6 +569,72 @@ mod tests {
         );
         assert_eq!(regenerated.detail_wavelength, original.detail_wavelength);
         assert_eq!(regenerated.biome_wavelength, original.biome_wavelength);
+        assert_eq!(
+            regenerated.surface_detail_wavelength,
+            original.surface_detail_wavelength
+        );
+        assert_eq!(
+            regenerated.surface_detail_amplitude,
+            original.surface_detail_amplitude
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn new_surface_detail_adds_local_relief_without_exceeding_its_amplitude() {
+        let detailed = GeneratedWorld::parse(INITIAL_DEFINITION).unwrap();
+        let mut smooth = detailed.clone();
+        smooth.surface_detail_amplitude = 0.0;
+        let mut minimum_change = f64::INFINITY;
+        let mut maximum_change = f64::NEG_INFINITY;
+        for z in (0..=2_000).step_by(50) {
+            for x in (0..=2_000).step_by(50) {
+                let change = detailed.height(f64::from(x), f64::from(z))
+                    - smooth.height(f64::from(x), f64::from(z));
+                minimum_change = minimum_change.min(change);
+                maximum_change = maximum_change.max(change);
+            }
+        }
+
+        assert!(
+            maximum_change - minimum_change > 12.0,
+            "surface variation was too subtle: {minimum_change}..{maximum_change}"
+        );
+        assert!(minimum_change >= -detailed.surface_detail_amplitude / 2.0);
+        assert!(maximum_change <= detailed.surface_detail_amplitude / 2.0);
+    }
+
+    #[test]
+    fn legacy_worlds_keep_their_terrain_until_explicit_regeneration() {
+        let legacy_definition = INITIAL_DEFINITION
+            .replace("version=\"4\"", "version=\"3\"")
+            .replace(
+                " surface_detail_wavelength=\"420\" surface_detail_amplitude=\"36\"",
+                "",
+            );
+        let legacy = GeneratedWorld::parse(&legacy_definition).unwrap();
+        assert_eq!(legacy.generation_version, 3);
+        assert_eq!(legacy.surface_detail_amplitude, 0.0);
+        let same_version = GeneratedWorld::parse(&legacy.to_xml()).unwrap();
+        assert_eq!(
+            legacy.height(1_234.0, -5_678.0),
+            same_version.height(1_234.0, -5_678.0)
+        );
+
+        let directory = std::env::temp_dir().join(format!(
+            "mtt-world-detail-upgrade-{}-{}",
+            std::process::id(),
+            TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        let regenerated = legacy.reseed_and_save(&directory).unwrap();
+        assert_eq!(regenerated.generation_version, 4);
+        assert_eq!(regenerated.surface_detail_wavelength, 420.0);
+        assert_eq!(regenerated.surface_detail_amplitude, 36.0);
+        assert_eq!(
+            GeneratedWorld::open(&directory).unwrap().generation_version,
+            4
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -540,7 +669,7 @@ mod tests {
     #[test]
     fn rejects_unknown_generation_versions_and_invalid_values() {
         assert!(GeneratedWorld::parse(
-            &INITIAL_DEFINITION.replace("version=\"3\"", "version=\"4\"")
+            &INITIAL_DEFINITION.replace("version=\"4\"", "version=\"5\"")
         )
         .is_err());
         assert!(GeneratedWorld::parse(
@@ -551,6 +680,11 @@ mod tests {
             &INITIAL_DEFINITION
                 .replace("mountain_wavelength=\"10000\"", "mountain_wavelength=\"1\"")
         )
+        .is_err());
+        assert!(GeneratedWorld::parse(&INITIAL_DEFINITION.replace(
+            "surface_detail_amplitude=\"36\"",
+            "surface_detail_amplitude=\"101\""
+        ))
         .is_err());
     }
 
@@ -568,7 +702,7 @@ mod tests {
     }
 
     #[test]
-    fn version_three_has_regional_relief_and_climate_transitions() {
+    fn version_four_has_regional_relief_and_climate_transitions() {
         let world = GeneratedWorld::parse(INITIAL_DEFINITION).unwrap();
         let mut heights = Vec::new();
         for z in -12..=12 {

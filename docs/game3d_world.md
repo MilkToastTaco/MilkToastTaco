@@ -14,20 +14,28 @@ not renamed automatically.
 
 New worlds copy their versioned generation definition from `data/world3d.xml`
 into their own `world.xml` with a fresh seed, so each new world gets its own
-terrain. Existing worlds keep their saved seeds. Version 3 creates broad
-plains, eroded valleys and seed-shaped mountain ranges, with smaller-scale
-surface detail. Its continent, mountain, detail and biome wavelengths are
-stored with the seed and resolution. Temperature varies by latitude and elevation; seeded
-moisture shapes nearby transitions between cold, forest and plains ground
-cover. Steep slopes and high elevations expose rock, with snow blending over
-cold high peaks. The same deterministic climate drives tree placement:
-warm, moist lowlands grow trees, while dry, cold and high-altitude biomes
-remain treeless or more sparsely covered. Player temperature also uses the
-regional climate and sampled terrain elevation, so higher ground is colder.
+terrain. Existing worlds keep their saved seeds. Version 4 creates broad
+plains, eroded valleys and seed-shaped mountain ranges, with an additional
+deterministic layer of small hills and surface variation across both lowlands
+and mountain slopes. Its 420 m base wavelength is layered with smaller
+features, adding up to 36 m of peak-to-peak relief without replacing the
+large-scale landforms. The continent, mountain, detail, biome and surface
+detail wavelengths are stored with the seed and resolution. Temperature
+varies by latitude and elevation; seeded moisture shapes nearby transitions
+between cold, forest and plains ground cover. Steep slopes and high elevations
+expose rock, with snow blending over cold high peaks. The same deterministic
+climate drives tree placement: warm, moist lowlands grow trees, while dry,
+cold and high-altitude biomes remain treeless or more sparsely covered. Player
+temperature also uses the regional climate and sampled terrain elevation, so
+higher ground is colder.
 
 Existing version 1 and 2 definitions are upgraded when opened. Their seed
 and resolution are preserved, and version 3's defaults are used for the
-rebalanced landforms and biome scale; stored terrain chunks still take
+rebalanced landforms and biome scale; they keep the same generated shape until
+the world is regenerated. Version 3 worlds also retain their terrain as-is.
+After confirmation, **Regenerate world** clears saved terrain and objects,
+chooses a new seed, and upgrades an older generation definition to version 4.
+Player and career saves are kept. Stored terrain chunks otherwise take
 precedence and are never replaced by generated terrain. Future algorithm
 changes need a new version and an explicit migration policy. Unsupported or
 invalid definitions produce an error instead of silently generating a
@@ -67,9 +75,10 @@ configuration.
 
 The Terrain page also lets players regenerate the expandable world. After
 confirmation, the game chooses a new seed, removes saved terrain and objects
-for that world, and rebuilds the nearby terrain. Player and career saves are
-kept. A success notification appears once the replacement terrain is ready;
-world load failures and reset errors are shown as notifications too.
+for that world, and rebuilds the nearby terrain using the current generation
+version. Player and career saves are kept. A success notification appears
+once the replacement terrain is ready; world load failures and reset errors
+are shown as notifications too.
 
 The cubic `ChunkCoord3` address uses 1 km along X, Y and Z with floor
 semantics, but current terrain storage and streaming are still horizontal

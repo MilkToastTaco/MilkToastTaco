@@ -1,2 +1,2 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<world version="3" seed="1337" resolution="64" height_scale="1800" continent_wavelength="80000" mountain_wavelength="10000" detail_wavelength="1800" biome_wavelength="12000" />
+<world version="4" seed="1337" resolution="64" height_scale="1800" continent_wavelength="80000" mountain_wavelength="10000" detail_wavelength="1800" biome_wavelength="12000" surface_detail_wavelength="420" surface_detail_amplitude="36" />
