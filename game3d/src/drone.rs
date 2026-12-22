@@ -587,4 +587,67 @@ mod tests {
             ])
         );
     }
+
+    #[test]
+    fn world_save_restores_a_drone_at_its_saved_ground_position_and_heading() {
+        let catalog = crate::inventory::parse_item_catalog(
+            r#"<items>
+                <item><item_name>Drone</item_name><item_id>9013</item_id><weight>1</weight>
+                    <placement_model>3D/misc/mtt_drone_generic_1.glb</placement_model></item>
+            </items>"#,
+        );
+        let mut inventory = crate::inventory::PlayerInventory::default();
+        inventory.add(&catalog, GENERIC_DRONE_ITEM_ID, 1).unwrap();
+        assert!(inventory.move_to_active(GENERIC_DRONE_ITEM_ID, 0));
+        inventory
+            .place_from_active(0, GENERIC_DRONE_ITEM_ID)
+            .unwrap();
+
+        let mut source = World::new();
+        source.insert_resource(catalog.clone());
+        source.insert_resource(crate::inventory::NearbyInventory::default());
+        let owner = source.spawn((Player, inventory)).id();
+        source.spawn((
+            Transform::from_xyz(12.0, 30.0, -4.0),
+            PlacedToolProp {
+                item_id: GENERIC_DRONE_ITEM_ID,
+                owner,
+                rotation_degrees: 0.0,
+                head_angle_degrees: 0.0,
+            },
+            Drone {
+                velocity: Vec3::ZERO,
+                yaw: 0.7,
+                ground_position: Vec3::new(12.0, 8.0, -4.0),
+            },
+        ));
+        let saved = crate::inventory::save_state(&source).unwrap();
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::world_serialization::WorldSerializationPlugin,
+        ));
+        app.world_mut().insert_resource(catalog);
+        app.world_mut()
+            .insert_resource(crate::inventory::NearbyInventory::default());
+        app.world_mut().spawn(Player);
+        crate::inventory::load_state(app.world_mut(), &saved).unwrap();
+        app.add_systems(Update, initialize_placed_drones);
+        app.update();
+
+        let (position, yaw, ground_position) = app
+            .world()
+            .iter_entities()
+            .find_map(|entity| {
+                let position = entity.get::<Transform>()?.translation;
+                let drone = entity.get::<Drone>()?;
+                Some((position, drone.yaw, drone.ground_position))
+            })
+            .expect("restored drone");
+        assert_eq!(position, Vec3::new(12.0, 8.0, -4.0));
+        assert!((yaw - 0.7).abs() < 1e-5);
+        assert_eq!(ground_position, Vec3::new(12.0, 8.0, -4.0));
+    }
 }

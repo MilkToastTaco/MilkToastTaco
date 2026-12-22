@@ -98,7 +98,8 @@ Wire Cable and the Wire Remover are described in the
 
 While deployed, the tool appears in **I** Inventory as **Currently Placed**;
 it cannot be moved, dropped or used until picked up. The placed model itself
-is not saved between sessions, so loading a save returns the tool to general
+is restored with its position, rotation and adjustment when its world is
+loaded. Older saves without placement records return the tool to general
 inventory.
 
 ## Using the Survey Prism Pole
@@ -118,8 +119,9 @@ inventory.
 5. From the same nearby radial menu, choose **Pick Up Survey Prism Pole** to
    return it to general inventory.
 
-The pole's prism target is tracked by the Total Station controller. Like other
-placed tools, the pole returns to inventory after loading a save.
+The pole's prism target is tracked by the Total Station controller. Its placed
+position and height are restored with the world; older saves without placement
+records return the pole to inventory.
 
 ## Using Surveyor Pegs
 

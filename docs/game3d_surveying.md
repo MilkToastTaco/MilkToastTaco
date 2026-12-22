@@ -27,8 +27,9 @@ Radial Menu to reopen the controller and turn the laser off.
 ## Limitations
 
 Only placed poles within 500 metres appear. Adjusting a pole's height moves its
-prism target with it. Deployed tools are not saved, so they return to inventory
-when a save is loaded.
+prism target with it. World saves restore deployed surveying tools, including
+their positions, station angles and prism-pole height. Older saves without
+placed-object records return the tools to inventory.
 
 ## Surveyor Pegs
 

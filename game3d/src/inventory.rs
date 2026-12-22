@@ -1009,6 +1009,10 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
         .iter_entities()
         .find_map(|entity| entity.get::<crate::player::Player>().map(|_| entity.id()))
         .ok_or_else(|| "player is not spawned".to_string())?;
+    // World state loads in PostStartup, before the Update inventory initializer runs.
+    if world.get::<PlayerInventory>(player).is_none() {
+        world.entity_mut(player).insert(PlayerInventory::default());
+    }
     let catalog = world
         .get_resource::<ItemCatalog>()
         .cloned()
@@ -3473,8 +3477,10 @@ mod tests {
         let mut inventory = PlayerInventory::default();
         inventory.add(&catalog, 9003, 1).unwrap();
         inventory.add(&catalog, 9007, 1).unwrap();
+        inventory.add(&catalog, 1, 2).unwrap();
         assert!(inventory.move_to_active(9003, 0));
         assert!(inventory.move_to_active(9007, 1));
+        assert!(inventory.move_to_active(1, 2));
         inventory.place_from_active(0, 9003).unwrap();
         inventory.place_from_active(1, 9007).unwrap();
         let player = source_world.spawn((crate::player::Player, inventory)).id();
@@ -3512,10 +3518,7 @@ mod tests {
         restored_app
             .world_mut()
             .insert_resource(NearbyInventory::default());
-        let restored_player = restored_app
-            .world_mut()
-            .spawn((crate::player::Player, PlayerInventory::default()))
-            .id();
+        let restored_player = restored_app.world_mut().spawn(crate::player::Player).id();
         load_state(restored_app.world_mut(), &saved).unwrap();
 
         let (position, rotation, heading, contents) = restored_app
@@ -3569,6 +3572,21 @@ mod tests {
                 .placed_items()
                 .collect::<Vec<_>>(),
             vec![(9003, 1), (9007, 1)]
+        );
+        let restored_inventory = restored_app
+            .world()
+            .get::<PlayerInventory>(restored_player)
+            .unwrap();
+        assert_eq!(
+            restored_inventory.general_items().collect::<Vec<_>>(),
+            vec![(1, 1)]
+        );
+        assert_eq!(
+            restored_inventory.active_slots()[2],
+            Some(ActiveItemStack {
+                item_id: 1,
+                quantity: 1,
+            })
         );
     }
 

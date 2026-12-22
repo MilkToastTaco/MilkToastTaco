@@ -91,7 +91,9 @@ Open `F3 > World` to save immediately or choose **Return to Launcher** to
 close Game3D and return to the Launcher, which remains open behind it. Game
 progress is automatically saved once per minute and when the game closes;
 the same file stores player, inventory, vehicles, career, and other registered
-game state alongside the world's terrain chunks and placed objects. The
+game state alongside the world's terrain chunks and placed objects. Inventory,
+storage-container contents, deployed tool positions and adjustments, and
+grounded drone locations are restored when the world is loaded. The
 Launcher picker lists worlds for the active profile and lets players create
 more. Choose **Delete** beside a world and confirm to permanently remove its
 folder and saved progress. Older standalone Game3D `.sav` files are left

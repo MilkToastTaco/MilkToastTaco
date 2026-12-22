@@ -27,10 +27,11 @@ while dragging.
 The inventory window can be resized, and long item lists scroll inside each
 panel instead of forcing the window to fill the screen.
 
-Your inventory, active slots, nearby stash and placed Storage Containers are
-included in Game3D named saves. Container locations and contents are restored
-when loading; older placed tools still return to general inventory. Older
-saves that contain only player inventory still load. Open Configuration with
+Your inventory, active slots, nearby stash and placed objects are included in
+the world's saves. Loading restores their positions and rotations, storage
+container contents, and adjustments such as the Total Station's angle. A drone
+returns to its saved ground position. Older saves without placed-object records
+return those tools to general inventory. Open Configuration with
 `F3`, choose **Save Games**, and save or load a game. Placed tools appear in
 inventory as **Currently Placed** and cannot be moved, dropped or used until
 picked up.
