@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
+use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
@@ -26,6 +27,10 @@ const NODE_SNAP_DISTANCE_METERS: f32 = 0.6;
 const WIRE_PICK_DISTANCE_METERS: f32 = 0.35;
 const TERRAIN_CLEARANCE_METERS: f32 = 0.08;
 const MAX_TERRAIN_SAMPLES: usize = 512;
+const CABLE_RADIUS_METERS: f32 = 0.025;
+const CABLE_GROUND_GAP_METERS: f32 = 0.01;
+const CABLE_SAMPLE_SPACING_METERS: f32 = 0.2;
+const CABLE_RADIAL_SEGMENTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum WireColor {
@@ -81,6 +86,14 @@ struct WireSegment {
     start: u64,
     end: u64,
     color: WireColor,
+}
+
+/// Keeps the mesh assets associated with the route section they render.
+#[derive(Component)]
+struct WireMeshVisual {
+    segment_id: u64,
+    mesh: Handle<Mesh>,
+    material: Handle<StandardMaterial>,
 }
 
 /// Stores the world points and independently removable connections between them.
@@ -373,7 +386,13 @@ impl Plugin for WirePlugin {
             .init_resource::<WireNetwork>()
             .add_systems(
                 Update,
-                (handle_wire_actions, update_wire_mode, draw_wires).chain(),
+                (
+                    handle_wire_actions,
+                    update_wire_mode,
+                    sync_wire_meshes,
+                    draw_wire_previews,
+                )
+                    .chain(),
             )
             .add_systems(EguiPrimaryContextPass, wire_mode_controls);
     }
@@ -661,8 +680,182 @@ fn finish_wire_mode(
     state.clear_placement();
 }
 
-/// Draw saved and in-progress wire as short terrain-sampled sections.
-fn draw_wires(
+/// Update persisted tube meshes only when the route or sampled terrain changes.
+#[allow(clippy::too_many_arguments)]
+fn sync_wire_meshes(
+    mut commands: Commands,
+    network: Res<WireNetwork>,
+    heights: Option<Res<TerrainHeights>>,
+    chunks: Option<Res<WorldChunkNeighborhood>>,
+    settings: Option<Res<WorldTerrainSettings>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    visuals: Query<(Entity, &WireMeshVisual)>,
+) {
+    let terrain_changed = heights.as_ref().is_some_and(Res::is_changed)
+        || chunks.as_ref().is_some_and(Res::is_changed)
+        || settings.as_ref().is_some_and(Res::is_changed);
+    if !network.is_changed() && !terrain_changed {
+        return;
+    }
+
+    let mut existing = BTreeMap::new();
+    for (entity, visual) in &visuals {
+        existing.insert(visual.segment_id, (entity, visual));
+    }
+
+    for (id, segment) in &network.segments {
+        let (Some(start), Some(end)) = (network.point(segment.start), network.point(segment.end))
+        else {
+            continue;
+        };
+        let mesh = cable_mesh(
+            start,
+            end,
+            heights.as_deref(),
+            chunks.as_deref(),
+            settings.as_deref(),
+        );
+        if let Some((_, visual)) = existing.remove(id) {
+            if let Some(mut asset) = meshes.get_mut(&visual.mesh) {
+                *asset = mesh;
+            } else {
+                crate::logging::warning(
+                    "wires",
+                    &format!("Cable mesh for section {id} is no longer available"),
+                );
+            }
+            if let Some(mut material) = materials.get_mut(&visual.material) {
+                material.base_color = segment.color.render();
+            } else {
+                crate::logging::warning(
+                    "wires",
+                    &format!("Cable material for section {id} is no longer available"),
+                );
+            }
+        } else {
+            let material = materials.add(StandardMaterial {
+                base_color: segment.color.render(),
+                perceptual_roughness: 0.62,
+                metallic: 0.08,
+                ..default()
+            });
+            let mesh = meshes.add(mesh);
+            commands.spawn((
+                Name::new(format!("Wire cable {id}")),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                WireMeshVisual {
+                    segment_id: *id,
+                    mesh,
+                    material,
+                },
+            ));
+        }
+    }
+
+    for (_, (entity, visual)) in existing {
+        commands.entity(entity).despawn();
+        meshes.remove(visual.mesh.id());
+        materials.remove(visual.material.id());
+    }
+}
+
+/// Build a round, terrain-conforming cable mesh with a small ground clearance.
+fn cable_mesh(
+    start: Vec3,
+    end: Vec3,
+    heights: Option<&TerrainHeights>,
+    chunks: Option<&WorldChunkNeighborhood>,
+    settings: Option<&WorldTerrainSettings>,
+) -> Mesh {
+    let horizontal_length = Vec2::new(end.x - start.x, end.z - start.z).length();
+    let sample_count = (horizontal_length / CABLE_SAMPLE_SPACING_METERS)
+        .ceil()
+        .max(1.0) as usize;
+    let sample_count = sample_count.min(MAX_TERRAIN_SAMPLES);
+    let mut centers = Vec::with_capacity(sample_count + 1);
+    for sample in 0..=sample_count {
+        let fraction = sample as f32 / sample_count as f32;
+        let route_point = start.lerp(end, fraction);
+        let ground = heights
+            .and_then(|heights| {
+                crate::tool_placement::terrain_height(
+                    heights,
+                    chunks,
+                    settings,
+                    route_point.x,
+                    route_point.z,
+                )
+            })
+            .filter(|height| height.is_finite())
+            .unwrap_or(route_point.y);
+        centers.push(Vec3::new(
+            route_point.x,
+            ground + CABLE_RADIUS_METERS + CABLE_GROUND_GAP_METERS,
+            route_point.z,
+        ));
+    }
+
+    let mut positions = Vec::with_capacity(centers.len() * CABLE_RADIAL_SEGMENTS);
+    let mut normals = Vec::with_capacity(positions.capacity());
+    let mut uvs = Vec::with_capacity(positions.capacity());
+    for (index, center) in centers.iter().enumerate() {
+        let previous = centers[index.saturating_sub(1)];
+        let next = centers[(index + 1).min(centers.len() - 1)];
+        let tangent = (next - previous).normalize_or_zero();
+        let tangent = if tangent.length_squared() > f32::EPSILON {
+            tangent
+        } else {
+            Vec3::X
+        };
+        let reference = if tangent.dot(Vec3::Y).abs() > 0.95 {
+            Vec3::X
+        } else {
+            Vec3::Y
+        };
+        let axis_a = tangent.cross(reference).normalize_or_zero();
+        let axis_b = tangent.cross(axis_a).normalize_or_zero();
+
+        for radial in 0..CABLE_RADIAL_SEGMENTS {
+            let angle = std::f32::consts::TAU * radial as f32 / CABLE_RADIAL_SEGMENTS as f32;
+            let normal = axis_a * angle.cos() + axis_b * angle.sin();
+            positions.push((*center + normal * CABLE_RADIUS_METERS).to_array());
+            normals.push(normal.to_array());
+            uvs.push([
+                radial as f32 / CABLE_RADIAL_SEGMENTS as f32,
+                index as f32 / sample_count as f32,
+            ]);
+        }
+    }
+
+    let mut indices = Vec::with_capacity(sample_count * CABLE_RADIAL_SEGMENTS * 6);
+    for ring in 0..sample_count {
+        let current = (ring * CABLE_RADIAL_SEGMENTS) as u32;
+        let next = current + CABLE_RADIAL_SEGMENTS as u32;
+        for radial in 0..CABLE_RADIAL_SEGMENTS {
+            let around = (radial + 1) % CABLE_RADIAL_SEGMENTS;
+            let a = current + radial as u32;
+            let b = current + around as u32;
+            let c = next + around as u32;
+            let d = next + radial as u32;
+            indices.extend_from_slice(&[a, b, d, b, c, d]);
+        }
+    }
+
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::default(),
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Draw the active route and hover feedback; completed cables use tube meshes.
+fn draw_wire_previews(
     mut gizmos: Gizmos,
     network: Res<WireNetwork>,
     state: Res<WireModeState>,
@@ -670,38 +863,22 @@ fn draw_wires(
     chunks: Option<Res<WorldChunkNeighborhood>>,
     settings: Option<Res<WorldTerrainSettings>>,
 ) {
-    for (id, segment) in &network.segments {
-        let (Some(start), Some(end)) = (network.point(segment.start), network.point(segment.end))
-        else {
-            continue;
-        };
-        let color = if state.target_segment == Some(*id) {
-            Color::srgb(1.0, 0.95, 0.1)
-        } else {
-            segment.color.render()
-        };
-        draw_ground_following_line(
-            &mut gizmos,
-            start,
-            end,
-            color,
-            heights.as_deref(),
-            chunks.as_deref(),
-            settings.as_deref(),
-        );
-    }
-
-    for position in network.points.values() {
-        draw_wire_point(
-            &mut gizmos,
-            ground_position(
-                *position,
+    if let Some(segment) = state
+        .target_segment
+        .and_then(|id| network.segments.get(&id))
+    {
+        if let (Some(start), Some(end)) = (network.point(segment.start), network.point(segment.end))
+        {
+            draw_ground_following_line(
+                &mut gizmos,
+                start,
+                end,
+                Color::srgb(1.0, 0.95, 0.1),
                 heights.as_deref(),
                 chunks.as_deref(),
                 settings.as_deref(),
-            ),
-            Color::srgb(0.3, 0.9, 0.35),
-        );
+            );
+        }
     }
 
     if !state.active {
@@ -874,6 +1051,7 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
 mod tests {
     use super::*;
     use crate::inventory::parse_item_catalog;
+    use crate::maps::{HeightGrid, HeightsKind};
 
     fn cable_catalog() -> crate::inventory::ItemCatalog {
         parse_item_catalog(
@@ -908,6 +1086,47 @@ mod tests {
         assert!(network.remove_segment(removed));
         assert_eq!(network.segments.len(), 1);
         assert_eq!(network.points.len(), 3);
+    }
+
+    #[test]
+    fn cable_mesh_is_a_round_tube_that_tracks_sloped_terrain() {
+        let heights = TerrainHeights {
+            kind: HeightsKind::Grid(HeightGrid {
+                origin: Vec2::ZERO,
+                cell: 1.0,
+                nx: 2,
+                ny: 2,
+                heights: vec![0.0, 1.0, 0.0, 1.0],
+            }),
+        };
+        let mesh = cable_mesh(
+            Vec3::new(0.0, 20.0, 0.0),
+            Vec3::new(1.0, -20.0, 0.0),
+            Some(&heights),
+            None,
+            None,
+        );
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        assert_eq!(positions.len(), 6 * CABLE_RADIAL_SEGMENTS);
+
+        for (ring, vertices) in positions.chunks_exact(CABLE_RADIAL_SEGMENTS).enumerate() {
+            let center_x = ring as f32 / 5.0;
+            let center_y =
+                vertices.iter().map(|vertex| vertex[1]).sum::<f32>() / CABLE_RADIAL_SEGMENTS as f32;
+            assert!(
+                (center_y - center_x - CABLE_RADIUS_METERS - CABLE_GROUND_GAP_METERS).abs() < 0.001
+            );
+            for vertex in vertices {
+                let radial_distance =
+                    Vec3::from_array(*vertex).distance(Vec3::new(center_x, center_y, 0.0));
+                assert!((radial_distance - CABLE_RADIUS_METERS).abs() < 0.001);
+            }
+        }
+        assert!(matches!(mesh.indices(), Some(Indices::U32(_))));
     }
 
     #[test]
