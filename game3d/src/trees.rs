@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use avian3d::prelude::{Collider, RigidBody};
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::camera::visibility::VisibilitySystems;
+use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
@@ -21,6 +22,8 @@ const TREE_SCALE_VARIATION: f32 = 0.05;
 const TREE_BRANCH_NODE: &str = "Mesh_0";
 const TREE_CULLING_CENTER_Y: f32 = 10.0;
 const TREE_CULLING_RADIUS: f32 = 12.0;
+const BUSH_MODEL: &str = "3D/trees/bush_new_1.glb";
+const BUSH_CELL_SIZE: f64 = 14.0;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct TreeCell {
@@ -37,6 +40,9 @@ struct TreePlacement {
 struct ProceduralTree;
 
 #[derive(Component)]
+struct ProceduralBush;
+
+#[derive(Component)]
 struct TreeBranchCollider;
 
 #[derive(Resource, Default)]
@@ -50,9 +56,41 @@ struct TreePopulation {
 }
 
 #[derive(Resource, Default)]
+struct BushPopulation {
+    entities: BTreeMap<TreeCell, Entity>,
+    last_player_position: Option<Vec2>,
+    last_loaded_chunks: Vec<ChunkCoord>,
+    last_view_distance_m: Option<u32>,
+    last_seed: Option<u32>,
+}
+
+#[derive(Resource, Default)]
 struct TreeBranchColliderCache {
     mesh: Option<AssetId<Mesh>>,
     collider: Option<Collider>,
+}
+
+type OtherEntityTransforms<'w, 's> = Query<
+    'w,
+    's,
+    &'static Transform,
+    (
+        Without<Player>,
+        Without<ProceduralTree>,
+        Without<ProceduralBush>,
+    ),
+>;
+
+#[derive(SystemParam)]
+struct VegetationUpdateContext<'w, 's> {
+    settings: Res<'w, WorldTerrainSettings>,
+    active_world: Res<'w, ActiveGeneratedWorld>,
+    neighborhood: Option<Res<'w, WorldChunkNeighborhood>>,
+    configuration: Res<'w, GameConfiguration>,
+    driving: Res<'w, Driving>,
+    players: Query<'w, 's, &'static Transform, With<Player>>,
+    transforms: OtherEntityTransforms<'w, 's>,
+    asset_server: Res<'w, AssetServer>,
 }
 
 pub(crate) struct ProceduralTreesPlugin;
@@ -65,14 +103,19 @@ impl Plugin for ProceduralTreesPlugin {
             .is_some_and(|settings| settings.enabled && settings.procedural);
         if enabled {
             app.init_resource::<TreePopulation>()
+                .init_resource::<BushPopulation>()
                 .init_resource::<TreeBranchColliderCache>()
                 .add_systems(
                     Update,
-                    (update_procedural_trees, update_tree_branch_collisions),
+                    (
+                        update_procedural_trees,
+                        update_procedural_bushes,
+                        update_tree_branch_collisions,
+                    ),
                 )
                 .add_systems(
                     PostUpdate,
-                    update_tree_culling
+                    (update_tree_culling, update_bush_visibility)
                         .after(VisibilitySystems::UpdateFrusta)
                         .before(VisibilitySystems::VisibilityPropagate),
                 );
@@ -84,27 +127,21 @@ impl Plugin for ProceduralTreesPlugin {
 /// across streaming updates because each placement is keyed by world cells.
 fn update_procedural_trees(
     mut commands: Commands,
-    settings: Res<WorldTerrainSettings>,
-    active_world: Res<ActiveGeneratedWorld>,
-    neighborhood: Option<Res<WorldChunkNeighborhood>>,
-    configuration: Res<GameConfiguration>,
-    driving: Res<Driving>,
-    players: Query<&Transform, With<Player>>,
-    transforms: Query<&Transform, (Without<Player>, Without<ProceduralTree>)>,
-    asset_server: Res<AssetServer>,
+    context: VegetationUpdateContext,
     mut population: ResMut<TreePopulation>,
     mut tree_transforms: Query<&mut Transform, (With<ProceduralTree>, Without<Player>)>,
 ) {
-    let Some(world) = active_world.0.as_ref() else {
+    let Some(world) = context.active_world.0.as_ref() else {
         return;
     };
-    let Some(neighborhood) = neighborhood else {
+    let Some(neighborhood) = context.neighborhood.as_deref() else {
         return;
     };
-    let position = driving
+    let position = context
+        .driving
         .vehicle
-        .and_then(|entity| transforms.get(entity).ok())
-        .or_else(|| players.iter().next());
+        .and_then(|entity| context.transforms.get(entity).ok())
+        .or_else(|| context.players.iter().next());
     let Some(position) = position else {
         return;
     };
@@ -114,8 +151,8 @@ fn update_procedural_trees(
         .last_player_position
         .is_none_or(|last| player_position.distance_squared(last) >= 100.0)
         || population.last_loaded_chunks != loaded_chunks
-        || population.last_view_distance_m != Some(configuration.tree_view_distance_m)
-        || population.last_scale_variation != Some(configuration.tree_scale_variation)
+        || population.last_view_distance_m != Some(context.configuration.tree_view_distance_m)
+        || population.last_scale_variation != Some(context.configuration.tree_scale_variation)
         || population.last_seed != Some(world.seed());
     if !refresh {
         return;
@@ -123,11 +160,11 @@ fn update_procedural_trees(
 
     let desired = tree_placements(
         world,
-        &neighborhood,
-        settings.center,
+        neighborhood,
+        context.settings.center,
         player_position,
-        configuration.tree_view_distance_m,
-        configuration.tree_scale_variation,
+        context.configuration.tree_view_distance_m,
+        context.configuration.tree_scale_variation,
     );
     population.entities.retain(|cell, entity| {
         if desired.contains_key(cell) {
@@ -137,7 +174,9 @@ fn update_procedural_trees(
             false
         }
     });
-    let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(TREE_MODEL));
+    let scene = context
+        .asset_server
+        .load(GltfAssetLabel::Scene(0).from_asset(TREE_MODEL));
     for (cell, placement) in desired {
         if let Some(entity) = population.entities.get(&cell).copied() {
             if let Ok(mut transform) = tree_transforms.get_mut(entity) {
@@ -157,9 +196,98 @@ fn update_procedural_trees(
     }
     population.last_player_position = Some(player_position);
     population.last_loaded_chunks = loaded_chunks;
-    population.last_view_distance_m = Some(configuration.tree_view_distance_m);
-    population.last_scale_variation = Some(configuration.tree_scale_variation);
+    population.last_view_distance_m = Some(context.configuration.tree_view_distance_m);
+    population.last_scale_variation = Some(context.configuration.tree_scale_variation);
     population.last_seed = Some(world.seed());
+}
+
+/// Stream deterministic bushes with the tree distance while retaining them
+/// when their render toggle is off.
+fn update_procedural_bushes(
+    mut commands: Commands,
+    context: VegetationUpdateContext,
+    mut population: ResMut<BushPopulation>,
+    mut bush_transforms: Query<&mut Transform, (With<ProceduralBush>, Without<Player>)>,
+) {
+    let Some(world) = context.active_world.0.as_ref() else {
+        return;
+    };
+    let Some(neighborhood) = context.neighborhood.as_deref() else {
+        return;
+    };
+    let position = context
+        .driving
+        .vehicle
+        .and_then(|entity| context.transforms.get(entity).ok())
+        .or_else(|| context.players.iter().next());
+    let Some(position) = position else {
+        return;
+    };
+    let player_position = Vec2::new(position.translation.x, position.translation.z);
+    let loaded_chunks: Vec<_> = neighborhood.chunks.keys().copied().collect();
+    let refresh = population
+        .last_player_position
+        .is_none_or(|last| player_position.distance_squared(last) >= 100.0)
+        || population.last_loaded_chunks != loaded_chunks
+        || population.last_view_distance_m != Some(context.configuration.tree_view_distance_m)
+        || population.last_seed != Some(world.seed());
+    if !refresh {
+        return;
+    }
+
+    let desired = bush_placements(
+        world,
+        neighborhood,
+        context.settings.center,
+        player_position,
+        context.configuration.tree_view_distance_m,
+    );
+    population.entities.retain(|cell, entity| {
+        if desired.contains_key(cell) {
+            true
+        } else {
+            commands.entity(*entity).despawn();
+            false
+        }
+    });
+    let scene = context
+        .asset_server
+        .load(GltfAssetLabel::Scene(0).from_asset(BUSH_MODEL));
+    for (cell, placement) in desired {
+        if let Some(entity) = population.entities.get(&cell).copied() {
+            if let Ok(mut transform) = bush_transforms.get_mut(entity) {
+                *transform = placement.transform;
+                continue;
+            }
+        }
+        let entity = commands
+            .spawn((
+                ProceduralBush,
+                WorldAssetRoot(scene.clone()),
+                placement.transform,
+                Visibility::Visible,
+            ))
+            .id();
+        population.entities.insert(cell, entity);
+    }
+    population.last_player_position = Some(player_position);
+    population.last_loaded_chunks = loaded_chunks;
+    population.last_view_distance_m = Some(context.configuration.tree_view_distance_m);
+    population.last_seed = Some(world.seed());
+}
+
+/// Keep generated bush entities in place and only change whether they render.
+fn update_bush_visibility(
+    configuration: Res<GameConfiguration>,
+    mut bushes: Query<&mut Visibility, With<ProceduralBush>>,
+) {
+    for mut visibility in &mut bushes {
+        *visibility = if configuration.bushes_enabled {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
 }
 
 /// Attach the cached branch collider beneath each tree's static body.
@@ -337,6 +465,80 @@ fn tree_placements(
     placements
 }
 
+fn bush_placements(
+    world: &GeneratedWorld,
+    neighborhood: &WorldChunkNeighborhood,
+    world_center: ChunkCoord,
+    player_position: Vec2,
+    view_distance_m: u32,
+) -> BTreeMap<TreeCell, TreePlacement> {
+    let (origin_x, origin_z) = world_center.world_origin_metres();
+    let center_x = origin_x + 500.0;
+    let center_z = origin_z + 500.0;
+    let player_x = center_x + f64::from(player_position.x);
+    let player_z = center_z + f64::from(player_position.y);
+    let radius = f64::from(view_distance_m.clamp(50, 800));
+    let min_x = ((player_x - radius) / BUSH_CELL_SIZE).floor() as i64 - 1;
+    let max_x = ((player_x + radius) / BUSH_CELL_SIZE).ceil() as i64 + 1;
+    let min_z = ((player_z - radius) / BUSH_CELL_SIZE).floor() as i64 - 1;
+    let max_z = ((player_z + radius) / BUSH_CELL_SIZE).ceil() as i64 + 1;
+    let radius_squared = radius * radius;
+    let mut placements = BTreeMap::new();
+
+    for cell_z in min_z..=max_z {
+        for cell_x in min_x..=max_x {
+            let cell = TreeCell {
+                x: cell_x,
+                z: cell_z,
+            };
+            let hash = cell_hash(world.seed() ^ 0xb057_5eed, cell);
+            let world_x = (cell_x as f64 + 0.15 + hash_unit(hash, 1) * 0.7) * BUSH_CELL_SIZE;
+            let world_z = (cell_z as f64 + 0.15 + hash_unit(hash, 2) * 0.7) * BUSH_CELL_SIZE;
+            let dx = world_x - player_x;
+            let dz = world_z - player_z;
+            if dx * dx + dz * dz > radius_squared {
+                continue;
+            }
+            let Ok(chunk_coord) = ChunkCoord::from_world_position(world_x, world_z) else {
+                continue;
+            };
+            let Some(chunk) = neighborhood.chunks.get(&chunk_coord) else {
+                continue;
+            };
+            let Ok((local_x, local_z)) = ChunkCoord::local_position(world_x, world_z) else {
+                continue;
+            };
+            let Ok(height) = chunk.sample_height(local_x, local_z) else {
+                continue;
+            };
+            let [temperature, moisture] = world.climate(world_x, world_z, f64::from(height));
+            let forest_cover = world.forest_cover(world_x, world_z);
+            if hash_unit(hash, 3) as f32
+                >= bush_probability(temperature, moisture, height, forest_cover)
+            {
+                continue;
+            }
+
+            let yaw = hash_unit(hash, 4) as f32 * std::f32::consts::TAU;
+            placements.insert(
+                cell,
+                TreePlacement {
+                    transform: Transform {
+                        translation: Vec3::new(
+                            (world_x - center_x) as f32,
+                            height,
+                            (world_z - center_z) as f32,
+                        ),
+                        rotation: Quat::from_rotation_y(yaw),
+                        scale: Vec3::ONE,
+                    },
+                },
+            );
+        }
+    }
+    placements
+}
+
 fn tree_probability(temperature: f32, moisture: f32, height: f32, forest_cover: f32) -> f32 {
     if temperature < 0.16 || moisture < 0.28 || height > 2_500.0 {
         return 0.0;
@@ -348,6 +550,19 @@ fn tree_probability(temperature: f32, moisture: f32, height: f32, forest_cover: 
     let forest_factor = forest_factor * forest_factor * (3.0 - 2.0 * forest_factor);
     let biome_density = 0.08 + forest_factor * 0.82;
     (moisture_density * warmth * elevation * biome_density).clamp(0.0, 0.92)
+}
+
+fn bush_probability(temperature: f32, moisture: f32, height: f32, forest_cover: f32) -> f32 {
+    if temperature < 0.1 || moisture < 0.25 || height > 2_700.0 {
+        return 0.0;
+    }
+    let moisture_density = ((moisture - 0.25) / 0.55).clamp(0.0, 1.0);
+    let warmth = ((temperature - 0.1) / 0.5).clamp(0.0, 1.0);
+    let elevation = ((2_800.0 - height) / 1_500.0).clamp(0.0, 1.0);
+    let forest_factor = ((forest_cover - 0.42) / 0.3).clamp(0.0, 1.0);
+    let forest_factor = forest_factor * forest_factor * (3.0 - 2.0 * forest_factor);
+    let biome_density = 0.015 + forest_factor * 0.75;
+    (moisture_density * warmth * elevation * biome_density).clamp(0.0, 0.82)
 }
 
 fn cell_hash(seed: u32, cell: TreeCell) -> u64 {
@@ -395,6 +610,18 @@ mod tests {
         assert!(plains > 0.0 && plains < 0.1);
         assert!(forest > 0.8);
         assert!(forest > plains * 10.0);
+    }
+
+    #[test]
+    fn bushes_are_sparse_on_plains_and_dense_in_forests() {
+        assert_eq!(bush_probability(0.8, 0.2, 100.0, 1.0), 0.0);
+        assert_eq!(bush_probability(0.1, 0.8, 100.0, 1.0), 0.0);
+        assert_eq!(bush_probability(0.8, 0.8, 2_800.0, 1.0), 0.0);
+        let plains = bush_probability(0.8, 0.8, 100.0, 0.0);
+        let forest = bush_probability(0.8, 0.8, 100.0, 1.0);
+        assert!(plains > 0.0 && plains < 0.02);
+        assert!(forest > 0.75);
+        assert!(forest > plains * 30.0);
     }
 
     #[test]
@@ -455,6 +682,43 @@ mod tests {
     }
 
     #[test]
+    fn disabling_bushes_hides_them_without_despawning_them() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GameConfiguration::default())
+            .add_systems(Update, update_bush_visibility);
+        let bush = app
+            .world_mut()
+            .spawn((ProceduralBush, Visibility::Hidden))
+            .id();
+
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(bush),
+            Some(&Visibility::Visible)
+        );
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .bushes_enabled = false;
+        app.update();
+        assert!(app.world().get_entity(bush).is_ok());
+        assert_eq!(
+            app.world().get::<Visibility>(bush),
+            Some(&Visibility::Hidden)
+        );
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .bushes_enabled = true;
+        app.update();
+        assert_eq!(
+            app.world().get::<Visibility>(bush),
+            Some(&Visibility::Visible)
+        );
+    }
+
+    #[test]
     fn default_procedural_world_places_trees_near_the_start() {
         let world = GeneratedWorld::parse(include_str!("../../data/world3d.xml")).unwrap();
         let mut chunks = BTreeMap::new();
@@ -491,6 +755,33 @@ mod tests {
                     .x
                     .hypot(tree.transform.translation.z)
                     <= 300.0
+        }));
+        let bushes = bush_placements(
+            &world,
+            &neighborhood,
+            ChunkCoord::new(0, 0),
+            Vec2::ZERO,
+            300,
+        );
+        assert!(!bushes.is_empty(), "expected bushes near the starting area");
+        let repeated_bushes = bush_placements(
+            &world,
+            &neighborhood,
+            ChunkCoord::new(0, 0),
+            Vec2::ZERO,
+            300,
+        );
+        assert_eq!(bushes.len(), repeated_bushes.len());
+        assert!(bushes.iter().all(|(cell, bush)| {
+            repeated_bushes.get(cell).is_some_and(|repeated| {
+                repeated.transform == bush.transform
+                    && bush
+                        .transform
+                        .translation
+                        .x
+                        .hypot(bush.transform.translation.z)
+                        <= 300.0
+            })
         }));
         let fixed_scale = tree_placements(
             &world,

@@ -74,8 +74,11 @@ it uses only the GLB's `Mesh_0` branch mesh, leaving leaves non-colliding.
 is enabled by default and can be toggled in F3 Terrain settings. Off-screen
 trees remain loaded so their collision behavior is unchanged.
 The branch collider stays under the tree's static body, preserving the model's
-position and scale. All four tree settings are saved with the rest of the
-configuration.
+position and scale. Bushes use the `bush_new_1.glb` model and the same
+player-centred distance setting. Their seeded placement is much denser in
+forests than in plains. `F3 > Terrain > Enable Bushes` is on by default;
+turning it off hides the bushes without removing their world placements. This
+toggle is saved with the rest of the configuration.
 
 The Terrain page also lets players regenerate the expandable world. After
 confirmation, the game chooses a new seed, removes saved terrain and objects

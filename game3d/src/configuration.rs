@@ -30,6 +30,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) wanted_level: u32,
     pub(crate) render_distance: u32,
     pub(crate) tree_view_distance_m: u32,
+    pub(crate) bushes_enabled: bool,
     pub(crate) tree_scale_variation: bool,
     pub(crate) tree_collisions_enabled: bool,
     pub(crate) tree_culling_enabled: bool,
@@ -87,6 +88,7 @@ impl Default for GameConfiguration {
             wanted_level: 0,
             render_distance: 1,
             tree_view_distance_m: 300,
+            bushes_enabled: true,
             tree_scale_variation: true,
             tree_collisions_enabled: true,
             tree_culling_enabled: true,
@@ -281,6 +283,7 @@ fn configuration_menu(
                                 .step_by(10.0),
                         );
                         ui.weak("Trees disappear when they are farther away than this.");
+                        ui.checkbox(&mut config.bushes_enabled, "Enable Bushes");
                         ui.checkbox(&mut config.tree_scale_variation, "Vary tree sizes (±5%)");
                         ui.checkbox(&mut config.tree_collisions_enabled, "Tree branch collisions");
                         ui.checkbox(&mut config.tree_culling_enabled, "Enable tree culling");
@@ -637,6 +640,11 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         wanted_level,
         render_distance,
         tree_view_distance_m,
+        bushes_enabled: bool_attribute(
+            root.attribute("bushes_enabled"),
+            "bushes_enabled",
+            defaults.bushes_enabled,
+        ),
         tree_scale_variation: bool_attribute(
             root.attribute("tree_scale_variation"),
             "tree_scale_variation",
@@ -681,6 +689,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          auto_save_notifications_enabled=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
+         bushes_enabled=\"{}\" \
          tree_scale_variation=\"{}\" tree_collisions_enabled=\"{}\" \
          tree_culling_enabled=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
@@ -699,6 +708,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.wanted_level,
         configuration.render_distance,
         configuration.tree_view_distance_m,
+        configuration.bushes_enabled,
         configuration.tree_scale_variation,
         configuration.tree_collisions_enabled,
         configuration.tree_culling_enabled
@@ -785,6 +795,7 @@ mod tests {
             wanted_level: 6,
             render_distance: 15,
             tree_view_distance_m: 640,
+            bushes_enabled: false,
             tree_scale_variation: false,
             tree_collisions_enabled: false,
             tree_culling_enabled: false,
@@ -812,6 +823,7 @@ mod tests {
         assert_eq!(parsed.wanted_level, 0);
         assert_eq!(parsed.render_distance, 1);
         assert_eq!(parsed.tree_view_distance_m, 300);
+        assert!(parsed.bushes_enabled);
         assert!(parsed.tree_scale_variation);
         assert!(parsed.tree_collisions_enabled);
         assert!(parsed.tree_culling_enabled);
@@ -829,6 +841,7 @@ mod tests {
         assert_eq!(legacy.wanted_level, 0);
         assert_eq!(legacy.render_distance, 1);
         assert_eq!(legacy.tree_view_distance_m, 300);
+        assert!(legacy.bushes_enabled);
         assert!(legacy.tree_scale_variation);
         assert!(legacy.tree_collisions_enabled);
         assert!(legacy.tree_culling_enabled);
