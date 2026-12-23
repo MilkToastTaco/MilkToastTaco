@@ -13,3 +13,10 @@ point around 06:00, then fades through the morning until it is gone by 10:00.
 The game's day/night clock drives this cycle, so changing the clock in the
 Lighting menu updates the fog as well. Fog colour follows the ambient light,
 keeping the haze dark at night rather than washing out the scene.
+
+The **Wildlife** section controls kangaroos in expandable worlds. They are
+disabled by default. When enabled, a random number of kangaroos up to the
+configured maximum (0–20, 8 by default) appear in nearby loaded chunks and
+stay within the tree view distance. They walk and hop over the terrain, then
+flee when the player or occupied vehicle approaches within about 15 m. The
+population is created for the current session and is not saved.

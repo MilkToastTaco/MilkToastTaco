@@ -81,6 +81,14 @@ player-centred distance setting. Their seeded placement is much denser in
 forests than in plains. `F3 > Terrain > Enable Bushes` is on by default;
 turning it off hides the bushes without removing their world placements. This
 toggle is saved with the rest of the configuration.
+Kangaroos are optional wildlife in the expandable world. Open
+`L > Lighting > Wildlife` and turn on **Enable Kangaroos** to add a random
+population in nearby loaded chunks. The **Max number of wildlife** setting
+limits the population from 0 to 20 (8 by default); each enabled session
+chooses a count up to that limit. Kangaroos wander within the tree view
+distance, walk and hop across the terrain, and flee when the player or
+occupied vehicle gets within about 15 m. Wildlife is off by default and is
+not saved between sessions.
 
 The Terrain page also lets players regenerate the expandable world. After
 confirmation, the game chooses a new seed, removes saved terrain and objects

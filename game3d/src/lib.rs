@@ -51,6 +51,7 @@ use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementSta
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
+use wildlife::WildlifePlugin;
 use wires::{WireModeState, WirePlugin};
 use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 
@@ -101,6 +102,7 @@ pub mod vehicle;
 pub mod vehicle_definitions;
 mod vehicle_menu;
 pub mod wallet;
+mod wildlife;
 mod wires;
 pub mod world_chunks;
 pub mod world_coords;
@@ -428,6 +430,7 @@ pub fn run() {
         ))
         .add_plugins(TemperaturePlugin)
         .add_plugins(trees::ProceduralTreesPlugin)
+        .add_plugins(WildlifePlugin)
         .add_plugins(PolicePlugin)
         .add_plugins((
             wallet::WalletPlugin,

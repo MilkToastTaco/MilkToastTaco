@@ -12,7 +12,7 @@ use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
-use crate::configuration::{GameConfiguration, FOG_STRENGTH_MAX_PERCENT};
+use crate::configuration::{GameConfiguration, FOG_STRENGTH_MAX_PERCENT, MAX_WILDLIFE_COUNT};
 use crate::game_time::{clock_label, GameTime};
 use crate::player::FollowCamera;
 
@@ -207,7 +207,7 @@ fn lighting_panel(
     };
     egui::Window::new(format!("Lighting — {} (L)", clock_label(clock.hours)))
         .id("mtt_game3d_lighting_window".into())
-        .default_size([340.0, 340.0])
+        .default_size([340.0, 420.0])
         .resizable(true)
         .open(&mut panel.open)
         .show(ctx, |ui| {
@@ -250,6 +250,24 @@ fn lighting_panel(
                         );
                     });
                     ui.weak("Fog builds overnight, peaks around sunrise, and fades by 10:00.");
+                });
+            egui::CollapsingHeader::new("Wildlife")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.checkbox(&mut configuration.kangaroos_enabled, "Enable Kangaroos");
+                    ui.add_enabled_ui(configuration.kangaroos_enabled, |ui| {
+                        ui.add(
+                            egui::Slider::new(
+                                &mut configuration.max_wildlife_count,
+                                0..=MAX_WILDLIFE_COUNT,
+                            )
+                            .text("Max number of wildlife")
+                            .integer(),
+                        );
+                    });
+                    ui.weak(
+                        "Kangaroos wander through nearby chunks and hop away when you get close.",
+                    );
                 });
         });
 }
