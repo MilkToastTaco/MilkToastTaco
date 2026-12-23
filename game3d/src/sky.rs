@@ -8,15 +8,21 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::light_consts::lux;
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, GlobalAmbientLight};
-use bevy::pbr::AtmosphereSettings;
+use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
+use crate::configuration::{GameConfiguration, FOG_STRENGTH_MAX_PERCENT};
 use crate::game_time::{clock_label, GameTime};
+use crate::player::FollowCamera;
 
 const SUNRISE_HOUR: f32 = 6.0;
 const DAYLIGHT_AMBIENT: f32 = 450.0;
 const NIGHT_AMBIENT: f32 = 55.0;
+const FOG_BUILD_START_HOUR: f32 = 18.0;
+const FOG_PEAK_HOUR: f32 = 6.0;
+const FOG_CLEAR_HOUR: f32 = 10.0;
+const MAX_FOG_DENSITY: f32 = 0.0025;
 
 /// Marks the one directional sunlight entity controlled by the world clock.
 #[derive(Component)]
@@ -40,7 +46,7 @@ impl Plugin for SkyPlugin {
                 ..default()
             })
             .add_systems(Startup, setup_atmosphere)
-            .add_systems(Update, update_sun_and_ambient)
+            .add_systems(Update, (update_sun_and_ambient, update_weather_fog))
             .add_systems(
                 EguiPrimaryContextPass,
                 (toggle_lighting_panel, lighting_panel).chain(),
@@ -74,7 +80,7 @@ fn update_sun_and_ambient(
 ) {
     let angle = (clock.hours - SUNRISE_HOUR) * std::f32::consts::TAU / 24.0;
     let sun_direction = Vec3::new(angle.cos(), angle.sin(), 0.0);
-    let daylight = smoothstep(-0.12, 0.16, sun_direction.y);
+    let daylight = daylight_factor(clock.hours);
     let twilight = (1.0 - (sun_direction.y / 0.18).abs()).clamp(0.0, 1.0);
 
     for (mut transform, mut sun) in &mut suns {
@@ -90,6 +96,82 @@ fn update_sun_and_ambient(
         0.22 + 0.38 * daylight,
         0.42 + 0.28 * daylight,
     );
+}
+
+/// Apply clock-driven distance fog to the first-person camera.
+fn update_weather_fog(
+    mut commands: Commands,
+    clock: Res<GameTime>,
+    configuration: Res<GameConfiguration>,
+    mut cameras: Query<(Entity, Option<&mut DistanceFog>), With<FollowCamera>>,
+) {
+    let density = fog_density_for(
+        clock.hours,
+        configuration.fog_enabled,
+        configuration.fog_strength_percent,
+    );
+    for (entity, existing_fog) in &mut cameras {
+        if density <= 0.0 {
+            if existing_fog.is_some() {
+                commands.entity(entity).remove::<DistanceFog>();
+            }
+            continue;
+        }
+
+        let fog_color = weather_fog_color(clock.hours);
+        let fog = DistanceFog {
+            color: Color::srgb(fog_color.x, fog_color.y, fog_color.z),
+            falloff: FogFalloff::Exponential { density },
+            ..default()
+        };
+        if let Some(mut existing_fog) = existing_fog {
+            *existing_fog = fog;
+        } else {
+            commands.entity(entity).insert(fog);
+        }
+    }
+}
+
+fn daylight_factor(hours: f32) -> f32 {
+    let solar_height = ((hours - SUNRISE_HOUR) * std::f32::consts::TAU / 24.0).sin();
+    smoothstep(-0.12, 0.16, solar_height)
+}
+
+fn weather_fog_color(hours: f32) -> Vec3 {
+    let daylight = daylight_factor(hours);
+    let ambient_brightness =
+        (NIGHT_AMBIENT + (DAYLIGHT_AMBIENT - NIGHT_AMBIENT) * daylight) / DAYLIGHT_AMBIENT;
+    Vec3::new(
+        0.16 + 0.34 * daylight,
+        0.22 + 0.38 * daylight,
+        0.42 + 0.28 * daylight,
+    ) * ambient_brightness
+}
+
+fn fog_density_for(hours: f32, enabled: bool, strength_percent: u32) -> f32 {
+    if !enabled {
+        return 0.0;
+    }
+    let strength =
+        strength_percent.min(FOG_STRENGTH_MAX_PERCENT) as f32 / FOG_STRENGTH_MAX_PERCENT as f32;
+    MAX_FOG_DENSITY * strength * weather_fog_factor(hours)
+}
+
+/// Rise from dusk to sunrise, then clear the fog by mid-morning.
+fn weather_fog_factor(hours: f32) -> f32 {
+    if !hours.is_finite() {
+        return 0.0;
+    }
+    let elapsed = (hours.rem_euclid(24.0) - FOG_BUILD_START_HOUR).rem_euclid(24.0);
+    let peak_elapsed = FOG_PEAK_HOUR - FOG_BUILD_START_HOUR + 24.0;
+    let clear_elapsed = FOG_CLEAR_HOUR - FOG_BUILD_START_HOUR + 24.0;
+    if elapsed <= peak_elapsed {
+        smoothstep(0.0, peak_elapsed, elapsed)
+    } else if elapsed <= clear_elapsed {
+        1.0 - smoothstep(peak_elapsed, clear_elapsed, elapsed)
+    } else {
+        0.0
+    }
 }
 
 fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
@@ -115,6 +197,7 @@ fn lighting_panel(
     mut contexts: EguiContexts,
     mut panel: ResMut<LightingPanel>,
     mut clock: ResMut<GameTime>,
+    mut configuration: ResMut<GameConfiguration>,
 ) {
     if !panel.open {
         return;
@@ -124,8 +207,8 @@ fn lighting_panel(
     };
     egui::Window::new(format!("Lighting — {} (L)", clock_label(clock.hours)))
         .id("mtt_game3d_lighting_window".into())
-        .default_size([300.0, 170.0])
-        .resizable(false)
+        .default_size([340.0, 340.0])
+        .resizable(true)
         .open(&mut panel.open)
         .show(ctx, |ui| {
             ui.label(sky_description(clock.hours));
@@ -150,6 +233,24 @@ fn lighting_panel(
             }
             ui.separator();
             ui.label("The sun, shadows, sky colour, and ambient light follow the clock.");
+            ui.separator();
+            egui::CollapsingHeader::new("Weather")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.checkbox(&mut configuration.fog_enabled, "Enable Fog");
+                    ui.add_enabled_ui(configuration.fog_enabled, |ui| {
+                        ui.add(
+                            egui::Slider::new(
+                                &mut configuration.fog_strength_percent,
+                                0..=FOG_STRENGTH_MAX_PERCENT,
+                            )
+                            .text("Fog strength")
+                            .suffix("%")
+                            .integer(),
+                        );
+                    });
+                    ui.weak("Fog builds overnight, peaks around sunrise, and fades by 10:00.");
+                });
         });
 }
 
@@ -193,5 +294,66 @@ mod tests {
         assert_eq!(sky_description(12.0), "Daylight");
         assert_eq!(sky_description(6.0), "Sunrise / sunset");
         assert_eq!(sky_description(0.0), "Night");
+    }
+
+    #[test]
+    fn weather_fog_builds_overnight_peaks_at_sunrise_and_clears_by_ten() {
+        assert_eq!(weather_fog_factor(18.0), 0.0);
+        assert!(weather_fog_factor(0.0) > 0.0);
+        assert!(weather_fog_factor(0.0) < weather_fog_factor(3.0));
+        assert_eq!(weather_fog_factor(FOG_PEAK_HOUR), 1.0);
+        assert!(weather_fog_factor(9.0) > 0.0);
+        assert_eq!(weather_fog_factor(FOG_CLEAR_HOUR), 0.0);
+        assert_eq!(weather_fog_factor(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn fog_strength_and_enable_setting_control_density() {
+        assert_eq!(fog_density_for(6.0, false, 100), 0.0);
+        assert_eq!(fog_density_for(6.0, true, 0), 0.0);
+        assert_eq!(fog_density_for(6.0, true, 100), MAX_FOG_DENSITY);
+        assert_eq!(
+            fog_density_for(6.0, true, 150),
+            fog_density_for(6.0, true, 100)
+        );
+        assert_eq!(fog_density_for(12.0, true, 100), 0.0);
+    }
+
+    #[test]
+    fn fog_color_stays_dark_at_night_and_tracks_rising_ambient_light() {
+        let night = weather_fog_color(20.0);
+        let sunrise = weather_fog_color(FOG_PEAK_HOUR);
+
+        assert!(night.max_element() < 0.1);
+        assert!(sunrise.max_element() > night.max_element());
+    }
+
+    #[test]
+    fn weather_fog_is_added_and_removed_from_the_follow_camera() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GameTime {
+                hours: FOG_PEAK_HOUR,
+                ..default()
+            })
+            .insert_resource(GameConfiguration::default())
+            .add_systems(Update, update_weather_fog);
+        let camera = app
+            .world_mut()
+            .spawn((FollowCamera, Camera3d::default()))
+            .id();
+
+        app.update();
+        let fog = app.world().get::<DistanceFog>(camera).unwrap();
+        assert!(matches!(
+            fog.falloff,
+            FogFalloff::Exponential { density } if density > 0.0
+        ));
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .fog_enabled = false;
+        app.update();
+        assert!(app.world().get::<DistanceFog>(camera).is_none());
     }
 }

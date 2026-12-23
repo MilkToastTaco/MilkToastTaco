@@ -13,6 +13,7 @@ pub(crate) const AUTO_SAVE_INTERVAL_MIN_SECONDS: u32 = 15;
 pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
 pub(crate) const TREE_VIEW_DISTANCE_MIN_M: u32 = 50;
 pub(crate) const TREE_VIEW_DISTANCE_MAX_M: u32 = 2_000;
+pub(crate) const FOG_STRENGTH_MAX_PERCENT: u32 = 100;
 
 #[derive(Debug, Resource, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GameConfiguration {
@@ -33,6 +34,8 @@ pub(crate) struct GameConfiguration {
     pub(crate) render_distance: u32,
     pub(crate) tree_view_distance_m: u32,
     pub(crate) bushes_enabled: bool,
+    pub(crate) fog_enabled: bool,
+    pub(crate) fog_strength_percent: u32,
     pub(crate) tree_scale_variation: bool,
     pub(crate) tree_collisions_enabled: bool,
     pub(crate) tree_culling_enabled: bool,
@@ -91,6 +94,8 @@ impl Default for GameConfiguration {
             render_distance: 1,
             tree_view_distance_m: 300,
             bushes_enabled: true,
+            fog_enabled: true,
+            fog_strength_percent: 50,
             tree_scale_variation: true,
             tree_collisions_enabled: true,
             tree_culling_enabled: true,
@@ -605,6 +610,23 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
                 }
             },
         };
+    let fog_strength_percent = match root.attribute("fog_strength_percent") {
+        None => defaults.fog_strength_percent,
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| *value <= FOG_STRENGTH_MAX_PERCENT)
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid fog_strength_percent={raw:?}; using the default."),
+                );
+                defaults.fog_strength_percent
+            }
+        },
+    };
     Ok(GameConfiguration {
         terrain_deformation_enabled: bool_attribute(
             root.attribute("terrain_deformation_enabled"),
@@ -651,6 +673,12 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "bushes_enabled",
             defaults.bushes_enabled,
         ),
+        fog_enabled: bool_attribute(
+            root.attribute("fog_enabled"),
+            "fog_enabled",
+            defaults.fog_enabled,
+        ),
+        fog_strength_percent,
         tree_scale_variation: bool_attribute(
             root.attribute("tree_scale_variation"),
             "tree_scale_variation",
@@ -695,7 +723,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          auto_save_notifications_enabled=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
-         bushes_enabled=\"{}\" \
+         bushes_enabled=\"{}\" fog_enabled=\"{}\" fog_strength_percent=\"{}\" \
          tree_scale_variation=\"{}\" tree_collisions_enabled=\"{}\" \
          tree_culling_enabled=\"{}\" />\n",
         configuration.terrain_deformation_enabled,
@@ -715,6 +743,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.render_distance,
         configuration.tree_view_distance_m,
         configuration.bushes_enabled,
+        configuration.fog_enabled,
+        configuration.fog_strength_percent,
         configuration.tree_scale_variation,
         configuration.tree_collisions_enabled,
         configuration.tree_culling_enabled
@@ -802,6 +832,8 @@ mod tests {
             render_distance: 15,
             tree_view_distance_m: 640,
             bushes_enabled: false,
+            fog_enabled: false,
+            fog_strength_percent: 67,
             tree_scale_variation: false,
             tree_collisions_enabled: false,
             tree_culling_enabled: false,
@@ -810,7 +842,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -830,6 +862,8 @@ mod tests {
         assert_eq!(parsed.render_distance, 1);
         assert_eq!(parsed.tree_view_distance_m, 300);
         assert!(parsed.bushes_enabled);
+        assert!(parsed.fog_enabled);
+        assert_eq!(parsed.fog_strength_percent, 50);
         assert!(parsed.tree_scale_variation);
         assert!(parsed.tree_collisions_enabled);
         assert!(parsed.tree_culling_enabled);
@@ -848,6 +882,8 @@ mod tests {
         assert_eq!(legacy.render_distance, 1);
         assert_eq!(legacy.tree_view_distance_m, 300);
         assert!(legacy.bushes_enabled);
+        assert!(legacy.fog_enabled);
+        assert_eq!(legacy.fog_strength_percent, 50);
         assert!(legacy.tree_scale_variation);
         assert!(legacy.tree_collisions_enabled);
         assert!(legacy.tree_culling_enabled);
