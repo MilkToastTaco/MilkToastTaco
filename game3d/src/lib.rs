@@ -33,6 +33,7 @@ use fire_tools::FireToolsPlugin;
 use game_time::{GameDateTime, GameTime, GameTimePlugin};
 use inventory::InventoryPlugin;
 use jobs::{JobBoardMenu, JobPlugin};
+use map_device::MapDevicePlugin;
 use maps::MapsPlugin;
 use notifications::NotificationPlugin;
 use ownership::OwnershipPlugin;
@@ -75,6 +76,7 @@ mod generated_world;
 pub mod inventory;
 pub mod jobs;
 pub mod logging;
+mod map_device;
 pub mod maps;
 pub mod notifications;
 pub mod ownership;
@@ -440,6 +442,7 @@ pub fn run() {
             FinancePlugin,
             OwnershipPlugin,
             InventoryPlugin,
+            MapDevicePlugin,
             DronePlugin,
             PlayerStatsPlugin,
         ))

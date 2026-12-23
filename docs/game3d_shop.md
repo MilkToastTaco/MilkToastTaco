@@ -4,7 +4,8 @@ Press **P** to open the Game3D Shop. Products are listed by the categories in
 `data/shop3d.xml`, with prices in game dollars. The shop sells the Surveyor's
 Total Station for **$1,200**, the Survey Prism Pole for **$130**, Surveyor Pegs
 for **$10 each**, Walkie Talkies for **$130**, and Storage Containers for
-**$250**, Wire Cable for **$30 each**, and Wire Removers for **$15**. Choose
+**$250**, Wire Cable for **$30 each**, Wire Removers for **$15**, and the GPS
+Map Device for **$160**. Choose
 **Add to Cart** on each product to build your order. The cart
 shows each item's quantity and price; choose **Remove one** to remove a single
 unit. Select a personal bank account and choose **Buy Cart** to purchase

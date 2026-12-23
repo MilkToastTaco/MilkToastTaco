@@ -41,5 +41,9 @@
                  type="item"
                  item_id="9013"
                  price="700"/>
+        <product id="gps_map_device"
+                 type="item"
+                 item_id="9014"
+                 price="160"/>
     </category>
 </shop>

@@ -30,6 +30,7 @@ use crate::terrain::{HeightSource, NoiseHeightSource, TerrainConfig};
 pub mod heightmap;
 pub mod objects;
 pub mod roads;
+pub mod topographic;
 
 pub use heightmap::{BrushOp, GridHeightSource, HeightGrid, bake_grid, parse_heights_csv};
 pub use objects::{MapObject, kind_color, parse_objects_xml, serialize_objects};

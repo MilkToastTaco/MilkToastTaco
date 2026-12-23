@@ -15,6 +15,10 @@ use crate::fire_tools::{
     UNEQUIP_EXTINGUISHER_ACTION,
 };
 use crate::gamepad_input::{self, button_just_pressed};
+use crate::map_device::{
+    ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID, MapDeviceState,
+    UNEQUIP_MAP_DEVICE_ACTION,
+};
 use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
@@ -1653,6 +1657,7 @@ fn radial_menu(
     mut receipt_viewer: ResMut<ReceiptViewer>,
     extinguisher: Option<Res<ExtinguisherEquipment>>,
     wire_mode: Option<Res<WireModeState>>,
+    map_device: Option<Res<MapDeviceState>>,
     head_adjustment: Res<PlacedToolAdjustment>,
     players: Query<(Entity, &Transform, &PlayerInventory), With<crate::player::Player>>,
     placed_tools: Query<(Entity, &Transform, &PlacedToolProp)>,
@@ -1715,6 +1720,13 @@ fn radial_menu(
         wire_mode
             .as_deref()
             .is_some_and(|state| state.remover_equipped_for(player)),
+    );
+    update_map_device_radial_option(
+        &mut options,
+        selected_item.is_some_and(|item| item.id == GPS_MAP_DEVICE_ITEM_ID),
+        map_device
+            .as_deref()
+            .is_some_and(|state| state.is_equipped_for(player, selected_slot)),
     );
     if let Some((_, item_id)) = nearby_placed_tool {
         if let Some(item) = catalog.get(item_id) {
@@ -2041,6 +2053,36 @@ fn update_wire_remover_radial_option(options: &mut Vec<ItemRadialOption>, equipp
         id: UNEQUIP_WIRE_REMOVER_ACTION.to_string(),
         label: "Unequip Wire Remover".to_string(),
     });
+}
+
+fn update_map_device_radial_option(
+    options: &mut Vec<ItemRadialOption>,
+    is_map_device: bool,
+    equipped: bool,
+) {
+    if !is_map_device {
+        return;
+    }
+
+    if equipped {
+        options.retain(|option| {
+            option.id != EQUIP_MAP_DEVICE_ACTION
+                && option.id != UNEQUIP_MAP_DEVICE_ACTION
+                && option.id != ADJUST_MAP_SETTINGS_ACTION
+        });
+        options.push(ItemRadialOption {
+            id: UNEQUIP_MAP_DEVICE_ACTION.to_string(),
+            label: "Unequip Map Device".to_string(),
+        });
+        options.push(ItemRadialOption {
+            id: ADJUST_MAP_SETTINGS_ACTION.to_string(),
+            label: "Adjust Settings".to_string(),
+        });
+    } else {
+        options.retain(|option| {
+            option.id != ADJUST_MAP_SETTINGS_ACTION && option.id != UNEQUIP_MAP_DEVICE_ACTION
+        });
+    }
 }
 
 fn placed_tool_adjustment_option(item: &ItemDefinition) -> Option<ItemRadialOption> {
@@ -3058,6 +3100,47 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn map_device_radial_options_follow_equipment_state() {
+        let mut options = vec![
+            ItemRadialOption {
+                id: EQUIP_MAP_DEVICE_ACTION.to_string(),
+                label: "Equip Map Device".to_string(),
+            },
+            ItemRadialOption {
+                id: ADJUST_MAP_SETTINGS_ACTION.to_string(),
+                label: "Adjust Settings".to_string(),
+            },
+        ];
+
+        update_map_device_radial_option(&mut options, true, false);
+        assert_eq!(
+            options,
+            vec![ItemRadialOption {
+                id: EQUIP_MAP_DEVICE_ACTION.to_string(),
+                label: "Equip Map Device".to_string(),
+            }]
+        );
+
+        update_map_device_radial_option(&mut options, true, true);
+        assert_eq!(
+            options,
+            vec![
+                ItemRadialOption {
+                    id: UNEQUIP_MAP_DEVICE_ACTION.to_string(),
+                    label: "Unequip Map Device".to_string(),
+                },
+                ItemRadialOption {
+                    id: ADJUST_MAP_SETTINGS_ACTION.to_string(),
+                    label: "Adjust Settings".to_string(),
+                },
+            ]
+        );
+
+        update_map_device_radial_option(&mut options, false, false);
+        assert_eq!(options.len(), 2);
     }
 
     #[test]

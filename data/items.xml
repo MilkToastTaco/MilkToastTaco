@@ -645,4 +645,22 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>GPS Map Device</item_name>
+        <item_id>9014</item_id>
+        <value>160</value>
+        <item_description>A handheld GPS with a live topographic minimap.</item_description>
+        <weight>0.3</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="equip_map_device" label="Equip Map Device"/>
+            <option id="adjust_map_settings" label="Adjust Settings"/>
+        </radial_options>
+        <tags>
+            <tag>device</tag>
+            <tag>gps</tag>
+            <tag>map</tag>
+        </tags>
+    </item>
+
 </items>

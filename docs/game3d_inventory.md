@@ -62,6 +62,12 @@ Buy a Walkie Talkie from the **P** Shop for **$130**, move it into an active
 slot, then choose **Turn On Walkie Talkie** from the radial menu. Tune a radio
 band and channel and press `Enter` in the chat field to transmit a message.
 
+Buy the **GPS Map Device** from the **P** Shop for **$160**, move it into an
+active slot and choose **Equip Map Device**. Its circular topographic minimap
+appears in the lower-right corner and follows the terrain around you. With the
+device selected, choose **Adjust Settings** to change the minimap's size; use
+**Unequip Map Device** to hide it.
+
 Buy a Storage Container for **$250**, move it into an active slot and select
 **Place Storage Container** from the radial menu. Walk and look around while
 placing; right-click to set it down. When you are within 3 m, its inventory
@@ -93,3 +99,5 @@ Items define their radial options in `data/items.xml`:
 
 Choosing an option emits an `ItemRadialActionSelected` message with the item,
 slot, option ID and optional target entity for a gameplay system to handle.
+The map generator and elevation palette are documented in the
+[Game3D Topographic Map guide](game3d_topographic_map.md).
