@@ -6,7 +6,7 @@ use crate::configuration::{GameConfiguration, MAX_WILDLIFE_COUNT, TREE_VIEW_DIST
 use crate::generated_world::ActiveGeneratedWorld;
 use crate::player::Player;
 use crate::vehicle::Driving;
-use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunkNeighborhood};
 use crate::world_terrain::WorldTerrainSettings;
 
 const KANGAROO_MODEL: &str = "3D/animals/mtt_kangaroo_v1.glb";
@@ -15,6 +15,8 @@ const ESCAPE_DISTANCE_M: f32 = 40.0;
 const SPAWN_CLEARANCE_M: f32 = 100.0;
 const MIN_HERD_SPACING_M: f32 = 20.0;
 const SPAWN_ATTEMPTS: usize = 256;
+const WILDLIFE_ACTIVE_RADIUS_M: f32 = 300.0;
+const KANGAROO_ANIMATION_INTERVAL_SECONDS: f32 = 1.0 / 30.0;
 
 #[derive(Component)]
 struct Kangaroo {
@@ -76,6 +78,11 @@ enum JointMotion {
     Head,
 }
 
+type WildlifePlayerTransforms<'w, 's> =
+    Query<'w, 's, &'static Transform, (With<Player>, Without<Kangaroo>, Without<KangarooBone>)>;
+type WildlifeOtherTransforms<'w, 's> =
+    Query<'w, 's, &'static Transform, (Without<Player>, Without<Kangaroo>, Without<KangarooBone>)>;
+
 #[derive(SystemParam)]
 struct WildlifeUpdateContext<'w, 's> {
     time: Res<'w, Time>,
@@ -84,8 +91,8 @@ struct WildlifeUpdateContext<'w, 's> {
     active_world: Res<'w, ActiveGeneratedWorld>,
     neighborhood: Option<Res<'w, WorldChunkNeighborhood>>,
     driving: Res<'w, Driving>,
-    players: Query<'w, 's, &'static Transform, (With<Player>, Without<Kangaroo>)>,
-    other_transforms: Query<'w, 's, &'static Transform, (Without<Player>, Without<Kangaroo>)>,
+    players: WildlifePlayerTransforms<'w, 's>,
+    other_transforms: WildlifeOtherTransforms<'w, 's>,
     asset_server: Res<'w, AssetServer>,
 }
 
@@ -103,13 +110,23 @@ impl Plugin for WildlifePlugin {
                 Update,
                 (
                     update_kangaroo_population,
-                    prepare_kangaroo_scenes,
-                    animate_kangaroo_bones,
+                    prepare_kangaroo_scenes.run_if(has_unprepared_kangaroo_scenes),
+                    animate_kangaroo_bones.run_if(has_kangaroo_bones),
                 )
                     .chain(),
             );
         }
     }
+}
+
+fn has_unprepared_kangaroo_scenes(
+    kangaroos: Query<(), (With<Kangaroo>, Without<KangarooScenePrepared>)>,
+) -> bool {
+    !kangaroos.is_empty()
+}
+
+fn has_kangaroo_bones(bones: Query<(), With<KangarooBone>>) -> bool {
+    !bones.is_empty()
 }
 
 /// Keep a random-sized population inside loaded chunks and the vegetation view radius.
@@ -178,8 +195,7 @@ fn update_kangaroo_population(
         .tree_view_distance_m
         .clamp(50, TREE_VIEW_DISTANCE_MAX_M) as f32;
     let view_distance_squared = view_distance * view_distance;
-    let loaded_chunks: Vec<_> = neighborhood.chunks.keys().copied().collect();
-    let mut occupied_positions = Vec::new();
+    let mut occupied_positions = Vec::with_capacity(population.target_count as usize);
     let mut alive_count = 0;
 
     for (entity, mut transform, mut kangaroo) in &mut kangaroos {
@@ -187,13 +203,8 @@ fn update_kangaroo_population(
             continue;
         }
         let position = Vec2::new(transform.translation.x, transform.translation.z);
-        let loaded = terrain_height_at_render(
-            neighborhood,
-            context.settings.center,
-            transform.translation.x,
-            transform.translation.z,
-        )
-        .is_some();
+        let loaded =
+            neighborhood.contains_render_position(transform.translation.x, transform.translation.z);
         if alive_count >= population.target_count
             || !loaded
             || position.distance_squared(player_position) > view_distance_squared
@@ -202,20 +213,23 @@ fn update_kangaroo_population(
             continue;
         }
 
-        update_kangaroo(
-            &mut kangaroo,
-            &mut transform,
-            player_position,
-            neighborhood,
-            context.settings.center,
-            context.time.delta_secs(),
-        );
+        if within_wildlife_active_radius(position.distance_squared(player_position)) {
+            update_kangaroo(
+                &mut kangaroo,
+                &mut transform,
+                player_position,
+                neighborhood,
+                context.settings.center,
+                context.time.delta_secs(),
+            );
+        }
         let moved_position = Vec2::new(transform.translation.x, transform.translation.z);
         occupied_positions.push(moved_position);
         alive_count += 1;
     }
 
     if alive_count < population.target_count {
+        let loaded_chunks: Vec<_> = neighborhood.chunks.keys().copied().collect();
         let scene = context
             .asset_server
             .load(GltfAssetLabel::Scene(0).from_asset(KANGAROO_MODEL));
@@ -567,14 +581,56 @@ fn joint_motion(name: &str) -> Option<JointMotion> {
     })
 }
 
+#[derive(Default)]
+struct KangarooAnimationClock {
+    elapsed_seconds: f32,
+}
+
+fn animation_update_due(elapsed_seconds: &mut f32, delta_seconds: f32) -> bool {
+    *elapsed_seconds += delta_seconds.max(0.0);
+    if *elapsed_seconds < KANGAROO_ANIMATION_INTERVAL_SECONDS {
+        return false;
+    }
+    *elapsed_seconds %= KANGAROO_ANIMATION_INTERVAL_SECONDS;
+    true
+}
+
+fn within_wildlife_active_radius(distance_squared: f32) -> bool {
+    distance_squared <= WILDLIFE_ACTIVE_RADIUS_M * WILDLIFE_ACTIVE_RADIUS_M
+}
+
 fn animate_kangaroo_bones(
-    kangaroos: Query<&Kangaroo>,
-    mut bones: Query<(&mut Transform, &KangarooBone)>,
+    time: Res<Time>,
+    mut clock: Local<KangarooAnimationClock>,
+    driving: Res<Driving>,
+    players: WildlifePlayerTransforms,
+    other_transforms: WildlifeOtherTransforms,
+    kangaroos: Query<(&Kangaroo, &Transform), Without<KangarooBone>>,
+    mut bones: Query<(&mut Transform, &KangarooBone), Without<Kangaroo>>,
 ) {
+    if !animation_update_due(&mut clock.elapsed_seconds, time.delta_secs()) {
+        return;
+    }
+    let player_transform = driving
+        .vehicle
+        .and_then(|entity| other_transforms.get(entity).ok())
+        .or_else(|| players.iter().next());
+    let Some(player_transform) = player_transform else {
+        return;
+    };
+    let player_position = Vec2::new(
+        player_transform.translation.x,
+        player_transform.translation.z,
+    );
     for (mut transform, bone) in &mut bones {
-        let Ok(kangaroo) = kangaroos.get(bone.owner) else {
+        let Ok((kangaroo, owner_transform)) = kangaroos.get(bone.owner) else {
             continue;
         };
+        let owner_position =
+            Vec2::new(owner_transform.translation.x, owner_transform.translation.z);
+        if !within_wildlife_active_radius(owner_position.distance_squared(player_position)) {
+            continue;
+        }
         let angle = joint_angle(bone.joint, kangaroo.gait, kangaroo.phase);
         transform.rotation = bone.rest_rotation * Quat::from_rotation_x(angle);
     }
@@ -748,6 +804,21 @@ mod tests {
         let flee_direction =
             direction_away_from_player(Vec2::new(10.0, 0.0), Vec2::ZERO, &mut random_state);
         assert!(flee_direction.dot(Vec2::X) > 0.99);
+    }
+
+    #[test]
+    fn distant_wildlife_is_paused_and_bone_animation_is_limited_to_thirty_hz() {
+        let active_radius_squared = WILDLIFE_ACTIVE_RADIUS_M.powi(2);
+        assert!(within_wildlife_active_radius(active_radius_squared));
+        assert!(!within_wildlife_active_radius(
+            (WILDLIFE_ACTIVE_RADIUS_M + 0.1).powi(2)
+        ));
+
+        let mut elapsed = 0.0;
+        assert!(!animation_update_due(&mut elapsed, 1.0 / 60.0));
+        assert!(animation_update_due(&mut elapsed, 1.0 / 60.0));
+        assert!(!animation_update_due(&mut elapsed, 1.0 / 60.0));
+        assert!(animation_update_due(&mut elapsed, 1.0 / 60.0));
     }
 
     #[test]

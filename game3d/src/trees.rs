@@ -45,6 +45,9 @@ struct ProceduralBush;
 #[derive(Component)]
 struct TreeBranchCollider;
 
+#[derive(Component)]
+struct TreeBranchCollisionsPrepared;
+
 #[derive(Resource, Default)]
 struct TreePopulation {
     entities: BTreeMap<TreeCell, Entity>,
@@ -68,6 +71,26 @@ struct BushPopulation {
 struct TreeBranchColliderCache {
     mesh: Option<AssetId<Mesh>>,
     collider: Option<Collider>,
+}
+
+#[derive(SystemParam)]
+struct TreeBranchCollisionContext<'w, 's> {
+    configuration: Res<'w, GameConfiguration>,
+    roots: Query<'w, 's, Entity, With<ProceduralTree>>,
+    unprepared_roots:
+        Query<'w, 's, Entity, (With<ProceduralTree>, Without<TreeBranchCollisionsPrepared>)>,
+    children: Query<'w, 's, &'static Children>,
+    branch_nodes: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Name,
+            &'static Mesh3d,
+            Option<&'static TreeBranchCollider>,
+        ),
+    >,
+    meshes: Res<'w, Assets<Mesh>>,
 }
 
 type OtherEntityTransforms<'w, 's> = Query<
@@ -265,7 +288,11 @@ fn update_procedural_bushes(
                 ProceduralBush,
                 WorldAssetRoot(scene.clone()),
                 placement.transform,
-                Visibility::Visible,
+                if context.configuration.bushes_enabled {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                },
             ))
             .id();
         population.entities.insert(cell, entity);
@@ -279,51 +306,76 @@ fn update_procedural_bushes(
 /// Keep generated bush entities in place and only change whether they render.
 fn update_bush_visibility(
     configuration: Res<GameConfiguration>,
+    mut last_enabled: Local<Option<bool>>,
     mut bushes: Query<&mut Visibility, With<ProceduralBush>>,
 ) {
+    let enabled = configuration.bushes_enabled;
+    if *last_enabled == Some(enabled) {
+        return;
+    }
     for mut visibility in &mut bushes {
-        *visibility = if configuration.bushes_enabled {
+        let desired = if enabled {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        if *visibility != desired {
+            *visibility = desired;
+        }
     }
+    *last_enabled = Some(enabled);
 }
 
 /// Attach the cached branch collider beneath each tree's static body.
 /// Other GLB meshes, including the leaves, are never given colliders.
 fn update_tree_branch_collisions(
     mut commands: Commands,
-    configuration: Res<GameConfiguration>,
-    roots: Query<Entity, With<ProceduralTree>>,
-    children: Query<&Children>,
-    branch_nodes: Query<(Entity, &Name, &Mesh3d, Option<&TreeBranchCollider>)>,
-    meshes: Res<Assets<Mesh>>,
+    context: TreeBranchCollisionContext,
+    mut last_enabled: Local<Option<bool>>,
     mut cache: ResMut<TreeBranchColliderCache>,
 ) {
-    for root in &roots {
-        for descendant in children.iter_descendants(root) {
-            let Ok((entity, name, mesh_handle, has_collider)) = branch_nodes.get(descendant) else {
+    if !context.configuration.tree_collisions_enabled {
+        if *last_enabled != Some(false) {
+            for root in &context.roots {
+                for descendant in context.children.iter_descendants(root) {
+                    let Ok((entity, name, _, has_collider)) = context.branch_nodes.get(descendant)
+                    else {
+                        continue;
+                    };
+                    if name.as_str() == TREE_BRANCH_NODE && has_collider.is_some() {
+                        commands
+                            .entity(entity)
+                            .remove::<(TreeBranchCollider, Collider)>();
+                    }
+                }
+                commands
+                    .entity(root)
+                    .remove::<(TreeBranchCollisionsPrepared, RigidBody)>();
+            }
+            *last_enabled = Some(false);
+        }
+        return;
+    }
+
+    *last_enabled = Some(true);
+    for root in &context.unprepared_roots {
+        for descendant in context.children.iter_descendants(root) {
+            let Ok((entity, name, mesh_handle, has_collider)) =
+                context.branch_nodes.get(descendant)
+            else {
                 continue;
             };
             if name.as_str() != TREE_BRANCH_NODE {
                 continue;
             }
-            if !configuration.tree_collisions_enabled {
-                if has_collider.is_some() {
-                    commands
-                        .entity(entity)
-                        .remove::<(TreeBranchCollider, Collider)>();
-                }
-                continue;
-            }
             if has_collider.is_some() {
-                continue;
+                commands.entity(root).insert(TreeBranchCollisionsPrepared);
+                break;
             }
 
             let mesh_id = mesh_handle.0.id();
             if cache.mesh != Some(mesh_id) {
-                let Some(mesh) = meshes.get(&mesh_handle.0) else {
+                let Some(mesh) = context.meshes.get(&mesh_handle.0) else {
                     continue;
                 };
                 cache.mesh = Some(mesh_id);
@@ -336,14 +388,16 @@ fn update_tree_branch_collisions(
                 }
             }
             if let Some(collider) = &cache.collider {
-                commands.entity(root).insert(RigidBody::Static);
+                commands
+                    .entity(root)
+                    .insert((TreeBranchCollisionsPrepared, RigidBody::Static));
                 commands
                     .entity(entity)
                     .insert((TreeBranchCollider, collider.clone()));
+            } else {
+                commands.entity(root).insert(TreeBranchCollisionsPrepared);
             }
-        }
-        if !configuration.tree_collisions_enabled {
-            commands.entity(root).remove::<RigidBody>();
+            break;
         }
     }
 }
@@ -362,14 +416,17 @@ fn update_tree_culling(
         .collect();
 
     for (transform, mut visibility) in &mut trees {
-        let visible = !configuration.tree_culling_enabled
+        let desired = if !configuration.tree_culling_enabled
             || active_frustums.is_empty()
-            || tree_intersects_any_frustum(transform, &active_frustums);
-        *visibility = if visible {
+            || tree_intersects_any_frustum(transform, &active_frustums)
+        {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        if *visibility != desired {
+            *visibility = desired;
+        }
     }
 }
 
@@ -793,9 +850,11 @@ mod tests {
             300,
             false,
         );
-        assert!(fixed_scale
-            .values()
-            .all(|tree| tree.transform.scale == Vec3::ONE));
+        assert!(
+            fixed_scale
+                .values()
+                .all(|tree| tree.transform.scale == Vec3::ONE)
+        );
     }
 
     #[test]
@@ -831,6 +890,11 @@ mod tests {
         assert!(app.world().get::<Collider>(branches).is_some());
         assert!(app.world().get::<RigidBody>(branches).is_none());
         assert!(app.world().get::<RigidBody>(root).is_some());
+        assert!(
+            app.world()
+                .get::<TreeBranchCollisionsPrepared>(root)
+                .is_some()
+        );
         assert!(app.world().get::<Collider>(leaves).is_none());
 
         app.world_mut()
@@ -839,6 +903,22 @@ mod tests {
         app.update();
         assert!(app.world().get::<Collider>(branches).is_none());
         assert!(app.world().get::<RigidBody>(root).is_none());
+        assert!(
+            app.world()
+                .get::<TreeBranchCollisionsPrepared>(root)
+                .is_none()
+        );
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .tree_collisions_enabled = true;
+        app.update();
+        assert!(app.world().get::<Collider>(branches).is_some());
+        assert!(
+            app.world()
+                .get::<TreeBranchCollisionsPrepared>(root)
+                .is_some()
+        );
     }
 
     #[test]

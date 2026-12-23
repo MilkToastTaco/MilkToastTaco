@@ -85,11 +85,11 @@ Kangaroos are optional wildlife in the expandable world. Open
 `L > Lighting > Wildlife` and turn on **Enable Kangaroos** to add a random
 population in nearby loaded chunks. The **Max number of wildlife** setting
 limits the population from 0 to 50 (8 by default); each enabled session
-chooses a count up to that limit. Kangaroos wander within the tree view
-distance, use animated limbs when walking and bound with a push-off, tucked
-flight and landing rhythm. They flee when the player or occupied vehicle gets
-within about 15 m. Wildlife is off by default and is not saved between
-sessions.
+chooses a count up to that limit. Kangaroos appear within the tree view
+distance, but pause their movement and limb animation beyond 300 m until you
+approach. They bound with a push-off, tucked flight and landing rhythm, and
+flee when the player or occupied vehicle gets within about 15 m. Wildlife is
+off by default and is not saved between sessions.
 
 The Terrain page also lets players regenerate the expandable world. After
 confirmation, the game chooses a new seed, removes saved terrain and objects
