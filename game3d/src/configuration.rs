@@ -11,6 +11,8 @@ use crate::world_chunks::MAX_NEIGHBORHOOD_RADIUS;
 
 pub(crate) const AUTO_SAVE_INTERVAL_MIN_SECONDS: u32 = 15;
 pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
+pub(crate) const TREE_VIEW_DISTANCE_MIN_M: u32 = 50;
+pub(crate) const TREE_VIEW_DISTANCE_MAX_M: u32 = 2_000;
 
 #[derive(Debug, Resource, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GameConfiguration {
@@ -277,12 +279,17 @@ fn configuration_menu(
                             "Loads this many 1 km chunks in each direction (up to 31 x 31); higher settings use more memory and take longer to load.",
                         );
                         ui.add(
-                            egui::Slider::new(&mut config.tree_view_distance_m, 50..=800)
+                            egui::Slider::new(
+                                &mut config.tree_view_distance_m,
+                                TREE_VIEW_DISTANCE_MIN_M..=TREE_VIEW_DISTANCE_MAX_M,
+                            )
                                 .text("Tree view distance (m)")
                                 .integer()
                                 .step_by(10.0),
                         );
-                        ui.weak("Trees disappear when they are farther away than this.");
+                        ui.weak(
+                            "Trees and bushes disappear beyond this distance. Higher distances keep more vegetation models loaded and may affect performance.",
+                        );
                         ui.checkbox(&mut config.bushes_enabled, "Enable Bushes");
                         ui.checkbox(&mut config.tree_scale_variation, "Vary tree sizes (±5%)");
                         ui.checkbox(&mut config.tree_collisions_enabled, "Tree branch collisions");
@@ -582,23 +589,22 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
-    let tree_view_distance_m = match root.attribute("tree_view_distance_m") {
-        None => defaults.tree_view_distance_m,
-        Some(raw) => match raw
-            .parse::<u32>()
-            .ok()
-            .filter(|value| (50..=800).contains(value))
-        {
-            Some(value) => value,
-            None => {
-                crate::logging::warning(
-                    "configuration",
-                    &format!("Invalid tree_view_distance_m={raw:?}; using the default."),
-                );
-                defaults.tree_view_distance_m
-            }
-        },
-    };
+    let tree_view_distance_m =
+        match root.attribute("tree_view_distance_m") {
+            None => defaults.tree_view_distance_m,
+            Some(raw) => match raw.parse::<u32>().ok().filter(|value| {
+                (TREE_VIEW_DISTANCE_MIN_M..=TREE_VIEW_DISTANCE_MAX_M).contains(value)
+            }) {
+                Some(value) => value,
+                None => {
+                    crate::logging::warning(
+                        "configuration",
+                        &format!("Invalid tree_view_distance_m={raw:?}; using the default."),
+                    );
+                    defaults.tree_view_distance_m
+                }
+            },
+        };
     Ok(GameConfiguration {
         terrain_deformation_enabled: bool_attribute(
             root.attribute("terrain_deformation_enabled"),
@@ -804,7 +810,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="900" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -846,5 +852,11 @@ mod tests {
         assert!(legacy.tree_collisions_enabled);
         assert!(legacy.tree_culling_enabled);
         assert!(configuration_from_xml("<settings />").is_err());
+        assert_eq!(
+            configuration_from_xml(r#"<game3d_settings tree_view_distance_m="2000" />"#)
+                .unwrap()
+                .tree_view_distance_m,
+            TREE_VIEW_DISTANCE_MAX_M
+        );
     }
 }

@@ -9,7 +9,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
-use crate::configuration::GameConfiguration;
+use crate::configuration::{GameConfiguration, TREE_VIEW_DISTANCE_MAX_M, TREE_VIEW_DISTANCE_MIN_M};
 use crate::generated_world::{ActiveGeneratedWorld, GeneratedWorld};
 use crate::player::Player;
 use crate::vehicle::Driving;
@@ -398,7 +398,8 @@ fn tree_placements(
     let center_z = origin_z + 500.0;
     let player_x = center_x + f64::from(player_position.x);
     let player_z = center_z + f64::from(player_position.y);
-    let radius = f64::from(view_distance_m.clamp(50, 800));
+    let radius =
+        f64::from(view_distance_m.clamp(TREE_VIEW_DISTANCE_MIN_M, TREE_VIEW_DISTANCE_MAX_M));
     let min_x = ((player_x - radius) / TREE_CELL_SIZE).floor() as i64 - 1;
     let max_x = ((player_x + radius) / TREE_CELL_SIZE).ceil() as i64 + 1;
     let min_z = ((player_z - radius) / TREE_CELL_SIZE).floor() as i64 - 1;
@@ -477,7 +478,8 @@ fn bush_placements(
     let center_z = origin_z + 500.0;
     let player_x = center_x + f64::from(player_position.x);
     let player_z = center_z + f64::from(player_position.y);
-    let radius = f64::from(view_distance_m.clamp(50, 800));
+    let radius =
+        f64::from(view_distance_m.clamp(TREE_VIEW_DISTANCE_MIN_M, TREE_VIEW_DISTANCE_MAX_M));
     let min_x = ((player_x - radius) / BUSH_CELL_SIZE).floor() as i64 - 1;
     let max_x = ((player_x + radius) / BUSH_CELL_SIZE).ceil() as i64 + 1;
     let min_z = ((player_z - radius) / BUSH_CELL_SIZE).floor() as i64 - 1;

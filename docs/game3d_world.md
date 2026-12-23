@@ -65,11 +65,13 @@ placed from the world seed, so they stay in the same locations when chunks
 stream in and out. Forest coverage follows broad seeded regions, with possible
 tree locations about 24 m apart; plains retain a much lower tree density.
 `F3 > Terrain > Tree view distance` controls the circular
-distance around the player where tree models are kept loaded (50–800 m,
-300 m by default). Tree instances beyond it are removed and re-created when
-you return. `Vary tree sizes (±5%)` adds stable per-tree scale variation and
-is enabled by default. `Tree branch collisions` is also enabled by default;
-it uses only the GLB's `Mesh_0` branch mesh, leaving leaves non-colliding.
+distance around the player where tree and bush models are kept loaded
+(50–2,000 m, 300 m by default). Instances beyond it are removed and
+re-created when you return. Higher distances keep many more vegetation
+models loaded and may affect performance. `Vary tree sizes (±5%)` adds
+stable per-tree scale variation and is enabled by default. `Tree branch collisions`
+is also enabled by default; it uses only the GLB's `Mesh_0` branch mesh,
+leaving leaves non-colliding.
 `Enable tree culling` hides tree scenes outside active 3D camera frustums; it
 is enabled by default and can be toggled in F3 Terrain settings. Off-screen
 trees remain loaded so their collision behavior is unchanged.
