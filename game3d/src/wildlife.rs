@@ -10,7 +10,6 @@ use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood, CHUNK_SIZE_METRES}
 use crate::world_terrain::WorldTerrainSettings;
 
 const KANGAROO_MODEL: &str = "3D/animals/mtt_kangaroo_v1.glb";
-const KANGAROO_MODEL_SCALE: f32 = 0.2;
 const FLEE_DISTANCE_M: f32 = 15.0;
 const ESCAPE_DISTANCE_M: f32 = 40.0;
 const SPAWN_CLEARANCE_M: f32 = 100.0;
@@ -63,10 +62,16 @@ enum JointMotion {
     LegRight,
     FootLeft,
     FootRight,
+    ShoulderLeft,
+    ShoulderRight,
     ArmLeft,
     ArmRight,
     ForearmLeft,
     ForearmRight,
+    PawLeft,
+    PawRight,
+    Pelvis,
+    Chest,
     Tail(u8),
     Head,
 }
@@ -291,11 +296,20 @@ fn update_kangaroo(
         choose_wander_gait(kangaroo);
     }
 
+    let frequency = match kangaroo.gait {
+        Gait::Walk => 1.65,
+        Gait::Hop => 1.0,
+        Gait::Rest => 0.6,
+        Gait::Flee => 1.25,
+    };
+    kangaroo.phase = (kangaroo.phase + delta_seconds * frequency * TAU).rem_euclid(TAU);
     let speed = match kangaroo.gait {
-        Gait::Walk => 1.4,
-        Gait::Hop => 3.8,
+        Gait::Walk => 1.2,
+        Gait::Hop if bound_flight_progress(kangaroo.phase, Gait::Hop).is_some() => 3.1,
+        Gait::Hop => 0.25,
         Gait::Rest => 0.0,
-        Gait::Flee => 7.0,
+        Gait::Flee if bound_flight_progress(kangaroo.phase, Gait::Flee).is_some() => 6.0,
+        Gait::Flee => 0.6,
     };
     let proposed = current_position + kangaroo.direction * speed * delta_seconds;
     let proposed_height =
@@ -317,25 +331,20 @@ fn update_kangaroo(
         .unwrap_or(transform.translation.y)
     });
 
-    let frequency = match kangaroo.gait {
-        Gait::Walk => 2.4,
-        Gait::Hop | Gait::Flee => 1.8,
-        Gait::Rest => 0.7,
-    };
-    kangaroo.phase = (kangaroo.phase + delta_seconds * frequency * TAU).rem_euclid(TAU);
     let bob = match kangaroo.gait {
-        Gait::Hop | Gait::Flee => kangaroo.phase.sin().max(0.0) * 0.45,
-        Gait::Walk => kangaroo.phase.sin().abs() * 0.035,
-        Gait::Rest => 0.0,
+        Gait::Hop | Gait::Flee => bound_jump_height(kangaroo.gait, kangaroo.phase),
+        Gait::Walk => kangaroo.phase.sin().abs() * 0.025,
+        Gait::Rest => kangaroo.phase.sin().abs() * 0.012,
     };
     transform.translation.y = height + bob;
 
     let yaw = (-kangaroo.direction.x).atan2(-kangaroo.direction.y);
+    let flight = bound_flight_progress(kangaroo.phase, kangaroo.gait).unwrap_or(0.0);
+    let compression = bound_ground_compression(kangaroo.phase, kangaroo.gait);
     let lean = match kangaroo.gait {
-        Gait::Walk => 0.0,
-        Gait::Hop => -0.08,
-        Gait::Rest => 0.0,
-        Gait::Flee => -0.18,
+        Gait::Walk | Gait::Rest => 0.0,
+        Gait::Hop => -0.03 + flight * 0.08 - compression * 0.03,
+        Gait::Flee => -0.08 + flight * 0.12 - compression * 0.05,
     };
     transform.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(lean);
 }
@@ -362,13 +371,13 @@ fn choose_wander_gait(kangaroo: &mut Kangaroo) {
     kangaroo.direction = random_direction(&mut kangaroo.random_state);
     if choice < 0.52 {
         kangaroo.gait = Gait::Walk;
-        kangaroo.gait_seconds = random_between(&mut kangaroo.random_state, 2.0, 5.0);
+        kangaroo.gait_seconds = random_between(&mut kangaroo.random_state, 2.5, 6.0);
     } else if choice < 0.88 {
         kangaroo.gait = Gait::Hop;
-        kangaroo.gait_seconds = random_between(&mut kangaroo.random_state, 0.8, 1.8);
+        kangaroo.gait_seconds = random_between(&mut kangaroo.random_state, 1.2, 2.8);
     } else {
         kangaroo.gait = Gait::Rest;
-        kangaroo.gait_seconds = random_between(&mut kangaroo.random_state, 0.5, 2.0);
+        kangaroo.gait_seconds = random_between(&mut kangaroo.random_state, 1.0, 2.5);
     }
 }
 
@@ -444,8 +453,7 @@ fn random_spawn_transform(
         let angle = next_random(random_state) * TAU;
         return Some(
             Transform::from_xyz(position.x, height, position.y)
-                .with_rotation(Quat::from_rotation_y(angle))
-                .with_scale(Vec3::splat(KANGAROO_MODEL_SCALE)),
+                .with_rotation(Quat::from_rotation_y(angle)),
         );
     }
     None
@@ -483,38 +491,51 @@ fn prepare_kangaroo_scenes<'w, 's>(
     hierarchy: Query<(Option<&Children>, Option<&Name>, Option<&Transform>)>,
 ) {
     for (owner, children) in &kangaroos {
-        let armature = children.iter().find(|child| {
-            hierarchy
-                .get(*child)
-                .ok()
-                .and_then(|(_, name, _)| name.map(Name::as_str))
-                == Some("Armature")
-        });
-        let Some(armature) = armature else {
-            continue;
-        };
-
-        for child in children.iter().filter(|child| *child != armature) {
-            commands.entity(child).insert(Visibility::Hidden);
-        }
-
-        let mut pending = vec![armature];
-        while let Some(entity) = pending.pop() {
-            let Ok((children, name, transform)) = hierarchy.get(entity) else {
+        let roots: Vec<_> = children.iter().collect();
+        let mut pending: Vec<_> = roots.iter().map(|root| (*root, *root)).collect();
+        let mut descendants = Vec::new();
+        let mut armature_branch = None;
+        while let Some((entity, root)) = pending.pop() {
+            descendants.push(entity);
+            let Ok((children, name, _)) = hierarchy.get(entity) else {
                 continue;
             };
-            if let (Some(name), Some(transform)) = (name, transform) {
-                if let Some(joint) = joint_motion(name.as_str()) {
-                    commands.entity(entity).insert(KangarooBone {
-                        owner,
-                        joint,
-                        rest_rotation: transform.rotation,
-                    });
-                }
+            if name.is_some_and(|name| name.as_str() == "Armature") {
+                armature_branch = Some(root);
             }
             if let Some(children) = children {
-                pending.extend(children.iter());
+                pending.extend(children.iter().map(|child| (child, root)));
             }
+        }
+        if descendants.is_empty() {
+            continue;
+        }
+
+        if let Some(armature_branch) = armature_branch {
+            for root in roots.iter().filter(|root| **root != armature_branch) {
+                commands.entity(*root).insert(Visibility::Hidden);
+            }
+        }
+
+        let mut joint_count = 0;
+        for entity in descendants {
+            let Ok((_, Some(name), Some(transform))) = hierarchy.get(entity) else {
+                continue;
+            };
+            if let Some(joint) = joint_motion(name.as_str()) {
+                commands.entity(entity).insert(KangarooBone {
+                    owner,
+                    joint,
+                    rest_rotation: transform.rotation,
+                });
+                joint_count += 1;
+            }
+        }
+        if joint_count == 0 {
+            crate::logging::warning(
+                "wildlife",
+                "Kangaroo scene has no recognized rig joints; procedural animation is disabled.",
+            );
         }
         commands.entity(owner).insert(KangarooScenePrepared);
     }
@@ -528,10 +549,16 @@ fn joint_motion(name: &str) -> Option<JointMotion> {
         "Bone.007" => JointMotion::LegRight,
         "foot.l" => JointMotion::FootLeft,
         "Bone.008" => JointMotion::FootRight,
+        "shoulder.l" => JointMotion::ShoulderLeft,
+        "shoulder.r" => JointMotion::ShoulderRight,
         "upper_arm.l" => JointMotion::ArmLeft,
         "upper_arm.r" => JointMotion::ArmRight,
         "fore_arm.l" => JointMotion::ForearmLeft,
         "fore_arm.r" => JointMotion::ForearmRight,
+        "paw.l" => JointMotion::PawLeft,
+        "paw.r" => JointMotion::PawRight,
+        "pelvis" | "butt" => JointMotion::Pelvis,
+        "chest" => JointMotion::Chest,
         "tail_part1" => JointMotion::Tail(1),
         "tail_part2" => JointMotion::Tail(2),
         "tail_part3" => JointMotion::Tail(3),
@@ -553,54 +580,111 @@ fn animate_kangaroo_bones(
     }
 }
 
+fn bound_flight_fraction(gait: Gait) -> Option<f32> {
+    match gait {
+        Gait::Hop => Some(0.64),
+        Gait::Flee => Some(0.7),
+        Gait::Walk | Gait::Rest => None,
+    }
+}
+
+fn bound_flight_progress(phase: f32, gait: Gait) -> Option<f32> {
+    let flight_fraction = bound_flight_fraction(gait)?;
+    let cycle = phase.rem_euclid(TAU) / TAU;
+    (cycle < flight_fraction).then_some(cycle / flight_fraction)
+}
+
+fn bound_jump_height(gait: Gait, phase: f32) -> f32 {
+    let Some(progress) = bound_flight_progress(phase, gait) else {
+        return 0.0;
+    };
+    let peak_height = match gait {
+        Gait::Hop => 0.55,
+        Gait::Flee => 0.78,
+        Gait::Walk | Gait::Rest => return 0.0,
+    };
+    4.0 * peak_height * progress * (1.0 - progress)
+}
+
+fn bound_ground_compression(phase: f32, gait: Gait) -> f32 {
+    let Some(flight_fraction) = bound_flight_fraction(gait) else {
+        return 0.0;
+    };
+    let cycle = phase.rem_euclid(TAU) / TAU;
+    if cycle < flight_fraction {
+        0.0
+    } else {
+        1.0 - (cycle - flight_fraction) / (1.0 - flight_fraction)
+    }
+}
+
 fn joint_angle(joint: JointMotion, gait: Gait, phase: f32) -> f32 {
-    let cycle = phase.sin();
+    let stride = phase.sin();
     let side = match joint {
         JointMotion::HipLeft
         | JointMotion::LegLeft
         | JointMotion::FootLeft
+        | JointMotion::ShoulderLeft
         | JointMotion::ArmLeft
-        | JointMotion::ForearmLeft => 1.0,
+        | JointMotion::ForearmLeft
+        | JointMotion::PawLeft => 1.0,
         JointMotion::HipRight
         | JointMotion::LegRight
         | JointMotion::FootRight
+        | JointMotion::ShoulderRight
         | JointMotion::ArmRight
-        | JointMotion::ForearmRight => -1.0,
+        | JointMotion::ForearmRight
+        | JointMotion::PawRight => -1.0,
         _ => 0.0,
     };
-    match (gait, joint) {
-        (Gait::Walk, JointMotion::HipLeft | JointMotion::HipRight) => cycle * side * 0.12,
-        (Gait::Walk, JointMotion::LegLeft | JointMotion::LegRight) => cycle * side * 0.32,
-        (Gait::Walk, JointMotion::FootLeft | JointMotion::FootRight) => -cycle * side * 0.2,
-        (Gait::Walk, JointMotion::ArmLeft | JointMotion::ArmRight) => -cycle * side * 0.16,
-        (Gait::Walk, JointMotion::ForearmLeft | JointMotion::ForearmRight) => cycle * side * 0.12,
-        (Gait::Hop | Gait::Flee, JointMotion::HipLeft | JointMotion::HipRight) => {
-            0.12 + cycle * 0.08
-        }
-        (Gait::Hop | Gait::Flee, JointMotion::LegLeft | JointMotion::LegRight) => {
-            0.55 + cycle * 0.18
-        }
-        (Gait::Hop | Gait::Flee, JointMotion::FootLeft | JointMotion::FootRight) => {
-            -0.2 + cycle * 0.1
-        }
-        (Gait::Hop | Gait::Flee, JointMotion::ArmLeft | JointMotion::ArmRight) => {
-            -0.35 - cycle * 0.12
-        }
-        (Gait::Hop | Gait::Flee, JointMotion::ForearmLeft | JointMotion::ForearmRight) => {
-            0.25 + cycle * 0.1
-        }
-        (Gait::Rest, JointMotion::Head) => cycle * 0.025,
-        (_, JointMotion::Tail(segment)) => {
-            let segment = f32::from(segment);
-            cycle * segment * 0.035
-                + if matches!(gait, Gait::Hop | Gait::Flee) {
-                    0.12 * segment
-                } else {
-                    0.0
-                }
-        }
-        (_, JointMotion::Head) => cycle * 0.035,
-        _ => 0.0,
+    let tuck = bound_flight_progress(phase, gait)
+        .map(|progress| (std::f32::consts::PI * progress).sin())
+        .unwrap_or(0.0);
+    let compression = bound_ground_compression(phase, gait);
+    let effort = if gait == Gait::Flee { 1.18 } else { 1.0 };
+
+    match gait {
+        Gait::Walk => match joint {
+            JointMotion::HipLeft | JointMotion::HipRight => stride * side * 0.28,
+            JointMotion::LegLeft | JointMotion::LegRight => (-stride * side).max(0.0) * 0.52,
+            JointMotion::FootLeft | JointMotion::FootRight => stride * side * 0.24,
+            JointMotion::ShoulderLeft | JointMotion::ShoulderRight => stride * side * 0.08,
+            JointMotion::ArmLeft | JointMotion::ArmRight => -stride * side * 0.22,
+            JointMotion::ForearmLeft | JointMotion::ForearmRight => stride * side * 0.3,
+            JointMotion::PawLeft | JointMotion::PawRight => -stride * side * 0.12,
+            JointMotion::Pelvis => stride * 0.025,
+            JointMotion::Chest => -stride * 0.035,
+            JointMotion::Tail(segment) => stride * f32::from(segment) * 0.045,
+            JointMotion::Head => -stride * 0.025,
+        },
+        Gait::Hop | Gait::Flee => match joint {
+            JointMotion::HipLeft | JointMotion::HipRight => {
+                effort * (-0.12 + 0.34 * tuck - 0.12 * compression)
+            }
+            JointMotion::LegLeft | JointMotion::LegRight => {
+                effort * (0.12 + 0.82 * tuck + 0.58 * compression)
+            }
+            JointMotion::FootLeft | JointMotion::FootRight => {
+                effort * (-0.08 - 0.38 * tuck + 0.16 * compression)
+            }
+            JointMotion::ShoulderLeft | JointMotion::ShoulderRight => -0.08 - 0.12 * tuck,
+            JointMotion::ArmLeft | JointMotion::ArmRight => -0.22 - 0.28 * tuck,
+            JointMotion::ForearmLeft | JointMotion::ForearmRight => 0.16 + 0.32 * tuck,
+            JointMotion::PawLeft | JointMotion::PawRight => -0.1 - 0.16 * tuck,
+            JointMotion::Pelvis => 0.04 + 0.1 * tuck - 0.06 * compression,
+            JointMotion::Chest => -0.04 - 0.12 * tuck,
+            JointMotion::Tail(segment) => {
+                let segment = f32::from(segment);
+                segment * (0.12 - 0.2 * tuck + 0.08 * compression)
+            }
+            JointMotion::Head => 0.04 - 0.08 * tuck,
+        },
+        Gait::Rest => match joint {
+            JointMotion::Head => stride * 0.025,
+            JointMotion::Chest => stride * 0.01,
+            JointMotion::Tail(segment) => stride * f32::from(segment) * 0.018,
+            _ => 0.0,
+        },
     }
 }
 
@@ -608,6 +692,40 @@ fn joint_angle(joint: JointMotion, gait: Gait, phase: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::generated_world::GeneratedWorld;
+
+    #[test]
+    fn kangaroo_rig_joints_are_recognized_and_hops_move_the_legs() {
+        let rig_joints = [
+            "hip.l",
+            "hip.r",
+            "leg.l",
+            "Bone.007",
+            "foot.l",
+            "Bone.008",
+            "shoulder.l",
+            "shoulder.r",
+            "upper_arm.l",
+            "upper_arm.r",
+            "fore_arm.l",
+            "fore_arm.r",
+            "paw.l",
+            "paw.r",
+            "pelvis",
+            "chest",
+            "tail_part1",
+            "tail_part2",
+            "tail_part3",
+            "head",
+            "neck",
+        ];
+        assert!(rig_joints.iter().all(|name| joint_motion(name).is_some()));
+
+        let tucked_leg = joint_angle(JointMotion::LegLeft, Gait::Hop, TAU * 0.32);
+        let planted_leg = joint_angle(JointMotion::LegLeft, Gait::Hop, TAU * 0.9);
+        assert!((tucked_leg - planted_leg).abs() > 0.5);
+        assert!(bound_jump_height(Gait::Hop, TAU * 0.32) > 0.5);
+        assert_eq!(bound_jump_height(Gait::Hop, TAU * 0.8), 0.0);
+    }
 
     #[test]
     fn wildlife_population_is_random_but_never_exceeds_its_configured_maximum() {
@@ -666,6 +784,6 @@ mod tests {
         assert!(animal_position.distance(player_position) >= FLEE_DISTANCE_M + 10.0);
         assert!(animal_position.distance(player_position) <= 300.0);
         assert!(neighborhood.contains_render_position(animal_position.x, animal_position.y));
-        assert_eq!(transform.scale, Vec3::splat(KANGAROO_MODEL_SCALE));
+        assert_eq!(transform.scale, Vec3::ONE);
     }
 }

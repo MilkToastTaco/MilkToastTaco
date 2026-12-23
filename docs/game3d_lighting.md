@@ -16,7 +16,8 @@ keeping the haze dark at night rather than washing out the scene.
 
 The **Wildlife** section controls kangaroos in expandable worlds. They are
 disabled by default. When enabled, a random number of kangaroos up to the
-configured maximum (0–20, 8 by default) appear in nearby loaded chunks and
-stay within the tree view distance. They walk and hop over the terrain, then
-flee when the player or occupied vehicle approaches within about 15 m. The
+configured maximum (0–50, 8 by default) appear in nearby loaded chunks and
+stay within the tree view distance. Their limbs move as they walk, and each
+hop has a push-off, tucked flight and landing phase. They flee when the player
+or occupied vehicle approaches within about 15 m. The
 population is created for the current session and is not saved.

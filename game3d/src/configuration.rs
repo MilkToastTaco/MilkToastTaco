@@ -14,7 +14,7 @@ pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
 pub(crate) const TREE_VIEW_DISTANCE_MIN_M: u32 = 50;
 pub(crate) const TREE_VIEW_DISTANCE_MAX_M: u32 = 2_000;
 pub(crate) const FOG_STRENGTH_MAX_PERCENT: u32 = 100;
-pub(crate) const MAX_WILDLIFE_COUNT: u32 = 20;
+pub(crate) const MAX_WILDLIFE_COUNT: u32 = 50;
 
 #[derive(Debug, Resource, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GameConfiguration {
@@ -866,7 +866,7 @@ mod tests {
             fog_enabled: false,
             fog_strength_percent: 67,
             kangaroos_enabled: true,
-            max_wildlife_count: 13,
+            max_wildlife_count: MAX_WILDLIFE_COUNT,
             tree_scale_variation: false,
             tree_collisions_enabled: false,
             tree_culling_enabled: false,
@@ -875,7 +875,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="21" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
