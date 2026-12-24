@@ -1,11 +1,14 @@
 //! GPS Map Device equipment, terrain sampling and minimap display.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
+use crate::generated_world::ActiveGeneratedWorld;
 use crate::inventory::{ItemRadialActionSelected, PlayerInventory};
 use crate::maps::topographic::TopographicMap;
 use crate::player::Player;
+use crate::terrain::TerrainConfig;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 use crate::{maps::TerrainHeights, tool_placement::terrain_height};
@@ -26,6 +29,26 @@ struct EquippedMapDevice {
     active_slot: usize,
 }
 
+#[derive(SystemParam)]
+struct MapElevationRange<'w> {
+    terrain_config: Option<Res<'w, TerrainConfig>>,
+    active_world: Option<Res<'w, ActiveGeneratedWorld>>,
+}
+
+impl MapElevationRange<'_> {
+    fn get(&self) -> Option<(f32, f32)> {
+        self.active_world
+            .as_deref()
+            .and_then(|world| world.0.as_ref())
+            .map(crate::generated_world::GeneratedWorld::height_range)
+            .or_else(|| {
+                self.terrain_config
+                    .as_deref()
+                    .map(|config| (0.0, config.height_scale))
+            })
+    }
+}
+
 /// Session state for the equipped map, its cached terrain raster and display size.
 #[derive(Resource)]
 pub(crate) struct MapDeviceState {
@@ -33,6 +56,7 @@ pub(crate) struct MapDeviceState {
     pub(crate) settings_open: bool,
     pub(crate) diameter_px: f32,
     map: Option<TopographicMap>,
+    color_height_range: Option<(f32, f32)>,
     map_revision: u64,
     refresh_elapsed: f32,
     last_center: Option<Vec2>,
@@ -45,6 +69,7 @@ impl Default for MapDeviceState {
             settings_open: false,
             diameter_px: DEFAULT_MAP_DIAMETER_PX,
             map: None,
+            color_height_range: None,
             map_revision: 0,
             refresh_elapsed: 0.0,
             last_center: None,
@@ -134,6 +159,7 @@ fn update_topographic_snapshot(
     time: Res<Time>,
     mut state: ResMut<MapDeviceState>,
     heights: Option<Res<TerrainHeights>>,
+    elevation_range: MapElevationRange,
     chunks: Option<Res<WorldChunkNeighborhood>>,
     world_settings: Option<Res<WorldTerrainSettings>>,
     players: Query<(&Transform, &PlayerInventory), With<Player>>,
@@ -164,6 +190,7 @@ fn update_topographic_snapshot(
     ) else {
         return;
     };
+    let color_height_range = elevation_range.get();
 
     let center = transform.translation.xz();
     state.refresh_elapsed += time.delta_secs().max(0.0);
@@ -183,6 +210,7 @@ fn update_topographic_snapshot(
     ) {
         Ok(map) => {
             state.map = Some(map);
+            state.color_height_range = color_height_range;
             state.map_revision = state.map_revision.wrapping_add(1);
             state.last_center = Some(center);
         }
@@ -201,8 +229,14 @@ fn clear_equipped_device(state: &mut MapDeviceState) {
     state.equipped = None;
     state.settings_open = false;
     state.map = None;
+    state.color_height_range = None;
     state.last_center = None;
     state.refresh_elapsed = 0.0;
+}
+
+fn player_marker_direction(rotation: Quat) -> egui::Vec2 {
+    let forward = rotation * Vec3::NEG_Z;
+    egui::vec2(forward.x, -forward.z).normalized()
 }
 
 /// Draw the cached map and its size controls in the primary egui pass.
@@ -210,6 +244,7 @@ fn map_device_ui(
     mut contexts: EguiContexts,
     mut state: ResMut<MapDeviceState>,
     mut texture_cache: Local<MapTextureCache>,
+    players: Query<&Transform, With<Player>>,
 ) {
     if state.map.is_none() && !state.settings_open {
         return;
@@ -220,7 +255,11 @@ fn map_device_ui(
 
     if let Some(map) = state.map.as_ref() {
         if texture_cache.revision != Some(state.map_revision) {
-            let rgba: Vec<u8> = map.rgba_pixels().into_iter().flatten().collect();
+            let rgba: Vec<u8> = map
+                .rgba_pixels_with_height_range(state.color_height_range)
+                .into_iter()
+                .flatten()
+                .collect();
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [map.resolution(), map.resolution()],
                 &rgba,
@@ -265,16 +304,24 @@ fn map_device_ui(
                         egui::FontId::proportional((diameter * 0.07).clamp(11.0, 18.0)),
                         egui::Color32::WHITE,
                     );
-                    painter.circle_filled(
-                        rect.center(),
-                        (diameter * 0.025).clamp(4.0, 7.0),
-                        egui::Color32::WHITE,
-                    );
-                    painter.circle_stroke(
-                        rect.center(),
-                        (diameter * 0.025).clamp(4.0, 7.0),
-                        egui::Stroke::new(1.5, egui::Color32::from_gray(45)),
-                    );
+                    if let Some(equipped) = state.equipped {
+                        if let Ok(transform) = players.get(equipped.player) {
+                            let direction = player_marker_direction(transform.rotation);
+                            let side = egui::vec2(-direction.y, direction.x);
+                            let marker_size = (diameter * 0.045).clamp(7.0, 12.0);
+                            let tip = rect.center() + direction * marker_size;
+                            let base = rect.center() - direction * marker_size * 0.72;
+                            painter.add(egui::Shape::convex_polygon(
+                                vec![
+                                    tip,
+                                    base + side * marker_size * 0.68,
+                                    base - side * marker_size * 0.68,
+                                ],
+                                egui::Color32::WHITE,
+                                egui::Stroke::new(1.5, egui::Color32::from_gray(45)),
+                            ));
+                        }
+                    }
                     painter.text(
                         egui::pos2(rect.center().x, rect.bottom() - diameter * 0.11),
                         egui::Align2::CENTER_CENTER,
@@ -304,7 +351,7 @@ fn map_device_ui(
 mod tests {
     use super::*;
 
-    use crate::inventory::{ItemCatalog, parse_item_catalog};
+    use crate::inventory::{parse_item_catalog, ItemCatalog};
 
     #[test]
     fn radial_actions_only_equip_a_device_in_its_active_slot() {
@@ -325,11 +372,10 @@ mod tests {
             action_id: EQUIP_MAP_DEVICE_ACTION.to_string(),
         });
         app.update();
-        assert!(
-            !app.world()
-                .resource::<MapDeviceState>()
-                .is_equipped_for(player, 2)
-        );
+        assert!(!app
+            .world()
+            .resource::<MapDeviceState>()
+            .is_equipped_for(player, 2));
 
         app.world_mut().write_message(ItemRadialActionSelected {
             player,
@@ -338,11 +384,10 @@ mod tests {
             action_id: EQUIP_MAP_DEVICE_ACTION.to_string(),
         });
         app.update();
-        assert!(
-            app.world()
-                .resource::<MapDeviceState>()
-                .is_equipped_for(player, 2)
-        );
+        assert!(app
+            .world()
+            .resource::<MapDeviceState>()
+            .is_equipped_for(player, 2));
 
         app.world_mut().write_message(ItemRadialActionSelected {
             player,
@@ -359,6 +404,17 @@ mod tests {
         assert_eq!(
             MapDeviceState::default().diameter_px,
             DEFAULT_MAP_DIAMETER_PX
+        );
+    }
+
+    #[test]
+    fn map_marker_points_in_the_player_facing_direction() {
+        assert!((player_marker_direction(Quat::IDENTITY) - egui::vec2(0.0, 1.0)).length() < 1e-6);
+        assert!(
+            (player_marker_direction(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2))
+                - egui::vec2(-1.0, 0.0))
+            .length()
+                < 1e-6
         );
     }
 

@@ -87,9 +87,20 @@ impl TopographicMap {
     /// Convert elevations to a shaded palette with contour lines and a
     /// transparent circular edge for direct use by a minimap texture.
     pub fn rgba_pixels(&self) -> Vec<[u8; 4]> {
-        let span = self
-            .height_range()
-            .map_or(0.0, |(minimum, maximum)| maximum - minimum);
+        self.rgba_pixels_with_height_range(self.height_range())
+    }
+
+    /// Render with a stable world elevation range instead of stretching
+    /// colours to fit only the currently sampled area.
+    pub fn rgba_pixels_with_height_range(&self, height_range: Option<(f32, f32)>) -> Vec<[u8; 4]> {
+        let height_range = height_range
+            .filter(|(minimum, maximum)| {
+                minimum.is_finite() && maximum.is_finite() && maximum > minimum
+            })
+            .or_else(|| self.height_range());
+        let span = height_range
+            .map(|(minimum, maximum)| maximum - minimum)
+            .unwrap_or(0.0);
         let contour_interval = (span / 12.0).clamp(2.0, 12.0);
         let spacing = self.radius_metres * 2.0 / (self.resolution - 1) as f32;
         let mut pixels = Vec::with_capacity(self.heights.len());
@@ -107,11 +118,12 @@ impl TopographicMap {
                 let down = self.neighbour_height(x as isize, y as isize + 1, height);
                 let relief = ((left - right) + (up - down)) / spacing.max(0.001);
                 let shade = (0.94 + relief * 0.08).clamp(0.68, 1.12);
-                let normalized = self.height_range().map_or(0.5, |(minimum, maximum)| {
-                    if maximum - minimum <= f32::EPSILON {
+                let normalized = height_range.map_or(0.5, |(minimum, maximum)| {
+                    let span = maximum - minimum;
+                    if span <= f32::EPSILON {
                         0.5
                     } else {
-                        ((height - minimum) / (maximum - minimum)).clamp(0.0, 1.0)
+                        ((height - minimum) / span).clamp(0.0, 1.0)
                     }
                 });
                 let mut color = elevation_color(normalized);
@@ -214,10 +226,41 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(!visible_colors.is_empty());
-        assert!(
-            visible_colors
-                .iter()
-                .all(|color| *color == visible_colors[0])
+        assert!(visible_colors
+            .iter()
+            .all(|color| *color == visible_colors[0]));
+    }
+
+    #[test]
+    fn fixed_height_range_keeps_same_altitude_colour_across_areas() {
+        let lower_area = TopographicMap::generate([0.0, 0.0], 10.0, 9, |x, z| {
+            if x.abs() <= 2.5 && z.abs() <= 2.5 {
+                Some(25.0)
+            } else if x < 0.0 {
+                Some(0.0)
+            } else {
+                Some(50.0)
+            }
+        })
+        .expect("valid lower map");
+        let higher_area = TopographicMap::generate([0.0, 0.0], 10.0, 9, |x, z| {
+            if x.abs() <= 2.5 && z.abs() <= 2.5 {
+                Some(25.0)
+            } else if x < 0.0 {
+                Some(100.0)
+            } else {
+                Some(200.0)
+            }
+        })
+        .expect("valid higher map");
+
+        let lower_color = lower_area.rgba_pixels_with_height_range(Some((0.0, 200.0)))[40];
+        let higher_color = higher_area.rgba_pixels_with_height_range(Some((0.0, 200.0)))[40];
+        assert_eq!(lower_color, higher_color);
+        assert_ne!(lower_area.rgba_pixels()[40], higher_area.rgba_pixels()[40]);
+        assert_ne!(
+            lower_area.rgba_pixels_with_height_range(Some((0.0, 200.0)))[40],
+            higher_area.rgba_pixels_with_height_range(Some((0.0, 400.0)))[40]
         );
     }
 

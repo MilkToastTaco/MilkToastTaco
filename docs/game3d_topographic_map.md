@@ -5,6 +5,9 @@ player. It samples the same active terrain used by the world: generated world
 chunks in expandable worlds, or the selected authored map otherwise. Elevation
 is shown with a green-to-rock palette, shaded relief and contour lines. Missing
 terrain samples remain transparent instead of being drawn as false land.
+Elevation colours and contour spacing use the terrain's full height scale, so
+a hill keeps the same map colour as you move across it. The player marker is an
+arrow showing the direction the player is facing.
 
 ## Using the device
 
