@@ -22,7 +22,7 @@ use crate::inventory_system::inventory_defs::ItemDefs;
 use crate::inventory_system::inventory_system::Inventory;
 use crate::players::{Player, PlayerId};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 // One row in the Bevy-facing catalog (subset of `ItemDef` the UI needs).
 #[derive(Debug, Clone, PartialEq)]
@@ -245,57 +245,78 @@ fn inventory_ui_system(
             };
             let total = sack.total_weight();
             let max = sack.inv.max_weight();
-            ui.label(format!("Carrying {total:.1}/{max:.0} kg ({} types)", sack.inv.distinct()));
-            let frac = if max > 0.0 { (total / max).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            ui.label(format!(
+                "Carrying {total:.1}/{max:.0} kg ({} types)",
+                sack.inv.distinct()
+            ));
+            let frac = if max > 0.0 {
+                (total / max).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
             ui.add(egui::ProgressBar::new(frac).show_percentage());
             ui.separator();
             if sack.inv.is_empty() {
                 ui.small("Empty — grab something below.");
             } else {
-                egui::ScrollArea::vertical().id_salt("mtt_inventory_carried").max_height(110.0).show(ui, |ui| {
-                    for s in sack.inv.list() {
-                        let name = catalog
-                            .get(s.item_id)
-                            .map(|e| e.name.clone())
-                            .unwrap_or_else(|| format!("item_{}", s.item_id));
-                        let unit = catalog.get(s.item_id).map(|e| e.weight).unwrap_or(0.0);
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{} x{} ({:.1}kg)", name, s.quantity, unit * s.quantity as f64));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("−1").clicked() {
-                                    remove = Some((s.item_id, 1));
-                                }
+                egui::ScrollArea::vertical()
+                    .id_salt("mtt_inventory_carried")
+                    .max_height(110.0)
+                    .show(ui, |ui| {
+                        for s in sack.inv.list() {
+                            let name = catalog
+                                .get(s.item_id)
+                                .map(|e| e.name.clone())
+                                .unwrap_or_else(|| format!("item_{}", s.item_id));
+                            let unit = catalog.get(s.item_id).map(|e| e.weight).unwrap_or(0.0);
+                            ui.horizontal(|ui| {
+                                ui.label(format!(
+                                    "{} x{} ({:.1}kg)",
+                                    name,
+                                    s.quantity,
+                                    unit * s.quantity as f64
+                                ));
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("−1").clicked() {
+                                            remove = Some((s.item_id, 1));
+                                        }
+                                    },
+                                );
                             });
-                        });
-                    }
-                });
+                        }
+                    });
             }
             ui.separator();
             ui.small("Pick up (demo — weight-checked):");
-            egui::ScrollArea::vertical().id_salt("mtt_inventory_pickup").max_height(90.0).show(ui, |ui| {
-                for e in &catalog.entries {
-                    let fits = sack
-                        .inv
-                        .can_add(&sack.defs, e.id, 1)
-                        .unwrap_or(false);
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{} ({:.1}kg)", e.name, e.weight));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if fits {
-                                if ui.small_button("+1").clicked() {
-                                    add = Some((e.id, 1));
-                                }
-                            } else {
-                                ui.add_enabled(false, egui::Button::new("+1"))
-                                    .on_hover_text("Too heavy — drop something first");
-                            }
+            egui::ScrollArea::vertical()
+                .id_salt("mtt_inventory_pickup")
+                .max_height(90.0)
+                .show(ui, |ui| {
+                    for e in &catalog.entries {
+                        let fits = sack.inv.can_add(&sack.defs, e.id, 1).unwrap_or(false);
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} ({:.1}kg)", e.name, e.weight));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if fits {
+                                        if ui.small_button("+1").clicked() {
+                                            add = Some((e.id, 1));
+                                        }
+                                    } else {
+                                        ui.add_enabled(false, egui::Button::new("+1"))
+                                            .on_hover_text("Too heavy — drop something first");
+                                    }
+                                },
+                            );
                         });
-                    });
-                }
-                if catalog.is_empty() {
-                    ui.label("No items in data/items.xml");
-                }
-            });
+                    }
+                    if catalog.is_empty() {
+                        ui.label("No items in data/items.xml");
+                    }
+                });
             ui.horizontal(|ui| {
                 if ui.small_button("Close (Tab)").clicked() {
                     close = true;

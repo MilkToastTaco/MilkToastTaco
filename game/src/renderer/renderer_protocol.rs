@@ -71,8 +71,7 @@ mod renderer_protocol_tests {
 
     #[test]
     fn vehicle_option_renders_flag_pair() {
-        let opts =
-            RendererLaunchOptions::default().with_vehicle("ram_2500_2025_stock_topdown");
+        let opts = RendererLaunchOptions::default().with_vehicle("ram_2500_2025_stock_topdown");
         assert_eq!(
             opts.args(),
             vec![

@@ -98,7 +98,9 @@ pub fn refuel(fuel_l: f64, amount_l: f64, capacity_l: f64) -> f64 {
     if !amount_l.is_finite() || !capacity_l.is_finite() || !fuel_l.is_finite() {
         return fuel_l.max(0.0);
     }
-    (fuel_l.max(0.0) + amount_l.max(0.0)).max(0.0).min(capacity_l.max(0.0))
+    (fuel_l.max(0.0) + amount_l.max(0.0))
+        .max(0.0)
+        .min(capacity_l.max(0.0))
 }
 
 /// Tank level as 0..100 (0 when capacity is 0).
@@ -117,13 +119,12 @@ pub fn is_starved(fuel_l: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vehicle_system::vehicle_parts::PartRegistry;
     use crate::vehicle_system::vehicle_defs::VehicleDefs;
+    use crate::vehicle_system::vehicle_parts::PartRegistry;
     use std::sync::Arc;
 
     fn def_from_xml(xml: &str) -> VehicleDef {
-        let warn: crate::vehicle_system::vehicle_parts::WarnSink =
-            Arc::new(|_: String| {});
+        let warn: crate::vehicle_system::vehicle_parts::WarnSink = Arc::new(|_: String| {});
         let parts = PartRegistry::new(warn.clone());
         let mut defs = VehicleDefs::new(warn);
         let dir = std::env::temp_dir().join(format!(
@@ -139,12 +140,7 @@ mod tests {
         // Load the single file directly: the directory branch only scans
         // `<family>/*.xml` subfolders, which a temp dir doesn't have.
         defs.load(&file, &parts, true);
-        let def = defs
-            .defs
-            .values()
-            .next()
-            .expect("one def parsed")
-            .clone();
+        let def = defs.defs.values().next().expect("one def parsed").clone();
         let _ = std::fs::remove_dir_all(&dir);
         def
     }

@@ -43,5 +43,7 @@ pub fn estimate_gear(speed_ms: f64, def: &VehicleDef, top_speed_ms: f64) -> i32 
         1.0
     };
     let frac = (v / top.max(0.001)).max(0.0).min(1.0);
-    (1 + (frac * spec.gears as f64) as i32).max(1).min(spec.gears)
+    (1 + (frac * spec.gears as f64) as i32)
+        .max(1)
+        .min(spec.gears)
 }

@@ -312,7 +312,13 @@ fn regenerate_on_key(
     }
     for (mut marker, chunk, handle) in terrain.iter_mut() {
         marker.config = config.clone();
-        rebuild_chunk_mesh(&mut meshes, &config, heights.as_source(), chunk.coord, handle);
+        rebuild_chunk_mesh(
+            &mut meshes,
+            &config,
+            heights.as_source(),
+            chunk.coord,
+            handle,
+        );
     }
 }
 

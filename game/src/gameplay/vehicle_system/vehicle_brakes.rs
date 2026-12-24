@@ -17,10 +17,7 @@ pub struct BrakesSpec {
 pub fn brakes_spec(def: &VehicleDef) -> BrakesSpec {
     let raw = def.block("brakes");
     BrakesSpec {
-        abs: raw
-            .get("abs")
-            .map(|v| v.as_bool())
-            .unwrap_or(true),
+        abs: raw.get("abs").map(|v| v.as_bool()).unwrap_or(true),
         bias_front: get_f(&raw, "bias_front", 0.6).max(0.0).min(1.0),
     }
 }

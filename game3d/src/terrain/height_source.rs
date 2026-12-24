@@ -114,15 +114,27 @@ mod tests {
     // Same input, same output — worlds must be reproducible.
     #[test]
     fn noise_is_deterministic() {
-        let src = NoiseHeightSource { height_scale: 4.0, seed: 1337, octaves: 4 };
+        let src = NoiseHeightSource {
+            height_scale: 4.0,
+            seed: 1337,
+            octaves: 4,
+        };
         assert_eq!(src.height(1.5, -2.5), src.height(1.5, -2.5));
     }
 
     // Different seeds grow different land.
     #[test]
     fn different_seeds_differ() {
-        let a = NoiseHeightSource { height_scale: 4.0, seed: 1, octaves: 4 };
-        let b = NoiseHeightSource { height_scale: 4.0, seed: 2, octaves: 4 };
+        let a = NoiseHeightSource {
+            height_scale: 4.0,
+            seed: 1,
+            octaves: 4,
+        };
+        let b = NoiseHeightSource {
+            height_scale: 4.0,
+            seed: 2,
+            octaves: 4,
+        };
         // Sample a few points; at least one must differ.
         let diff = [(0.0, 0.0), (3.1, 7.7), (-5.0, 2.2), (9.9, -9.9)]
             .iter()
@@ -133,7 +145,11 @@ mod tests {
     // Heights stay inside the configured 0..=scale band.
     #[test]
     fn heights_stay_in_band() {
-        let src = NoiseHeightSource { height_scale: 4.0, seed: 7, octaves: 5 };
+        let src = NoiseHeightSource {
+            height_scale: 4.0,
+            seed: 7,
+            octaves: 5,
+        };
         for i in 0..200 {
             let h = src.height(i as f32 * 0.37, i as f32 * -0.53);
             assert!((0.0..=4.0).contains(&h), "height {} out of band", h);

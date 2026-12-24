@@ -131,13 +131,7 @@ pub fn value_to_xml(tag: &str, key: Option<&str>, value: &Value) -> String {
 
 /// Recursive writer shared by [`value_to_xml`]. `depth` controls indentation
 /// (two spaces per level, matching the Python `ET.indent` pretty-printing).
-fn append_value_xml(
-    out: &mut String,
-    tag: &str,
-    key: Option<&str>,
-    value: &Value,
-    depth: usize,
-) {
+fn append_value_xml(out: &mut String, tag: &str, key: Option<&str>, value: &Value, depth: usize) {
     let pad: String = "  ".repeat(depth);
     let key_attr = match key {
         Some(k) => format!(" key=\"{}\"", xml_escape(k)),
@@ -165,7 +159,9 @@ fn append_value_xml(
                     out.push_str(&format!("{pad}<{tag}{key_attr} type=\"float\">{u}</{tag}>"));
                 }
             } else if let Some(f) = n.as_f64() {
-                out.push_str(&format!("{pad}<{tag}{key_attr} type=\"float\">{f:?}</{tag}>"));
+                out.push_str(&format!(
+                    "{pad}<{tag}{key_attr} type=\"float\">{f:?}</{tag}>"
+                ));
             }
         }
         Value::String(s) => {
@@ -286,12 +282,7 @@ pub fn system_element_to_pair(node: roxmltree::Node) -> Result<(String, Value), 
         .attribute("key")
         .map(xml_unescape)
         .filter(|k| !k.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "<{}> is missing key=, skipping",
-                node.tag_name().name()
-            )
-        })?;
+        .ok_or_else(|| format!("<{}> is missing key=, skipping", node.tag_name().name()))?;
     Ok((key, element_to_value(node)?))
 }
 
@@ -344,15 +335,13 @@ mod tests {
 
     #[test]
     fn unknown_type_is_an_error_not_a_panic() {
-        let doc = roxmltree::Document::parse(r#"<system key="k" type="fancy">x</system>"#)
-            .unwrap();
+        let doc = roxmltree::Document::parse(r#"<system key="k" type="fancy">x</system>"#).unwrap();
         assert!(element_to_value(doc.root_element()).is_err());
     }
 
     #[test]
     fn corrupt_numbers_are_errors_for_graceful_skip() {
-        let doc =
-            roxmltree::Document::parse(r#"<system key="k" type="int">abc</system>"#).unwrap();
+        let doc = roxmltree::Document::parse(r#"<system key="k" type="int">abc</system>"#).unwrap();
         assert!(element_to_value(doc.root_element()).is_err());
         let doc =
             roxmltree::Document::parse(r#"<system key="k" type="float">abc</system>"#).unwrap();

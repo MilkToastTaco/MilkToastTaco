@@ -239,7 +239,14 @@ mod tests {
             </banks>"#,
         );
         let codes: Vec<&str> = issues.iter().map(|i| i.code.as_str()).collect();
-        for want in ["bad_apr", "bad_schedule", "zero_loan_limit", "bad_tier", "duplicate_id", "missing_id"] {
+        for want in [
+            "bad_apr",
+            "bad_schedule",
+            "zero_loan_limit",
+            "bad_tier",
+            "duplicate_id",
+            "missing_id",
+        ] {
             assert!(codes.contains(&want), "missing {want} in {codes:?}");
         }
     }

@@ -20,10 +20,10 @@
 use crate::avatar::AvatarMode;
 use crate::drive::{DriveParams, DriveState, PlayerTruck, SPRITE_BASE_ROTATION};
 use crate::players::{
-    Player, PlayerColor, PlayerId, PlayerInputSource, PlayersRoster, shared_center,
-    shared_zoom_step, shared_zoom_target, spawn_pos,
+    shared_center, shared_zoom_step, shared_zoom_target, spawn_pos, Player, PlayerColor, PlayerId,
+    PlayerInputSource, PlayersRoster,
 };
-use crate::walk::{PlayerWalker, WALKER_BASE_ROTATION, WALKER_SIZE, WalkState};
+use crate::walk::{PlayerWalker, WalkState, WALKER_BASE_ROTATION, WALKER_SIZE};
 use bevy::camera::Projection;
 use bevy::prelude::*;
 use std::path::{Path, PathBuf};
@@ -31,8 +31,7 @@ use std::path::{Path, PathBuf};
 // Asset path (under the root `assets/` dir — the single art source for
 // the whole project) used when no `--vehicle` is given or the requested
 // stem has no matching PNG.
-pub const DEFAULT_VEHICLE_FILE: &str =
-    "2D/vehicles_full/ram/ram_2500_2025_stock_topdown.png";
+pub const DEFAULT_VEHICLE_FILE: &str = "2D/vehicles_full/ram/ram_2500_2025_stock_topdown.png";
 
 // Arcade display size of the truck sprite, px. The art is 1476x652
 // (~2.26:1 pickup seen from above, nose at -X), so 180x80 keeps its
@@ -417,10 +416,7 @@ fn sync_players_system(
     // Sprites always travel with their player entity (spawned + despawned
     // together), so the player list alone decides who still needs a bundle.
     let (vehicle_file, sprite_size) = rig_art(catalog.as_deref(), current.as_deref(), &args);
-    let player_art = player_art
-        .as_deref()
-        .copied()
-        .unwrap_or_default();
+    let player_art = player_art.as_deref().copied().unwrap_or_default();
     let n = roster.count();
     for cfg in &roster.active {
         if live.contains(&cfg.id) {
@@ -467,10 +463,7 @@ fn sync_avatar_visibility_system(
 ) {
     let modes: Vec<(PlayerId, bool)> = players.iter().map(|(p, a)| (p.id, a.on_foot())).collect();
     for (walker, mut vis) in &mut query {
-        let want = if modes
-            .iter()
-            .any(|(id, foot)| *id == walker.owner && *foot)
-        {
+        let want = if modes.iter().any(|(id, foot)| *id == walker.owner && *foot) {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -481,18 +474,18 @@ fn sync_avatar_visibility_system(
 
 // Avatar positions for the shared camera: each player's car pos while
 // driving, walker pos on foot.
-fn avatar_positions(
-    players: &Query<(&Player, &AvatarMode, &DriveState, &WalkState)>,
-) -> Vec<Vec2> {
+fn avatar_positions(players: &Query<(&Player, &AvatarMode, &DriveState, &WalkState)>) -> Vec<Vec2> {
     players
         .iter()
-        .map(|(_, mode, car, walker)| {
-            if mode.on_foot() {
-                walker.pos
-            } else {
-                car.pos
-            }
-        })
+        .map(
+            |(_, mode, car, walker)| {
+                if mode.on_foot() {
+                    walker.pos
+                } else {
+                    car.pos
+                }
+            },
+        )
         .collect()
 }
 
@@ -615,10 +608,7 @@ mod scene_tests {
 
     #[test]
     fn default_args_point_at_ram_topdown() {
-        assert_eq!(
-            RendererArgs::default().vehicle_file,
-            DEFAULT_VEHICLE_FILE
-        );
+        assert_eq!(RendererArgs::default().vehicle_file, DEFAULT_VEHICLE_FILE);
     }
 
     #[test]
@@ -637,10 +627,7 @@ mod scene_tests {
     #[test]
     fn missing_flag_value_keeps_default() {
         let args = vec!["mtt_game".to_string(), "--vehicle".to_string()];
-        assert_eq!(
-            RendererArgs::from_args(&args),
-            RendererArgs::default()
-        );
+        assert_eq!(RendererArgs::from_args(&args), RendererArgs::default());
     }
 
     #[test]
@@ -659,10 +646,7 @@ mod scene_tests {
             "--mesh".to_string(),
             "cube".to_string(),
         ];
-        assert_eq!(
-            RendererArgs::from_args(&args),
-            RendererArgs::default()
-        );
+        assert_eq!(RendererArgs::from_args(&args), RendererArgs::default());
     }
 
     #[test]
@@ -732,8 +716,7 @@ mod scene_tests {
         // are checked here, deterministically.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = manifest.parent().expect("game/ has a parent");
-        let assets_dir =
-            resolve_assets_dir(root, &root.join("target").join("debug"), manifest);
+        let assets_dir = resolve_assets_dir(root, &root.join("target").join("debug"), manifest);
         let art = assets_dir.join(DEFAULT_VEHICLE_FILE);
         assert!(
             art.is_file(),
@@ -750,7 +733,8 @@ mod scene_tests {
     }
 
     #[test]
-    fn falls_back_to_manifest_dir_when_nothing_found() {        // Unknown layout: still return the manifest-adjacent path so asset
+    fn falls_back_to_manifest_dir_when_nothing_found() {
+        // Unknown layout: still return the manifest-adjacent path so asset
         // errors name a real source-tree location instead of nowhere.
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let nowhere = Path::new("/definitely/not/a/game/root");
@@ -800,8 +784,7 @@ mod scene_tests {
         // back in, so holding speed creeps out but lifting off recovers fast.
         let gap = 0.4;
         let out = drive_zoom_step(DRIVE_ZOOM_BASE, DRIVE_ZOOM_BASE + gap, 1.0 / 60.0);
-        let back =
-            drive_zoom_step(DRIVE_ZOOM_BASE + gap, DRIVE_ZOOM_BASE, 1.0 / 60.0);
+        let back = drive_zoom_step(DRIVE_ZOOM_BASE + gap, DRIVE_ZOOM_BASE, 1.0 / 60.0);
         let out_moved = out - DRIVE_ZOOM_BASE;
         let in_moved = (DRIVE_ZOOM_BASE + gap) - back;
         assert!(out_moved > 0.0 && in_moved > 0.0);

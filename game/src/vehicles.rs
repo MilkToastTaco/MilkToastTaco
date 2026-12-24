@@ -21,10 +21,10 @@
 //! badges fallback entries so missing art is visible, not silent.
 
 use crate::drive::{DriveParams, DriveState, DriveVisual, HeadlightMount, PlayerTruck};
-use crate::scene::{DEFAULT_VEHICLE_FILE, RendererArgs, TRUCK_SIZE, resolve_assets_dir};
+use crate::scene::{resolve_assets_dir, RendererArgs, DEFAULT_VEHICLE_FILE, TRUCK_SIZE};
 use crate::vehicle_system::vehicle_arcade::{self, ArcadeSpec};
 use crate::vehicle_system::vehicle_defs::{VehicleDef, VehiclePartDef};
-use crate::vehicle_system::vehicle_system::{VehicleSystem, discover_data_dir};
+use crate::vehicle_system::vehicle_system::{discover_data_dir, VehicleSystem};
 use bevy::prelude::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -123,7 +123,12 @@ pub struct PlayerVehicle {
 
 impl PlayerVehicle {
     // Seed a player's vehicle from the game-wide default.
-    pub fn from_default(default: &CurrentVehicle, params: &DriveParams, visual: &DriveVisual, mount: &HeadlightMount) -> Self {
+    pub fn from_default(
+        default: &CurrentVehicle,
+        params: &DriveParams,
+        visual: &DriveVisual,
+        mount: &HeadlightMount,
+    ) -> Self {
         PlayerVehicle {
             id: default.id.clone(),
             index: default.index,
@@ -219,9 +224,9 @@ fn ensure_player_vehicles(
         return;
     };
     for entity in &missing {
-        commands
-            .entity(entity)
-            .insert(PlayerVehicle::from_default(default, &params, &visual, &mount));
+        commands.entity(entity).insert(PlayerVehicle::from_default(
+            default, &params, &visual, &mount,
+        ));
     }
 }
 
@@ -232,11 +237,7 @@ fn ensure_player_vehicles(
 fn switch_vehicle_system(
     mut messages: MessageReader<SwitchVehicle>,
     catalog: Option<Res<VehicleCatalog>>,
-    mut players: Query<(
-        &crate::players::Player,
-        &mut PlayerVehicle,
-        &mut DriveState,
-    )>,
+    mut players: Query<(&crate::players::Player, &mut PlayerVehicle, &mut DriveState)>,
 ) {
     let Some(catalog) = catalog.as_ref() else {
         for _ in messages.read() {}
@@ -418,11 +419,7 @@ fn entry_from_def(def: &VehicleDef, assets_dir: &std::path::Path) -> VehicleEntr
         && vehicle_arcade::arcade_image_file(def) != vehicle_arcade::DEFAULT_TOPDOWN_ART;
     let phys = def.block("physics");
     let arcade = def.block("arcade");
-    let num = |k: &str, d: f64| {
-        phys.get(k)
-            .map(|v| v.as_f64(d))
-            .unwrap_or(d)
-    };
+    let num = |k: &str, d: f64| phys.get(k).map(|v| v.as_f64(d)).unwrap_or(d);
     // `top_speed_kmh` mirrors the sim def (informational); the arcade pace
     // is `spec.max_forward` (px/s). Both show in the menu.
     let top_speed_kmh = num("top_speed_kmh", 150.0);
@@ -704,9 +701,15 @@ mod vehicles_tests {
         assert!((first.params.max_forward - 300.0).abs() < 1e-4);
         // And the switch stopped the switching player's car (no inherited
         // velocity into a different rig).
-        assert_eq!(app.world().get::<DriveState>(p1).expect("p1 state").speed, 0.0);
+        assert_eq!(
+            app.world().get::<DriveState>(p1).expect("p1 state").speed,
+            0.0
+        );
         // The other player never even moved.
-        assert_eq!(app.world().get::<DriveState>(p2).expect("p2 state").speed, 0.0);
+        assert_eq!(
+            app.world().get::<DriveState>(p2).expect("p2 state").speed,
+            0.0
+        );
     }
 
     #[test]
@@ -719,7 +722,11 @@ mod vehicles_tests {
         app.insert_resource(two_rig_catalog());
         let p1 = app
             .world_mut()
-            .spawn((Player { id: PlayerId(0) }, rig_a_vehicle(), DriveState::default()))
+            .spawn((
+                Player { id: PlayerId(0) },
+                rig_a_vehicle(),
+                DriveState::default(),
+            ))
             .id();
         app.world_mut()
             .write_message(SwitchVehicle::new(PlayerId(0), "no_such_rig"));

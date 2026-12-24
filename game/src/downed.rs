@@ -134,12 +134,10 @@ fn downed_system(
                         fee = HOSPITAL_FEE;
                     }
                 }
-                commands
-                    .entity(entity)
-                    .insert(Downed {
-                        fee,
-                        ..Downed::fresh(home)
-                    });
+                commands.entity(entity).insert(Downed {
+                    fee,
+                    ..Downed::fresh(home)
+                });
                 emit(
                     bus.as_deref(),
                     "player.downed",

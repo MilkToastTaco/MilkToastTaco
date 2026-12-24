@@ -267,7 +267,13 @@ pub fn parse_patch_note(file_stem: &str, text: &str) -> PatchNote {
             if cleaned.is_empty() {
                 continue;
             }
-            if !seen_section || current.is_none() && intro_parts.is_empty() && features.is_empty() && fixes.is_empty() && misc.is_empty() {
+            if !seen_section
+                || current.is_none()
+                    && intro_parts.is_empty()
+                    && features.is_empty()
+                    && fixes.is_empty()
+                    && misc.is_empty()
+            {
                 // Still in the welcome area (or in an unknown section with no
                 // bullets yet) — treat leading text as intro when no section
                 // has produced content, else outro.
@@ -348,11 +354,10 @@ fn clean_inline(s: &str) -> String {
     let mut out = no_ticks.trim().to_string();
     // Trim paired emphasis markers like **bold** / __bold__ / *it* / _it_.
     for marker in ["**", "__", "*", "_"] {
-        while out.len() >= marker.len() * 2
-            && out.starts_with(marker)
-            && out.ends_with(marker)
-        {
-            out = out[marker.len()..out.len() - marker.len()].trim().to_string();
+        while out.len() >= marker.len() * 2 && out.starts_with(marker) && out.ends_with(marker) {
+            out = out[marker.len()..out.len() - marker.len()]
+                .trim()
+                .to_string();
         }
     }
     out

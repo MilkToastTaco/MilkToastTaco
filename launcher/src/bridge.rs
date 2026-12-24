@@ -166,12 +166,7 @@ impl BackendBridge {
 
     /// Send one raw request. `extra` fields are merged into the frame
     /// alongside `id` + `op`. Returns the full response frame.
-    pub fn request(
-        &self,
-        op: &str,
-        extra: Value,
-        timeout: Duration,
-    ) -> Result<Value, BridgeError> {
+    pub fn request(&self, op: &str, extra: Value, timeout: Duration) -> Result<Value, BridgeError> {
         let id = {
             let mut guard = self.next_id.lock().expect("next_id poisoned");
             let id = *guard;
@@ -194,7 +189,10 @@ impl BackendBridge {
         let line = Value::Object(frame).to_string() + "\n";
         let write_ok = {
             let mut stdin = self.stdin.lock().expect("stdin poisoned");
-            stdin.write_all(line.as_bytes()).and_then(|_| stdin.flush()).is_ok()
+            stdin
+                .write_all(line.as_bytes())
+                .and_then(|_| stdin.flush())
+                .is_ok()
         };
         if !write_ok {
             self.pending.lock().expect("pending poisoned").remove(&id);
@@ -204,7 +202,10 @@ impl BackendBridge {
             Ok(resp) => Ok(resp),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.pending.lock().expect("pending poisoned").remove(&id);
-                Err(BridgeError::Timeout { id, op: op.to_string() })
+                Err(BridgeError::Timeout {
+                    id,
+                    op: op.to_string(),
+                })
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(BridgeError::Disconnected),
         }
@@ -303,7 +304,10 @@ impl BackendBridge {
                 Some(left) => left,
                 None => return None,
             };
-            match self.events_rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
+            match self
+                .events_rx
+                .recv_timeout(remaining.min(Duration::from_millis(200)))
+            {
                 Ok(ev) if ev.topic == topic => return Some(ev),
                 Ok(_) => continue, // different topic: drop, keep waiting
                 Err(_) => continue,
@@ -314,7 +318,7 @@ impl BackendBridge {
     /// True while the child process is still running.
     pub fn is_alive(&mut self) -> bool {
         match self.child.as_mut().and_then(|c| c.try_wait().ok()) {
-            Some(None) => true,  // still running
+            Some(None) => true,     // still running
             Some(Some(_)) => false, // exited
             None => false,
         }
@@ -417,7 +421,10 @@ fn reader_loop(
                 if backend == "mtt-python" {
                     finish_ready(Ok(version), &mut ready_sent);
                 } else {
-                    finish_ready(Err(format!("unexpected backend '{backend}'")), &mut ready_sent);
+                    finish_ready(
+                        Err(format!("unexpected backend '{backend}'")),
+                        &mut ready_sent,
+                    );
                 }
             }
             "event" => {
@@ -466,7 +473,10 @@ fn reader_loop(
     }
 
     // Pipe closed: complete the handshake if boot failed, wake all waiters.
-    finish_ready(Err("backend stdout closed before ready".into()), &mut ready_sent);
+    finish_ready(
+        Err("backend stdout closed before ready".into()),
+        &mut ready_sent,
+    );
     pending.lock().expect("pending poisoned").clear(); // drops senders -> waiters see Disconnected
 }
 
@@ -490,12 +500,8 @@ mod tests {
 
     fn spawn_test_backend() -> BackendBridge {
         let root = workspace_root();
-        BackendBridge::spawn(
-            &test_python(),
-            &root.join("game/core/bridge.py"),
-            &root,
-        )
-        .expect("spawn python backend (set MTT_TEST_PYTHON to override interpreter)")
+        BackendBridge::spawn(&test_python(), &root.join("game/core/bridge.py"), &root)
+            .expect("spawn python backend (set MTT_TEST_PYTHON to override interpreter)")
     }
 
     #[test]
@@ -522,7 +528,9 @@ mod tests {
         let topics = backend.call("bus.topics", json!({})).expect("bus.topics");
         assert!(topics.get("subscriptions").is_some());
 
-        let err = backend.call("nope.nope", json!({})).expect_err("unknown command");
+        let err = backend
+            .call("nope.nope", json!({}))
+            .expect_err("unknown command");
         assert!(matches!(err, BridgeError::Backend(_)), "{err:?}");
         backend.shutdown();
     }

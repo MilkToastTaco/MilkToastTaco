@@ -207,7 +207,9 @@ impl WorldChunk {
         if !x.is_finite() || !z.is_finite() {
             return Err("chunk-local position must be finite".to_string());
         }
-        let resolution = self.resolution.min(crate::terrain::mesh::MAX_WORLD_MESH_RESOLUTION);
+        let resolution = self
+            .resolution
+            .min(crate::terrain::mesh::MAX_WORLD_MESH_RESOLUTION);
         let gx = x.clamp(0.0, CHUNK_SIZE_METRES) / CHUNK_SIZE_METRES * f64::from(resolution);
         let gz = z.clamp(0.0, CHUNK_SIZE_METRES) / CHUNK_SIZE_METRES * f64::from(resolution);
         let x0 = gx.floor();
@@ -388,7 +390,10 @@ impl WorldChunkStore {
         if density_path.exists() {
             crate::logging::warning(
                 "world",
-                &format!("{} is legacy volumetric terrain and will be ignored", density_path.display()),
+                &format!(
+                    "{} is legacy volumetric terrain and will be ignored",
+                    density_path.display()
+                ),
             );
         }
         let objects_path = dir.join("objects.ron");
@@ -414,7 +419,10 @@ impl WorldChunkStore {
         fs::create_dir_all(&dir)
             .map_err(|error| format!("could not create {}: {}", dir.display(), error))?;
         if chunk.density.is_some() {
-            crate::logging::warning("world", "Ignoring legacy volumetric terrain when saving a world chunk");
+            crate::logging::warning(
+                "world",
+                "Ignoring legacy volumetric terrain when saving a world chunk",
+            );
         }
         write_chunk_files(&dir, chunk)
     }
@@ -894,8 +902,21 @@ mod tests {
         let side = chunk.resolution as usize + 1;
         chunk.heights[2 * side + 2] = 4.0;
         let spacing = CHUNK_SIZE_METRES / 128.0;
-        assert!((chunk.sample_render_surface(spacing * 0.25, spacing * 0.25).unwrap()).abs() < 1e-6);
-        assert!((chunk.sample_render_surface(spacing * 0.75, spacing * 0.75).unwrap() - 2.0).abs() < 1e-6);
+        assert!(
+            (chunk
+                .sample_render_surface(spacing * 0.25, spacing * 0.25)
+                .unwrap())
+            .abs()
+                < 1e-6
+        );
+        assert!(
+            (chunk
+                .sample_render_surface(spacing * 0.75, spacing * 0.75)
+                .unwrap()
+                - 2.0)
+                .abs()
+                < 1e-6
+        );
     }
 
     #[test]

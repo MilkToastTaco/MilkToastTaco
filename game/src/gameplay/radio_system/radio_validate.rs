@@ -52,7 +52,10 @@ pub fn validate_defs(defs: &RadioDefs) -> Vec<RadioIssue> {
     for band in defs.bands.values() {
         let base = format!("band '{}'", band.id);
         if band.min_mhz <= 0.0 || band.max_mhz <= band.min_mhz {
-            issues.push(RadioIssue::new(&base, "min/max MHz must be positive with max > min"));
+            issues.push(RadioIssue::new(
+                &base,
+                "min/max MHz must be positive with max > min",
+            ));
         }
         if band.reference_watts <= 0.0 {
             issues.push(RadioIssue::new(&base, "reference_watts must be > 0"));
@@ -78,7 +81,10 @@ pub fn validate_defs(defs: &RadioDefs) -> Vec<RadioIssue> {
             if ch.mhz < band.min_mhz - 1e-6 || ch.mhz > band.max_mhz + 1e-6 {
                 issues.push(RadioIssue::new(
                     &row,
-                    &format!("{} MHz outside band {}-{}", ch.mhz, band.min_mhz, band.max_mhz),
+                    &format!(
+                        "{} MHz outside band {}-{}",
+                        ch.mhz, band.min_mhz, band.max_mhz
+                    ),
                 ));
             }
         }
@@ -87,7 +93,10 @@ pub fn validate_defs(defs: &RadioDefs) -> Vec<RadioIssue> {
     if let Some(cb) = defs.bands.get("cb") {
         match cb.channel_by_number(19) {
             Some(ch) if (ch.mhz - 27.185).abs() < 1e-6 => {}
-            _ => issues.push(RadioIssue::new("band 'cb'", "channel 19 must be 27.185 MHz")),
+            _ => issues.push(RadioIssue::new(
+                "band 'cb'",
+                "channel 19 must be 27.185 MHz",
+            )),
         }
     }
     if let Some(uhf) = defs.bands.get("uhf") {
@@ -113,7 +122,9 @@ mod tests {
 
     #[test]
     fn shipped_data_is_clean() {
-        let Some(path) = discover_radio_xml() else { return; };
+        let Some(path) = discover_radio_xml() else {
+            return;
+        };
         let text = std::fs::read_to_string(&path).expect("read radio.xml");
         let warn: super::super::radio_defs::WarnSink = std::sync::Arc::new(|_| {});
         let defs = RadioDefs::parse(&text, &warn).expect("parse radio.xml");

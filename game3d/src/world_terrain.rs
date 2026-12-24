@@ -144,9 +144,11 @@ pub(crate) fn default_world_dir() -> Result<PathBuf, String> {
     #[cfg(windows)]
     let root = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(not(windows))]
-    let root = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
-    });
+    let root = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"))
+        });
     root.map(|root| root.join("MilkToastTaco").join("maps").join("default"))
         .ok_or_else(|| "No user data directory is available for the expandable world".into())
 }
@@ -216,15 +218,20 @@ impl Plugin for WorldTerrainPlugin {
         let radius = if settings.radius_override {
             settings.radius
         } else {
-            app.world().get_resource::<GameConfiguration>()
+            app.world()
+                .get_resource::<GameConfiguration>()
                 .map_or(settings.radius, |config| config.render_distance)
         };
         let neighborhood = if settings.enabled && (!settings.procedural || generator.is_some()) {
             let started = Instant::now();
             let result = load_area(&settings, generator.as_ref(), settings.center, radius);
-            crate::logging::note("benchmark", &format!(
-                "World neighborhood load: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0
-            ));
+            crate::logging::note(
+                "benchmark",
+                &format!(
+                    "World neighborhood load: {:.2} ms",
+                    started.elapsed().as_secs_f64() * 1000.0
+                ),
+            );
             match result {
                 Ok(neighborhood) => neighborhood,
                 Err(error) => {
@@ -401,14 +408,23 @@ fn load_area(
                 match store.load_chunk(coord) {
                     Ok(None) => {
                         let generated = generator.generate(coord)?;
-                        if area.chunks.values().next().is_none_or(|c| c.resolution == generated.resolution) {
+                        if area
+                            .chunks
+                            .values()
+                            .next()
+                            .is_none_or(|c| c.resolution == generated.resolution)
+                        {
                             area.chunks.insert(coord, generated);
                         } else {
-                            area.warnings.push(format!("skipping generated chunk ({x}, {z}): incompatible resolution"));
+                            area.warnings.push(format!(
+                                "skipping generated chunk ({x}, {z}): incompatible resolution"
+                            ));
                         }
                     }
                     Ok(Some(_)) => {}
-                    Err(error) => area.warnings.push(format!("skipping chunk ({x}, {z}): {error}")),
+                    Err(error) => area
+                        .warnings
+                        .push(format!("skipping chunk ({x}, {z}): {error}")),
                 }
             }
         }
@@ -447,7 +463,9 @@ fn build_batch(
             )),
         }
     }
-    neighborhood.chunks.retain(|coord, _| meshes.contains_key(coord));
+    neighborhood
+        .chunks
+        .retain(|coord, _| meshes.contains_key(coord));
     Ok(StreamBatch {
         target,
         radius,
@@ -596,7 +614,11 @@ fn stream_world(
             }
         }
     }
-    if stream.task.is_none() && stream.requested.is_some_and(|request| request != (target, radius)) {
+    if stream.task.is_none()
+        && stream
+            .requested
+            .is_some_and(|request| request != (target, radius))
+    {
         stream.requested = None;
     }
     if stream.task.is_none()
@@ -638,8 +660,13 @@ fn spawn_world_terrain(
     if neighborhood.chunks.is_empty() {
         return;
     }
-    let (height_min, height_max) = stream.as_ref().and_then(|stream| stream.generator.as_ref())
-        .map_or_else(|| height_range(&neighborhood.chunks), GeneratedWorld::height_range);
+    let (height_min, height_max) = stream
+        .as_ref()
+        .and_then(|stream| stream.generator.as_ref())
+        .map_or_else(
+            || height_range(&neighborhood.chunks),
+            GeneratedWorld::height_range,
+        );
     let material = terrain_material(&asset_server, &mut materials);
 
     let mut benchmark = crate::benchmark::TerrainBenchmark::default();
@@ -648,7 +675,9 @@ fn spawn_world_terrain(
             "benchmark",
             &format!(
                 "World chunk ({}, {}): height payload {} bytes",
-                coord.x, coord.z, chunk.heights.len() * std::mem::size_of::<f32>()
+                coord.x,
+                coord.z,
+                chunk.heights.len() * std::mem::size_of::<f32>()
             ),
         );
         let started = Instant::now();
@@ -693,16 +722,19 @@ fn spawn_world_terrain(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::asset::{AssetApp, AssetPlugin};
     use crate::world_chunks::WorldChunk;
     use crate::world_coords::WorldCoordinate;
+    use bevy::asset::{AssetApp, AssetPlugin};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn test_directory() -> PathBuf {
         std::env::temp_dir().join(format!(
             "mtt-stream-{}-{}",
             std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ))
     }
 
@@ -720,7 +752,9 @@ mod tests {
             chunks: [
                 (west, WorldChunk::blank(west, 4).unwrap()),
                 (east, WorldChunk::blank(east, 4).unwrap()),
-            ].into_iter().collect(),
+            ]
+            .into_iter()
+            .collect(),
             warnings: Vec::new(),
         };
         let mut app = App::new();
@@ -731,11 +765,20 @@ mod tests {
             .insert_resource(neighborhood)
             .add_systems(Startup, spawn_world_terrain);
         app.update();
-        let mut query = app.world_mut().query::<(&WorldTerrainChunk, &Mesh3d, &Transform)>();
+        let mut query = app
+            .world_mut()
+            .query::<(&WorldTerrainChunk, &Mesh3d, &Transform)>();
         let entities: Vec<_> = query.iter(app.world()).collect();
         assert_eq!(entities.len(), 2);
         for (chunk, mesh, transform) in entities {
-            assert!(!app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap().indices().unwrap().is_empty());
+            assert!(!app
+                .world()
+                .resource::<Assets<Mesh>>()
+                .get(&mesh.0)
+                .unwrap()
+                .indices()
+                .unwrap()
+                .is_empty());
             assert_eq!(transform.translation.x, chunk.coord.x as f32 * 1000.0);
         }
     }
@@ -792,16 +835,22 @@ mod tests {
         let map = WorldTerrainSettings::from_args(&args(&["game", "--map=default_hills"])).unwrap();
         assert!(!map.enabled);
         assert!(WorldTerrainSettings::from_args(&args(&[
-            "game", "--map=default_hills", "--world-chunk=0,0"
-        ])).is_err());
+            "game",
+            "--map=default_hills",
+            "--world-chunk=0,0"
+        ]))
+        .is_err());
     }
 
     #[test]
     fn streaming_moves_and_resizes_the_loaded_area() {
         let root = test_directory();
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("world.xml"),
-            r#"<world version="1" seed="3" resolution="4" height_scale="20" wavelength="4000" />"#).unwrap();
+        std::fs::write(
+            root.join("world.xml"),
+            r#"<world version="1" seed="3" resolution="4" height_scale="20" wavelength="4000" />"#,
+        )
+        .unwrap();
         let settings = WorldTerrainSettings {
             enabled: true,
             procedural: true,
@@ -820,12 +869,22 @@ mod tests {
             .add_plugins(WorldTerrainPlugin);
         let player = app.world_mut().spawn((Player, Transform::default())).id();
         app.update();
-        assert_eq!(app.world().resource::<WorldChunkNeighborhood>().chunks.len(), 9);
+        assert_eq!(
+            app.world()
+                .resource::<WorldChunkNeighborhood>()
+                .chunks
+                .len(),
+            9
+        );
         assert!(app
             .world()
             .resource::<crate::notifications::NotificationCenter>()
             .contains_message("World loaded successfully."));
-        app.world_mut().get_mut::<Transform>(player).unwrap().translation.x = 1_000.0;
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .translation
+            .x = 1_000.0;
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             app.update();
@@ -840,17 +899,28 @@ mod tests {
         assert!(!area.chunks.contains_key(&ChunkCoord::new(-1, 0)));
         assert!(area.contains_render_position(1_000.0, 0.0));
 
-        app.world_mut().resource_mut::<GameConfiguration>().render_distance = 2;
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .render_distance = 2;
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             app.update();
             if app.world().resource::<WorldStream>().active_radius == 2 {
                 break;
             }
-            assert!(Instant::now() < deadline, "render distance change did not finish");
+            assert!(
+                Instant::now() < deadline,
+                "render distance change did not finish"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(app.world().resource::<WorldChunkNeighborhood>().chunks.len(), 25);
+        assert_eq!(
+            app.world()
+                .resource::<WorldChunkNeighborhood>()
+                .chunks
+                .len(),
+            25
+        );
 
         let center = ChunkCoord::new(1, 0);
         let old_heights = app.world().resource::<WorldChunkNeighborhood>().chunks[&center]
@@ -866,7 +936,10 @@ mod tests {
             if stream.generation > 0 && stream.active_generation == stream.generation {
                 break;
             }
-            assert!(Instant::now() < deadline, "world regeneration did not finish");
+            assert!(
+                Instant::now() < deadline,
+                "world regeneration did not finish"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_ne!(
@@ -890,9 +963,17 @@ mod tests {
         store.save_chunk(&saved).unwrap();
         let corrupt = ChunkCoord::new(1, 0);
         std::fs::create_dir_all(store.chunk_dir(corrupt)).unwrap();
-        let settings = WorldTerrainSettings { world_dir: root.clone(), ..default() };
+        let settings = WorldTerrainSettings {
+            world_dir: root.clone(),
+            ..default()
+        };
         let area = load_area(&settings, Some(&generator), ChunkCoord::new(0, 0), 1).unwrap();
-        assert_eq!(area.chunks[&saved.coord].sample_height(500.0, 500.0).unwrap(), 42.0);
+        assert_eq!(
+            area.chunks[&saved.coord]
+                .sample_height(500.0, 500.0)
+                .unwrap(),
+            42.0
+        );
         assert!(!area.chunks.contains_key(&corrupt));
         assert!(!area.warnings.is_empty());
         std::fs::remove_dir_all(root).unwrap();

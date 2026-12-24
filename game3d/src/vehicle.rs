@@ -254,7 +254,9 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
             .iter_entities()
             .filter_map(|entity| entity.get::<KeiTruck>().map(|_| entity.id()))
             .collect();
-        let active_vehicle = world.get_resource::<Driving>().and_then(|driving| driving.vehicle);
+        let active_vehicle = world
+            .get_resource::<Driving>()
+            .and_then(|driving| driving.vehicle);
         let was_driving = active_vehicle.is_some_and(|active| vehicles.contains(&active));
         for vehicle in &vehicles {
             world.despawn(*vehicle);
@@ -356,9 +358,7 @@ fn apply_saved_vehicle_state(
             return Err("vehicle has no runtime state".to_string());
         };
         vehicle_state.yaw = saved.rotation.to_euler(EulerRot::YXZ).0;
-        vehicle_state.speed = saved
-            .linear_velocity
-            .dot(saved.rotation * -Vec3::Z);
+        vehicle_state.speed = saved.linear_velocity.dot(saved.rotation * -Vec3::Z);
         vehicle_state.wheel_spin = [0.0; 4];
         vehicle_state.wheel_slip = [0.0; 4];
         vehicle_state.contacts = [None; 4];
@@ -550,7 +550,9 @@ fn spawn_vehicle(
     let position = restore
         .map(|saved| saved.position)
         .unwrap_or(Vec3::new(0.0, spawn_height, 0.0));
-    let rotation = restore.map(|saved| saved.rotation).unwrap_or(Quat::IDENTITY);
+    let rotation = restore
+        .map(|saved| saved.rotation)
+        .unwrap_or(Quat::IDENTITY);
     let linear_velocity = restore
         .map(|saved| saved.linear_velocity)
         .unwrap_or(Vec3::ZERO);
@@ -585,13 +587,13 @@ fn spawn_vehicle(
         ))
         .id();
     commands.entity(chassis).with_children(|parent| {
-            parent
-                .spawn((
-                    WorldAssetRoot(vehicle_scene.clone()),
-                    vehicle_model_transform(&config),
-                ))
-                .observe(bind_vehicle_wheels);
-        });
+        parent
+            .spawn((
+                WorldAssetRoot(vehicle_scene.clone()),
+                vehicle_model_transform(&config),
+            ))
+            .observe(bind_vehicle_wheels);
+    });
     if let Some(saved) = restore {
         driving.vehicle = saved.is_driving.then_some(chassis);
         driving.interaction_handled = false;
@@ -943,11 +945,7 @@ pub(crate) fn interact_vehicle(
         }
         _ => keys.just_pressed(KeyCode::KeyE) || gamepad_interact,
     };
-    if input.editor.open
-        || input.radial.open
-        || !interaction_pressed
-        || input.keyboard_blocked.0
-    {
+    if input.editor.open || input.radial.open || !interaction_pressed || input.keyboard_blocked.0 {
         return;
     }
     let Ok((player_entity, mut player, mut velocity)) = players.single_mut() else {
@@ -1052,11 +1050,16 @@ pub(crate) fn vehicle_hint(
                 .any(|(_, vehicle, _)| {
                     vehicle.translation.distance(player.translation) <= ENTRY_DISTANCE
                 })
-                .then_some(if world_settings.as_ref().is_some_and(|settings| settings.enabled) {
-                    "E/X: enter vehicle"
-                } else {
-                    "E/X: enter vehicle  |  F2: World Editor"
-                })
+                .then_some(
+                    if world_settings
+                        .as_ref()
+                        .is_some_and(|settings| settings.enabled)
+                    {
+                        "E/X: enter vehicle"
+                    } else {
+                        "E/X: enter vehicle  |  F2: World Editor"
+                    },
+                )
         })
     };
     if let (Some(text), Ok(ctx)) = (text, contexts.ctx_mut()) {
@@ -1335,7 +1338,11 @@ mod tests {
         load_state(&mut world, &saved).unwrap();
 
         assert_eq!(
-            world.resource::<PendingVehicleRestore>().0.unwrap().position,
+            world
+                .resource::<PendingVehicleRestore>()
+                .0
+                .unwrap()
+                .position,
             Vec3::new(2.0, 3.0, 4.0)
         );
     }

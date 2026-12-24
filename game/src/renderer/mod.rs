@@ -18,7 +18,7 @@ pub mod renderer_protocol;
 
 // Re-export the bits the game UI needs.
 pub use renderer_launcher::{
-    RENDERER_EXE, RENDERER_PACKAGE, find_renderer_binary, launch_renderer,
-    launch_renderer_with_options, renderer_candidates,
+    find_renderer_binary, launch_renderer, launch_renderer_with_options, renderer_candidates,
+    RENDERER_EXE, RENDERER_PACKAGE,
 };
-pub use renderer_protocol::{RendererLaunchOptions, sanitize_vehicle_stem};
+pub use renderer_protocol::{sanitize_vehicle_stem, RendererLaunchOptions};

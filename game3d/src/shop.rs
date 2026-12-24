@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::editor::EditorState;
 use crate::finance_menu::FinanceMenu;
@@ -13,12 +13,12 @@ use crate::game_time::{GameDateTime, GameTime};
 use crate::inventory::{InventoryMenu, ItemCatalog, PlayerInventory, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::notifications::{NotificationCenter, NotificationLevel};
-use crate::ownership::{OwnershipIdentity, OwnershipRegistry, PurchaseLine, PAPER_RECEIPT_ITEM_ID};
+use crate::ownership::{OwnershipIdentity, OwnershipRegistry, PAPER_RECEIPT_ITEM_ID, PurchaseLine};
 use crate::performance::PerformancePanel;
 use crate::radio::WalkieTalkieState;
 use crate::tool_placement::ToolPlacementState;
 use crate::vehicle_menu::VehicleMenu;
-use crate::wallet::{Account, CardKind, Wallet, GAME3D_PLAYER_OWNER};
+use crate::wallet::{Account, CardKind, GAME3D_PLAYER_OWNER, Wallet};
 use crate::wires::WireModeState;
 
 const MAX_PRODUCT_PRICE: f64 = 1.0e15;
@@ -758,7 +758,7 @@ mod tests {
         let xml = std::fs::read_to_string(path).expect("read shop catalog");
         let (catalog, warnings) = ShopCatalog::from_xml(&xml).unwrap();
         assert!(warnings.is_empty());
-        assert_eq!(catalog.products.len(), 11);
+        assert_eq!(catalog.products.len(), 12);
         let total_station = catalog
             .products
             .iter()
@@ -825,6 +825,12 @@ mod tests {
             .find(|product| product.item_id == Some(9014))
             .expect("GPS Map Device product");
         assert_eq!(map_device.price, 160.0);
+        let battery = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9015))
+            .expect("Car Battery product");
+        assert_eq!(battery.price, 200.0);
     }
 
     #[test]
@@ -1011,16 +1017,18 @@ mod tests {
             .unwrap();
         wallet.credit(GAME3D_PLAYER_OWNER, 1000.0).unwrap();
 
-        assert!(purchase_cart(
-            std::slice::from_ref(&product),
-            &cart_with(&product.id, 1),
-            &item_catalog,
-            &mut inventory,
-            &mut wallet,
-            &account.card_id,
-            purchase_context(&mut ownership),
-        )
-        .is_err());
+        assert!(
+            purchase_cart(
+                std::slice::from_ref(&product),
+                &cart_with(&product.id, 1),
+                &item_catalog,
+                &mut inventory,
+                &mut wallet,
+                &account.card_id,
+                purchase_context(&mut ownership),
+            )
+            .is_err()
+        );
         assert_eq!(wallet.balance(GAME3D_PLAYER_OWNER), 1000.0);
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 0.0);
         assert_eq!(inventory.item_type_count(), 0);
@@ -1048,16 +1056,18 @@ mod tests {
             .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Credit)
             .unwrap();
 
-        assert!(purchase_cart(
-            std::slice::from_ref(&product),
-            &cart_with(&product.id, 1),
-            &heavy_catalog,
-            &mut inventory,
-            &mut wallet,
-            &account.card_id,
-            purchase_context(&mut ownership),
-        )
-        .is_err());
+        assert!(
+            purchase_cart(
+                std::slice::from_ref(&product),
+                &cart_with(&product.id, 1),
+                &heavy_catalog,
+                &mut inventory,
+                &mut wallet,
+                &account.card_id,
+                purchase_context(&mut ownership),
+            )
+            .is_err()
+        );
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 0.0);
         assert_eq!(inventory.item_type_count(), 0);
     }
@@ -1168,16 +1178,18 @@ mod tests {
             ("prism_pole".to_string(), 1),
         ]);
 
-        assert!(purchase_cart(
-            &products,
-            &cart,
-            &heavy_catalog,
-            &mut inventory,
-            &mut wallet,
-            &account.card_id,
-            purchase_context(&mut ownership),
-        )
-        .is_err());
+        assert!(
+            purchase_cart(
+                &products,
+                &cart,
+                &heavy_catalog,
+                &mut inventory,
+                &mut wallet,
+                &account.card_id,
+                purchase_context(&mut ownership),
+            )
+            .is_err()
+        );
 
         assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].debt, 0.0);
         assert_eq!(inventory.item_type_count(), 0);

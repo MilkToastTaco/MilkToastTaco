@@ -105,10 +105,7 @@ pub struct DayCyclePlugin;
 impl Plugin for DayCyclePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TimeOfDay>()
-            .add_systems(
-                Update,
-                (apply_time_settings, tick_day_cycle).chain(),
-            );
+            .add_systems(Update, (apply_time_settings, tick_day_cycle).chain());
     }
 }
 

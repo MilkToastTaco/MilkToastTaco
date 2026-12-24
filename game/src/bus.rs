@@ -73,10 +73,7 @@ impl Default for BusResource {
 ///
 /// Delivery failures (bad topic, tripped rate limit) warn inside the bus
 /// and are swallowed here — a listener must never break game logic.
-pub fn bus_sink_for(
-    bus: &Arc<EventBus>,
-    source: &str,
-) -> BusSink {
+pub fn bus_sink_for(bus: &Arc<EventBus>, source: &str) -> BusSink {
     bus.event_sink(source)
 }
 

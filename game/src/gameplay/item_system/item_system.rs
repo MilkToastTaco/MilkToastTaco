@@ -12,11 +12,11 @@
 //! - Bullets are **visual-only** (no damage/collision yet — `damage` and
 //!   `owner` ride along for the future combat pass).
 
-use super::item_defs::{UsableItemDefs, UsableKind};
-use super::item_hotbar::Hotbar;
-use super::item_gun::MachineGunSettings;
-use super::item_projectile::Projectile;
 use super::item_aim::{gun_hold_pos, muzzle_tip_pos};
+use super::item_defs::{UsableItemDefs, UsableKind};
+use super::item_gun::MachineGunSettings;
+use super::item_hotbar::Hotbar;
+use super::item_projectile::Projectile;
 
 /// Canonical art paths (under root `assets/`) — also the `GunDef` defaults.
 /// The Bevy bridge pre-loads these; missing files log a Bevy asset error
@@ -37,10 +37,7 @@ pub fn can_fire(defs: &UsableItemDefs, hotbar: &Hotbar, on_foot: bool) -> bool {
     let Some(item_id) = hotbar.selected_item() else {
         return false;
     };
-    matches!(
-        defs.get(item_id).map(|d| d.kind),
-        Some(UsableKind::Gun)
-    )
+    matches!(defs.get(item_id).map(|d| d.kind), Some(UsableKind::Gun))
 }
 
 /// Build the next bullet for a confirmed trigger pull: cooldown gate +
@@ -207,25 +204,19 @@ mod item_system_tests {
             overheat_cooldown: 0.5,
             ..MachineGunSettings::default()
         };
-        assert!(
-            fire_bullet_with_settings(
-                &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
-            )
-            .is_some()
-        );
-        assert!(
-            fire_bullet_with_settings(
-                &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
-            )
-            .is_none()
-        );
+        assert!(fire_bullet_with_settings(
+            &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
+        )
+        .is_some());
+        assert!(fire_bullet_with_settings(
+            &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
+        )
+        .is_none());
         gun.tick(settings.overheat_cooldown);
-        assert!(
-            fire_bullet_with_settings(
-                &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
-            )
-            .is_some()
-        );
+        assert!(fire_bullet_with_settings(
+            &defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, true, false, &settings
+        )
+        .is_some());
     }
 
     #[test]
@@ -242,7 +233,8 @@ mod item_system_tests {
     }
 
     #[test]
-    fn no_shot_without_trigger_or_stance() {        let defs = gun_defs();
+    fn no_shot_without_trigger_or_stance() {
+        let defs = gun_defs();
         let bar = Hotbar::with_starter(60);
         let mut gun = GunState::new();
         assert!(fire_bullet(&defs, &bar, &mut gun, 0.0, 0.0, 0.0, 0, true, false, false).is_none());

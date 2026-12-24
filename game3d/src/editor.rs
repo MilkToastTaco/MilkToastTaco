@@ -24,15 +24,14 @@ use crate::maps::{
 };
 use crate::player::{FollowCamera, Player};
 use crate::terrain::{
-    build_chunk_mesh, chunk_count, chunk_size, HeightSource, TerrainChunk,
-    TerrainConfig,
+    build_chunk_mesh, chunk_count, chunk_size, HeightSource, TerrainChunk, TerrainConfig,
 };
 use crate::world_terrain::WorldTerrainSettings;
 
 // Brush defaults.
 const DEFAULT_RADIUS: f32 = 4.0;
 const DEFAULT_STRENGTH: f32 = 2.0; // height units per second at the centre
-// Orbit camera defaults/limits.
+                                   // Orbit camera defaults/limits.
 const ORBIT_DIST: f32 = 25.0;
 const ORBIT_MIN_DIST: f32 = 4.0;
 const ORBIT_MAX_DIST: f32 = 80.0;
@@ -163,13 +162,16 @@ impl UndoStack {
     ) {
         self.active = Some(UndoStroke {
             grid: Some(grid.clone()),
-            deformation_deltas: deformation.map_or_else(HashMap::new, |state| state.snapshot_deltas()),
+            deformation_deltas: deformation
+                .map_or_else(HashMap::new, |state| state.snapshot_deltas()),
             ..default()
         });
     }
 
     fn record_affected(&mut self, grid: &crate::maps::HeightGrid, center: Vec2, radius: f32) {
-        let Some(active) = &mut self.active else { return };
+        let Some(active) = &mut self.active else {
+            return;
+        };
         let min_x = (((center.x - radius - grid.origin.x) / grid.cell).floor() as isize).max(0);
         let max_x = (((center.x + radius - grid.origin.x) / grid.cell).ceil() as isize)
             .min(grid.nx as isize - 1);
@@ -215,7 +217,10 @@ impl UndoStack {
         if self.strokes.len() >= UNDO_DEPTH {
             self.strokes.remove(0);
         }
-        self.strokes.push(UndoStroke { roads: Some(roads.to_vec()), ..default() });
+        self.strokes.push(UndoStroke {
+            roads: Some(roads.to_vec()),
+            ..default()
+        });
     }
 }
 
@@ -336,7 +341,9 @@ fn toggle_editor(
         .unwrap_or(false);
     if keys.just_pressed(KeyCode::F2)
         && !typing
-        && world_settings.as_ref().is_some_and(|settings| settings.enabled)
+        && world_settings
+            .as_ref()
+            .is_some_and(|settings| settings.enabled)
     {
         if let Some(notifications) = &mut notifications {
             notifications.notify("World editing is not available here yet. The original editor is available on the authored map.");
@@ -345,7 +352,9 @@ fn toggle_editor(
     if !editor_toggle_requested(
         &keys,
         typing,
-        world_settings.as_ref().is_some_and(|settings| settings.enabled),
+        world_settings
+            .as_ref()
+            .is_some_and(|settings| settings.enabled),
         driving.vehicle.is_some(),
     ) {
         return;
@@ -435,10 +444,9 @@ fn sculpt_system(
     state.brush_point = if pointer_busy(&mut contexts) {
         None
     } else {
-        cursor_ray(&cameras, &windows)
-            .and_then(|(origin, dir)| {
-                march_ray(origin, dir, heights.as_source(), MARCH_MAX_DIST, MARCH_STEP)
-            })
+        cursor_ray(&cameras, &windows).and_then(|(origin, dir)| {
+            march_ray(origin, dir, heights.as_source(), MARCH_MAX_DIST, MARCH_STEP)
+        })
     };
     let holding = mouse.pressed(MouseButton::Left);
     if state.road_tool {
@@ -480,7 +488,13 @@ fn sculpt_system(
         return;
     };
     undo.record_affected(grid, point.xz(), state.radius);
-    grid.apply_brush(point.xz(), state.radius, state.strength, time.delta_secs(), state.tool);
+    grid.apply_brush(
+        point.xz(),
+        state.radius,
+        state.strength,
+        time.delta_secs(),
+        state.tool,
+    );
     // Normals sample one grid cell beyond the affected vertices.
     let halo = grid.cell;
     let dirty = dirty_chunks(&config, Vec2::new(point.x, point.z), state.radius + halo);
@@ -508,7 +522,11 @@ fn road_point_system(
             state.status = "This road has reached its point limit.".to_string();
             return;
         }
-        if road.points.last().is_some_and(|last| last.distance_squared(point.xz()) < 0.01) {
+        if road
+            .points
+            .last()
+            .is_some_and(|last| last.distance_squared(point.xz()) < 0.01)
+        {
             state.status = "Place the next point farther away.".to_string();
             return;
         }
@@ -527,7 +545,10 @@ fn road_point_system(
         }
     };
     def.roads[index].points.push(point.xz());
-    state.status = format!("Road: {} point(s). Click to add more.", def.roads[index].points.len());
+    state.status = format!(
+        "Road: {} point(s). Click to add more.",
+        def.roads[index].points.len()
+    );
 }
 
 // Extract meshes on worker threads. A tile edited during a build stays queued
@@ -586,7 +607,10 @@ fn rebuild_pending_height_meshes(
         return;
     };
     let HeightsKind::Grid(grid) = &heights.kind else {
-        crate::logging::error("world_editor", "Cannot rebuild terrain without a height grid");
+        crate::logging::error(
+            "world_editor",
+            "Cannot rebuild terrain without a height grid",
+        );
         return;
     };
     let snapshot = snapshot_height_chunk(&config, grid, coord);
@@ -657,13 +681,13 @@ fn orbit_camera_system(
     if mouse.pressed(MouseButton::Right) {
         for event in motion.read() {
             state.orbit_yaw -= event.delta.x * 0.005;
-            state.orbit_pitch = (state.orbit_pitch + event.delta.y * 0.005)
-                .clamp(ORBIT_MIN_PITCH, ORBIT_MAX_PITCH);
+            state.orbit_pitch =
+                (state.orbit_pitch + event.delta.y * 0.005).clamp(ORBIT_MIN_PITCH, ORBIT_MAX_PITCH);
         }
     }
     for event in wheel.read() {
-        state.orbit_dist = (state.orbit_dist * (1.0 - event.y * 0.1))
-            .clamp(ORBIT_MIN_DIST, ORBIT_MAX_DIST);
+        state.orbit_dist =
+            (state.orbit_dist * (1.0 - event.y * 0.1)).clamp(ORBIT_MIN_DIST, ORBIT_MAX_DIST);
     }
     // Pan across the ground, yaw-relative, speed scaled to distance.
     let mut pan = Vec2::ZERO;
@@ -685,7 +709,8 @@ fn orbit_camera_system(
         let forward = Vec3::new(-sin, 0.0, -cos);
         let right = Vec3::new(cos, 0.0, -sin);
         let speed = state.orbit_dist * 0.8;
-        state.orbit_target += (right * pan.x - forward * pan.y).normalize_or_zero() * speed * time.delta_secs();
+        state.orbit_target +=
+            (right * pan.x - forward * pan.y).normalize_or_zero() * speed * time.delta_secs();
     }
     let (sin, cos) = state.orbit_yaw.sin_cos();
     let offset = Vec3::new(
@@ -780,7 +805,10 @@ fn undo_system(
     };
     if let Some(roads) = stroke.roads {
         def.roads = roads;
-        if state.active_road.is_some_and(|index| index >= def.roads.len()) {
+        if state
+            .active_road
+            .is_some_and(|index| index >= def.roads.len())
+        {
             state.active_road = None;
         }
         state.status = "Undid the last road point.".to_string();
@@ -825,15 +853,24 @@ fn serialize_map_xml(
         "<map id=\"{}\" name=\"{}\" author=\"{}\" version=\"{}\">\n",
         id, name, def.author, version
     ));
-    out.push_str(&format!("    <description>{}</description>\n", def.description));
+    out.push_str(&format!(
+        "    <description>{}</description>\n",
+        def.description
+    ));
     out.push_str(&format!(
         "    <chunks x=\"{}\" y=\"{}\" />\n",
         def.chunks.x.max(1),
         def.chunks.y.max(1)
     ));
     out.push_str(&format!("    <chunk_size>{:.3}</chunk_size>\n", chunk_x));
-    out.push_str(&format!("    <resolution>{}</resolution>\n", def.resolution));
-    out.push_str(&format!("    <height_scale>{:.3}</height_scale>\n", def.height_scale));
+    out.push_str(&format!(
+        "    <resolution>{}</resolution>\n",
+        def.resolution
+    ));
+    out.push_str(&format!(
+        "    <height_scale>{:.3}</height_scale>\n",
+        def.height_scale
+    ));
     out.push_str(&format!("    <seed>{}</seed>\n", def.seed));
     out.push_str(&format!("    <octaves>{}</octaves>\n", def.octaves));
     if let Some(file) = heightmap {
@@ -867,10 +904,17 @@ fn save_as_new(
 ) -> Result<String, String> {
     let dir = maps_dir.join(name);
     if dir.exists() {
-        return Err(format!("'{}' already exists — pick another name or overwrite", name));
+        return Err(format!(
+            "'{}' already exists — pick another name or overwrite",
+            name
+        ));
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
-    let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
+    let objects_file = if def.objects.is_empty() {
+        None
+    } else {
+        Some("objects.xml")
+    };
     if !def.roads.is_empty() {
         atomic_write(
             &dir.join("roads.xml"),
@@ -880,14 +924,7 @@ fn save_as_new(
     }
     atomic_write(
         &dir.join("map.xml"),
-        &serialize_map_xml(
-            name,
-            name,
-            def,
-            1,
-            Some("heights.csv"),
-            objects_file,
-        ),
+        &serialize_map_xml(name, name, def, 1, Some("heights.csv"), objects_file),
     )
     .map_err(|e| format!("map.xml failed: {}", e))?;
     atomic_write(&dir.join("heights.csv"), &serialize_heights_csv(grid))
@@ -918,7 +955,11 @@ fn overwrite_map(
 ) -> Result<String, String> {
     let dir = maps_dir.join(&def.id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("could not create folder: {}", e))?;
-    let objects_file = if def.objects.is_empty() { None } else { Some("objects.xml") };
+    let objects_file = if def.objects.is_empty() {
+        None
+    } else {
+        Some("objects.xml")
+    };
     if !def.roads.is_empty() {
         atomic_write(
             &dir.join("roads.xml"),
@@ -1191,21 +1232,46 @@ mod tests {
             })
             .insert_resource(MapDef::builtin("test"))
             .add_systems(Update, road_point_system);
-        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
         app.update();
-        assert_eq!(app.world().resource::<MapDef>().roads[0].points, vec![Vec2::new(1.0, 3.0)]);
-        assert!(app.world_mut().resource_mut::<UndoStack>().pop().unwrap().roads.unwrap().is_empty());
+        assert_eq!(
+            app.world().resource::<MapDef>().roads[0].points,
+            vec![Vec2::new(1.0, 3.0)]
+        );
+        assert!(app
+            .world_mut()
+            .resource_mut::<UndoStack>()
+            .pop()
+            .unwrap()
+            .roads
+            .unwrap()
+            .is_empty());
 
-        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .reset_all();
         {
             let mut state = app.world_mut().resource_mut::<EditorState>();
             state.brush_point = Some(Vec3::new(5.0, 2.0, 3.0));
             state.active_road = None;
         }
-        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
         app.update();
         assert_eq!(app.world().resource::<MapDef>().roads.len(), 2);
-        assert_eq!(app.world_mut().resource_mut::<UndoStack>().pop().unwrap().roads.unwrap().len(), 1);
+        assert_eq!(
+            app.world_mut()
+                .resource_mut::<UndoStack>()
+                .pop()
+                .unwrap()
+                .roads
+                .unwrap()
+                .len(),
+            1
+        );
     }
     // Down rays hit flat land exactly; sky rays miss.
     #[test]
@@ -1231,7 +1297,10 @@ mod tests {
     // Small brush in the middle dirties exactly one tile.
     #[test]
     fn small_brush_dirties_one_chunk() {
-        assert_eq!(dirty_chunks(&chunky_config(), Vec2::ZERO, 2.0), vec![IVec2::new(2, 2)]);
+        assert_eq!(
+            dirty_chunks(&chunky_config(), Vec2::ZERO, 2.0),
+            vec![IVec2::new(2, 2)]
+        );
     }
 
     // Big brush dirties the whole board (25 tiles).
@@ -1249,7 +1318,12 @@ mod tests {
         dirty.sort_by_key(|c| (c.x, c.y));
         assert_eq!(
             dirty,
-            vec![IVec2::new(2, 2), IVec2::new(2, 3), IVec2::new(3, 2), IVec2::new(3, 3)]
+            vec![
+                IVec2::new(2, 2),
+                IVec2::new(2, 3),
+                IVec2::new(3, 2),
+                IVec2::new(3, 3)
+            ]
         );
     }
 
@@ -1303,7 +1377,9 @@ mod tests {
         );
         grid.heights[0] -= 0.1;
         grid.heights[8] -= 0.1;
-        undo.pop().unwrap().restore_terrain(&mut grid, Some(&mut deformation));
+        undo.pop()
+            .unwrap()
+            .restore_terrain(&mut grid, Some(&mut deformation));
         let clean = deformation.authored_copy(&grid);
         assert!((grid.heights[0] - 0.8).abs() < 1e-6);
         assert!((grid.heights[8] - 0.9).abs() < 1e-6);
@@ -1347,19 +1423,30 @@ mod tests {
             height_scale: 2.0,
             ..default()
         };
-        let grid = bake_grid(Vec2::splat(-2.0), config.size, 9, 9, &FlatHeightSource { height: 1.0 });
+        let grid = bake_grid(
+            Vec2::splat(-2.0),
+            config.size,
+            9,
+            9,
+            &FlatHeightSource { height: 1.0 },
+        );
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Mesh>>()
             .init_resource::<TerrainMeshTasks>()
             .insert_resource(EditorState::default())
             .insert_resource(config.clone())
-            .insert_resource(TerrainHeights { kind: HeightsKind::Grid(grid) })
+            .insert_resource(TerrainHeights {
+                kind: HeightsKind::Grid(grid),
+            })
             .add_systems(Update, rebuild_pending_height_meshes);
-        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::new(
-            bevy::render::mesh::PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::default(),
-        ));
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::new(
+                bevy::render::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::default(),
+            ));
         app.world_mut()
             .spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(handle.clone())));
         {
@@ -1369,7 +1456,8 @@ mod tests {
         }
         app.update();
         assert_eq!(app.world().resource::<TerrainMeshTasks>().active.len(), 1);
-        if let HeightsKind::Grid(grid) = &mut app.world_mut().resource_mut::<TerrainHeights>().kind {
+        if let HeightsKind::Grid(grid) = &mut app.world_mut().resource_mut::<TerrainHeights>().kind
+        {
             grid.apply_brush(Vec2::ZERO, 1.0, 2.0, 1.0, BrushOp::Lower);
         }
         {
@@ -1382,7 +1470,11 @@ mod tests {
         loop {
             app.update();
             if app.world().resource::<TerrainMeshTasks>().active.is_empty()
-                && app.world().resource::<EditorState>().pending_meshes.is_empty()
+                && app
+                    .world()
+                    .resource::<EditorState>()
+                    .pending_meshes
+                    .is_empty()
             {
                 break;
             }
@@ -1415,21 +1507,33 @@ mod tests {
             height_scale: 2.0,
             ..default()
         };
-        let grid = bake_grid(Vec2::splat(-2.0), config.size, 9, 9, &FlatHeightSource { height: 1.0 });
+        let grid = bake_grid(
+            Vec2::splat(-2.0),
+            config.size,
+            9,
+            9,
+            &FlatHeightSource { height: 1.0 },
+        );
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<Assets<Mesh>>()
             .init_resource::<TerrainMeshTasks>()
             .insert_resource(EditorState::default())
             .insert_resource(config.clone())
-            .insert_resource(TerrainHeights { kind: HeightsKind::Grid(grid) })
+            .insert_resource(TerrainHeights {
+                kind: HeightsKind::Grid(grid),
+            })
             .add_systems(Update, rebuild_pending_height_meshes);
-        let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(Mesh::new(
-            bevy::render::mesh::PrimitiveTopology::TriangleList,
-            bevy::asset::RenderAssetUsages::default(),
-        ));
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::new(
+                bevy::render::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::default(),
+            ));
         let coord = IVec2::ZERO;
-        app.world_mut().spawn((TerrainChunk { coord }, Mesh3d(handle.clone())));
+        app.world_mut()
+            .spawn((TerrainChunk { coord }, Mesh3d(handle.clone())));
         app.update();
         let task =
             AsyncComputeTaskPool::get().spawn(async { Ok(Mesh::from(Cuboid::new(1.0, 1.0, 1.0))) });
@@ -1450,13 +1554,25 @@ mod tests {
             state.queue_mesh_chunks(&[coord]);
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !app.world().resource::<EditorState>().pending_meshes.is_empty() {
+        while !app
+            .world()
+            .resource::<EditorState>()
+            .pending_meshes
+            .is_empty()
+        {
             app.update();
-            assert!(std::time::Instant::now() < deadline, "stale mesh did not finish");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "stale mesh did not finish"
+            );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert_eq!(
-            app.world().resource::<Assets<Mesh>>().get(&handle).unwrap().count_vertices(),
+            app.world()
+                .resource::<Assets<Mesh>>()
+                .get(&handle)
+                .unwrap()
+                .count_vertices(),
             0,
             "outdated geometry was published before its replacement"
         );
@@ -1552,7 +1668,8 @@ mod tests {
             &mut loaded_def,
             &grid,
             &FlatHeightSource { height: 0.0 },
-        ).unwrap();
+        )
+        .unwrap();
         let (reloaded, _) = crate::maps::load_map(&root, "carved");
         assert_eq!(reloaded.roads, loaded_def.roads);
         loaded_def.roads.clear();
@@ -1561,7 +1678,8 @@ mod tests {
             &mut loaded_def,
             &grid,
             &FlatHeightSource { height: 0.0 },
-        ).unwrap();
+        )
+        .unwrap();
         let (reloaded, _) = crate::maps::load_map(&root, "carved");
         assert!(reloaded.roads.is_empty());
         std::fs::remove_dir_all(root).unwrap();

@@ -88,9 +88,7 @@ fn find_game_root(start: &Path) -> Option<PathBuf> {
 // First existing renderer binary, if any developer build is present.
 pub fn find_renderer_binary() -> Option<PathBuf> {
     let root = game_root();
-    renderer_candidates(&root)
-        .into_iter()
-        .find(|p| p.is_file())
+    renderer_candidates(&root).into_iter().find(|p| p.is_file())
 }
 
 // Spawn the renderer without blocking the egui UI. Returns the child on
@@ -115,8 +113,7 @@ pub fn launch_renderer_with_options(opts: &RendererLaunchOptions) -> io::Result<
     // `cargo` must be on PATH (it is for every dev checkout). Renderer
     // args travel after a `--` separator so cargo doesn't eat them.
     let mut cmd = Command::new("cargo");
-    cmd.args(["run", "-p", RENDERER_PACKAGE])
-        .current_dir(&root);
+    cmd.args(["run", "-p", RENDERER_PACKAGE]).current_dir(&root);
     if !extra.is_empty() {
         cmd.arg("--").args(&extra);
     }

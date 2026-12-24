@@ -17,7 +17,7 @@
 //! editor's live [`PreviewTerrainTile`] layer replaces them while editing.
 //! The two layers are never visible together.
 
-use crate::map_data::{MapData, active_ground_color};
+use crate::map_data::{active_ground_color, MapData};
 use bevy::mesh::Mesh2d;
 use bevy::prelude::*;
 use bevy::sprite_render::{ColorMaterial, MeshMaterial2d};
@@ -144,16 +144,19 @@ pub fn stamp_dabs(
         let material = cache
             .materials
             .entry(entry.color)
-            .or_insert_with(|| materials.add(ColorMaterial::from_color(Color::srgb_u8(
-                entry.color[0],
-                entry.color[1],
-                entry.color[2],
-            ))))
+            .or_insert_with(|| {
+                materials.add(ColorMaterial::from_color(Color::srgb_u8(
+                    entry.color[0],
+                    entry.color[1],
+                    entry.color[2],
+                )))
+            })
             .clone();
         // Epsilon keeps coplanar dabs from z-fighting; the cycle caps the
         // drift far below the gaps between user layers.
         let z = entry.layer + (i % 16) as f32 * 0.0002;
-        let transform = Transform::from_xyz(dab.pos.x, dab.pos.y, z).with_scale(Vec3::splat(dab.radius));
+        let transform =
+            Transform::from_xyz(dab.pos.x, dab.pos.y, z).with_scale(Vec3::splat(dab.radius));
         match layer {
             TerrainLayer::Base => {
                 commands.spawn((
@@ -224,19 +227,22 @@ mod terrain_tests {
         app.init_asset::<ColorMaterial>();
         app.init_resource::<TerrainRenderCache>();
         let map = painted_map();
-        app.add_systems(Startup, move |mut commands: Commands,
-                                       mut cache: ResMut<TerrainRenderCache>,
-                                       mut meshes: ResMut<Assets<Mesh>>,
-                                       mut materials: ResMut<Assets<ColorMaterial>>| {
-            stamp_dabs(
-                &mut commands,
-                &mut cache,
-                &mut meshes,
-                &mut materials,
-                &map,
-                TerrainLayer::Base,
-            );
-        });
+        app.add_systems(
+            Startup,
+            move |mut commands: Commands,
+                  mut cache: ResMut<TerrainRenderCache>,
+                  mut meshes: ResMut<Assets<Mesh>>,
+                  mut materials: ResMut<Assets<ColorMaterial>>| {
+                stamp_dabs(
+                    &mut commands,
+                    &mut cache,
+                    &mut meshes,
+                    &mut materials,
+                    &map,
+                    TerrainLayer::Base,
+                );
+            },
+        );
         app.update();
         let got = app
             .world_mut()
@@ -272,23 +278,26 @@ mod terrain_tests {
                 radius: 10.0,
             },
         ];
-        app.add_systems(Startup, move |mut commands: Commands,
-                                       mut cache: ResMut<TerrainRenderCache>,
-                                       mut meshes: ResMut<Assets<Mesh>>,
-                                       mut materials: ResMut<Assets<ColorMaterial>>| {
-            let n = stamp_dabs(
-                &mut commands,
-                &mut cache,
-                &mut meshes,
-                &mut materials,
-                &map,
-                TerrainLayer::Preview,
-            );
-            assert_eq!(n, 2);
-            // Same color twice → one shared material; one circle mesh.
-            assert_eq!(cache.materials.len(), 1);
-            assert!(cache.circle.is_some());
-        });
+        app.add_systems(
+            Startup,
+            move |mut commands: Commands,
+                  mut cache: ResMut<TerrainRenderCache>,
+                  mut meshes: ResMut<Assets<Mesh>>,
+                  mut materials: ResMut<Assets<ColorMaterial>>| {
+                let n = stamp_dabs(
+                    &mut commands,
+                    &mut cache,
+                    &mut meshes,
+                    &mut materials,
+                    &map,
+                    TerrainLayer::Preview,
+                );
+                assert_eq!(n, 2);
+                // Same color twice → one shared material; one circle mesh.
+                assert_eq!(cache.materials.len(), 1);
+                assert!(cache.circle.is_some());
+            },
+        );
         app.update();
     }
 }

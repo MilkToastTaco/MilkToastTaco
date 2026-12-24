@@ -59,9 +59,7 @@ impl HeightGrid {
         if fx + fz <= 1.0 {
             at(x0, z0) * (1.0 - fx - fz) + at(x1, z0) * fx + at(x0, z1) * fz
         } else {
-            at(x1, z1) * (fx + fz - 1.0)
-                + at(x1, z0) * (1.0 - fz)
-                + at(x0, z1) * (1.0 - fx)
+            at(x1, z1) * (fx + fz - 1.0) + at(x1, z0) * (1.0 - fz) + at(x0, z1) * (1.0 - fx)
         }
     }
 }
@@ -113,10 +111,18 @@ impl HeightGrid {
             return;
         }
         // Cell range overlapped by the brush disc, clamped to the grid.
-        let min_ix = ((center.x - radius - self.origin.x) / self.cell).floor().max(0.0) as usize;
-        let max_ix = ((center.x + radius - self.origin.x) / self.cell).ceil().min((self.nx - 1) as f32) as usize;
-        let min_iz = ((center.y - radius - self.origin.y) / self.cell).floor().max(0.0) as usize;
-        let max_iz = ((center.y + radius - self.origin.y) / self.cell).ceil().min((self.ny - 1) as f32) as usize;
+        let min_ix = ((center.x - radius - self.origin.x) / self.cell)
+            .floor()
+            .max(0.0) as usize;
+        let max_ix = ((center.x + radius - self.origin.x) / self.cell)
+            .ceil()
+            .min((self.nx - 1) as f32) as usize;
+        let min_iz = ((center.y - radius - self.origin.y) / self.cell)
+            .floor()
+            .max(0.0) as usize;
+        let max_iz = ((center.y + radius - self.origin.y) / self.cell)
+            .ceil()
+            .min((self.ny - 1) as f32) as usize;
         if min_ix > max_ix || min_iz > max_iz {
             return;
         }
@@ -155,7 +161,11 @@ impl HeightGrid {
                             for dx in -1..=1 {
                                 let nx = ix as isize + dx;
                                 let nz = iz as isize + dz;
-                                if nx >= 0 && nz >= 0 && (nx as usize) < self.nx && (nz as usize) < self.ny {
+                                if nx >= 0
+                                    && nz >= 0
+                                    && (nx as usize) < self.nx
+                                    && (nz as usize) < self.ny
+                                {
                                     sum += at(before, nx as usize, nz as usize);
                                     count += 1;
                                 }
@@ -203,13 +213,16 @@ pub fn bake_grid(
     let mut heights = Vec::with_capacity(nx * ny);
     for iz in 0..ny {
         for ix in 0..nx {
-            heights.push(source.height(
-                origin.x + ix as f32 * cell,
-                origin.y + iz as f32 * cell,
-            ));
+            heights.push(source.height(origin.x + ix as f32 * cell, origin.y + iz as f32 * cell));
         }
     }
-    HeightGrid { origin, cell, nx, ny, heights }
+    HeightGrid {
+        origin,
+        cell,
+        nx,
+        ny,
+        heights,
+    }
 }
 
 /// Parse a heights CSV: one row per line, comma-separated finite floats,

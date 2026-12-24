@@ -27,6 +27,7 @@ use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
 use dirt_particles::DirtParticlePlugin;
 use drone::DronePlugin;
 use editor::{EditorPlugin, EditorState};
+use electrical::ElectricalPlugin;
 use excavator::ExcavatorPlugin;
 use finance_menu::{FinanceMenu, FinancePlugin};
 use fire_tools::FireToolsPlugin;
@@ -67,11 +68,12 @@ mod configuration;
 mod dirt_particles;
 mod drone;
 pub mod editor;
+mod electrical;
 mod excavator;
 mod finance_menu;
 mod fire_tools;
-mod gamepad_input;
 pub mod game_time;
+mod gamepad_input;
 mod generated_world;
 pub mod inventory;
 pub mod jobs;
@@ -454,6 +456,7 @@ pub fn run() {
             SurveyingPlugin,
             RadioPlugin,
             FireToolsPlugin,
+            ElectricalPlugin,
             WirePlugin,
         ))
         .add_plugins((

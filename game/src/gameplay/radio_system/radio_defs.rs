@@ -75,14 +75,12 @@ impl Band {
 
     /// Closest channel to a raw MHz value (for front-panel snapping).
     pub fn nearest_channel(&self, mhz: f64) -> Option<&Channel> {
-        self.channels
-            .iter()
-            .min_by(|a, b| {
-                (a.mhz - mhz)
-                    .abs()
-                    .partial_cmp(&(b.mhz - mhz).abs())
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+        self.channels.iter().min_by(|a, b| {
+            (a.mhz - mhz)
+                .abs()
+                .partial_cmp(&(b.mhz - mhz).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
     }
 }
 
@@ -189,7 +187,9 @@ fn parse_band(band_el: roxmltree::Node, warn: &WarnSink) -> Option<Band> {
         }
         let number = parse_i(c.attribute("number"), 0);
         if number <= 0 {
-            warn(format!("radio.xml: band '{band_id}' has a channel with no number"));
+            warn(format!(
+                "radio.xml: band '{band_id}' has a channel with no number"
+            ));
             continue;
         }
         let existing = by_number.get(&number).cloned();
@@ -197,9 +197,10 @@ fn parse_band(band_el: roxmltree::Node, warn: &WarnSink) -> Option<Band> {
         let mhz = if mhz_raw.trim().is_empty() {
             existing.as_ref().map(|e| e.mhz).unwrap_or(0.0)
         } else {
-            mhz_raw.trim().parse::<f64>().unwrap_or_else(|_| {
-                existing.as_ref().map(|e| e.mhz).unwrap_or(0.0)
-            })
+            mhz_raw
+                .trim()
+                .parse::<f64>()
+                .unwrap_or_else(|_| existing.as_ref().map(|e| e.mhz).unwrap_or(0.0))
         };
         let tag_raw = c.attribute("tag");
         let tag = tag_raw
@@ -357,7 +358,9 @@ mod tests {
 
     #[test]
     fn loads_real_bands() {
-        let Some(path) = real_path() else { return; };
+        let Some(path) = real_path() else {
+            return;
+        };
         let (warn, _) = quiet();
         let defs = RadioDefs::load(&path, &warn).expect("load radio.xml");
         let cb = defs.bands.get("cb").expect("cb band");

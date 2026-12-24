@@ -11,7 +11,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
 use crate::fire_tools::{
-    ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
+    EQUIP_EXTINGUISHER_ACTION, ExtinguisherEquipment, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
 use crate::gamepad_input::{self, button_just_pressed};
@@ -19,16 +19,14 @@ use crate::map_device::{
     ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID, MapDeviceState,
     UNEQUIP_MAP_DEVICE_ACTION,
 };
-use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
+use crate::ownership::{PAPER_RECEIPT_ITEM_ID, ReceiptViewer, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
     PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
 };
-use crate::wires::{
-    EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState,
-};
+use crate::wires::{EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -59,6 +57,7 @@ pub struct ItemDefinition {
     pub placement_allow_movement: bool,
     pub placement_repeat: bool,
     pub storage_capacity_kg: Option<f64>,
+    pub battery_capacity_ah: Option<f32>,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -701,10 +700,9 @@ fn inventory_drop_action(
         (InventoryDragSource::PlayerStored(item_id), InventoryDropTarget::Container(container)) => {
             Some(InventoryAction::TransferToContainer(container, item_id))
         }
-        (
-            InventoryDragSource::PlayerActive(slot),
-            InventoryDropTarget::Container(container),
-        ) => Some(InventoryAction::TransferActiveToContainer(container, slot)),
+        (InventoryDragSource::PlayerActive(slot), InventoryDropTarget::Container(container)) => {
+            Some(InventoryAction::TransferActiveToContainer(container, slot))
+        }
         _ => None,
     }
 }
@@ -1336,6 +1334,19 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     None
                 })
         });
+        let battery_capacity_ah = child_text(&node, "battery_capacity_ah").and_then(|value| {
+            value
+                .parse::<f32>()
+                .ok()
+                .filter(|capacity| capacity.is_finite() && *capacity > 0.0)
+                .or_else(|| {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("Item {id} has an invalid battery capacity; ignoring it"),
+                    );
+                    None
+                })
+        });
         if items
             .insert(
                 id,
@@ -1358,6 +1369,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_allow_movement,
                     placement_repeat,
                     storage_capacity_kg,
+                    battery_capacity_ah,
                 },
             )
             .is_some()
@@ -1957,9 +1969,8 @@ fn radial_menu(
     }
 
     if controller_confirm {
-        clicked_segment = Some(
-            controller_selection.unwrap_or(RadialSegment::ActiveSlot(selected_slot)),
-        );
+        clicked_segment =
+            Some(controller_selection.unwrap_or(RadialSegment::ActiveSlot(selected_slot)));
     }
 
     let mut selected_slot = selected_slot;
@@ -2195,10 +2206,7 @@ fn inventory_menu(
     catalog: Option<Res<ItemCatalog>>,
     mut nearby: ResMut<NearbyInventory>,
     mut menu: ResMut<InventoryMenu>,
-    mut players: Query<
-        (&Transform, &mut PlayerInventory),
-        With<crate::player::Player>,
-    >,
+    mut players: Query<(&Transform, &mut PlayerInventory), With<crate::player::Player>>,
     mut storage_containers: Query<(
         Entity,
         &Transform,
@@ -2229,17 +2237,11 @@ fn inventory_menu(
                 let mut items = storage
                     .items()
                     .filter_map(|(item_id, quantity)| {
-                        catalog
-                            .get(item_id)
-                            .cloned()
-                            .map(|item| (item, quantity))
+                        catalog.get(item_id).cloned().map(|item| (item, quantity))
                     })
                     .collect::<Vec<_>>();
                 items.sort_by(|left, right| {
-                    left.0
-                        .name
-                        .to_lowercase()
-                        .cmp(&right.0.name.to_lowercase())
+                    left.0.name.to_lowercase().cmp(&right.0.name.to_lowercase())
                 });
                 Some(NearbyStorageDisplay {
                     entity,
@@ -2713,28 +2715,24 @@ fn inventory_menu(
                             })
                     })
                     .map(|()| "Moved 1 item from the storage container.".to_string()),
-                InventoryAction::TransferFromContainerToActive(container, item_id, slot) => {
-                    catalog
-                        .as_deref()
-                        .ok_or_else(|| "Item catalogue is unavailable".to_string())
-                        .and_then(|catalog| {
-                            storage_containers
-                                .get_mut(container)
-                                .map_err(|_| {
-                                    "That storage container is no longer nearby.".to_string()
-                                })
-                                .and_then(|(_, _, _, mut container)| {
-                                    transfer_from_container_to_active(
-                                        &mut inventory,
-                                        &mut container,
-                                        catalog,
-                                        item_id,
-                                        slot,
-                                    )
-                                })
-                        })
-                        .map(|()| format!("Moved 1 item to active slot {}.", slot + 1))
-                }
+                InventoryAction::TransferFromContainerToActive(container, item_id, slot) => catalog
+                    .as_deref()
+                    .ok_or_else(|| "Item catalogue is unavailable".to_string())
+                    .and_then(|catalog| {
+                        storage_containers
+                            .get_mut(container)
+                            .map_err(|_| "That storage container is no longer nearby.".to_string())
+                            .and_then(|(_, _, _, mut container)| {
+                                transfer_from_container_to_active(
+                                    &mut inventory,
+                                    &mut container,
+                                    catalog,
+                                    item_id,
+                                    slot,
+                                )
+                            })
+                    })
+                    .map(|()| format!("Moved 1 item to active slot {}.", slot + 1)),
                 InventoryAction::TransferToContainer(container, item_id) => catalog
                     .as_deref()
                     .ok_or_else(|| "Item catalogue is unavailable".to_string())
@@ -2833,6 +2831,27 @@ mod tests {
         assert_eq!(catalog.get(1).unwrap().weight_kg, 0.5);
         assert_eq!(catalog.get(1).unwrap().category, "other");
         assert!(catalog.get(2).is_none());
+    }
+
+    #[test]
+    fn car_battery_item_defines_capacity_and_placement_action() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Car Battery</item_name><item_id>9015</item_id>
+                    <weight>18</weight><category>tool</category>
+                    <battery_capacity_ah>100</battery_capacity_ah>
+                    <placement_model>3D/misc/car_battery.glb</placement_model>
+                    <radial_options><option id="place" label="Place Car Battery"/></radial_options>
+                </item>
+            </items>"#,
+        );
+        let battery = catalog.get(crate::electrical::CAR_BATTERY_ITEM_ID).unwrap();
+        assert_eq!(battery.battery_capacity_ah, Some(100.0));
+        assert_eq!(
+            battery.placement_model.as_deref(),
+            Some("3D/misc/car_battery.glb")
+        );
+        assert_eq!(catalog.radial_options(battery.id)[0].id, "place");
     }
 
     #[test]
@@ -3042,34 +3061,23 @@ mod tests {
         inventory.add(&catalog, 2, 1).unwrap();
         let mut container = StorageContainerInventory::new(9007, 1.0);
 
-        transfer_player_storage_to_container(&mut inventory, &mut container, &catalog, 1)
-            .unwrap();
+        transfer_player_storage_to_container(&mut inventory, &mut container, &catalog, 1).unwrap();
         assert_eq!(container.weight_kg(&catalog), 0.5);
-        assert!(transfer_player_storage_to_container(
-            &mut inventory,
-            &mut container,
-            &catalog,
-            2
-        )
-        .is_err());
+        assert!(
+            transfer_player_storage_to_container(&mut inventory, &mut container, &catalog, 2)
+                .is_err()
+        );
         assert_eq!(inventory.stored.get(&2), Some(&1));
 
-        transfer_from_container_to_active(&mut inventory, &mut container, &catalog, 1, 0)
-            .unwrap();
+        transfer_from_container_to_active(&mut inventory, &mut container, &catalog, 1, 0).unwrap();
         assert!(container.is_empty());
-        assert_eq!(
-            inventory.active_slots()[0].as_ref().unwrap().item_id,
-            1
-        );
+        assert_eq!(inventory.active_slots()[0].as_ref().unwrap().item_id, 1);
         transfer_active_to_container(&mut inventory, &mut container, &catalog, 0).unwrap();
         assert_eq!(container.weight_kg(&catalog), 0.5);
-        assert!(transfer_player_storage_to_container(
-            &mut inventory,
-            &mut container,
-            &catalog,
-            2
-        )
-        .is_err());
+        assert!(
+            transfer_player_storage_to_container(&mut inventory, &mut container, &catalog, 2)
+                .is_err()
+        );
         assert_eq!(inventory.stored.get(&2), Some(&1));
     }
 
@@ -3197,7 +3205,10 @@ mod tests {
             walkie_talkie.placement_model.as_deref(),
             Some("3D/misc/mtt_walkie_talkie1.glb")
         );
-        assert_eq!(catalog.radial_options(9006)[0].label, "Turn On Walkie Talkie");
+        assert_eq!(
+            catalog.radial_options(9006)[0].label,
+            "Turn On Walkie Talkie"
+        );
         let storage_container = catalog.get(9007).expect("storage container item");
         assert_eq!(
             storage_container.placement_model.as_deref(),
@@ -3210,7 +3221,9 @@ mod tests {
             catalog.radial_options(9007)[0].label,
             "Place Storage Container"
         );
-        let extinguisher = catalog.get(FIRE_EXTINGUISHER_ITEM_ID).expect("fire extinguisher");
+        let extinguisher = catalog
+            .get(FIRE_EXTINGUISHER_ITEM_ID)
+            .expect("fire extinguisher");
         assert_eq!(
             extinguisher.placement_model.as_deref(),
             Some("3D/misc/mtt_fire_extinguisher1.glb")
@@ -3228,8 +3241,7 @@ mod tests {
                 }
             ]
         );
-        let mut extinguisher_options =
-            catalog.radial_options(FIRE_EXTINGUISHER_ITEM_ID).to_vec();
+        let mut extinguisher_options = catalog.radial_options(FIRE_EXTINGUISHER_ITEM_ID).to_vec();
         update_extinguisher_radial_option(&mut extinguisher_options, true);
         assert_eq!(
             extinguisher_options.last(),
@@ -3238,9 +3250,11 @@ mod tests {
                 label: "Unequip Fire Extinguisher".to_string()
             })
         );
-        assert!(extinguisher_options
-            .iter()
-            .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION));
+        assert!(
+            extinguisher_options
+                .iter()
+                .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION)
+        );
 
         let lighter = catalog.get(9009).expect("lighter");
         assert_eq!(
@@ -3271,9 +3285,11 @@ mod tests {
                 label: "Unequip Wire Remover".to_string()
             })
         );
-        assert!(remover_options
-            .iter()
-            .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
+        assert!(
+            remover_options
+                .iter()
+                .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION)
+        );
         let drone = catalog
             .get(GENERIC_DRONE_ITEM_ID)
             .expect("generic drone item");
@@ -3435,7 +3451,12 @@ mod tests {
             Vec3::ZERO,
             TOTAL_STATION_ITEM_ID,
             vec![
-                (station, Vec3::new(2.0, 0.0, 0.0), TOTAL_STATION_ITEM_ID, player),
+                (
+                    station,
+                    Vec3::new(2.0, 0.0, 0.0),
+                    TOTAL_STATION_ITEM_ID,
+                    player,
+                ),
                 (pole, Vec3::new(0.5, 0.0, 0.0), 9004, player),
                 (
                     far_station,
@@ -3469,7 +3490,12 @@ mod tests {
             Vec3::ZERO,
             GENERIC_DRONE_ITEM_ID,
             vec![
-                (drone, Vec3::new(2.9, 0.0, 0.0), GENERIC_DRONE_ITEM_ID, player),
+                (
+                    drone,
+                    Vec3::new(2.9, 0.0, 0.0),
+                    GENERIC_DRONE_ITEM_ID,
+                    player,
+                ),
                 (
                     far_drone,
                     Vec3::new(PLACED_TOOL_PICKUP_RANGE + 0.1, 0.0, 0.0),

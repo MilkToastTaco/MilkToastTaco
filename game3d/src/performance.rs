@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 const HISTORY_SECONDS: f64 = 60.0;
 const SAMPLE_SECONDS: f64 = 1.0;

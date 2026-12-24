@@ -663,4 +663,28 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>Car Battery</item_name>
+        <item_id>9015</item_id>
+        <value>200</value>
+        <item_description>A placeable 100 Ah car battery with positive and negative cable terminals.</item_description>
+        <weight>18</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Car Battery"/>
+        </radial_options>
+        <radial_controls>
+            <control>Right-click to place; aim at a battery terminal and right-click while placing wire to connect a cable</control>
+            <control>Look at a placed battery to see its current charge</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_generic_car_battery_with_terminals.glb</placement_model>
+        <battery_capacity_ah>100</battery_capacity_ah>
+        <tags>
+            <tag>tool</tag>
+            <tag>electrical</tag>
+            <tag>battery</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
+
 </items>

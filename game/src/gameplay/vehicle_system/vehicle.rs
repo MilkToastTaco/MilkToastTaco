@@ -143,19 +143,17 @@ impl Vehicle {
                 if s.trim().is_empty() {
                     None
                 } else {
-                    s.trim().parse::<f64>().ok().map(|y| y as i32).filter(|y| {
-                        (1886..=2100).contains(y)
-                    })
+                    s.trim()
+                        .parse::<f64>()
+                        .ok()
+                        .map(|y| y as i32)
+                        .filter(|y| (1886..=2100).contains(y))
                 }
             }
         };
         let steering = get("steering")
             .as_f64()
-            .or_else(|| {
-                get("steering")
-                    .as_str()
-                    .and_then(|s| s.parse::<f64>().ok())
-            })
+            .or_else(|| get("steering").as_str().and_then(|s| s.parse::<f64>().ok()))
             .unwrap_or(0.0)
             .max(-1.0)
             .min(1.0);
@@ -174,10 +172,7 @@ impl Vehicle {
             engine_on: get("engine_on").as_bool().unwrap_or(false),
             fuel_l: f(get("fuel_l"), 0.0).max(0.0),
             odometer_km: f(get("odometer_km"), 0.0).max(0.0),
-            coolant_temp_c: f(
-                get("coolant_temp_c"),
-                super::vehicle_engine_sim::AMBIENT_C,
-            ),
+            coolant_temp_c: f(get("coolant_temp_c"), super::vehicle_engine_sim::AMBIENT_C),
             damage,
             cargo,
         })

@@ -81,20 +81,29 @@ fn pause_for_editor(
         if !settings.enabled {
             return false;
         }
-        let position = driving.as_ref()
+        let position = driving
+            .as_ref()
             .and_then(|driving| driving.vehicle)
             .and_then(|entity| transforms.get(entity).ok())
             .or_else(|| players.iter().next());
-        let Some(position) = position else { return false };
-        let Some(chunks) = chunks.as_ref() else { return true };
+        let Some(position) = position else {
+            return false;
+        };
+        let Some(chunks) = chunks.as_ref() else {
+            return true;
+        };
         let (origin_x, origin_z) = chunks.center.world_origin_metres();
         let coord = ChunkCoord::from_world_position(
             origin_x + CHUNK_SIZE_METRES * 0.5 + f64::from(position.translation.x),
             origin_z + CHUNK_SIZE_METRES * 0.5 + f64::from(position.translation.z),
         );
         match coord {
-            Ok(coord) => !chunks.chunks.contains_key(&coord)
-                || !terrain.iter().any(|(chunk, collider)| chunk.coord == coord && collider.is_some()),
+            Ok(coord) => {
+                !chunks.chunks.contains_key(&coord)
+                    || !terrain
+                        .iter()
+                        .any(|(chunk, collider)| chunk.coord == coord && collider.is_some())
+            }
             Err(_) => true,
         }
     });
@@ -115,7 +124,10 @@ fn sync_terrain_colliders(
     mut tasks: ResMut<TerrainColliderTasks>,
     editor: Res<EditorState>,
     mesh_tasks: Res<TerrainMeshTasks>,
-    terrain: Query<(Entity, &Mesh3d, Option<&Transform>), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
+    terrain: Query<
+        (Entity, &Mesh3d, Option<&Transform>),
+        Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>,
+    >,
     players: Query<&Transform, With<Player>>,
     transforms: Query<&Transform, Without<Player>>,
     driving: Option<Res<Driving>>,
@@ -170,7 +182,8 @@ fn sync_terrain_colliders(
         }
     }
     // At most one job per entity, and at most two expensive builds at once.
-    let focus = driving.as_ref()
+    let focus = driving
+        .as_ref()
         .and_then(|driving| driving.vehicle)
         .and_then(|entity| transforms.get(entity).ok())
         .or_else(|| players.iter().next())
@@ -183,9 +196,14 @@ fn sync_terrain_colliders(
             .filter(|(_, entity)| !tasks.active.contains_key(*entity))
             .min_by(|(_, a), (_, b)| {
                 let distance = |entity: &&Entity| {
-                    focus.and_then(|focus| terrain.get(**entity).ok()
-                        .and_then(|(_, _, transform)| transform)
-                        .map(|transform| transform.translation.distance_squared(focus)))
+                    focus
+                        .and_then(|focus| {
+                            terrain
+                                .get(**entity)
+                                .ok()
+                                .and_then(|(_, _, transform)| transform)
+                                .map(|transform| transform.translation.distance_squared(focus))
+                        })
                         .unwrap_or(f32::INFINITY)
                 };
                 distance(a).total_cmp(&distance(b))
@@ -351,7 +369,10 @@ mod tests {
             ..default()
         };
         let mut grid = crate::maps::bake_grid(
-            Vec2::splat(-4.0), config.size, 33, 33,
+            Vec2::splat(-4.0),
+            config.size,
+            33,
+            33,
             &crate::terrain::FlatHeightSource { height: 1.0 },
         );
         grid.apply_brush(Vec2::ZERO, 0.9, 1.0, 1.0, crate::maps::BrushOp::Lower);

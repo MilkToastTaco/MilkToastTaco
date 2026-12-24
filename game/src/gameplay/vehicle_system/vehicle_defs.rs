@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::vehicle_parts::{PartRegistry, WarnSink};
-use super::vehicle_spec::{SpecMap, clamp, get_f, get_s, parse_spec_element};
+use super::vehicle_spec::{clamp, get_f, get_s, parse_spec_element, SpecMap};
 
 /// Subsystem blocks that may carry `part="manufacturer/id"`.
 /// (`damage_weights` never resolves — pure vehicle tuning.)
@@ -392,8 +392,7 @@ fn parse_insurance(map: &SpecMap, source: &str, vid: &str, warn: &WarnSink) -> I
     let insured_value =
         num_or_warn(map, "insured_value", 0.0, "insurance", source, vid, warn).max(0.0);
     // deductible: driver excess on a claim (>= 0).
-    let deductible =
-        num_or_warn(map, "deductible", 0.0, "insurance", source, vid, warn).max(0.0);
+    let deductible = num_or_warn(map, "deductible", 0.0, "insurance", source, vid, warn).max(0.0);
     // premium_year: yearly premium estimate in credits (>= 0).
     let premium_year =
         num_or_warn(map, "premium_year", 0.0, "insurance", source, vid, warn).max(0.0);
@@ -415,8 +414,7 @@ fn parse_compliance(map: &SpecMap, source: &str, vid: &str, warn: &WarnSink) -> 
     let seats_raw = num_or_warn(map, "seats", 0.0, "compliance", source, vid, warn);
     let seats = (seats_raw.floor() as i64).max(0) as u32;
     // max_tow_kg: rated towing capacity (0 = not rated).
-    let max_tow_kg =
-        num_or_warn(map, "max_tow_kg", 0.0, "compliance", source, vid, warn).max(0.0);
+    let max_tow_kg = num_or_warn(map, "max_tow_kg", 0.0, "compliance", source, vid, warn).max(0.0);
     // needs_license: licence class required ("" = standard car licence).
     let needs_license = get_s(map, "needs_license", "");
     ComplianceSpec {
@@ -428,7 +426,8 @@ fn parse_compliance(map: &SpecMap, source: &str, vid: &str, warn: &WarnSink) -> 
     }
 }
 
-fn parse_year(raw: Option<&str>, source: &str, vid: &str, warn: &WarnSink) -> Option<i32> {    let text = raw.unwrap_or("").trim();
+fn parse_year(raw: Option<&str>, source: &str, vid: &str, warn: &WarnSink) -> Option<i32> {
+    let text = raw.unwrap_or("").trim();
     if text.is_empty() {
         return None;
     }
@@ -646,10 +645,7 @@ fn merged_raw(raw: &RawVehicle, base: Option<&RawVehicle>) -> RawVehicle {
                 category: raw.category.clone().or_else(|| b.category.clone()),
                 year_raw: raw.year_raw.clone().or_else(|| b.year_raw.clone()),
                 family: raw.family.clone(),
-                description: raw
-                    .description
-                    .clone()
-                    .or_else(|| b.description.clone()),
+                description: raw.description.clone().or_else(|| b.description.clone()),
                 image: raw.image.clone().or_else(|| b.image.clone()),
                 blocks,
                 cargo,
@@ -855,12 +851,7 @@ fn finalize_raws(
             seen.push(ext.clone());
             cursor = Some(ext);
         }
-        let def = def_from_merged(
-            &merged,
-            chain.into_iter().next(),
-            parts,
-            warn,
-        );
+        let def = def_from_merged(&merged, chain.into_iter().next(), parts, warn);
         if parsed.contains_key(key) {
             warn(format!(
                 "vehicle_system: duplicate vehicle '{}', overwriting",
@@ -1188,8 +1179,7 @@ pub fn def_families(defs: &HashMap<String, VehicleDef>) -> Vec<FamilyRow> {
         .map(|(family, members)| {
             let mut ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
             ids.sort();
-            let mut years: Vec<i32> =
-                members.iter().filter_map(|m| m.year).collect();
+            let mut years: Vec<i32> = members.iter().filter_map(|m| m.year).collect();
             years.sort();
             FamilyRow {
                 family,
@@ -1236,9 +1226,8 @@ mod tests {
     fn def_from_xml(xml: &str) -> (VehicleDef, Vec<String>) {
         let (warn, seen) = quiet_warn();
         let doc = roxmltree::Document::parse(xml).expect("test xml parses");
-        let (key, raw) =
-            parse_raw_vehicle_el(doc.root_element(), "test.xml", "testfam", &warn)
-                .expect("test vehicle parses");
+        let (key, raw) = parse_raw_vehicle_el(doc.root_element(), "test.xml", "testfam", &warn)
+            .expect("test vehicle parses");
         assert_eq!(key, "test_car");
         let merged = merged_raw(&raw, None);
         let parts = PartRegistry::new(warn.clone());
@@ -1294,7 +1283,8 @@ mod tests {
     fn image_attr_parses_and_inherits_through_extends() {
         let (warn, _) = quiet_warn();
         let base_xml = r#"<vehicle id="base_car" name="Base" category="cars" image="toyota/base_stock.png" />"#;
-        let child_xml = r#"<vehicle id="child_car" extends="base_car" name="Child" category="cars" />"#;
+        let child_xml =
+            r#"<vehicle id="child_car" extends="base_car" name="Child" category="cars" />"#;
         let own_xml = r#"<vehicle id="own_car" extends="base_car" name="Own" category="cars" image="hummer/own.png" />"#;
         let plain_xml = r#"<vehicle id="test_car" name="Plain" category="cars" />"#;
         let parse = |xml: &str, source: &str| {
@@ -1413,9 +1403,8 @@ mod tests {
         </vehicle>"#;
         let base_doc = roxmltree::Document::parse(base_xml).expect("base parses");
         let child_doc = roxmltree::Document::parse(child_xml).expect("child parses");
-        let (_, base_raw) =
-            parse_raw_vehicle_el(base_doc.root_element(), "base.xml", "fam", &warn)
-                .expect("base raw");
+        let (_, base_raw) = parse_raw_vehicle_el(base_doc.root_element(), "base.xml", "fam", &warn)
+            .expect("base raw");
         let (_, child_raw) =
             parse_raw_vehicle_el(child_doc.root_element(), "child.xml", "fam", &warn)
                 .expect("child raw");

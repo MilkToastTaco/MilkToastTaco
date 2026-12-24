@@ -213,7 +213,9 @@ impl Loan {
                 .max(0.0)
         };
         let uint = |key: &str, default: u32| -> u32 {
-            v.get(key).and_then(|x| x.as_u64()).unwrap_or(default as u64) as u32
+            v.get(key)
+                .and_then(|x| x.as_u64())
+                .unwrap_or(default as u64) as u32
         };
         let bank_id = v
             .get("bank_id")
@@ -253,7 +255,10 @@ impl Loan {
             term_months: uint("term_months", 24).clamp(1, 360),
             start_day: v.get("start_day").and_then(|x| x.as_u64()).unwrap_or(0),
             last_period,
-            last_daily_day: v.get("last_daily_day").and_then(|x| x.as_u64()).unwrap_or(0),
+            last_daily_day: v
+                .get("last_daily_day")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0),
             payments_made: uint("payments_made", 0),
             total_paid: num("total_paid", 0.0),
             total_interest: num("total_interest", 0.0),
@@ -288,12 +293,24 @@ mod tests {
 
     fn loan(apr: f64, sched: InterestSchedule) -> Loan {
         Loan {
-            loan_id: "l1".into(), owner: "o".into(), bank_id: "Westbank".into(),
-            principal: 12_000.0, balance: 12_000.0, annual_apr: apr,
-            schedule: sched, term_months: 12, start_day: 0,
-            last_period: None, last_daily_day: 0, payments_made: 0,
-            total_paid: 0.0, total_interest: 0.0, missed_payments: 0,
-            status: LoanStatus::Active, min_payment_pct: 2.0, late_fee: 25.0,
+            loan_id: "l1".into(),
+            owner: "o".into(),
+            bank_id: "Westbank".into(),
+            principal: 12_000.0,
+            balance: 12_000.0,
+            annual_apr: apr,
+            schedule: sched,
+            term_months: 12,
+            start_day: 0,
+            last_period: None,
+            last_daily_day: 0,
+            payments_made: 0,
+            total_paid: 0.0,
+            total_interest: 0.0,
+            missed_payments: 0,
+            status: LoanStatus::Active,
+            min_payment_pct: 2.0,
+            late_fee: 25.0,
         }
     }
 

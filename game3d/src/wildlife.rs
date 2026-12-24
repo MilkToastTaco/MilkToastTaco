@@ -6,7 +6,7 @@ use crate::configuration::{GameConfiguration, MAX_WILDLIFE_COUNT, TREE_VIEW_DIST
 use crate::generated_world::ActiveGeneratedWorld;
 use crate::player::Player;
 use crate::vehicle::Driving;
-use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunkNeighborhood};
+use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
 use crate::world_terrain::WorldTerrainSettings;
 
 const KANGAROO_MODEL: &str = "3D/animals/mtt_kangaroo_v1.glb";

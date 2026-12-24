@@ -46,7 +46,11 @@ impl Projectile {
         owner: u8,
     ) -> Self {
         let aim = if aim.is_finite() { aim } else { 0.0 };
-        let speed = if speed.is_finite() { speed.max(1.0) } else { 500.0 };
+        let speed = if speed.is_finite() {
+            speed.max(1.0)
+        } else {
+            500.0
+        };
         let lifetime = if lifetime.is_finite() {
             lifetime.clamp(0.05, 10.0)
         } else {
@@ -82,7 +86,11 @@ impl Projectile {
         owner: u8,
     ) -> Self {
         let aim = if aim.is_finite() { aim } else { 0.0 };
-        let speed = if speed.is_finite() { speed.max(1.0) } else { 500.0 };
+        let speed = if speed.is_finite() {
+            speed.max(1.0)
+        } else {
+            500.0
+        };
         let lifetime = if lifetime.is_finite() {
             lifetime.clamp(0.05, 10.0)
         } else {
@@ -96,7 +104,11 @@ impl Projectile {
             vel: (aim.cos() * speed, aim.sin() * speed),
             age: 0.0,
             lifetime,
-            damage: if damage.is_finite() { damage.max(0.0) } else { 0.0 },
+            damage: if damage.is_finite() {
+                damage.max(0.0)
+            } else {
+                0.0
+            },
             owner,
         }
     }
@@ -164,7 +176,16 @@ mod item_projectile_tests {
 
     #[test]
     fn garbage_inputs_stay_sane() {
-        let b = Projectile::spawn(f32::NAN, 0.0, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, 0);
+        let b = Projectile::spawn(
+            f32::NAN,
+            0.0,
+            f32::NAN,
+            f32::NAN,
+            f32::NAN,
+            f32::NAN,
+            f32::NAN,
+            0,
+        );
         assert!(b.pos.0.is_finite() && b.pos.1.is_finite());
         assert!(b.alive());
         let mut b = b;

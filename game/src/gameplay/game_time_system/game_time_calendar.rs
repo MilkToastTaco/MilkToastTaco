@@ -44,7 +44,11 @@ fn days_in_month(month: u32, year: i32) -> u32 {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
         2 => {
-            if is_leap_year(year) { 29 } else { 28 }
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
         }
         _ => 30, // Defensive fallback for invalid months.
     }
@@ -57,21 +61,35 @@ fn is_leap_year(year: i32) -> bool {
 
 /// English month names, 1-indexed (index 0 is unused).
 const MONTH_NAMES: [&str; 13] = [
-    "",          // 0 — unused
-    "January",   "February", "March",     "April",
-    "May",       "June",     "July",      "August",
-    "September", "October",  "November",  "December",
+    "", // 0 — unused
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 /// English day names starting Monday (in-game epoch is a Monday).
 const DAY_NAMES: [&str; 7] = [
-    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
 ];
 
 /// Short month names (used in compact display).
 const MONTH_SHORT: [&str; 13] = [
-    "", "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 // ---------------------------------------------------------------------------
@@ -131,8 +149,8 @@ impl GameDateTime {
         GameDateTime {
             year,
             month: month.clamp(1, 12),
-            day:   day.clamp(1, days_in_month(month.clamp(1, 12), year)),
-            hour:  hour.clamp(0, 23),
+            day: day.clamp(1, days_in_month(month.clamp(1, 12), year)),
+            hour: hour.clamp(0, 23),
             minute: minute.clamp(0, 59),
             second: second.clamp(0, 59),
             second_frac: 0.0,
@@ -274,8 +292,7 @@ impl GameDateTime {
     pub fn display_iso(&self) -> String {
         format!(
             "Y{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-            self.year, self.month, self.day,
-            self.hour, self.minute, self.second,
+            self.year, self.month, self.day, self.hour, self.minute, self.second,
         )
     }
 
@@ -308,11 +325,10 @@ impl GameDateTime {
     /// saves continue to load. Out-of-range values are clamped rather than
     /// erroring (hand-edited saves should still produce a usable result).
     pub fn from_save_state(v: &Value) -> Self {
-        let year   = v["year"].as_i64().unwrap_or(1) as i32;
-        let month  = (v["month"].as_u64().unwrap_or(1) as u32).clamp(1, 12);
-        let day    = (v["day"].as_u64().unwrap_or(1) as u32)
-                        .clamp(1, days_in_month(month, year));
-        let hour   = (v["hour"].as_u64().unwrap_or(0) as u32).clamp(0, 23);
+        let year = v["year"].as_i64().unwrap_or(1) as i32;
+        let month = (v["month"].as_u64().unwrap_or(1) as u32).clamp(1, 12);
+        let day = (v["day"].as_u64().unwrap_or(1) as u32).clamp(1, days_in_month(month, year));
+        let hour = (v["hour"].as_u64().unwrap_or(0) as u32).clamp(0, 23);
         let minute = (v["minute"].as_u64().unwrap_or(0) as u32).clamp(0, 59);
         let second = (v["second"].as_u64().unwrap_or(0) as u32).clamp(0, 59);
         let second_frac = v["second_frac"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
@@ -321,7 +337,16 @@ impl GameDateTime {
             .as_u64()
             .unwrap_or_else(|| days_since_epoch(year, month, day));
 
-        GameDateTime { year, month, day, hour, minute, second, second_frac, total_days }
+        GameDateTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            second_frac,
+            total_days,
+        }
     }
 }
 

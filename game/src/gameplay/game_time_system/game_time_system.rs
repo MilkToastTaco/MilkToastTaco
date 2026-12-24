@@ -47,9 +47,9 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use super::game_time_calendar::GameDateTime;
 use super::game_time_clock::GameTimeClock;
 use super::game_time_scale::TimeScale;
-use super::game_time_calendar::GameDateTime;
 
 // ---------------------------------------------------------------------------
 // Public type aliases
@@ -148,39 +148,42 @@ impl GameTimeSystem {
 
         if result.game_dt > 0.0 {
             let after = &result.datetime_after;
-            self.emit("game.time_tick", json!({
-                // Core time fields consumed by all downstream systems.
-                "game_dt":            result.game_dt,
-                "real_dt":            result.real_dt,
-                "scale":              self.clock.scale().label(),
-                "scale_multiplier":   self.clock.scale().multiplier(),
-                "total_game_seconds": result.total_game_seconds,
-                // Full calendar snapshot — systems can consume what they need.
-                "year":       after.year,
-                "month":      after.month,
-                "day":        after.day,
-                "hour":       after.hour,
-                "minute":     after.minute,
-                "second":     after.second,
-                "second_frac":after.second_frac,
-                "total_days": after.total_days,
-                "day_name":   after.day_name(),
-                "month_name": after.month_name(),
-                // Boundary flags — lets time-driven systems (bank interest,
-                // fees, schedules) react without tracking watermarks from
-                // scratch. Always present; purely additive (backwards compat).
-                "prev_total_days": before.total_days,
-                "days_elapsed": after.total_days.saturating_sub(before.total_days),
-                "day_changed": (after.year, after.month, after.day)
-                    != (before.year, before.month, before.day),
-                "month_changed": (after.year, after.month) != (before.year, before.month),
-                "year_changed": after.year != before.year,
-                // Human-readable display strings.
-                "display_long":  after.display_long(),
-                "display_short": after.display_date_short(),
-                "display_iso":   after.display_iso(),
-                "display_time":  after.display_time(),
-            }));
+            self.emit(
+                "game.time_tick",
+                json!({
+                    // Core time fields consumed by all downstream systems.
+                    "game_dt":            result.game_dt,
+                    "real_dt":            result.real_dt,
+                    "scale":              self.clock.scale().label(),
+                    "scale_multiplier":   self.clock.scale().multiplier(),
+                    "total_game_seconds": result.total_game_seconds,
+                    // Full calendar snapshot — systems can consume what they need.
+                    "year":       after.year,
+                    "month":      after.month,
+                    "day":        after.day,
+                    "hour":       after.hour,
+                    "minute":     after.minute,
+                    "second":     after.second,
+                    "second_frac":after.second_frac,
+                    "total_days": after.total_days,
+                    "day_name":   after.day_name(),
+                    "month_name": after.month_name(),
+                    // Boundary flags — lets time-driven systems (bank interest,
+                    // fees, schedules) react without tracking watermarks from
+                    // scratch. Always present; purely additive (backwards compat).
+                    "prev_total_days": before.total_days,
+                    "days_elapsed": after.total_days.saturating_sub(before.total_days),
+                    "day_changed": (after.year, after.month, after.day)
+                        != (before.year, before.month, before.day),
+                    "month_changed": (after.year, after.month) != (before.year, before.month),
+                    "year_changed": after.year != before.year,
+                    // Human-readable display strings.
+                    "display_long":  after.display_long(),
+                    "display_short": after.display_date_short(),
+                    "display_iso":   after.display_iso(),
+                    "display_time":  after.display_time(),
+                }),
+            );
         }
     }
 
@@ -196,21 +199,24 @@ impl GameTimeSystem {
         let old_scale = self.clock.set_scale(new_scale);
         let dt_snapshot = self.clock.datetime().clone();
 
-        self.emit("game.time_scale_changed", json!({
-            "old_scale":            old_scale.label(),
-            "new_scale":            new_scale.label(),
-            "old_multiplier":       old_scale.multiplier(),
-            "new_multiplier":       new_scale.multiplier(),
-            // Calendar snapshot at the moment of the change.
-            "year":                 dt_snapshot.year,
-            "month":                dt_snapshot.month,
-            "day":                  dt_snapshot.day,
-            "hour":                 dt_snapshot.hour,
-            "minute":               dt_snapshot.minute,
-            "second":               dt_snapshot.second,
-            "total_game_seconds":   self.clock.total_game_seconds(),
-            "display_iso":          dt_snapshot.display_iso(),
-        }));
+        self.emit(
+            "game.time_scale_changed",
+            json!({
+                "old_scale":            old_scale.label(),
+                "new_scale":            new_scale.label(),
+                "old_multiplier":       old_scale.multiplier(),
+                "new_multiplier":       new_scale.multiplier(),
+                // Calendar snapshot at the moment of the change.
+                "year":                 dt_snapshot.year,
+                "month":                dt_snapshot.month,
+                "day":                  dt_snapshot.day,
+                "hour":                 dt_snapshot.hour,
+                "minute":               dt_snapshot.minute,
+                "second":               dt_snapshot.second,
+                "total_game_seconds":   self.clock.total_game_seconds(),
+                "display_iso":          dt_snapshot.display_iso(),
+            }),
+        );
 
         old_scale
     }
@@ -227,29 +233,32 @@ impl GameTimeSystem {
         let result = self.clock.skip_by(seconds)?;
         let after = &result.datetime_after;
 
-        self.emit("game.time_skipped", json!({
-            "skip_seconds":       result.game_dt,
-            "skip_reason":        "skip_by",
-            "total_game_seconds": result.total_game_seconds,
-            "year":               after.year,
-            "month":              after.month,
-            "day":                after.day,
-            "hour":               after.hour,
-            "minute":             after.minute,
-            "second":             after.second,
-            "total_days":         after.total_days,
-            // Same boundary flags as game.time_tick (bank interest needs
-            // them most on skips — a "sleep until morning" jump can cross
-            // day/month/year lines in one event).
-            "prev_total_days": before.total_days,
-            "days_elapsed": after.total_days.saturating_sub(before.total_days),
-            "day_changed": (after.year, after.month, after.day)
-                != (before.year, before.month, before.day),
-            "month_changed": (after.year, after.month) != (before.year, before.month),
-            "year_changed": after.year != before.year,
-            "display_iso":        after.display_iso(),
-            "display_long":       after.display_long(),
-        }));
+        self.emit(
+            "game.time_skipped",
+            json!({
+                "skip_seconds":       result.game_dt,
+                "skip_reason":        "skip_by",
+                "total_game_seconds": result.total_game_seconds,
+                "year":               after.year,
+                "month":              after.month,
+                "day":                after.day,
+                "hour":               after.hour,
+                "minute":             after.minute,
+                "second":             after.second,
+                "total_days":         after.total_days,
+                // Same boundary flags as game.time_tick (bank interest needs
+                // them most on skips — a "sleep until morning" jump can cross
+                // day/month/year lines in one event).
+                "prev_total_days": before.total_days,
+                "days_elapsed": after.total_days.saturating_sub(before.total_days),
+                "day_changed": (after.year, after.month, after.day)
+                    != (before.year, before.month, before.day),
+                "month_changed": (after.year, after.month) != (before.year, before.month),
+                "year_changed": after.year != before.year,
+                "display_iso":        after.display_iso(),
+                "display_long":       after.display_long(),
+            }),
+        );
 
         Ok(())
     }
@@ -263,27 +272,30 @@ impl GameTimeSystem {
         let result = self.clock.skip_to_hour(target_hour);
         let after = &result.datetime_after;
 
-        self.emit("game.time_skipped", json!({
-            "skip_seconds":       result.game_dt,
-            "skip_reason":        format!("skip_to_hour_{:02}", target_hour),
-            "target_hour":        target_hour,
-            "total_game_seconds": result.total_game_seconds,
-            "year":               after.year,
-            "month":              after.month,
-            "day":                after.day,
-            "hour":               after.hour,
-            "minute":             after.minute,
-            "second":             after.second,
-            "total_days":         after.total_days,
-            "prev_total_days": before.total_days,
-            "days_elapsed": after.total_days.saturating_sub(before.total_days),
-            "day_changed": (after.year, after.month, after.day)
-                != (before.year, before.month, before.day),
-            "month_changed": (after.year, after.month) != (before.year, before.month),
-            "year_changed": after.year != before.year,
-            "display_iso":        after.display_iso(),
-            "display_long":       after.display_long(),
-        }));
+        self.emit(
+            "game.time_skipped",
+            json!({
+                "skip_seconds":       result.game_dt,
+                "skip_reason":        format!("skip_to_hour_{:02}", target_hour),
+                "target_hour":        target_hour,
+                "total_game_seconds": result.total_game_seconds,
+                "year":               after.year,
+                "month":              after.month,
+                "day":                after.day,
+                "hour":               after.hour,
+                "minute":             after.minute,
+                "second":             after.second,
+                "total_days":         after.total_days,
+                "prev_total_days": before.total_days,
+                "days_elapsed": after.total_days.saturating_sub(before.total_days),
+                "day_changed": (after.year, after.month, after.day)
+                    != (before.year, before.month, before.day),
+                "month_changed": (after.year, after.month) != (before.year, before.month),
+                "year_changed": after.year != before.year,
+                "display_iso":        after.display_iso(),
+                "display_long":       after.display_long(),
+            }),
+        );
     }
 
     // ------------------------------------------------------------------

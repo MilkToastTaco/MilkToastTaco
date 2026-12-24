@@ -28,7 +28,7 @@
 //! Nothing here fails on bad data — garbage in, code defaults out.
 
 use super::vehicle_defs::VehicleDef;
-use super::vehicle_spec::{SpecMap, get_f, get_s};
+use super::vehicle_spec::{get_f, get_s, SpecMap};
 
 /// Sea-level air density for the air-mass calc.
 pub const RHO_AIR_KG_M3: f64 = 1.2;
@@ -185,9 +185,8 @@ pub fn brake_thermal_eff(def: &VehicleDef) -> BteInfo {
     let mut bte = otto * fuel.combust_k;
     bte *= 1.0 + get_f(&injectors, "efficiency_bonus_pct", 0.0) / 100.0;
     bte *= 1.0 + get_f(&pistons, "thermal_bonus_pct", 0.0) / 100.0;
-    let friction = (get_f(&crank, "friction_pct", 0.0)
-        + get_f(&pistons, "friction_pct", 0.0))
-        / 100.0;
+    let friction =
+        (get_f(&crank, "friction_pct", 0.0) + get_f(&pistons, "friction_pct", 0.0)) / 100.0;
     bte *= (1.0 - friction.max(0.0)).max(0.5);
     BteInfo {
         bte: bte.max(0.05).min(0.55),
@@ -217,8 +216,7 @@ pub fn volumetric_eff(def: &VehicleDef, rpm: f64) -> f64 {
 pub fn bmep_bar(def: &VehicleDef, rpm: f64) -> f64 {
     let fuel = engine_fuel(def);
     let bte = brake_thermal_eff(def).bte;
-    let energy_per_m3_air =
-        RHO_AIR_KG_M3 * fuel.lhv_j_kg / (fuel.afr * fuel.lambda_full);
+    let energy_per_m3_air = RHO_AIR_KG_M3 * fuel.lhv_j_kg / (fuel.afr * fuel.lambda_full);
     energy_per_m3_air * bte * volumetric_eff(def, rpm) / 1e5
 }
 

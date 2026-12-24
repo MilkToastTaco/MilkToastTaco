@@ -153,9 +153,7 @@ pub fn parse_plugin_xml(
     // --- id: `id="..."` attr preferred, `<id>` child fallback, folder wins. ---
     let declared_id = attr("id").or_else(|| child_text("id")).unwrap_or_default();
     let mut id = if declared_id.is_empty() {
-        warnings.push(format!(
-            "missing id, using folder name '{folder_id}'",
-        ));
+        warnings.push(format!("missing id, using folder name '{folder_id}'",));
         folder_id.to_string()
     } else {
         declared_id.clone()
@@ -325,7 +323,9 @@ pub fn save_enabled_map(game_root: &Path, map: &HashMap<String, bool>) -> std::i
     let mut ids: Vec<&String> = map.keys().collect();
     ids.sort();
     let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str("<!-- Milk Toast Taco plugin enable/disable state (global, not per-profile). -->\n");
+    xml.push_str(
+        "<!-- Milk Toast Taco plugin enable/disable state (global, not per-profile). -->\n",
+    );
     xml.push_str("<!-- Missing <plugin> entries default to enabled=\"true\". -->\n");
     xml.push_str("<plugins>\n");
     for id in ids {
@@ -399,9 +399,7 @@ pub fn scan_plugins(game_root: &Path) -> (Vec<PluginInfo>, Vec<String>) {
             }
             let manifest_path = path.join("plugin.xml");
             if !manifest_path.is_file() {
-                warnings.push(format!(
-                    "'{folder_id}': missing plugin.xml, skipped"
-                ));
+                warnings.push(format!("'{folder_id}': missing plugin.xml, skipped"));
                 continue;
             }
             let text = match std::fs::read_to_string(&manifest_path) {
@@ -509,8 +507,8 @@ mod tests {
             "id=\"my_plugin\" name=\"My Plugin\" version=\"1.2.3\" author=\"You\" \
              updated=\"2026-10-11\" source=\"community\"",
         );
-        let (m, warns) = parse_plugin_xml(&xml, "my_plugin", PluginSource::Community)
-            .expect("should parse");
+        let (m, warns) =
+            parse_plugin_xml(&xml, "my_plugin", PluginSource::Community).expect("should parse");
         assert_eq!(m.id, "my_plugin");
         assert_eq!(m.name, "My Plugin");
         assert_eq!(m.version, "1.2.3");
@@ -520,10 +518,7 @@ mod tests {
         assert_eq!(m.description, "Does things.");
         assert_eq!(m.dependencies.len(), 1);
         assert_eq!(m.dependencies[0].id, "simulator_physics_core");
-        assert_eq!(
-            m.dependencies[0].min_version.as_deref(),
-            Some("2.0.0")
-        );
+        assert_eq!(m.dependencies[0].min_version.as_deref(), Some("2.0.0"));
         assert_eq!(m.scripts_entry.as_deref(), Some("scripts/main.lua"));
         assert_eq!(m.game_min.as_deref(), Some("0.1.0"));
         assert!(warns.is_empty(), "{warns:?}");
@@ -534,8 +529,8 @@ mod tests {
         let xml = manifest_xml(
             "id=\"other\" name=\"N\" version=\"1.0.0\" author=\"A\" source=\"official\"",
         );
-        let (m, warns) = parse_plugin_xml(&xml, "real_id", PluginSource::Community)
-            .expect("should parse");
+        let (m, warns) =
+            parse_plugin_xml(&xml, "real_id", PluginSource::Community).expect("should parse");
         assert_eq!(m.id, "real_id");
         assert_eq!(m.source, PluginSource::Community);
         assert!(warns.iter().any(|w| w.contains("folder")));

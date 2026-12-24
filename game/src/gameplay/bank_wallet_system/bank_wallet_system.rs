@@ -241,7 +241,8 @@ impl BankWalletSystem {
         if self.get_cash(owner) + 1e-9 < amount {
             return Ok(false);
         }
-        self.cash.insert(owner.to_string(), self.get_cash(owner) - amount);
+        self.cash
+            .insert(owner.to_string(), self.get_cash(owner) - amount);
         self.emit_balance(owner);
         Ok(true)
     }
@@ -461,7 +462,8 @@ impl BankWalletSystem {
             );
         }
         if refund > 0.0 {
-            self.cash.insert(owner.to_string(), self.get_cash(owner) + refund);
+            self.cash
+                .insert(owner.to_string(), self.get_cash(owner) + refund);
         }
         self.emit(
             "bank.membership_changed",
@@ -495,8 +497,7 @@ impl BankWalletSystem {
             return Some(c.clone());
         }
         let low = want.to_lowercase();
-        list
-            .iter()
+        list.iter()
             .find(|c| {
                 c.active
                     && (format!("{}_{}", c.bank_id.to_lowercase(), c.kind.label()) == low
@@ -512,8 +513,7 @@ impl BankWalletSystem {
             .cards
             .get_mut(owner)
             .ok_or_else(|| format!("unknown owner '{owner}'"))?;
-        list
-            .iter_mut()
+        list.iter_mut()
             .find(|c| {
                 c.active
                     && (c.card_id == card_ref
@@ -611,7 +611,8 @@ impl BankWalletSystem {
         card.balance += amount;
         let bal = card.balance;
         let id = card.card_id.clone();
-        self.cash.insert(owner.to_string(), self.get_cash(owner) - amount);
+        self.cash
+            .insert(owner.to_string(), self.get_cash(owner) - amount);
         self.emit(
             "bank.transfer",
             json!({"owner": owner, "from": "wallet", "to": id, "amount": amount}),
@@ -641,7 +642,8 @@ impl BankWalletSystem {
         }
         card.balance -= amount;
         let id = card.card_id.clone();
-        self.cash.insert(owner.to_string(), self.get_cash(owner) + amount);
+        self.cash
+            .insert(owner.to_string(), self.get_cash(owner) + amount);
         self.emit(
             "bank.transfer",
             json!({"owner": owner, "from": id, "to": "wallet", "amount": amount}),
@@ -736,10 +738,7 @@ impl BankWalletSystem {
             }
             CardKind::Credit => {
                 if from.credit_limit - from.debt + 1e-9 < amount {
-                    return Err(format!(
-                        "insufficient credit available on {}",
-                        from.bank_id
-                    ));
+                    return Err(format!("insufficient credit available on {}", from.bank_id));
                 }
             }
         }
@@ -808,11 +807,7 @@ impl BankWalletSystem {
         self.ensure_owner(owner);
         self.loan_seq += 1;
         let loan = Loan {
-            loan_id: format!(
-                "loan_{}_{:06}",
-                owner.replace(':', "_"),
-                self.loan_seq
-            ),
+            loan_id: format!("loan_{}_{:06}", owner.replace(':', "_"), self.loan_seq),
             owner: owner.to_string(),
             bank_id: canon.clone(),
             principal,
@@ -831,7 +826,8 @@ impl BankWalletSystem {
             min_payment_pct: def.min_payment_pct,
             late_fee: def.late_fee,
         };
-        self.cash.insert(owner.to_string(), self.get_cash(owner) + principal);
+        self.cash
+            .insert(owner.to_string(), self.get_cash(owner) + principal);
         self.loans.insert(loan.loan_id.clone(), loan.clone());
         self.emit(
             "bank.loan_created",
@@ -925,7 +921,12 @@ impl BankWalletSystem {
     }
 
     /// Pay down fee arrears from wallet cash.
-    pub fn pay_fee_arrears(&mut self, owner: &str, bank_id: &str, amount: f64) -> Result<f64, String> {
+    pub fn pay_fee_arrears(
+        &mut self,
+        owner: &str,
+        bank_id: &str,
+        amount: f64,
+    ) -> Result<f64, String> {
         check_amount(amount, false)?;
         let canon = self
             .defs
@@ -1023,7 +1024,8 @@ impl BankWalletSystem {
         // Month / year spans (0 when the payload lacks a calendar).
         let (months_elapsed, years_elapsed) = match (self.last_ym, new_ym) {
             (Some((y1, m1)), Some((y2, m2))) => {
-                let months = ((y2 as i64 * 12 + m2 as i64) - (y1 as i64 * 12 + m1 as i64)).max(0) as u64;
+                let months =
+                    ((y2 as i64 * 12 + m2 as i64) - (y1 as i64 * 12 + m1 as i64)).max(0) as u64;
                 (months, if y2 > y1 { (y2 - y1) as u64 } else { 0 })
             }
             _ => (0, 0),
@@ -1072,9 +1074,7 @@ impl BankWalletSystem {
     /// (remainder is simply dropped with a warning — saves stay loadable).
     fn accrue_daily(&mut self, mut days: u64, rep: &mut TimeReport) {
         if days > 14_600 {
-            self.warn_msg(format!(
-                "bank: clamping daily accrual {days} -> 14600 days"
-            ));
+            self.warn_msg(format!("bank: clamping daily accrual {days} -> 14600 days"));
             days = 14_600;
         }
         for _ in 0..days {
@@ -1186,11 +1186,7 @@ impl BankWalletSystem {
             if let Some(list) = self.cards.get(&owner) {
                 for (i, c) in list.iter().enumerate() {
                     if c.active && c.kind == CardKind::Credit && c.debt > 1e-9 {
-                        let apr = self
-                            .defs
-                            .get(&c.bank_id)
-                            .map(|d| d.apr)
-                            .unwrap_or(7.0);
+                        let apr = self.defs.get(&c.bank_id).map(|d| d.apr).unwrap_or(7.0);
                         jobs.push((i, apr));
                     }
                 }
@@ -1227,10 +1223,13 @@ impl BankWalletSystem {
                     if c.active && c.kind == CardKind::Debit && c.balance > 1e-9 {
                         if let Some(def) = self.defs.get(&c.bank_id) {
                             if def.interest_schedule == schedule && def.savings_apr > 0.0 {
-                                jobs.push((i, super::bank_wallet_loans::period_rate(
-                                    def.savings_apr,
-                                    schedule,
-                                )));
+                                jobs.push((
+                                    i,
+                                    super::bank_wallet_loans::period_rate(
+                                        def.savings_apr,
+                                        schedule,
+                                    ),
+                                ));
                             }
                         }
                     }
@@ -1334,7 +1333,12 @@ impl BankWalletSystem {
                             l.status = LoanStatus::Defaulted;
                             rep.newly_defaulted += 1;
                         }
-                        (l.missed_payments, l.late_fee, l.owner.clone(), l.bank_id.clone())
+                        (
+                            l.missed_payments,
+                            l.late_fee,
+                            l.owner.clone(),
+                            l.bank_id.clone(),
+                        )
                     };
                     self.month_snap.insert(id.clone(), (period, paid));
                     self.emit(
@@ -1366,7 +1370,11 @@ impl BankWalletSystem {
             .filter(|c| c.kind == CardKind::Debit)
             .map(|c| c.balance)
             .sum();
-        let loan_debt: f64 = loans.iter().filter(|l| l.is_open()).map(|l| l.balance).sum();
+        let loan_debt: f64 = loans
+            .iter()
+            .filter(|l| l.is_open())
+            .map(|l| l.balance)
+            .sum();
         json!({
             "owner": owner,
             "wallet_cash": self.get_cash(owner),
@@ -1527,10 +1535,8 @@ impl BankWalletSystem {
                         if let (Some(y), Some(m), Some(paid)) =
                             (arr[0].as_i64(), arr[1].as_u64(), arr[2].as_u64())
                         {
-                            self.month_snap.insert(
-                                id.clone(),
-                                ((y as i32, m as u32), paid as u32),
-                            );
+                            self.month_snap
+                                .insert(id.clone(), ((y as i32, m as u32), paid as u32));
                         }
                     }
                 }
@@ -1639,10 +1645,7 @@ mod tests {
     }
 
     /// System wired to a capture buffer for bus assertions.
-    fn sys_capture() -> (
-        BankWalletSystem,
-        Arc<Mutex<Vec<(String, Value)>>>,
-    ) {
+    fn sys_capture() -> (BankWalletSystem, Arc<Mutex<Vec<(String, Value)>>>) {
         let captured: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
         let cap = Arc::clone(&captured);
         let mut s = BankWalletSystem::new();
@@ -1706,17 +1709,29 @@ mod tests {
 
         // Debit starts empty — pay fails until funded.
         assert!(s.pay_with_card(&o, "Westbank_debit", 100.0, "").is_err());
-        let debit_id = cards.iter().find(|c| c.kind == CardKind::Debit).unwrap().card_id.clone();
+        let debit_id = cards
+            .iter()
+            .find(|c| c.kind == CardKind::Debit)
+            .unwrap()
+            .card_id
+            .clone();
         s.fund_card(&o, &debit_id, 5_000.0).unwrap();
         assert!((s.get_cash(&o) - 15_000.0).abs() < 1e-9);
-        s.pay_with_card(&o, &debit_id, 1_000.0, "groceries").unwrap();
+        s.pay_with_card(&o, &debit_id, 1_000.0, "groceries")
+            .unwrap();
         assert!((s.find_card(&o, &debit_id).unwrap().balance - 4_000.0).abs() < 1e-9);
 
         // Credit raises debt.
-        let credit_id = cards.iter().find(|c| c.kind == CardKind::Credit).unwrap().card_id.clone();
+        let credit_id = cards
+            .iter()
+            .find(|c| c.kind == CardKind::Credit)
+            .unwrap()
+            .card_id
+            .clone();
         s.pay_with_card(&o, &credit_id, 2_000.0, "engine").unwrap();
         assert!((s.find_card(&o, &credit_id).unwrap().debt - 2_000.0).abs() < 1e-9);
-        s.pay_credit(&o, &credit_id, 500.0, PaySource::Wallet).unwrap();
+        s.pay_credit(&o, &credit_id, 500.0, PaySource::Wallet)
+            .unwrap();
         assert!((s.find_card(&o, &credit_id).unwrap().debt - 1_500.0).abs() < 1e-9);
     }
 
@@ -1745,8 +1760,18 @@ mod tests {
         s.add_cash(&o, 10_000.0).unwrap();
         s.join_bank(&o, "Budget Direct").unwrap();
         let cards = s.list_cards(&o);
-        let credit = cards.iter().find(|c| c.kind == CardKind::Credit).unwrap().card_id.clone();
-        let debit = cards.iter().find(|c| c.kind == CardKind::Debit).unwrap().card_id.clone();
+        let credit = cards
+            .iter()
+            .find(|c| c.kind == CardKind::Credit)
+            .unwrap()
+            .card_id
+            .clone();
+        let debit = cards
+            .iter()
+            .find(|c| c.kind == CardKind::Debit)
+            .unwrap()
+            .card_id
+            .clone();
         s.pay_with_card(&o, &credit, 500.0, "").unwrap();
         assert!(s.leave_bank(&o, "Budget Direct").is_err()); // debt blocks
         s.pay_credit(&o, &credit, 500.0, PaySource::Wallet).unwrap();
@@ -1763,15 +1788,23 @@ mod tests {
         s.join_bank(&o, "Westbank").unwrap();
         // Must be a member; unknown banks and over-limit principals refuse.
         assert!(s.take_loan(&o, "Nope", 100.0, None, None).is_err());
-        assert!(s.take_loan(&o, "Westbank", 1_000_000.0, None, None).is_err());
+        assert!(s
+            .take_loan(&o, "Westbank", 1_000_000.0, None, None)
+            .is_err());
         let before = s.get_cash(&o);
-        let loan = s.take_loan(&o, "Westbank", 10_000.0, Some(12), None).unwrap();
+        let loan = s
+            .take_loan(&o, "Westbank", 10_000.0, Some(12), None)
+            .unwrap();
         assert_eq!(loan.term_months, 12);
         assert!((s.get_cash(&o) - before - 10_000.0).abs() < 1e-9); // disbursed
-        let applied = s.repay_loan(&o, &loan.loan_id, 3_000.0, PaySource::Wallet).unwrap();
+        let applied = s
+            .repay_loan(&o, &loan.loan_id, 3_000.0, PaySource::Wallet)
+            .unwrap();
         assert!((applied - 3_000.0).abs() < 1e-9);
         // Overpay caps at the balance and closes the loan.
-        let applied2 = s.repay_loan(&o, &loan.loan_id, 99_000.0, PaySource::Wallet).unwrap();
+        let applied2 = s
+            .repay_loan(&o, &loan.loan_id, 99_000.0, PaySource::Wallet)
+            .unwrap();
         assert!((applied2 - 7_000.0).abs() < 1e-6);
         assert_eq!(s.loan_info(&loan.loan_id).unwrap().status, LoanStatus::Paid);
     }
@@ -1781,7 +1814,9 @@ mod tests {
         let mut s = sys();
         let o = owner();
         s.join_bank(&o, "Westbank").unwrap(); // 8% loan APR, monthly
-        let loan = s.take_loan(&o, "Westbank", 12_000.0, Some(12), None).unwrap();
+        let loan = s
+            .take_loan(&o, "Westbank", 12_000.0, Some(12), None)
+            .unwrap();
         let rep = advance(&mut s, (0, 1, 1), (31, 1, 2)); // Jan -> Feb
         assert_eq!(rep.months, 1);
         // 12000 * 8% / 12 = 80.00
@@ -1795,7 +1830,13 @@ mod tests {
         let o = owner();
         s.join_bank(&o, "Westbank").unwrap();
         let d = s
-            .take_loan(&o, "Westbank", 36_500.0, Some(12), Some(InterestSchedule::Daily))
+            .take_loan(
+                &o,
+                "Westbank",
+                36_500.0,
+                Some(12),
+                Some(InterestSchedule::Daily),
+            )
             .unwrap();
         // Same month, +10 days: only the daily loan moves (Westbank fee is 0).
         let rep = advance(&mut s, (0, 1, 1), (10, 1, 1));
@@ -1807,7 +1848,13 @@ mod tests {
         let o2 = owner();
         s2.join_bank(&o2, "Westbank").unwrap();
         let a = s2
-            .take_loan(&o2, "Westbank", 10_000.0, Some(12), Some(InterestSchedule::Annually))
+            .take_loan(
+                &o2,
+                "Westbank",
+                10_000.0,
+                Some(12),
+                Some(InterestSchedule::Annually),
+            )
             .unwrap();
         // +1 day only: annual loan untouched.
         let rep2 = advance(&mut s2, (0, 1, 1), (1, 1, 1));
@@ -1848,20 +1895,35 @@ mod tests {
         let o = owner();
         s.join_bank(&o, "Westbank").unwrap();
         s.add_cash(&o, 50_000.0).unwrap();
-        let loan = s.take_loan(&o, "Westbank", 12_000.0, Some(36), None).unwrap();
+        let loan = s
+            .take_loan(&o, "Westbank", 12_000.0, Some(36), None)
+            .unwrap();
         // Month boundaries with no payment strike the loan. The first
         // boundary after creation only seeds the tracker (grace month), so
         // three strikes need four advances: seed, strike 1, strike 2, strike 3.
         advance(&mut s, (0, 1, 1), (31, 1, 2));
         advance(&mut s, (31, 1, 2), (59, 1, 3));
-        assert_eq!(s.loan_info(&loan.loan_id).unwrap().status, LoanStatus::Active);
+        assert_eq!(
+            s.loan_info(&loan.loan_id).unwrap().status,
+            LoanStatus::Active
+        );
         advance(&mut s, (59, 1, 3), (90, 1, 4));
-        assert_eq!(s.loan_info(&loan.loan_id).unwrap().status, LoanStatus::Active);
+        assert_eq!(
+            s.loan_info(&loan.loan_id).unwrap().status,
+            LoanStatus::Active
+        );
         advance(&mut s, (90, 1, 4), (120, 1, 5));
-        assert_eq!(s.loan_info(&loan.loan_id).unwrap().status, LoanStatus::Defaulted);
+        assert_eq!(
+            s.loan_info(&loan.loan_id).unwrap().status,
+            LoanStatus::Defaulted
+        );
         // Any payment clears the default.
-        s.repay_loan(&o, &loan.loan_id, 100.0, PaySource::Wallet).unwrap();
-        assert_eq!(s.loan_info(&loan.loan_id).unwrap().status, LoanStatus::Active);
+        s.repay_loan(&o, &loan.loan_id, 100.0, PaySource::Wallet)
+            .unwrap();
+        assert_eq!(
+            s.loan_info(&loan.loan_id).unwrap().status,
+            LoanStatus::Active
+        );
     }
 
     #[test]
@@ -1915,18 +1977,22 @@ mod tests {
         s2.load_state(&state);
         assert!((s2.get_cash(&o) - s.get_cash(&o)).abs() < 1e-9);
         assert_eq!(s2.list_cards(&o).len(), 2);
-        assert!((s2.loan_info(&loan.loan_id).unwrap().balance
-            - s.loan_info(&loan.loan_id).unwrap().balance)
-            .abs()
-            < 1e-9);
+        assert!(
+            (s2.loan_info(&loan.loan_id).unwrap().balance
+                - s.loan_info(&loan.loan_id).unwrap().balance)
+                .abs()
+                < 1e-9
+        );
         // Continuing time after a reload accrues exactly once (no double-count).
         let b1 = s.loan_info(&loan.loan_id).unwrap().balance;
         advance(&mut s, (31, 1, 2), (59, 1, 3));
         advance(&mut s2, (31, 1, 2), (59, 1, 3));
-        assert!((s.loan_info(&loan.loan_id).unwrap().balance
-            - s2.loan_info(&loan.loan_id).unwrap().balance)
-            .abs()
-            < 0.02);
+        assert!(
+            (s.loan_info(&loan.loan_id).unwrap().balance
+                - s2.loan_info(&loan.loan_id).unwrap().balance)
+                .abs()
+                < 0.02
+        );
         assert!(s2.loan_info(&loan.loan_id).unwrap().balance > b1);
     }
 

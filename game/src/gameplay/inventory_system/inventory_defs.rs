@@ -149,10 +149,8 @@ impl ItemDefs {
                 Ok(def) => {
                     // Duplicate ids: last wins (warn, mirrors bank loader).
                     if self.items.contains_key(&def.item_id) {
-                        let msg = format!(
-                            "items.xml: duplicate item_id {}, overwriting",
-                            def.item_id
-                        );
+                        let msg =
+                            format!("items.xml: duplicate item_id {}, overwriting", def.item_id);
                         self.last_warnings.push(msg.clone());
                         safe_warn(warn, msg);
                     } else {
@@ -216,10 +214,9 @@ fn parse_bool(raw: &str) -> bool {
 /// Parse one `<item>` node. Errors only when the row is unusable (no usable
 /// name + id pair).
 fn parse_item_node(node: &roxmltree::Node) -> Result<ItemDef, String> {
-    let name = child_text(node, "item_name")
-        .ok_or_else(|| "missing <item_name>".to_string())?;
-    let id_raw = child_text(node, "item_id")
-        .ok_or_else(|| format!("item '{name}': missing <item_id>"))?;
+    let name = child_text(node, "item_name").ok_or_else(|| "missing <item_name>".to_string())?;
+    let id_raw =
+        child_text(node, "item_id").ok_or_else(|| format!("item '{name}': missing <item_id>"))?;
     let item_id: i32 = id_raw
         .parse()
         .map_err(|_| format!("item '{name}': invalid <item_id> '{id_raw}'"))?;
@@ -251,7 +248,11 @@ fn parse_item_node(node: &roxmltree::Node) -> Result<ItemDef, String> {
             .children()
             .filter(|c| c.is_element() && c.tag_name().name() == "tag")
         {
-            if let Some(t) = tag_node.text().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            if let Some(t) = tag_node
+                .text()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
                 def.tags.push(t);
             }
         }

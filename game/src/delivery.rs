@@ -31,9 +31,9 @@ pub struct DeliveryRuntime {
 
 impl DeliveryRuntime {
     pub fn active_destination(&self, player: u8) -> Option<(&str, Vec2)> {
-        self.manager.active_job(player).map(|job| {
-            (job.dropoff.name.as_str(), job.dropoff.pos)
-        })
+        self.manager
+            .active_job(player)
+            .map(|job| (job.dropoff.name.as_str(), job.dropoff.pos))
     }
 }
 

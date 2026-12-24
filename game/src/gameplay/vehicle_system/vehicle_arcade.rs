@@ -58,7 +58,7 @@
 //! integration semantics.
 
 use super::vehicle_defs::VehicleDef;
-use super::vehicle_spec::{SpecMap, get_f};
+use super::vehicle_spec::{get_f, SpecMap};
 use super::vehicle_turbo::effective_power_kw;
 use crate::drive::PX_S_TO_KMH;
 
@@ -72,8 +72,7 @@ pub const PTW_REF_KW_PER_KG: f64 = 0.063;
 /// Fallback top-down art (relative to the root `assets/` dir) when a
 /// vehicle states no `image="..."` or the file is missing on disk.
 /// Must stay in sync with `crate::scene::DEFAULT_VEHICLE_FILE`.
-pub const DEFAULT_TOPDOWN_ART: &str =
-    "2D/vehicles_full/ram/ram_2500_2025_stock_topdown.png";
+pub const DEFAULT_TOPDOWN_ART: &str = "2D/vehicles_full/ram/ram_2500_2025_stock_topdown.png";
 
 /// Fully-resolved arcade tuning for one vehicle: physics knobs (mirroring
 /// `DriveParams` in `game/src/drive.rs`) + sprite display knobs.
@@ -209,8 +208,12 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
     let has_arcade = !a.is_empty();
     if has_arcade {
         let d = ArcadeSpec::default();
-        let max_forward = pick(&a, &["max_forward", "max_speed", "max_fwd"], d.max_forward as f64)
-            .max(1.0) as f32;
+        let max_forward = pick(
+            &a,
+            &["max_forward", "max_speed", "max_fwd"],
+            d.max_forward as f64,
+        )
+        .max(1.0) as f32;
         let max_steer_deg = pick(
             &a,
             &[
@@ -236,10 +239,10 @@ pub fn arcade_spec(def: &VehicleDef) -> ArcadeSpec {
             )
             .clamp(60.0, 300.0) as f32
         } else {
-            let legacy_turn = pick(&a, &["turn_rate", "turn_speed", "yaw_rate"], 2.8).clamp(0.1, 8.0);
+            let legacy_turn =
+                pick(&a, &["turn_rate", "turn_speed", "yaw_rate"], 2.8).clamp(0.1, 8.0);
             let tightened = legacy_turn * LEGACY_TURN_TIGHTEN as f64;
-            (max_forward * max_steer_deg.to_radians().tan() / tightened as f32)
-                .clamp(60.0, 300.0)
+            (max_forward * max_steer_deg.to_radians().tan() / tightened as f32).clamp(60.0, 300.0)
         };
         return ArcadeSpec {
             max_forward,
@@ -362,8 +365,7 @@ fn derive_from_physics(def: &VehicleDef) -> ArcadeSpec {
     let grip_mass = (1500.0 / mass_kg).clamp(0.6, 1.2);
     ArcadeSpec {
         max_forward: top_kmh as f32 / PX_S_TO_KMH,
-        max_reverse: (top_kmh as f32 / PX_S_TO_KMH)
-            * (d.max_reverse / d.max_forward),
+        max_reverse: (top_kmh as f32 / PX_S_TO_KMH) * (d.max_reverse / d.max_forward),
         accel: (d.accel * ptw_scale as f32).clamp(120.0, 620.0),
         brake: (d.brake * (brake_ms2 / 10.0) as f32).clamp(250.0, 900.0),
         rolling_drag: d.rolling_drag,
@@ -489,8 +491,7 @@ mod tests {
         def.id = "test_car".to_string();
         if !xml_attrs.is_empty() {
             let xml = format!("<vehicle id=\"test_car\"><arcade {xml_attrs} /></vehicle>");
-            let doc =
-                roxmltree::Document::parse(&xml).expect("test xml parses");
+            let doc = roxmltree::Document::parse(&xml).expect("test xml parses");
             let el = doc
                 .root_element()
                 .children()
@@ -565,12 +566,10 @@ mod tests {
         // Old files state turn_rate (max yaw). Migration derives geometry
         // with a slight tighten (see `LEGACY_TURN_TIGHTEN`): wheelbase =
         // top * tan(lock) / (turn_rate * tighten).
-        let def = def_with_arcade(
-            "max_forward=\"600\" turn_rate=\"3.5\" max_steer_angle_deg=\"35\"",
-        );
+        let def =
+            def_with_arcade("max_forward=\"600\" turn_rate=\"3.5\" max_steer_angle_deg=\"35\"");
         let s = arcade_spec(&def);
-        let expect =
-            600.0 * 35.0_f32.to_radians().tan() / (3.5 * LEGACY_TURN_TIGHTEN);
+        let expect = 600.0 * 35.0_f32.to_radians().tan() / (3.5 * LEGACY_TURN_TIGHTEN);
         assert!((s.wheelbase - expect).abs() < 0.5, "got {}", s.wheelbase);
         // Tighter legacy turn (small turn_rate) => longer wheelbase.
         let lazy = def_with_arcade("max_forward=\"491\" turn_rate=\"1.4\"");

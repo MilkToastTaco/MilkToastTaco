@@ -665,8 +665,7 @@ fn settings_from_node(root: roxmltree::Node) -> UserSettings {
             "radar_sweep_seconds",
             settings.police.radar_sweep_seconds,
         );
-        settings.police.radar_range =
-            attr_f32(node, "radar_range", settings.police.radar_range);
+        settings.police.radar_range = attr_f32(node, "radar_range", settings.police.radar_range);
     }
     if let Some(node) = root.children().find(|n| n.has_tag_name("dialogue")) {
         settings.dialogue.fade_delay_seconds = attr_f32(
@@ -1599,9 +1598,10 @@ mod tests {
         assert!(xml.contains(r#"<dialogue fade_delay_seconds="8" />"#));
         assert_eq!(settings_from_xml(&xml).unwrap().dialogue, settings.dialogue);
 
-        let malformed =
-            settings_from_xml(r#"<settings><dialogue fade_delay_seconds="not-a-number" /></settings>"#)
-                .unwrap();
+        let malformed = settings_from_xml(
+            r#"<settings><dialogue fade_delay_seconds="not-a-number" /></settings>"#,
+        )
+        .unwrap();
         assert_eq!(malformed.dialogue, DialogueSettings::default());
         let mut out_of_range = UserSettings {
             dialogue: DialogueSettings {

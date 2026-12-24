@@ -45,5 +45,9 @@
                  type="item"
                  item_id="9014"
                  price="160"/>
+        <product id="car_battery"
+                 type="item"
+                 item_id="9015"
+                 price="200"/>
     </category>
 </shop>

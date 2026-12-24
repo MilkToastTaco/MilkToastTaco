@@ -214,9 +214,7 @@ impl RadioSystem {
 
     fn warn(&self, message: String) {
         // Warnings must never crash radio logic (mirrors the bus philosophy).
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            (self.warn)(message)
-        }));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.warn)(message)));
     }
 
     fn shout(&self, topic: &str, payload: serde_json::Value) {
@@ -310,8 +308,9 @@ impl RadioSystem {
             return stored;
         };
         let lookup = Arc::clone(&self.player_pos);
-        let resolved =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lookup(pid))).ok().flatten();
+        let resolved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lookup(pid)))
+            .ok()
+            .flatten();
         match resolved {
             Some(p) => {
                 if let Some(r) = self.radios.get_mut(radio_id) {
@@ -353,8 +352,7 @@ impl RadioSystem {
         let power = (watts / band.reference_watts).sqrt();
         let tx_pos = tx.pos;
         let rx_pos = rx.pos;
-        let mut height = 1.0
-            + band.height_gain * (tx_pos[2].max(0.0) + rx_pos[2].max(0.0)) * 0.5;
+        let mut height = 1.0 + band.height_gain * (tx_pos[2].max(0.0) + rx_pos[2].max(0.0)) * 0.5;
         height += self.defs.defaults.height_scale * (tx_pos[2].max(0.0) + rx_pos[2].max(0.0)) * 0.5;
         let weather = (1.0 - self.env.weather_penalty).max(0.0);
         // Higher than band centre -> slightly shorter range.
@@ -390,12 +388,7 @@ impl RadioSystem {
 
     /// 0..1 copy quality, optionally reduced by other live transmitters on
     /// the same channel (mirrors Python's `signal_quality`).
-    pub fn signal_quality(
-        &self,
-        tx_id: &str,
-        rx_id: &str,
-        with_interference: bool,
-    ) -> f64 {
+    pub fn signal_quality(&self, tx_id: &str, rx_id: &str, with_interference: bool) -> f64 {
         let (Some(tx), Some(rx)) = (self.radios.get(tx_id), self.radios.get(rx_id)) else {
             return 0.0;
         };
@@ -422,8 +415,7 @@ impl RadioSystem {
                 if oid == tx.radio_id || oid == rx.radio_id {
                     continue;
                 }
-                let (Some(other), Some(rx2)) =
-                    (self.radios.get(&oid), self.radios.get(rx_id))
+                let (Some(other), Some(rx2)) = (self.radios.get(&oid), self.radios.get(rx_id))
                 else {
                     continue;
                 };
@@ -601,10 +593,7 @@ impl RadioSystem {
                 .radios
                 .get(radio_id)
                 .ok_or_else(|| format!("unknown radio '{radio_id}'"))?;
-            (
-                band.unwrap_or(&r.band_id).trim().to_lowercase(),
-                r.watts,
-            )
+            (band.unwrap_or(&r.band_id).trim().to_lowercase(), r.watts)
         };
         let band_obj = self
             .band(&band_id)
@@ -630,7 +619,11 @@ impl RadioSystem {
     }
 
     /// Power a radio on/off. Powering off mid-PTT cuts listeners.
-    pub fn set_power(&mut self, radio_id: &str, powered: bool) -> Result<serde_json::Value, String> {
+    pub fn set_power(
+        &mut self,
+        radio_id: &str,
+        powered: bool,
+    ) -> Result<serde_json::Value, String> {
         if !self.radios.contains_key(radio_id) {
             return Err(format!("unknown radio '{radio_id}'"));
         }
@@ -650,7 +643,10 @@ impl RadioSystem {
             r.powered = powered;
             r.to_json()
         };
-        self.shout("radio.power", json!({"radio_id": radio_id, "powered": powered}));
+        self.shout(
+            "radio.power",
+            json!({"radio_id": radio_id, "powered": powered}),
+        );
         Ok(row)
     }
 
@@ -799,8 +795,7 @@ impl RadioSystem {
             .filter(|(_, p)| !p.dropped && p.started)
             .map(|(rid, _)| rid.clone())
             .collect();
-        let (from, sent, total) =
-            (tx.radio_id.clone(), tx.next_index, tx.words.len());
+        let (from, sent, total) = (tx.radio_id.clone(), tx.next_index, tx.words.len());
         let _ = tx;
         for rid in starters {
             // Receiver may have been destroyed since — skip silently.
@@ -896,7 +891,11 @@ impl RadioSystem {
 
     /// Advance one transmission by `dt` (word 0 already left at key-down).
     fn advance_tx(&mut self, tx_id: u64, dt: f64) {
-        let done = self.transmissions.get(&tx_id).map(|t| t.done).unwrap_or(true);
+        let done = self
+            .transmissions
+            .get(&tx_id)
+            .map(|t| t.done)
+            .unwrap_or(true);
         if done {
             return;
         }
@@ -913,7 +912,11 @@ impl RadioSystem {
             }
             let word = self.transmissions[&tx_id].words[next].clone();
             self.deliver_word(tx_id, &word, next);
-            let gone = self.transmissions.get(&tx_id).map(|t| t.done).unwrap_or(true);
+            let gone = self
+                .transmissions
+                .get(&tx_id)
+                .map(|t| t.done)
+                .unwrap_or(true);
             if gone {
                 break;
             }
@@ -1044,7 +1047,11 @@ impl RadioSystem {
         let mut delivered = 0usize;
         let mut finished = 0usize;
         for tx_id in live {
-            let before = self.transmissions.get(&tx_id).map(|t| t.next_index).unwrap_or(0);
+            let before = self
+                .transmissions
+                .get(&tx_id)
+                .map(|t| t.next_index)
+                .unwrap_or(0);
             // A panicking sink must never kill the tick (warn + cut that TX).
             let step = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 self.advance_tx(tx_id, dt);
@@ -1053,9 +1060,18 @@ impl RadioSystem {
                 self.warn(format!("radio tick failed for tx {tx_id}"));
                 self.cut_transmission(tx_id, "tick_error");
             }
-            let after = self.transmissions.get(&tx_id).map(|t| t.next_index).unwrap_or(before);
+            let after = self
+                .transmissions
+                .get(&tx_id)
+                .map(|t| t.next_index)
+                .unwrap_or(before);
             delivered += after.saturating_sub(before);
-            if self.transmissions.get(&tx_id).map(|t| t.done).unwrap_or(false) {
+            if self
+                .transmissions
+                .get(&tx_id)
+                .map(|t| t.done)
+                .unwrap_or(false)
+            {
                 finished += 1;
             }
         }
@@ -1249,12 +1265,18 @@ impl RadioSystem {
                     .and_then(|v| v.as_str())
                     .unwrap_or("cb")
                     .to_string(),
-                channel: map.get("channel").and_then(|v| v.as_i64()).map(|v| v as i32),
+                channel: map
+                    .get("channel")
+                    .and_then(|v| v.as_i64())
+                    .map(|v| v as i32),
                 freq_mhz: map.get("freq_mhz").and_then(|v| v.as_f64()),
                 pos,
                 watts: map.get("watts").and_then(|v| v.as_f64()),
                 antenna: map.get("antenna").and_then(|v| v.as_f64()).unwrap_or(1.0),
-                sensitivity: map.get("sensitivity").and_then(|v| v.as_f64()).unwrap_or(1.0),
+                sensitivity: map
+                    .get("sensitivity")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(1.0),
                 squelch: map.get("squelch").and_then(|v| v.as_f64()).unwrap_or(0.05),
                 powered: map.get("powered").and_then(|v| v.as_bool()).unwrap_or(true),
                 can_tx: map.get("can_tx").and_then(|v| v.as_bool()).unwrap_or(true),
@@ -1312,7 +1334,11 @@ mod tests {
         RadioSystem::new()
     }
 
-    fn quiet_system() -> (RadioSystem, Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<(String, serde_json::Value)>>>) {
+    fn quiet_system() -> (
+        RadioSystem,
+        Arc<Mutex<Vec<String>>>,
+        Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    ) {
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let w = Arc::clone(&warnings);
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -1363,11 +1389,13 @@ mod tests {
             })
             .expect("create");
         assert!((row["watts"].as_f64().unwrap() - 12.0).abs() < 1e-9);
-        assert!(sys.create_radio(RadioConfig {
-            radio_id: Some("bad".to_string()),
-            band: "nope".to_string(),
-            ..Default::default()
-        }).is_err());
+        assert!(sys
+            .create_radio(RadioConfig {
+                radio_id: Some("bad".to_string()),
+                band: "nope".to_string(),
+                ..Default::default()
+            })
+            .is_err());
     }
 
     #[test]
@@ -1423,7 +1451,12 @@ mod tests {
         let far = sys.listen("far", true).unwrap();
         assert_eq!(far["dropped"], true);
         // Dropout bus event fired for the mover.
-        let topics: Vec<String> = events.lock().unwrap().iter().map(|(t, _)| t.clone()).collect();
+        let topics: Vec<String> = events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(t, _)| t.clone())
+            .collect();
         assert!(topics.contains(&"radio.dropout".to_string()), "{topics:?}");
         assert!(topics.contains(&"radio.tx_end".to_string()), "{topics:?}");
     }
@@ -1448,16 +1481,20 @@ mod tests {
     #[test]
     fn follow_player_and_environment() {
         let (mut sys, _, _) = quiet_system();
-        let positions = Arc::new(Mutex::new(HashMap::<i64, [f64; 3]>::from([
-            (7, [42.0, 0.0, 0.0]),
-        ])));
+        let positions = Arc::new(Mutex::new(HashMap::<i64, [f64; 3]>::from([(
+            7,
+            [42.0, 0.0, 0.0],
+        )])));
         let p_lookup = Arc::clone(&positions);
-        sys.set_player_pos(Arc::new(move |id| p_lookup.lock().unwrap().get(&id).cloned()));
+        sys.set_player_pos(Arc::new(move |id| {
+            p_lookup.lock().unwrap().get(&id).cloned()
+        }));
         sys.create_radio(RadioConfig {
             radio_id: Some("mob".to_string()),
             follow_player_id: Some(7),
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
         let row = sys.get_radio("mob").unwrap();
         assert!((row["pos"][0].as_f64().unwrap() - 42.0).abs() < 1e-9);
         // Explicit pos unhooks follow.

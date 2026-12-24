@@ -80,7 +80,11 @@ pub fn validate_items_str(xml: &str) -> Vec<ItemIssue> {
         validate_item_node(&node, &mut seen, &mut issues);
     }
     if rows == 0 {
-        issues.push(ItemIssue::new("<file>", "empty", "no <item> rows found".to_string()));
+        issues.push(ItemIssue::new(
+            "<file>",
+            "empty",
+            "no <item> rows found".to_string(),
+        ));
     }
     issues
 }
@@ -100,12 +104,24 @@ fn validate_item_node(
 ) {
     let name = child(node, "item_name").unwrap_or_default();
     let id_raw = child(node, "item_id").unwrap_or_default();
-    let label = if id_raw.is_empty() { "<row>".to_string() } else { id_raw.clone() };
+    let label = if id_raw.is_empty() {
+        "<row>".to_string()
+    } else {
+        id_raw.clone()
+    };
     if name.is_empty() {
-        issues.push(ItemIssue::new(&label, "missing_name", "missing <item_name>".to_string()));
+        issues.push(ItemIssue::new(
+            &label,
+            "missing_name",
+            "missing <item_name>".to_string(),
+        ));
     }
     if id_raw.is_empty() {
-        issues.push(ItemIssue::new(&label, "missing_id", "missing <item_id>".to_string()));
+        issues.push(ItemIssue::new(
+            &label,
+            "missing_id",
+            "missing <item_id>".to_string(),
+        ));
         return;
     }
     if id_raw.parse::<i32>().is_err() {
@@ -117,18 +133,34 @@ fn validate_item_node(
         return;
     }
     if !seen.insert(id_raw.clone()) {
-        issues.push(ItemIssue::new(&label, "duplicate_id", format!("duplicate <item_id> {id_raw}")));
+        issues.push(ItemIssue::new(
+            &label,
+            "duplicate_id",
+            format!("duplicate <item_id> {id_raw}"),
+        ));
     }
     if let Some(v) = child(node, "value") {
         if v.parse::<i32>().is_err() {
-            issues.push(ItemIssue::new(&label, "bad_value", format!("invalid <value> '{v}'")));
+            issues.push(ItemIssue::new(
+                &label,
+                "bad_value",
+                format!("invalid <value> '{v}'"),
+            ));
         }
     }
     match child(node, "weight") {
-        None => issues.push(ItemIssue::new(&label, "missing_weight", "missing <weight> (assumed 0)".to_string())),
+        None => issues.push(ItemIssue::new(
+            &label,
+            "missing_weight",
+            "missing <weight> (assumed 0)".to_string(),
+        )),
         Some(w) => match w.parse::<f64>() {
             Ok(v) if v.is_finite() && v >= 0.0 => {}
-            _ => issues.push(ItemIssue::new(&label, "bad_weight", format!("invalid <weight> '{w}'"))),
+            _ => issues.push(ItemIssue::new(
+                &label,
+                "bad_weight",
+                format!("invalid <weight> '{w}'"),
+            )),
         },
     }
     let perishable = child(node, "perishable")
@@ -145,7 +177,11 @@ fn validate_item_node(
         }
     }
     if child(node, "category").is_none() {
-        issues.push(ItemIssue::new(&label, "missing_category", "missing <category> (assumed misc)".to_string()));
+        issues.push(ItemIssue::new(
+            &label,
+            "missing_category",
+            "missing <category> (assumed misc)".to_string(),
+        ));
     }
 }
 
@@ -177,7 +213,10 @@ mod inventory_validate_tests {
                <item><item_name>b</item_name><item_id>1</item_id><weight>nope</weight><category>food</category></item>\
              </items>",
         );
-        assert!(issues.iter().any(|i| i.code == "duplicate_id"), "{issues:?}");
+        assert!(
+            issues.iter().any(|i| i.code == "duplicate_id"),
+            "{issues:?}"
+        );
         assert!(issues.iter().any(|i| i.code == "bad_weight"), "{issues:?}");
     }
 
@@ -186,6 +225,9 @@ mod inventory_validate_tests {
         let issues = validate_items_str(
             "<items><item><item_name>milk</item_name><item_id>9</item_id><weight>1.0</weight><category>food</category><perishable>true</perishable></item></items>",
         );
-        assert!(issues.iter().any(|i| i.code == "missing_spoil"), "{issues:?}");
+        assert!(
+            issues.iter().any(|i| i.code == "missing_spoil"),
+            "{issues:?}"
+        );
     }
 }

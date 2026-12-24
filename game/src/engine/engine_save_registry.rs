@@ -188,7 +188,9 @@ fn normalize_filter(mode: Option<&str>) -> Result<Option<String>, String> {
             } else if ALL_MODES.contains(&m.as_str()) {
                 Ok(Some(m))
             } else {
-                Err(format!("unknown save mode '{m}'. valid modes: {ALL_MODES:?}"))
+                Err(format!(
+                    "unknown save mode '{m}'. valid modes: {ALL_MODES:?}"
+                ))
             }
         }
     }
@@ -225,9 +227,7 @@ impl SaveRegistry {
 
     fn warn(&self, message: String) {
         // Warnings must never crash saves (mirrors the bus philosophy).
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            (self.warn)(message)
-        }));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.warn)(message)));
     }
 
     /// Register a provider. Overwriting an existing key warns (mirrors
@@ -398,10 +398,9 @@ mod tests {
     fn quiet_registry() -> (SaveRegistry, Arc<Mutex<Vec<String>>>) {
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let w = Arc::clone(&warnings);
-        let registry =
-            SaveRegistry::with_warn_handler(Arc::new(move |msg: String| {
-                w.lock().unwrap().push(msg)
-            }));
+        let registry = SaveRegistry::with_warn_handler(Arc::new(move |msg: String| {
+            w.lock().unwrap().push(msg)
+        }));
         (registry, warnings)
     }
 
@@ -415,7 +414,13 @@ mod tests {
     #[test]
     fn unknown_modes_fail_fast() {
         assert!(normalize_modes(&["nope".to_string()]).is_err());
-        assert!(FnProvider::new("k", || Ok(Value::Null), |_| Ok(()), vec!["nope".to_string()]).is_err());
+        assert!(FnProvider::new(
+            "k",
+            || Ok(Value::Null),
+            |_| Ok(()),
+            vec!["nope".to_string()]
+        )
+        .is_err());
     }
 
     #[test]
@@ -426,7 +431,8 @@ mod tests {
     #[test]
     fn mode_filtering_includes_all_providers() {
         let (mut reg, _) = quiet_registry();
-        reg.register_fns("a", || Ok(Value::Null), |_| Ok(()), vec![]).unwrap();
+        reg.register_fns("a", || Ok(Value::Null), |_| Ok(()), vec![])
+            .unwrap();
         reg.register_fns(
             "b",
             || Ok(Value::Null),
@@ -483,8 +489,13 @@ mod tests {
     #[test]
     fn restore_continues_past_failing_loader() {
         let (mut reg, warnings) = quiet_registry();
-        reg.register_fns("bad", || Ok(Value::Null), |_| Err("boom".to_string()), vec![])
-            .unwrap();
+        reg.register_fns(
+            "bad",
+            || Ok(Value::Null),
+            |_| Err("boom".to_string()),
+            vec![],
+        )
+        .unwrap();
         let seen = Arc::new(Mutex::new(0u32));
         let seen_c = Arc::clone(&seen);
         reg.register_fns(
@@ -497,8 +508,10 @@ mod tests {
             vec![],
         )
         .unwrap();
-        let states =
-            HashMap::from([("bad".to_string(), Value::Null), ("good".to_string(), Value::Null)]);
+        let states = HashMap::from([
+            ("bad".to_string(), Value::Null),
+            ("good".to_string(), Value::Null),
+        ]);
         assert_eq!(reg.restore_states(&states), 1);
         assert_eq!(*seen.lock().unwrap(), 1);
         assert!(warnings.lock().unwrap().iter().any(|w| w.contains("'bad'")));

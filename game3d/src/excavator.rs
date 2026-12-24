@@ -580,9 +580,9 @@ fn control_excavator_arm(
 ) {
     if vehicle_menu.open
         || contexts
-        .ctx_mut()
-        .map(|ctx| ctx.egui_wants_keyboard_input())
-        .unwrap_or(true)
+            .ctx_mut()
+            .map(|ctx| ctx.egui_wants_keyboard_input())
+            .unwrap_or(true)
     {
         return;
     }

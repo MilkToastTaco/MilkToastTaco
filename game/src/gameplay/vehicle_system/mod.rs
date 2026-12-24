@@ -51,6 +51,7 @@
 //!   mid-tick; here [`vehicle_system::VehicleSystem::set_cargo_weight`]
 //!   supplies the lookup (defaults to unladen).
 
+pub mod vehicle;
 pub mod vehicle_arcade;
 pub mod vehicle_brakes;
 pub mod vehicle_controller;
@@ -73,4 +74,3 @@ pub mod vehicle_transmission;
 pub mod vehicle_turbo;
 pub mod vehicle_validate;
 pub mod vehicle_wheels;
-pub mod vehicle;

@@ -113,7 +113,12 @@ impl Plugin for CullingPlugin {
 type CullableObjects<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static Transform, Option<&'static mut Visibility>, Option<&'static Occluder2d>),
+    (
+        Entity,
+        &'static Transform,
+        Option<&'static mut Visibility>,
+        Option<&'static Occluder2d>,
+    ),
     Cullable,
 >;
 
@@ -145,12 +150,7 @@ fn cull_distant_objects_system(
         ),
         _ => (1.0, 0.0),
     };
-    let show_radius = cull_radius(
-        settings.lod_distance,
-        zoom,
-        viewport_radius,
-        editor_active,
-    );
+    let show_radius = cull_radius(settings.lod_distance, zoom, viewport_radius, editor_active);
     let camera_pos = camera.translation.truncate();
     for (entity, transform, visibility, occluder) in &mut objects {
         let distance = transform.translation.truncate().distance(camera_pos);
@@ -192,12 +192,7 @@ fn cull_distant_objects_system(
 ///   the whole map at once, so culling it to the screen keeps the frame
 ///   cheap without changing what the player sees (everything off screen
 ///   is off screen either way).
-pub fn cull_radius(
-    lod_distance: f32,
-    zoom: f32,
-    viewport_radius: f32,
-    editor_active: bool,
-) -> f32 {
+pub fn cull_radius(lod_distance: f32, zoom: f32, viewport_radius: f32, editor_active: bool) -> f32 {
     if editor_active {
         viewport_radius * EDITOR_CULL_MARGIN
     } else {

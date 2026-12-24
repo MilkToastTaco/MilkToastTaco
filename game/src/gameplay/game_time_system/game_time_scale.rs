@@ -77,10 +77,10 @@ impl TimeScale {
     /// `game_dt = real_dt * scale.multiplier()`
     pub fn multiplier(self) -> f64 {
         match self {
-            TimeScale::X1  =>  1.0,
-            TimeScale::X2  =>  2.0,
-            TimeScale::X5  =>  5.0,
-            TimeScale::X7  =>  7.0,
+            TimeScale::X1 => 1.0,
+            TimeScale::X2 => 2.0,
+            TimeScale::X5 => 5.0,
+            TimeScale::X7 => 7.0,
             TimeScale::X10 => 10.0,
             TimeScale::X15 => 15.0,
             TimeScale::X20 => 20.0,
@@ -108,15 +108,15 @@ impl TimeScale {
         // Use integer comparison to avoid float equality pitfalls.
         let rounded = value.round() as u64;
         match rounded {
-            1  => Some(TimeScale::X1),
-            2  => Some(TimeScale::X2),
-            5  => Some(TimeScale::X5),
-            7  => Some(TimeScale::X7),
+            1 => Some(TimeScale::X1),
+            2 => Some(TimeScale::X2),
+            5 => Some(TimeScale::X5),
+            7 => Some(TimeScale::X7),
             10 => Some(TimeScale::X10),
             15 => Some(TimeScale::X15),
             20 => Some(TimeScale::X20),
             25 => Some(TimeScale::X25),
-            _  => None,
+            _ => None,
         }
     }
 
@@ -133,16 +133,20 @@ impl TimeScale {
     /// Useful for "slow down" button logic.
     pub fn slower(self) -> Option<TimeScale> {
         let idx = Self::ALL.iter().position(|s| *s == self)?;
-        if idx == 0 { None } else { Self::ALL.get(idx - 1).copied() }
+        if idx == 0 {
+            None
+        } else {
+            Self::ALL.get(idx - 1).copied()
+        }
     }
 
     /// Short label used in serialisation and display (e.g. `"10x"`).
     pub fn label(self) -> &'static str {
         match self {
-            TimeScale::X1  => "1x",
-            TimeScale::X2  => "2x",
-            TimeScale::X5  => "5x",
-            TimeScale::X7  => "7x",
+            TimeScale::X1 => "1x",
+            TimeScale::X2 => "2x",
+            TimeScale::X5 => "5x",
+            TimeScale::X7 => "7x",
             TimeScale::X10 => "10x",
             TimeScale::X15 => "15x",
             TimeScale::X20 => "20x",
@@ -192,8 +196,7 @@ impl FromStr for TimeScale {
         let value: f64 = digits
             .parse()
             .map_err(|_| ParseTimeScaleError(s.to_string()))?;
-        TimeScale::from_multiplier(value)
-            .ok_or_else(|| ParseTimeScaleError(s.to_string()))
+        TimeScale::from_multiplier(value).ok_or_else(|| ParseTimeScaleError(s.to_string()))
     }
 }
 
@@ -207,10 +210,10 @@ mod tests {
 
     #[test]
     fn multipliers_are_correct() {
-        assert_eq!(TimeScale::X1.multiplier(),   1.0);
-        assert_eq!(TimeScale::X2.multiplier(),   2.0);
-        assert_eq!(TimeScale::X5.multiplier(),   5.0);
-        assert_eq!(TimeScale::X7.multiplier(),   7.0);
+        assert_eq!(TimeScale::X1.multiplier(), 1.0);
+        assert_eq!(TimeScale::X2.multiplier(), 2.0);
+        assert_eq!(TimeScale::X5.multiplier(), 5.0);
+        assert_eq!(TimeScale::X7.multiplier(), 7.0);
         assert_eq!(TimeScale::X10.multiplier(), 10.0);
         assert_eq!(TimeScale::X15.multiplier(), 15.0);
         assert_eq!(TimeScale::X20.multiplier(), 20.0);

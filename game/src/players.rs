@@ -166,8 +166,10 @@ impl PlayersRoster {
             let i = self.active.len();
             // First extra player tries pad 0, next pad 1, … — lobby can
             // re-point them at the keyboard if that's what's plugged in.
-            self.active
-                .push(PlayerConfig::new(i, PlayerInputSource::Gamepad(i.saturating_sub(1))));
+            self.active.push(PlayerConfig::new(
+                i,
+                PlayerInputSource::Gamepad(i.saturating_sub(1)),
+            ));
         }
         self.active.truncate(want);
     }
@@ -272,10 +274,7 @@ impl Plugin for PlayersPlugin {
         app.init_resource::<PlayersRoster>()
             .init_resource::<MultiplayerMenuOpen>()
             .add_systems(Update, toggle_multiplayer_menu)
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                multiplayer_menu_system,
-            );
+            .add_systems(bevy_egui::EguiPrimaryContextPass, multiplayer_menu_system);
     }
 }
 
@@ -286,9 +285,7 @@ fn toggle_multiplayer_menu(
     mut open: ResMut<MultiplayerMenuOpen>,
     mut contexts: bevy_egui::EguiContexts,
 ) {
-    if keys.just_pressed(KeyCode::KeyM)
-        && !crate::input::typing_in_text_field(&mut contexts)
-    {
+    if keys.just_pressed(KeyCode::KeyM) && !crate::input::typing_in_text_field(&mut contexts) {
         open.0 = !open.0;
     }
 }
@@ -356,7 +353,10 @@ fn multiplayer_menu_system(
                             }
                             for n in 0..pad_count.max(1) {
                                 let src = PlayerInputSource::Gamepad(n);
-                                if ui.selectable_label(cfg.input == src, src.label(pad_count)).clicked() {
+                                if ui
+                                    .selectable_label(cfg.input == src, src.label(pad_count))
+                                    .clicked()
+                                {
                                     assignments.push((cfg.id, src));
                                 }
                             }
@@ -440,7 +440,11 @@ mod players_tests {
         assert_eq!(spawn_pos(0, 1), Vec2::ZERO);
         let a = spawn_pos(0, 2);
         let b = spawn_pos(1, 2);
-        assert!((a.distance(b) - 440.0).abs() < 1.0, "gap: {}", a.distance(b));
+        assert!(
+            (a.distance(b) - 440.0).abs() < 1.0,
+            "gap: {}",
+            a.distance(b)
+        );
         // 4-ring: neighbours ~311px apart, nobody at the origin.
         let pts: Vec<Vec2> = (0..4).map(|i| spawn_pos(i, 4)).collect();
         for p in &pts {
@@ -461,7 +465,10 @@ mod players_tests {
         assert!((shared_zoom_target(&[Vec2::ZERO]) - SHARED_ZOOM_BASE).abs() < 1e-6);
         let near = shared_zoom_target(&[Vec2::ZERO, Vec2::new(100.0, 0.0)]);
         let far = shared_zoom_target(&[Vec2::ZERO, Vec2::new(1000.0, 0.0)]);
-        assert!(near > SHARED_ZOOM_BASE && far > near, "near {near} far {far}");
+        assert!(
+            near > SHARED_ZOOM_BASE && far > near,
+            "near {near} far {far}"
+        );
         let huge = shared_zoom_target(&[Vec2::new(-5000.0, 0.0), Vec2::new(5000.0, 0.0)]);
         assert!((huge - SHARED_ZOOM_MAX).abs() < 1e-6, "zoom {huge}");
     }

@@ -176,7 +176,10 @@ impl Inventory {
         if quantity == 0 {
             return Err("quantity must be > 0".to_string());
         }
-        Ok(self.stacks.get(&item_id).is_some_and(|s| s.quantity >= quantity))
+        Ok(self
+            .stacks
+            .get(&item_id)
+            .is_some_and(|s| s.quantity >= quantity))
     }
 
     /// How many of `item_id` are held (0 when none).
@@ -191,7 +194,10 @@ impl Inventory {
             return Err("quantity must be > 0".to_string());
         }
         let def = defs.get(item_id).ok_or_else(|| {
-            safe_warn(&self.warn, format!("inventory can_add: unknown item_id {item_id}"));
+            safe_warn(
+                &self.warn,
+                format!("inventory can_add: unknown item_id {item_id}"),
+            );
             format!("unknown item_id {item_id}")
         })?;
         Ok(self.total_weight(defs) + def.weight * quantity as f64 <= self.max_weight + 1e-9)
@@ -229,7 +235,10 @@ impl Inventory {
         let def = match defs.get(item_id) {
             Some(d) => d,
             None => {
-                safe_warn(&self.warn, format!("inventory add: unknown item_id {item_id}, refusing"));
+                safe_warn(
+                    &self.warn,
+                    format!("inventory add: unknown item_id {item_id}, refusing"),
+                );
                 return Ok(false);
             }
         };
@@ -336,14 +345,20 @@ impl Inventory {
             } else {
                 safe_warn(
                     &self.warn,
-                    format!("inventory load: bad max_weight {w}, keeping {}", self.max_weight),
+                    format!(
+                        "inventory load: bad max_weight {w}, keeping {}",
+                        self.max_weight
+                    ),
                 );
             }
         }
         let stacks = match value.get("stacks").and_then(|v| v.as_array()) {
             Some(a) => a.clone(),
             None => {
-                safe_warn(&self.warn, "inventory load: 'stacks' is not a list, keeping current".to_string());
+                safe_warn(
+                    &self.warn,
+                    "inventory load: 'stacks' is not a list, keeping current".to_string(),
+                );
                 return;
             }
         };
@@ -352,14 +367,20 @@ impl Inventory {
             let item_id = match entry.get("item_id").and_then(|v| v.as_i64()) {
                 Some(v) => v as i32,
                 None => {
-                    safe_warn(&self.warn, format!("inventory load: skipping corrupt stack {entry}"));
+                    safe_warn(
+                        &self.warn,
+                        format!("inventory load: skipping corrupt stack {entry}"),
+                    );
                     continue;
                 }
             };
             let quantity = match entry.get("quantity").and_then(|v| v.as_u64()) {
                 Some(q) if q > 0 && q <= 999_999 => q as u32,
                 _ => {
-                    safe_warn(&self.warn, format!("inventory load: skipping corrupt stack {entry}"));
+                    safe_warn(
+                        &self.warn,
+                        format!("inventory load: skipping corrupt stack {entry}"),
+                    );
                     continue;
                 }
             };

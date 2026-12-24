@@ -5,17 +5,21 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
+use crate::electrical::{
+    BatteryTerminal, BatteryTerminalAttachment, CarBattery, terminal_world_position,
+};
 use crate::inventory::{ItemRadialActionSelected, PlayerInventory};
 use crate::maps::TerrainHeights;
 use crate::notifications::{NotificationCenter, NotificationLevel};
 use crate::player::{FollowCamera, Player};
-use crate::tool_placement::{find_placement_point, terrain_height};
+use crate::tool_placement::{PlacedToolProp, find_placement_point, terrain_height};
 use crate::vehicle::Driving;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
+use uuid::Uuid;
 
 pub(crate) const WIRE_CABLE_ITEM_ID: i32 = 9011;
 pub(crate) const WIRE_REMOVER_ITEM_ID: i32 = 9012;
@@ -31,6 +35,8 @@ const CABLE_RADIUS_METERS: f32 = 0.025;
 const CABLE_GROUND_GAP_METERS: f32 = 0.01;
 const CABLE_SAMPLE_SPACING_METERS: f32 = 0.2;
 const CABLE_RADIAL_SEGMENTS: usize = 8;
+const BATTERY_TERMINAL_AIM_DISTANCE_METERS: f32 = 24.0;
+const BATTERY_TERMINAL_AIM_RADIUS_METERS: f32 = 0.18;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum WireColor {
@@ -79,6 +85,16 @@ impl WireColor {
 enum PendingWirePoint {
     Existing(u64),
     New(Vec3),
+    BatteryTerminal {
+        position: Vec3,
+        attachment: BatteryTerminalAttachment,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WirePoint {
+    position: Vec3,
+    attachment: Option<BatteryTerminalAttachment>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -99,7 +115,7 @@ struct WireMeshVisual {
 /// Stores the world points and independently removable connections between them.
 #[derive(Resource, Clone, Debug)]
 pub(crate) struct WireNetwork {
-    points: BTreeMap<u64, Vec3>,
+    points: BTreeMap<u64, WirePoint>,
     segments: BTreeMap<u64, WireSegment>,
     next_point_id: u64,
     next_segment_id: u64,
@@ -118,14 +134,27 @@ impl Default for WireNetwork {
 
 impl WireNetwork {
     fn point(&self, id: u64) -> Option<Vec3> {
-        self.points.get(&id).copied()
+        self.points.get(&id).map(|point| point.position)
+    }
+
+    fn point_attachment(&self, id: u64) -> Option<BatteryTerminalAttachment> {
+        self.points.get(&id).and_then(|point| point.attachment)
+    }
+
+    pub(crate) fn has_attached_cable(&self, battery_id: Uuid) -> bool {
+        self.segments.values().any(|segment| {
+            [segment.start, segment.end].into_iter().any(|point_id| {
+                self.point_attachment(point_id)
+                    .is_some_and(|attachment| attachment.battery_id == battery_id)
+            })
+        })
     }
 
     fn nearest_point(&self, position: Vec3, max_distance: f32) -> Option<u64> {
         self.points
             .iter()
             .filter_map(|(id, point)| {
-                let distance_squared = horizontal_distance_squared(*point, position);
+                let distance_squared = horizontal_distance_squared(point.position, position);
                 (distance_squared <= max_distance.powi(2)).then_some((*id, distance_squared))
             })
             .min_by(|left, right| left.1.total_cmp(&right.1))
@@ -164,10 +193,33 @@ impl WireNetwork {
                     staged.next_point_id = id
                         .checked_add(1)
                         .ok_or_else(|| "wire point IDs are exhausted".to_string())?;
-                    staged.points.insert(id, *position);
+                    staged.points.insert(
+                        id,
+                        WirePoint {
+                            position: *position,
+                            attachment: None,
+                        },
+                    );
                     id
                 }
-                PendingWirePoint::New(_) => {
+                PendingWirePoint::BatteryTerminal {
+                    position,
+                    attachment,
+                } if position.is_finite() => {
+                    let id = staged.next_point_id;
+                    staged.next_point_id = id
+                        .checked_add(1)
+                        .ok_or_else(|| "wire point IDs are exhausted".to_string())?;
+                    staged.points.insert(
+                        id,
+                        WirePoint {
+                            position: *position,
+                            attachment: Some(*attachment),
+                        },
+                    );
+                    id
+                }
+                PendingWirePoint::New(_) | PendingWirePoint::BatteryTerminal { .. } => {
                     return Err("wire points must have finite positions".to_string());
                 }
             };
@@ -196,7 +248,20 @@ impl WireNetwork {
     }
 
     fn remove_segment(&mut self, id: u64) -> bool {
-        self.segments.remove(&id).is_some()
+        let Some(segment) = self.segments.remove(&id) else {
+            return false;
+        };
+        for point_id in [segment.start, segment.end] {
+            let is_battery_terminal = self.point_attachment(point_id).is_some();
+            let still_connected = self
+                .segments
+                .values()
+                .any(|segment| segment.start == point_id || segment.end == point_id);
+            if is_battery_terminal && !still_connected {
+                self.points.remove(&point_id);
+            }
+        }
+        true
     }
 
     fn to_value(&self) -> Value {
@@ -206,7 +271,8 @@ impl WireNetwork {
             .map(|(id, position)| {
                 serde_json::json!({
                     "id": id,
-                    "position": [position.x, position.y, position.z],
+                    "position": [position.position.x, position.position.y, position.position.z],
+                    "attachment": position.attachment.map(BatteryTerminalAttachment::to_value),
                 })
             })
             .collect::<Vec<_>>();
@@ -243,6 +309,20 @@ impl WireNetwork {
                     crate::logging::warning("wires", "Skipped an invalid saved wire point");
                     continue;
                 };
+                let attachment = match point.get("attachment") {
+                    Some(value) if value.is_null() => None,
+                    Some(value) => match BatteryTerminalAttachment::from_value(value) {
+                        Ok(attachment) => Some(attachment),
+                        Err(error) => {
+                            crate::logging::warning(
+                                "wires",
+                                &format!("Skipped saved wire point {id}: {error}"),
+                            );
+                            continue;
+                        }
+                    },
+                    None => None,
+                };
                 if network.points.contains_key(&id) {
                     crate::logging::warning(
                         "wires",
@@ -250,7 +330,13 @@ impl WireNetwork {
                     );
                     continue;
                 }
-                network.points.insert(id, position);
+                network.points.insert(
+                    id,
+                    WirePoint {
+                        position,
+                        attachment,
+                    },
+                );
             }
         }
 
@@ -342,6 +428,41 @@ fn point_segment_distance_squared_xz(point: Vec3, start: Vec3, end: Vec3) -> f32
     point.distance_squared(start + section * fraction)
 }
 
+fn aimed_battery_terminal(
+    camera: &Transform,
+    batteries: &Query<(Entity, &CarBattery, &GlobalTransform), With<PlacedToolProp>>,
+    root_children: &Query<&Children>,
+    nodes: &Query<(Option<&Name>, Option<&Children>, Option<&GlobalTransform>)>,
+) -> Option<(Vec3, BatteryTerminalAttachment)> {
+    let origin = camera.translation;
+    let direction = camera.forward().as_vec3();
+    batteries
+        .iter()
+        .flat_map(|(entity, battery, _)| {
+            [BatteryTerminal::Positive, BatteryTerminal::Negative]
+                .into_iter()
+                .filter_map(move |terminal| {
+                    let position = terminal_world_position(entity, terminal, root_children, nodes)?;
+                    let offset = position - origin;
+                    let distance = offset.dot(direction);
+                    let miss = (offset - direction * distance).length_squared();
+                    (distance > 0.0
+                        && distance <= BATTERY_TERMINAL_AIM_DISTANCE_METERS
+                        && miss <= BATTERY_TERMINAL_AIM_RADIUS_METERS.powi(2))
+                    .then_some((
+                        position,
+                        BatteryTerminalAttachment {
+                            battery_id: battery.id(),
+                            terminal,
+                        },
+                        distance,
+                    ))
+                })
+        })
+        .min_by(|left, right| left.2.total_cmp(&right.2))
+        .map(|(position, attachment, _)| (position, attachment))
+}
+
 /// Active placement preview and the player's equipped wire-removal tool.
 #[derive(Resource, Default)]
 pub(crate) struct WireModeState {
@@ -430,7 +551,7 @@ fn handle_wire_actions(
                 if let Some(notifications) = notifications.as_deref_mut() {
                     notifications.notify_with_level(
                         NotificationLevel::Info,
-                        "Wire mode: aim at the ground and left-click to add points.",
+                        "Wire mode: left-click to add points, or right-click a battery terminal to attach a cable end.",
                     );
                 }
             }
@@ -465,17 +586,27 @@ fn update_wire_mode(
     mut network: ResMut<WireNetwork>,
     mut players: Query<(&Transform, &mut PlayerInventory), With<Player>>,
     cameras: Query<&Transform, With<FollowCamera>>,
+    batteries: Query<(Entity, &CarBattery, &GlobalTransform), With<PlacedToolProp>>,
+    battery_root_children: Query<&Children>,
+    battery_nodes: Query<(Option<&Name>, Option<&Children>, Option<&GlobalTransform>)>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
     heights: Option<Res<TerrainHeights>>,
     chunks: Option<Res<WorldChunkNeighborhood>>,
     settings: Option<Res<WorldTerrainSettings>>,
     mut notifications: Option<ResMut<NotificationCenter>>,
 ) {
-    let target = cameras.single().ok().and_then(|camera| {
+    let camera = cameras.single().ok();
+    let terrain_target = camera.and_then(|camera| {
         heights.as_deref().and_then(|heights| {
             find_placement_point(camera, heights, chunks.as_deref(), settings.as_deref())
         })
     });
+    let terminal_target = camera.and_then(|camera| {
+        aimed_battery_terminal(camera, &batteries, &battery_root_children, &battery_nodes)
+    });
+    let target = terminal_target
+        .map(|(position, _)| position)
+        .or(terrain_target);
 
     if state.active {
         state.target_segment = None;
@@ -490,7 +621,73 @@ fn update_wire_mode(
             return;
         };
 
-        if let Some(target) = target {
+        if let Some((position, attachment)) = terminal_target {
+            state.preview_position = Some(position);
+            state.snapped_node = None;
+            if mouse.just_pressed(MouseButton::Right)
+                && cursors
+                    .single()
+                    .is_ok_and(|cursor| cursor.grab_mode == CursorGrabMode::Locked)
+            {
+                if state.points.is_empty() {
+                    state.points.push(PendingWirePoint::BatteryTerminal {
+                        position,
+                        attachment,
+                    });
+                    if let Some(notifications) = notifications.as_deref_mut() {
+                        notifications.notify_with_level(
+                            NotificationLevel::Info,
+                            "Wire start attached to the battery terminal. Aim at a second terminal or point to continue.",
+                        );
+                    }
+                } else {
+                    let available_cables = inventory
+                        .active_slots()
+                        .get(active_slot)
+                        .and_then(Option::as_ref)
+                        .filter(|stack| stack.item_id == WIRE_CABLE_ITEM_ID)
+                        .map(|stack| stack.quantity)
+                        .unwrap_or_default();
+                    if state.section_colors.len() >= available_cables as usize {
+                        if let Some(notifications) = notifications.as_deref_mut() {
+                            notifications.notify_with_level(
+                                NotificationLevel::Warning,
+                                "No Wire Cable remains in the active slot.",
+                            );
+                        }
+                    } else if state.points.iter().any(|point| {
+                        matches!(
+                            point,
+                            PendingWirePoint::BatteryTerminal {
+                                attachment: existing,
+                                ..
+                            } if *existing == attachment
+                        )
+                    }) {
+                        if let Some(notifications) = notifications.as_deref_mut() {
+                            notifications.notify_with_level(
+                                NotificationLevel::Warning,
+                                "This terminal is already connected in the active wire path.",
+                            );
+                        }
+                    } else {
+                        let current_color = state.current_color;
+                        state.section_colors.push(current_color);
+                        state.points.push(PendingWirePoint::BatteryTerminal {
+                            position,
+                            attachment,
+                        });
+                        finish_wire_mode(
+                            &mut state,
+                            &mut network,
+                            Some(&mut inventory),
+                            notifications.as_deref_mut(),
+                        );
+                        return;
+                    }
+                }
+            }
+        } else if let Some(target) = terrain_target {
             let snapped = network.nearest_point(target, NODE_SNAP_DISTANCE_METERS);
             state.preview_position = Some(
                 snapped
@@ -529,6 +726,9 @@ fn update_wire_mode(
         }
 
         if mouse.just_pressed(MouseButton::Left) {
+            if terminal_target.is_some() {
+                return;
+            }
             let Some(position) = state.preview_position else {
                 return;
             };
@@ -709,9 +909,13 @@ fn sync_wire_meshes(
         else {
             continue;
         };
+        let start_attached = network.point_attachment(segment.start).is_some();
+        let end_attached = network.point_attachment(segment.end).is_some();
         let mesh = cable_mesh(
             start,
             end,
+            start_attached,
+            end_attached,
             heights.as_deref(),
             chunks.as_deref(),
             settings.as_deref(),
@@ -765,6 +969,8 @@ fn sync_wire_meshes(
 fn cable_mesh(
     start: Vec3,
     end: Vec3,
+    start_attached: bool,
+    end_attached: bool,
     heights: Option<&TerrainHeights>,
     chunks: Option<&WorldChunkNeighborhood>,
     settings: Option<&WorldTerrainSettings>,
@@ -790,11 +996,18 @@ fn cable_mesh(
             })
             .filter(|height| height.is_finite())
             .unwrap_or(route_point.y);
-        centers.push(Vec3::new(
+        let center = Vec3::new(
             route_point.x,
             ground + CABLE_RADIUS_METERS + CABLE_GROUND_GAP_METERS,
             route_point.z,
-        ));
+        );
+        centers.push(if sample == 0 && start_attached {
+            start
+        } else if sample == sample_count && end_attached {
+            end
+        } else {
+            center
+        });
     }
 
     let mut positions = Vec::with_capacity(centers.len() * CABLE_RADIAL_SEGMENTS);
@@ -890,6 +1103,7 @@ fn draw_wire_previews(
         .filter_map(|point| match point {
             PendingWirePoint::Existing(id) => network.point(*id),
             PendingWirePoint::New(position) => Some(*position),
+            PendingWirePoint::BatteryTerminal { position, .. } => Some(*position),
         })
         .collect::<Vec<_>>();
     for (index, pair) in pending_positions.windows(2).enumerate() {
@@ -1017,7 +1231,7 @@ fn wire_mode_controls(
                         .map(|stack| stack.quantity)
                         .unwrap_or_default();
                     ui.label(format!(
-                        "WIRE MODE  |  {}  |  {} cable(s) left  |  Left-click: point  |  1/2/3: colour  |  Enter/Esc: confirm",
+                        "WIRE MODE  |  {}  |  {} cable(s) left  |  Left-click: point  |  Right-click: battery terminal  |  1/2/3: colour  |  Enter: finish",
                         state.current_color.label(),
                         cable_count.saturating_sub(state.section_colors.len() as u32),
                     ));
@@ -1102,6 +1316,8 @@ mod tests {
         let mesh = cable_mesh(
             Vec3::new(0.0, 20.0, 0.0),
             Vec3::new(1.0, -20.0, 0.0),
+            false,
+            false,
             Some(&heights),
             None,
             None,
@@ -1127,6 +1343,31 @@ mod tests {
             }
         }
         assert!(matches!(mesh.indices(), Some(Indices::U32(_))));
+    }
+
+    #[test]
+    fn attached_cable_endpoint_stays_at_the_terminal_height() {
+        let endpoint = Vec3::new(0.0, 0.75, 0.0);
+        let mesh = cable_mesh(
+            endpoint,
+            Vec3::new(1.0, 0.0, 0.0),
+            true,
+            false,
+            None,
+            None,
+            None,
+        );
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let average_height = positions[..CABLE_RADIAL_SEGMENTS]
+            .iter()
+            .map(|vertex| vertex[1])
+            .sum::<f32>()
+            / CABLE_RADIAL_SEGMENTS as f32;
+        assert!((average_height - endpoint.y).abs() < 0.001);
     }
 
     #[test]
@@ -1171,6 +1412,39 @@ mod tests {
             world.resource::<WireNetwork>().segments.len(),
             network.segments.len()
         );
+    }
+
+    #[test]
+    fn terminal_attachments_round_trip_and_prevent_orphaned_batteries() {
+        let battery_id = Uuid::new_v4();
+        let attachment = BatteryTerminalAttachment {
+            battery_id,
+            terminal: BatteryTerminal::Positive,
+        };
+        let mut network = WireNetwork::default();
+        network
+            .add_path(
+                &[
+                    PendingWirePoint::BatteryTerminal {
+                        position: Vec3::new(1.0, 0.4, 2.0),
+                        attachment,
+                    },
+                    PendingWirePoint::New(Vec3::new(4.0, 0.0, 2.0)),
+                ],
+                &[WireColor::Red],
+            )
+            .unwrap();
+        assert!(network.has_attached_cable(battery_id));
+
+        let restored = WireNetwork::from_value(&network.to_value()).unwrap();
+        assert_eq!(restored.points, network.points);
+        assert_eq!(restored.segments.len(), network.segments.len());
+        assert_eq!(restored.point_attachment(1), Some(attachment));
+        assert!(restored.has_attached_cable(battery_id));
+
+        let mut disconnected = restored;
+        assert!(disconnected.remove_segment(1));
+        assert!(!disconnected.has_attached_cable(battery_id));
     }
 
     #[test]

@@ -14,9 +14,9 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
 use super::{chunk_count, TerrainConfig};
-use crate::world_chunks::{WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
 #[cfg(test)]
 use crate::world_chunks::ChunkCoord;
+use crate::world_chunks::{WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
 
 pub const MAX_DENSITY_SAMPLES: usize = 16_000_000;
 const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
@@ -751,9 +751,13 @@ impl<'a> WorldDensityFields<'a> {
         neighborhood: &'a WorldChunkNeighborhood,
         height_range: (f32, f32),
     ) -> Result<Self, String> {
-        let resolution = neighborhood.chunks.values().next()
+        let resolution = neighborhood
+            .chunks
+            .values()
+            .next()
             .ok_or_else(|| "cannot prepare an empty neighborhood".to_string())?
-            .resolution.min(128) as usize;
+            .resolution
+            .min(128) as usize;
         let mut sources = BTreeMap::new();
         let mut min_y = f32::INFINITY;
         let mut max_y = f32::NEG_INFINITY;
@@ -768,7 +772,8 @@ impl<'a> WorldDensityFields<'a> {
                 None => Cow::Owned(bake_world_chunk_density(chunk, neighborhood, height_range)?),
             };
             min_y = min_y.min(volume.origin.y);
-            max_y = max_y.max(volume.origin.y + volume.spacing.y * (volume.dimensions[1] - 1) as f32);
+            max_y =
+                max_y.max(volume.origin.y + volume.spacing.y * (volume.dimensions[1] - 1) as f32);
             spacing_y = spacing_y.min(volume.spacing.y);
             sources.insert(*coord, volume);
         }
@@ -776,8 +781,10 @@ impl<'a> WorldDensityFields<'a> {
         let height_intervals = ((max_y - origin_y) / spacing_y).ceil();
         let side = resolution + 3;
         let max_height = MAX_DENSITY_SAMPLES / (side * side);
-        if !origin_y.is_finite() || !height_intervals.is_finite()
-            || height_intervals < 1.0 || height_intervals >= max_height as f32
+        if !origin_y.is_finite()
+            || !height_intervals.is_finite()
+            || height_intervals < 1.0
+            || height_intervals >= max_height as f32
         {
             return Err("world density vertical grids require too many shared samples".into());
         }
@@ -792,7 +799,9 @@ impl<'a> WorldDensityFields<'a> {
 
     /// Build a render-only field with matching border and halo samples.
     pub(crate) fn chunk(&self, coord: ChunkCoord) -> Result<DensityVolume, String> {
-        let source = self.sources.get(&coord)
+        let source = self
+            .sources
+            .get(&coord)
             .ok_or_else(|| format!("missing world density chunk ({}, {})", coord.x, coord.z))?;
         let resolution = self.resolution as i64;
         let side = self.resolution + 3;
@@ -819,7 +828,8 @@ impl<'a> WorldDensityFields<'a> {
                             continue;
                         }
                         let entry = (field.as_ref(), ix as usize, iz as usize);
-                        if (1..=resolution + 1).contains(&ix) && (1..=resolution + 1).contains(&iz) {
+                        if (1..=resolution + 1).contains(&ix) && (1..=resolution + 1).contains(&iz)
+                        {
                             interior.push(entry);
                         } else {
                             halo.push(entry);
@@ -831,7 +841,10 @@ impl<'a> WorldDensityFields<'a> {
                     interior.extend(halo.into_iter().take(1));
                 }
                 if interior.is_empty() {
-                    return Err(format!("missing density samples for world chunk ({}, {})", coord.x, coord.z));
+                    return Err(format!(
+                        "missing density samples for world chunk ({}, {})",
+                        coord.x, coord.z
+                    ));
                 }
                 columns.push(interior);
             }
@@ -1227,11 +1240,9 @@ mod tests {
             .as_float3()
             .unwrap();
         assert!(!positions.is_empty());
-        assert!(
-            positions
-                .iter()
-                .all(|position| (position[1] - 2.0).abs() < 1e-5)
-        );
+        assert!(positions
+            .iter()
+            .all(|position| (position[1] - 2.0).abs() < 1e-5));
         let indices = mesh.indices().unwrap();
         assert!(!indices.is_empty());
         let triangle_indices = indices.iter().collect::<Vec<_>>();
@@ -1293,8 +1304,16 @@ mod tests {
         use std::collections::BTreeMap;
 
         fn triangles(mesh: &Mesh) -> BTreeMap<[[i32; 6]; 3], usize> {
-            let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-            let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+            let positions = mesh
+                .attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap();
+            let normals = mesh
+                .attribute(Mesh::ATTRIBUTE_NORMAL)
+                .unwrap()
+                .as_float3()
+                .unwrap();
             let indices = mesh.indices().unwrap().iter().collect::<Vec<_>>();
             let mut result = BTreeMap::new();
             let (triangles, remainder) = indices.as_chunks::<3>();
@@ -1322,8 +1341,12 @@ mod tests {
         };
         let mut volume =
             DensityVolume::from_height_source(&config, &FlatHeightSource { height: 1.0 }).unwrap();
-        volume.apply_spherical_brush(Vec3::new(0.0, 1.0, -2.0), 1.0, 2.0, 1.0, false).unwrap();
-        volume.apply_spherical_brush(Vec3::new(0.0, 1.0, 0.0), 1.2, 1.0, 1.0, true).unwrap();
+        volume
+            .apply_spherical_brush(Vec3::new(0.0, 1.0, -2.0), 1.0, 2.0, 1.0, false)
+            .unwrap();
+        volume
+            .apply_spherical_brush(Vec3::new(0.0, 1.0, 0.0), 1.2, 1.0, 1.0, true)
+            .unwrap();
         let volume = DensityVolume::from_bytes(&volume.to_bytes()).unwrap();
         let whole = build_surface_nets_mesh(&volume, 1..17, 1..17, (0.0, 2.0)).unwrap();
         let mut tiled = BTreeMap::new();
@@ -1463,11 +1486,9 @@ mod tests {
             .unwrap()
             .as_float3()
             .unwrap();
-        assert!(
-            positions
-                .iter()
-                .all(|position| (position[1] - 10.0).abs() < 1e-4)
-        );
+        assert!(positions
+            .iter()
+            .all(|position| (position[1] - 10.0).abs() < 1e-4));
     }
 
     #[test]
@@ -1536,8 +1557,10 @@ mod tests {
                 for y in 0..height_samples {
                     for iz in 0..7 {
                         for ix in 0..7 {
-                            let height = 0.3 * x as f32 + 0.4 * z as f32
-                                + ix as f32 * 0.02 + iz as f32 * 0.03;
+                            let height = 0.3 * x as f32
+                                + 0.4 * z as f32
+                                + ix as f32 * 0.02
+                                + iz as f32 * 0.03;
                             values.push(height - (origin_y + y as f32 * spacing_y));
                         }
                     }
@@ -1554,8 +1577,14 @@ mod tests {
                 chunks.insert(coord, chunk);
             }
         }
-        chunks.get_mut(&ChunkCoord::new(0, 0)).unwrap()
-            .density.as_mut().unwrap().offset_columns(&[(5, 3, 0.6)]).unwrap();
+        chunks
+            .get_mut(&ChunkCoord::new(0, 0))
+            .unwrap()
+            .density
+            .as_mut()
+            .unwrap()
+            .offset_columns(&[(5, 3, 0.6)])
+            .unwrap();
         let neighborhood = WorldChunkNeighborhood {
             center: ChunkCoord::new(0, 0),
             radius: 1,
@@ -1581,20 +1610,36 @@ mod tests {
         let west_mesh = build_surface_nets_mesh(&sw, 1..5, 1..5, (0.0, 1.0)).unwrap();
         let east_mesh = build_surface_nets_mesh(&se, 1..5, 1..5, (0.0, 1.0)).unwrap();
         fn positions(mesh: &Mesh) -> &[[f32; 3]] {
-            mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap()
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                .unwrap()
+                .as_float3()
+                .unwrap()
         }
         fn normals(mesh: &Mesh) -> &[[f32; 3]] {
-            mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap()
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+                .unwrap()
+                .as_float3()
+                .unwrap()
         }
         let mut matched = 0;
         for (index, position) in positions(&west_mesh).iter().enumerate() {
             if !(375.0..=625.0).contains(&position[0]) || !(-375.0..=375.0).contains(&position[2]) {
                 continue;
             }
-            let match_index = positions(&east_mesh).iter().position(|other| {
-                (Vec3::from_array(*other) + Vec3::X * 1000.0 - Vec3::from_array(*position)).length() < 0.001
-            }).expect("shared mesh vertex must match");
-            assert!((Vec3::from_array(normals(&west_mesh)[index]) - Vec3::from_array(normals(&east_mesh)[match_index])).length() < 0.001);
+            let match_index = positions(&east_mesh)
+                .iter()
+                .position(|other| {
+                    (Vec3::from_array(*other) + Vec3::X * 1000.0 - Vec3::from_array(*position))
+                        .length()
+                        < 0.001
+                })
+                .expect("shared mesh vertex must match");
+            assert!(
+                (Vec3::from_array(normals(&west_mesh)[index])
+                    - Vec3::from_array(normals(&east_mesh)[match_index]))
+                .length()
+                    < 0.001
+            );
             matched += 1;
         }
         assert!(matched > 0);
@@ -1602,7 +1647,11 @@ mod tests {
 
         let mut sparse = neighborhood.clone();
         sparse.chunks.remove(&ChunkCoord::new(1, 1));
-        sparse.chunks.get_mut(&ChunkCoord::new(1, 0)).unwrap().density = None;
+        sparse
+            .chunks
+            .get_mut(&ChunkCoord::new(1, 0))
+            .unwrap()
+            .density = None;
         let fields = WorldDensityFields::new(&sparse, (0.0, 1.0)).unwrap();
         let sw = fields.chunk(ChunkCoord::new(0, 0)).unwrap();
         let se = fields.chunk(ChunkCoord::new(1, 0)).unwrap();

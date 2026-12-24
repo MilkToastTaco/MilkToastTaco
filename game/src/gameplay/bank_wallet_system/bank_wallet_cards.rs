@@ -157,10 +157,7 @@ impl BankCard {
             debt: num_field(&["debt"], 0.0),
             balance: num_field(&["balance"], 0.0),
             active: v.get("active").and_then(|x| x.as_bool()).unwrap_or(true),
-            created_day: v
-                .get("created_day")
-                .and_then(|x| x.as_u64())
-                .unwrap_or(0),
+            created_day: v.get("created_day").and_then(|x| x.as_u64()).unwrap_or(0),
         })
     }
 }
@@ -174,10 +171,14 @@ impl BankCard {
 /// Format: `5312 ••XXXX ••YYYY`.
 pub fn masked_number(counter: u64) -> String {
     // Cheap LCG for flavour digits (not cryptographic, never a real PAN).
-    let mut s = counter.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let mut s = counter
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
     let mut digits = String::new();
     for _ in 0..8 {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        s = s
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         digits.push(char::from(b'0' + ((s >> 33) % 10) as u8));
     }
     format!("5312 ••{} ••{}", &digits[0..4], &digits[4..8])
@@ -202,10 +203,17 @@ mod tests {
     #[test]
     fn debit_available_is_balance() {
         let c = BankCard {
-            card_id: "a".into(), bank_id: "Westbank".into(), kind: CardKind::Debit,
-            number: "n".into(), expiry: "e".into(),
-            debit_limit: 100.0, credit_limit: 0.0, debt: 0.0,
-            balance: 42.5, active: true, created_day: 0,
+            card_id: "a".into(),
+            bank_id: "Westbank".into(),
+            kind: CardKind::Debit,
+            number: "n".into(),
+            expiry: "e".into(),
+            debit_limit: 100.0,
+            credit_limit: 0.0,
+            debt: 0.0,
+            balance: 42.5,
+            active: true,
+            created_day: 0,
         };
         assert!((c.available() - 42.5).abs() < 1e-9);
     }
@@ -213,10 +221,17 @@ mod tests {
     #[test]
     fn credit_available_is_limit_minus_debt() {
         let c = BankCard {
-            card_id: "a".into(), bank_id: "Westbank".into(), kind: CardKind::Credit,
-            number: "n".into(), expiry: "e".into(),
-            debit_limit: 0.0, credit_limit: 1000.0, debt: 250.0,
-            balance: 0.0, active: true, created_day: 0,
+            card_id: "a".into(),
+            bank_id: "Westbank".into(),
+            kind: CardKind::Credit,
+            number: "n".into(),
+            expiry: "e".into(),
+            debit_limit: 0.0,
+            credit_limit: 1000.0,
+            debt: 250.0,
+            balance: 0.0,
+            active: true,
+            created_day: 0,
         };
         assert!((c.available() - 750.0).abs() < 1e-9);
     }
@@ -224,10 +239,17 @@ mod tests {
     #[test]
     fn save_round_trip() {
         let c = BankCard {
-            card_id: "card_x".into(), bank_id: "Luxe Private".into(),
-            kind: CardKind::Credit, number: "5312 ••11 ••22".into(),
-            expiry: "12/30".into(), debit_limit: 100.0, credit_limit: 5000.0,
-            debt: 123.0, balance: 0.0, active: true, created_day: 77,
+            card_id: "card_x".into(),
+            bank_id: "Luxe Private".into(),
+            kind: CardKind::Credit,
+            number: "5312 ••11 ••22".into(),
+            expiry: "12/30".into(),
+            debit_limit: 100.0,
+            credit_limit: 5000.0,
+            debt: 123.0,
+            balance: 0.0,
+            active: true,
+            created_day: 77,
         };
         let back = BankCard::from_save_state(&c.to_save_state()).unwrap();
         assert_eq!(back, c);

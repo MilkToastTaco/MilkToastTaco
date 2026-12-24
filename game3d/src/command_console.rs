@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::player::UiKeyboardBlocked;
 
@@ -493,30 +493,22 @@ mod tests {
     #[test]
     fn registry_requires_unique_two_segment_names() {
         let mut registry = CommandRegistry::default();
-        assert!(
-            registry
-                .register("vehicle", "Invalid name.", capture_arguments)
-                .is_err()
-        );
-        assert!(
-            registry
-                .register("Vehicle.spawn", "Invalid casing.", capture_arguments)
-                .is_err()
-        );
-        assert!(
-            registry
-                .register("vehicle..spawn", "Empty segment.", capture_arguments)
-                .is_err()
-        );
+        assert!(registry
+            .register("vehicle", "Invalid name.", capture_arguments)
+            .is_err());
+        assert!(registry
+            .register("Vehicle.spawn", "Invalid casing.", capture_arguments)
+            .is_err());
+        assert!(registry
+            .register("vehicle..spawn", "Empty segment.", capture_arguments)
+            .is_err());
 
         registry
             .register("vehicle.spawn", "Spawn a vehicle.", capture_arguments)
             .unwrap();
-        assert!(
-            registry
-                .register("vehicle.spawn", "Duplicate.", capture_arguments)
-                .is_err()
-        );
+        assert!(registry
+            .register("vehicle.spawn", "Duplicate.", capture_arguments)
+            .is_err());
     }
 
     #[test]

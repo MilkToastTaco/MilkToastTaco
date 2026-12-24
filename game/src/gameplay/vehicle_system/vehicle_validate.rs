@@ -22,9 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use super::vehicle_defs::PART_BLOCKS;
-use super::vehicle_defs::{
-    ARCADE_BLOCKS, INSURANCE_AGRICULTURE, INSURANCE_DRIVER, META_BLOCKS,
-};
+use super::vehicle_defs::{ARCADE_BLOCKS, INSURANCE_AGRICULTURE, INSURANCE_DRIVER, META_BLOCKS};
 use super::vehicle_parts::PART_TYPES;
 
 const ARTICULATED_BLOCKS: &[&str] = &["articulated_parts"];
@@ -130,7 +128,14 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
             "drive_mode",
             "track_turn_rate",
         ],
-        "physics" => &["mass_kg", "top_speed_kmh", "accel_ms2", "brake_ms2", "drag", "part"],
+        "physics" => &[
+            "mass_kg",
+            "top_speed_kmh",
+            "accel_ms2",
+            "brake_ms2",
+            "drag",
+            "part",
+        ],
         "engine" => &[
             "power_kw",
             "torque_nm",
@@ -176,7 +181,12 @@ pub fn known_attrs(block: &str) -> &'static [&'static str] {
         "starter" => &["cranking_kw", "part"],
         "crankshaft" => &["stroke_mm", "max_piston_speed_mps", "friction_pct", "part"],
         "injectors" => &["efficiency_bonus_pct", "flow_cc_min", "part"],
-        "pistons" => &["compression_delta", "thermal_bonus_pct", "friction_pct", "part"],
+        "pistons" => &[
+            "compression_delta",
+            "thermal_bonus_pct",
+            "friction_pct",
+            "part",
+        ],
         "radiator" => &["rejection_kw", "coolant_l", "part"],
         "cargo" => &[
             "volume",
@@ -265,7 +275,10 @@ fn part_files(parts_dir: &Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-fn parse_doc(path: &Path, issues: &mut Vec<ValidationIssue>) -> Option<roxmltree::Document<'static>> {
+fn parse_doc(
+    path: &Path,
+    issues: &mut Vec<ValidationIssue>,
+) -> Option<roxmltree::Document<'static>> {
     // NOTE: roxmltree borrows the input text; leak it so the document can
     // outlive this function (validator-only path, small files).
     let text = std::fs::read_to_string(path).ok()?;
@@ -352,7 +365,11 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
             (
                 ptype.clone(),
                 matches!(
-                    root.attribute("aftermarket").unwrap_or("").trim().to_lowercase().as_str(),
+                    root.attribute("aftermarket")
+                        .unwrap_or("")
+                        .trim()
+                        .to_lowercase()
+                        .as_str(),
                     "true" | "1" | "yes" | "y"
                 ),
                 file.clone(),
@@ -360,8 +377,16 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
         );
         for attr in root.attributes() {
             let name = attr.name().trim().to_lowercase();
-            if ["id", "type", "manufacturer", "name", "aftermarket", "extends", "mount"]
-                .contains(&name.as_str())
+            if [
+                "id",
+                "type",
+                "manufacturer",
+                "name",
+                "aftermarket",
+                "extends",
+                "mount",
+            ]
+            .contains(&name.as_str())
                 || name.starts_with("fits_")
             {
                 continue;
@@ -452,14 +477,20 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) => {
-                issues.push(ValidationIssue::error(&file, format!("could not parse: {e}")));
+                issues.push(ValidationIssue::error(
+                    &file,
+                    format!("could not parse: {e}"),
+                ));
                 continue;
             }
         };
         let doc = match roxmltree::Document::parse(&text) {
             Ok(d) => d,
             Err(e) => {
-                issues.push(ValidationIssue::error(&file, format!("could not parse: {e}")));
+                issues.push(ValidationIssue::error(
+                    &file,
+                    format!("could not parse: {e}"),
+                ));
                 continue;
             }
         };
@@ -481,7 +512,10 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
         for v in rows {
             let vid = v.attribute("id").unwrap_or("").trim().to_string();
             if vid.is_empty() {
-                issues.push(ValidationIssue::error(&file, "vehicle missing id".to_string()));
+                issues.push(ValidationIssue::error(
+                    &file,
+                    "vehicle missing id".to_string(),
+                ));
                 continue;
             }
             if !vehicle_ids.insert(vid.to_lowercase()) {
@@ -499,7 +533,12 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                 }
             }
             if let Some(year) = v.attribute("year") {
-                let bad = year.trim().parse::<f64>().map(|y| y as i32).map(|y| !(1886..=2100).contains(&y)).unwrap_or(true);
+                let bad = year
+                    .trim()
+                    .parse::<f64>()
+                    .map(|y| y as i32)
+                    .map(|y| !(1886..=2100).contains(&y))
+                    .unwrap_or(true);
                 if bad {
                     issues.push(ValidationIssue::warning(
                         &file,
@@ -596,7 +635,10 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
             // new vehicle should state them — warn so they aren't forgotten.
             // (`extends` children inherit their base's blocks, so they stay
             // silent here; per-attribute overrides still merge at load.)
-            let has_base = v.attribute("extends").map(|s| !s.trim().is_empty()).unwrap_or(false);
+            let has_base = v
+                .attribute("extends")
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
             if !has_base {
                 for want in META_BLOCKS {
                     if !present.contains(*want) {
@@ -619,7 +661,10 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                         format!("vehicle '{vid}' has non-positive mass_kg"),
                     ));
                 }
-                if num_attr(p, "top_speed_kmh").map(|m| m <= 0.0).unwrap_or(false) {
+                if num_attr(p, "top_speed_kmh")
+                    .map(|m| m <= 0.0)
+                    .unwrap_or(false)
+                {
                     issues.push(ValidationIssue::error(
                         &file,
                         format!("vehicle '{vid}' has non-positive top_speed_kmh"),
@@ -665,9 +710,7 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                     if bad_grip {
                         issues.push(ValidationIssue::error(
                             &file,
-                            format!(
-                                "vehicle '{vid}' <{tag}> has lateral_grip outside 1.0-30.0 /s"
-                            ),
+                            format!("vehicle '{vid}' <{tag}> has lateral_grip outside 1.0-30.0 /s"),
                         ));
                     }
                     let bad_fade = ["high_speed_fade", "fade"]
@@ -677,9 +720,7 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                     if bad_fade {
                         issues.push(ValidationIssue::error(
                             &file,
-                            format!(
-                                "vehicle '{vid}' <{tag}> has high_speed_fade outside 0.0-0.9"
-                            ),
+                            format!("vehicle '{vid}' <{tag}> has high_speed_fade outside 0.0-0.9"),
                         ));
                     }
                     let bad_lock = [
@@ -725,21 +766,15 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                     if bad_scale {
                         issues.push(ValidationIssue::error(
                             &file,
-                            format!(
-                                "vehicle '{vid}' <{tag}> has sprite_scale outside 0.2-4.0"
-                            ),
+                            format!("vehicle '{vid}' <{tag}> has sprite_scale outside 0.2-4.0"),
                         ));
                     }
                     // Headlight mount: typos surface here (the arcade layer
                     // clamps at runtime, so these are errors, not warnings).
-                    let bad_mount = [
-                        "headlight_forward_px",
-                        "headlight_forward",
-                        "headlight_x",
-                    ]
-                    .iter()
-                    .filter_map(|k| num_attr(a, k))
-                    .any(|m| !(0.0..=400.0).contains(&m));
+                    let bad_mount = ["headlight_forward_px", "headlight_forward", "headlight_x"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| !(0.0..=400.0).contains(&m));
                     if bad_mount {
                         issues.push(ValidationIssue::error(
                             &file,
@@ -748,14 +783,10 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                             ),
                         ));
                     }
-                    let bad_throw = [
-                        "headlight_radius_px",
-                        "headlight_radius",
-                        "headlight_range",
-                    ]
-                    .iter()
-                    .filter_map(|k| num_attr(a, k))
-                    .any(|m| !(200.0..=2000.0).contains(&m));
+                    let bad_throw = ["headlight_radius_px", "headlight_radius", "headlight_range"]
+                        .iter()
+                        .filter_map(|k| num_attr(a, k))
+                        .any(|m| !(200.0..=2000.0).contains(&m));
                     if bad_throw {
                         issues.push(ValidationIssue::error(
                             &file,
@@ -796,7 +827,10 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                 }
             }
             if let Some(t) = block("transmission") {
-                if t.attribute("gears").map(|g| g.trim().parse::<f64>().map(|n| n < 1.0).unwrap_or(true)).unwrap_or(false) {
+                if t.attribute("gears")
+                    .map(|g| g.trim().parse::<f64>().map(|n| n < 1.0).unwrap_or(true))
+                    .unwrap_or(false)
+                {
                     issues.push(ValidationIssue::error(
                         &file,
                         format!("vehicle '{vid}' has gears < 1"),
@@ -823,7 +857,11 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                 }
                 match e.attribute("version") {
                     Some(raw) => {
-                        let bad = raw.trim().parse::<f64>().map(|n| n < 1.0 || n.fract() != 0.0).unwrap_or(true);
+                        let bad = raw
+                            .trim()
+                            .parse::<f64>()
+                            .map(|n| n < 1.0 || n.fract() != 0.0)
+                            .unwrap_or(true);
                         if bad {
                             issues.push(ValidationIssue::error(
                                 &file,
@@ -842,7 +880,10 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                         format!("vehicle '{vid}' has out-of-range <economy> depreciation (0-100)"),
                     ));
                 }
-                if num_attr(e, "upkeep_per_km").map(|m| m < 0.0).unwrap_or(false) {
+                if num_attr(e, "upkeep_per_km")
+                    .map(|m| m < 0.0)
+                    .unwrap_or(false)
+                {
                     issues.push(ValidationIssue::error(
                         &file,
                         format!("vehicle '{vid}' has negative <economy> upkeep_per_km"),
@@ -852,9 +893,15 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
             if let Some(el) = block("insurance") {
                 match el.attribute("type") {
                     Some(raw) => {
-                        let bad = raw.trim().parse::<f64>().map(|n| {
-                            n.fract() != 0.0 || !(INSURANCE_DRIVER as f64..=INSURANCE_AGRICULTURE as f64).contains(&n)
-                        }).unwrap_or(true);
+                        let bad = raw
+                            .trim()
+                            .parse::<f64>()
+                            .map(|n| {
+                                n.fract() != 0.0
+                                    || !(INSURANCE_DRIVER as f64..=INSURANCE_AGRICULTURE as f64)
+                                        .contains(&n)
+                            })
+                            .unwrap_or(true);
                         if bad {
                             issues.push(ValidationIssue::error(
                                 &file,
@@ -877,7 +924,11 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
                 match el.attribute("roadworthy") {
                     Some(raw) => {
                         let t = raw.trim().to_lowercase();
-                        if !["true", "false", "1", "0", "yes", "no", "y", "n", "on", "off"].contains(&t.as_str()) {
+                        if ![
+                            "true", "false", "1", "0", "yes", "no", "y", "n", "on", "off",
+                        ]
+                        .contains(&t.as_str())
+                        {
                             issues.push(ValidationIssue::error(
                                 &file,
                                 format!("vehicle '{vid}' has invalid <compliance> roadworthy '{raw}' (true/false)"),
@@ -980,8 +1031,12 @@ pub fn validate_all(vehicles_dir: &Path, parts_dir: &Path) -> Vec<ValidationIssu
         .filter(|i| i.level == IssueLevel::Warning)
         .cloned()
         .collect();
-    errs.sort_by(|a, b| (a.file.clone(), a.message.clone()).cmp(&(b.file.clone(), b.message.clone())));
-    warns.sort_by(|a, b| (a.file.clone(), a.message.clone()).cmp(&(b.file.clone(), b.message.clone())));
+    errs.sort_by(|a, b| {
+        (a.file.clone(), a.message.clone()).cmp(&(b.file.clone(), b.message.clone()))
+    });
+    warns.sort_by(|a, b| {
+        (a.file.clone(), a.message.clone()).cmp(&(b.file.clone(), b.message.clone()))
+    });
     errs.extend(warns);
     errs
 }

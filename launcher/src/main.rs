@@ -36,8 +36,12 @@ const PROFILE_FILE_NAME: &str = "profile.xml";
 /// Flags that keep the Windows terminal attached (e.g. `mtt_launcher --dev`).
 /// Checked before the GUI starts so there is no extra parsing dependency.
 fn console_flag_present(args: impl IntoIterator<Item = String>) -> bool {
-    args.into_iter()
-        .any(|a| matches!(a.as_str(), "--dev" | "-d" | "--console" | "--show-console" | "--terminal"))
+    args.into_iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "--dev" | "-d" | "--console" | "--show-console" | "--terminal"
+        )
+    })
 }
 
 #[cfg(windows)]
@@ -78,9 +82,7 @@ fn prepare_child_process(command: &mut Command) {
 fn main() -> eframe::Result<()> {
     if let Err(error) = mtt_logging::init_tracing("Launcher") {
         let detail = format!("Could not initialize diagnostic logging: {error}");
-        if let Err(write_error) =
-            mtt_logging::record("Launcher", "Error", "startup", &detail)
-        {
+        if let Err(write_error) = mtt_logging::record("Launcher", "Error", "startup", &detail) {
             eprintln!("{detail}; could not write log.md: {write_error}");
         }
     }
@@ -524,11 +526,8 @@ impl LauncherApp {
                 self.options_error.clear();
             }
             Err(e) => {
-                self.options_error = format!(
-                    "Failed to save {}: {}",
-                    main_config_path().display(),
-                    e
-                );
+                self.options_error =
+                    format!("Failed to save {}: {}", main_config_path().display(), e);
             }
         }
     }
@@ -1556,11 +1555,7 @@ fn read_profile_save_in(dir: &Path) -> Option<ProfileSaveInfo> {
 }
 
 /// Create the profile's save file (an empty save — the game fills it in).
-fn create_profile_save(
-    profile_id: u8,
-    name: &str,
-    created_unix: u64,
-) -> std::io::Result<()> {
+fn create_profile_save(profile_id: u8, name: &str, created_unix: u64) -> std::io::Result<()> {
     create_profile_save_in(&profile_dir(profile_id), profile_id, name, created_unix)
 }
 
@@ -1588,11 +1583,7 @@ fn rename_profile_save(profile_id: u8, name: &str) -> std::io::Result<()> {
 }
 
 /// [`rename_profile_save`] for an explicit profile folder (testable).
-fn rename_profile_save_in(
-    dir: &Path,
-    profile_id: u8,
-    name: &str,
-) -> std::io::Result<()> {
+fn rename_profile_save_in(dir: &Path, profile_id: u8, name: &str) -> std::io::Result<()> {
     let path = dir.join(PROFILE_SAVE_FILE_NAME);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -1628,7 +1619,11 @@ fn write_save_with_name(
     let body = &text[body_start..];
     let self_closing = text
         .find("<save")
-        .and_then(|start| text[start..].find('>').map(|end| &text[start..=start + end]))
+        .and_then(|start| {
+            text[start..]
+                .find('>')
+                .map(|end| &text[start..=start + end])
+        })
         .map(|tag| tag.trim_end().ends_with("/>"))
         .unwrap_or(false);
     let mut out = String::new();
@@ -1868,9 +1863,7 @@ fn legacy_single_file_candidates() -> Vec<PathBuf> {
         }
     }
     let mut seen = std::collections::HashSet::new();
-    out.into_iter()
-        .filter(|p| seen.insert(p.clone()))
-        .collect()
+    out.into_iter().filter(|p| seen.insert(p.clone())).collect()
 }
 
 fn parse_legacy_single_file(text: &str) -> (Vec<LauncherProfile>, Option<u8>) {
@@ -1886,9 +1879,7 @@ fn parse_legacy_single_file(text: &str) -> (Vec<LauncherProfile>, Option<u8>) {
         };
         let tag_text = &tag[..=end];
         // Skip the <launcher_profiles ...> / <profiles ...> root tag itself.
-        if tag_text.starts_with("<profiles")
-            || tag_text.starts_with("<launcher_profiles")
-        {
+        if tag_text.starts_with("<profiles") || tag_text.starts_with("<launcher_profiles") {
             rest = &tag[end + 1..];
             continue;
         }
@@ -2180,40 +2171,20 @@ fn parse_main_config_text(text: &str) -> MainConfig {
         (false, false)
     } else {
         (
-            parse_bool_tag(
-                text,
-                "multiplayer_enabled",
-                defaults.multiplayer_enabled,
-            ),
+            parse_bool_tag(text, "multiplayer_enabled", defaults.multiplayer_enabled),
             parse_bool_tag(text, "automatic_updates", defaults.automatic_updates),
         )
     };
     MainConfig {
         has_numpad: parse_bool_tag(text, "has_numpad", defaults.has_numpad),
-        mods_enabled: parse_bool_tag(
-            text,
-            "mod_support_enabled",
-            defaults.mods_enabled,
-        ),
+        mods_enabled: parse_bool_tag(text, "mod_support_enabled", defaults.mods_enabled),
         multiplayer_enabled,
-        controller_enabled: parse_bool_tag(
-            text,
-            "controller_support",
-            defaults.controller_enabled,
-        ),
-        send_crash_reports: parse_bool_tag(
-            text,
-            "send_crash_reports",
-            defaults.send_crash_reports,
-        ),
+        controller_enabled: parse_bool_tag(text, "controller_support", defaults.controller_enabled),
+        send_crash_reports: parse_bool_tag(text, "send_crash_reports", defaults.send_crash_reports),
         graphics_mode,
         simulation_mode,
         automatic_updates,
-        ford_early_warning: parse_bool_tag(
-            text,
-            "ford_early_warning",
-            defaults.ford_early_warning,
-        ),
+        ford_early_warning: parse_bool_tag(text, "ford_early_warning", defaults.ford_early_warning),
         rubberduck_anticheat: parse_bool_tag(
             text,
             "rubberduck_anticheat",
@@ -2298,11 +2269,7 @@ fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let size = [img.width() as usize, img.height() as usize];
     let color_image =
         egui::ColorImage::from_rgba_unmultiplied(size, img.as_flat_samples().as_slice());
-    Some(ctx.load_texture(
-        "mtt-logo",
-        color_image,
-        egui::TextureOptions::LINEAR,
-    ))
+    Some(ctx.load_texture("mtt-logo", color_image, egui::TextureOptions::LINEAR))
 }
 
 // ---------------------------------------------------------------------------
@@ -2331,26 +2298,34 @@ fn render_patch_note(ui: &mut egui::Ui, note: &patch_notes::PatchNote, open_by_d
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(&note.intro).wrap(true));
             }
-            render_patch_section(ui, "✨ New Features:", note.features.as_slice(), egui::Color32::from_rgb(120, 220, 120));
-            render_patch_section(ui, "🐛 Bug Fixes:", note.fixes.as_slice(), egui::Color32::from_rgb(255, 140, 120));
-            render_patch_section(ui, "📦 Misc:", note.misc.as_slice(), egui::Color32::from_rgb(140, 180, 255));
+            render_patch_section(
+                ui,
+                "✨ New Features:",
+                note.features.as_slice(),
+                egui::Color32::from_rgb(120, 220, 120),
+            );
+            render_patch_section(
+                ui,
+                "🐛 Bug Fixes:",
+                note.fixes.as_slice(),
+                egui::Color32::from_rgb(255, 140, 120),
+            );
+            render_patch_section(
+                ui,
+                "📦 Misc:",
+                note.misc.as_slice(),
+                egui::Color32::from_rgb(140, 180, 255),
+            );
             if !note.outro.is_empty() {
                 ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(egui::RichText::new(&note.outro).italics()).wrap(true),
-                );
+                ui.add(egui::Label::new(egui::RichText::new(&note.outro).italics()).wrap(true));
             }
         });
 }
 
 /// Render one `##` section (header + wrapped `•` bullets). Skips empty lists
 /// so notes without e.g. bug fixes don't show an empty header.
-fn render_patch_section(
-    ui: &mut egui::Ui,
-    header: &str,
-    items: &[String],
-    color: egui::Color32,
-) {
+fn render_patch_section(ui: &mut egui::Ui, header: &str, items: &[String], color: egui::Color32) {
     if items.is_empty() {
         return;
     }
@@ -2376,10 +2351,7 @@ fn plugin_source_color(source: plugins::PluginSource) -> egui::Color32 {
 /// Render one installed-plugin row: enable toggle + name/version/author +
 /// description + dependency/script warnings. Returns the desired enabled flag
 /// when the user clicked the toggle, else None (caller persists).
-fn render_plugin_row(
-    ui: &mut egui::Ui,
-    plugin: &plugins::PluginInfo,
-) -> Option<bool> {
+fn render_plugin_row(ui: &mut egui::Ui, plugin: &plugins::PluginInfo) -> Option<bool> {
     let mut toggle_to: Option<bool> = None;
     ui.horizontal(|ui| {
         let mut enabled = plugin.enabled;
@@ -2430,10 +2402,7 @@ fn render_plugin_row(
                 .weak(),
             );
             if !plugin.manifest.description.is_empty() {
-                ui.add(
-                    egui::Label::new(&plugin.manifest.description)
-                        .wrap(true),
-                );
+                ui.add(egui::Label::new(&plugin.manifest.description).wrap(true));
             }
             if !plugin.missing_deps.is_empty() {
                 ui.label(
@@ -2454,11 +2423,7 @@ fn render_plugin_row(
                 );
             }
             for warn in plugin.warnings.iter() {
-                ui.label(
-                    egui::RichText::new(format!("• {}", warn))
-                        .small()
-                        .weak(),
-                );
+                ui.label(egui::RichText::new(format!("• {}", warn)).small().weak());
             }
         });
     });
@@ -2467,10 +2432,7 @@ fn render_plugin_row(
 
 /// Render one roomy browser card (same data as the row, plus dependency +
 /// compat + path details for the big window).
-fn render_plugin_card(
-    ui: &mut egui::Ui,
-    plugin: &plugins::PluginInfo,
-) -> Option<bool> {
+fn render_plugin_card(ui: &mut egui::Ui, plugin: &plugins::PluginInfo) -> Option<bool> {
     let mut toggle_to: Option<bool> = None;
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -2491,9 +2453,7 @@ fn render_plugin_card(
                 ui.label(
                     egui::RichText::new(format!(
                         "v{} by {} · id `{}`",
-                        plugin.manifest.version,
-                        plugin.manifest.author,
-                        plugin.manifest.id
+                        plugin.manifest.version, plugin.manifest.author, plugin.manifest.id
                     ))
                     .small()
                     .weak()
@@ -2522,11 +2482,7 @@ fn render_plugin_card(
         } else {
             "scripts/ pending".to_string()
         });
-        ui.label(
-            egui::RichText::new(meta.join(" · "))
-                .small()
-                .weak(),
-        );
+        ui.label(egui::RichText::new(meta.join(" · ")).small().weak());
         if plugin.manifest.dependencies.is_empty() {
             ui.label(
                 egui::RichText::new("No dependencies.")
@@ -2544,10 +2500,7 @@ fn render_plugin_card(
                     None => d.id.clone(),
                 })
                 .collect();
-            ui.label(
-                egui::RichText::new(format!("Depends on: {}", deps.join(", ")))
-                    .small(),
-            );
+            ui.label(egui::RichText::new(format!("Depends on: {}", deps.join(", "))).small());
         }
         if !plugin.missing_deps.is_empty() {
             ui.label(
@@ -3466,8 +3419,7 @@ impl eframe::App for LauncherApp {
                         {
                             selected_theme = Some(theme.id.clone());
                         }
-                        if theme.id == self.theme_catalog.active_id
-                            && !theme.description.is_empty()
+                        if theme.id == self.theme_catalog.active_id && !theme.description.is_empty()
                         {
                             ui.label(egui::RichText::new(&theme.description).small().weak());
                         }
@@ -4146,7 +4098,10 @@ mod profile_tests {
             Some(7)
         );
         assert_eq!(parse_active_profile_xml("<active_profile />"), None);
-        assert_eq!(parse_active_profile_xml("<active_profile id=\"99\" />"), None);
+        assert_eq!(
+            parse_active_profile_xml("<active_profile id=\"99\" />"),
+            None
+        );
     }
 
     #[test]
@@ -4335,7 +4290,10 @@ mod profile_tests {
         assert!(console_flag_present(args(&["mtt_launcher", "--console"])));
         assert!(console_flag_present(args(&["mtt_launcher", "-d"])));
         assert!(!console_flag_present(args(&["mtt_launcher"])));
-        assert!(!console_flag_present(args(&["mtt_launcher", "--mode=career"])));
+        assert!(!console_flag_present(args(&[
+            "mtt_launcher",
+            "--mode=career"
+        ])));
     }
 
     fn temp_tool_workspace() -> PathBuf {

@@ -15,10 +15,10 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::wallet::Wallet;
-use crate::shop::ShopMenu;
 use crate::radio::WalkieTalkieState;
+use crate::shop::ShopMenu;
 use crate::tool_placement::ToolPlacementState;
+use crate::wallet::Wallet;
 
 pub const PLAYER_1_JOB_OWNER: &str = crate::wallet::GAME3D_PLAYER_OWNER;
 const MAX_JOB_PAYMENT: f64 = 1.0e15;
@@ -778,9 +778,7 @@ fn toggle_job_board(
     if job_board_toggle_requested(&keys, typing)
         && !shop.as_ref().is_some_and(|shop| shop.open)
         && !walkie_talkie.as_ref().is_some_and(|radio| radio.open)
-        && !placement
-            .as_ref()
-            .is_some_and(|placement| placement.active)
+        && !placement.as_ref().is_some_and(|placement| placement.active)
     {
         menu.open = !menu.open;
         menu.status = None;

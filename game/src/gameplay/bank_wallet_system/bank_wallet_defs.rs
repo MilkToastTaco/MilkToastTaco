@@ -326,7 +326,11 @@ fn child_text<'a, 'input>(node: &roxmltree::Node<'a, 'input>, tag: &str) -> Opti
 fn parse_f(raw: Option<String>, default: f64) -> f64 {
     match raw {
         None => default,
-        Some(s) => s.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(default),
+        Some(s) => s
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .unwrap_or(default),
     }
 }
 
@@ -367,9 +371,8 @@ fn parse_bank_node(node: &roxmltree::Node) -> Result<BankDef, String> {
     def.loan_apr = parse_f(child_text(node, "loan_apr"), 8.0).clamp(0.0, 100.0);
     def.loan_limit = parse_f(child_text(node, "loan_limit"), 25_000.0).max(0.0);
     def.loan_term_months = parse_u(child_text(node, "loan_term_months"), 24).clamp(1, 360);
-    let (sched, _known) = InterestSchedule::parse(
-        &child_text(node, "interest_schedule").unwrap_or_default(),
-    );
+    let (sched, _known) =
+        InterestSchedule::parse(&child_text(node, "interest_schedule").unwrap_or_default());
     // Unknown schedule strings fall back to monthly (validator flags them).
     def.interest_schedule = sched;
     def.late_fee = parse_f(child_text(node, "late_fee"), 25.0).max(0.0);
@@ -401,64 +404,118 @@ fn discover_banks_xml() -> Option<PathBuf> {
 fn fallback_banks() -> Vec<BankDef> {
     vec![
         BankDef {
-            id: "Westbank".to_string(), display: "Westbank".to_string(),
-            debit_limit: 15_000.0, credit_limit: 35_000.0, apr: 6.2,
-            subscription_fee: 0.0, color: "#1e3a8a".to_string(),
-            icon: "building-columns".to_string(), tier: "starter".to_string(),
+            id: "Westbank".to_string(),
+            display: "Westbank".to_string(),
+            debit_limit: 15_000.0,
+            credit_limit: 35_000.0,
+            apr: 6.2,
+            subscription_fee: 0.0,
+            color: "#1e3a8a".to_string(),
+            icon: "building-columns".to_string(),
+            tier: "starter".to_string(),
             description: "Your friendly neighborhood bank.".to_string(),
-            savings_apr: 1.5, loan_apr: 8.0, loan_limit: 50_000.0,
-            loan_term_months: 24, interest_schedule: InterestSchedule::Monthly,
-            late_fee: 25.0, min_payment_pct: 2.0,
+            savings_apr: 1.5,
+            loan_apr: 8.0,
+            loan_limit: 50_000.0,
+            loan_term_months: 24,
+            interest_schedule: InterestSchedule::Monthly,
+            late_fee: 25.0,
+            min_payment_pct: 2.0,
         },
         BankDef {
-            id: "Coastal Credit".to_string(), display: "Coastal Credit".to_string(),
-            debit_limit: 8_000.0, credit_limit: 50_000.0, apr: 9.5,
-            subscription_fee: 25.0, color: "#0e7490".to_string(),
-            icon: "water".to_string(), tier: "standard".to_string(),
+            id: "Coastal Credit".to_string(),
+            display: "Coastal Credit".to_string(),
+            debit_limit: 8_000.0,
+            credit_limit: 50_000.0,
+            apr: 9.5,
+            subscription_fee: 25.0,
+            color: "#0e7490".to_string(),
+            icon: "water".to_string(),
+            tier: "standard".to_string(),
             description: "Coastal specialists.".to_string(),
-            savings_apr: 1.0, loan_apr: 10.5, loan_limit: 80_000.0,
-            loan_term_months: 36, interest_schedule: InterestSchedule::Monthly,
-            late_fee: 35.0, min_payment_pct: 2.5,
+            savings_apr: 1.0,
+            loan_apr: 10.5,
+            loan_limit: 80_000.0,
+            loan_term_months: 36,
+            interest_schedule: InterestSchedule::Monthly,
+            late_fee: 35.0,
+            min_payment_pct: 2.5,
         },
         BankDef {
-            id: "Outback Trust".to_string(), display: "Outback Trust".to_string(),
-            debit_limit: 25_000.0, credit_limit: 20_000.0, apr: 5.0,
-            subscription_fee: 15.0, color: "#92400e".to_string(),
-            icon: "tractor".to_string(), tier: "standard".to_string(),
+            id: "Outback Trust".to_string(),
+            display: "Outback Trust".to_string(),
+            debit_limit: 25_000.0,
+            credit_limit: 20_000.0,
+            apr: 5.0,
+            subscription_fee: 15.0,
+            color: "#92400e".to_string(),
+            icon: "tractor".to_string(),
+            tier: "standard".to_string(),
             description: "Rural & farm focused.".to_string(),
-            savings_apr: 2.0, loan_apr: 7.0, loan_limit: 60_000.0,
-            loan_term_months: 24, interest_schedule: InterestSchedule::Monthly,
-            late_fee: 20.0, min_payment_pct: 2.0,
+            savings_apr: 2.0,
+            loan_apr: 7.0,
+            loan_limit: 60_000.0,
+            loan_term_months: 24,
+            interest_schedule: InterestSchedule::Monthly,
+            late_fee: 20.0,
+            min_payment_pct: 2.0,
         },
         BankDef {
-            id: "Luxe Private".to_string(), display: "Luxe Private".to_string(),
-            debit_limit: 40_000.0, credit_limit: 100_000.0, apr: 4.2,
-            subscription_fee: 75.0, color: "#6b21a8".to_string(),
-            icon: "crown".to_string(), tier: "premium".to_string(),
+            id: "Luxe Private".to_string(),
+            display: "Luxe Private".to_string(),
+            debit_limit: 40_000.0,
+            credit_limit: 100_000.0,
+            apr: 4.2,
+            subscription_fee: 75.0,
+            color: "#6b21a8".to_string(),
+            icon: "crown".to_string(),
+            tier: "premium".to_string(),
             description: "Private banking.".to_string(),
-            savings_apr: 3.0, loan_apr: 5.5, loan_limit: 250_000.0,
-            loan_term_months: 60, interest_schedule: InterestSchedule::Monthly,
-            late_fee: 50.0, min_payment_pct: 1.5,
+            savings_apr: 3.0,
+            loan_apr: 5.5,
+            loan_limit: 250_000.0,
+            loan_term_months: 60,
+            interest_schedule: InterestSchedule::Monthly,
+            late_fee: 50.0,
+            min_payment_pct: 1.5,
         },
         BankDef {
-            id: "Budget Direct".to_string(), display: "Budget Direct".to_string(),
-            debit_limit: 5_000.0, credit_limit: 10_000.0, apr: 11.0,
-            subscription_fee: 0.0, color: "#334155".to_string(),
-            icon: "piggy-bank".to_string(), tier: "starter".to_string(),
+            id: "Budget Direct".to_string(),
+            display: "Budget Direct".to_string(),
+            debit_limit: 5_000.0,
+            credit_limit: 10_000.0,
+            apr: 11.0,
+            subscription_fee: 0.0,
+            color: "#334155".to_string(),
+            icon: "piggy-bank".to_string(),
+            tier: "starter".to_string(),
             description: "No-frills, no fees.".to_string(),
-            savings_apr: 0.5, loan_apr: 13.0, loan_limit: 15_000.0,
-            loan_term_months: 12, interest_schedule: InterestSchedule::Monthly,
-            late_fee: 15.0, min_payment_pct: 3.0,
+            savings_apr: 0.5,
+            loan_apr: 13.0,
+            loan_limit: 15_000.0,
+            loan_term_months: 12,
+            interest_schedule: InterestSchedule::Monthly,
+            late_fee: 15.0,
+            min_payment_pct: 3.0,
         },
         BankDef {
-            id: "City Central Bank".to_string(), display: "City Central Bank".to_string(),
-            debit_limit: 20_000.0, credit_limit: 40_000.0, apr: 7.5,
-            subscription_fee: 10.0, color: "#0f766e".to_string(),
-            icon: "city".to_string(), tier: "standard".to_string(),
+            id: "City Central Bank".to_string(),
+            display: "City Central Bank".to_string(),
+            debit_limit: 20_000.0,
+            credit_limit: 40_000.0,
+            apr: 7.5,
+            subscription_fee: 10.0,
+            color: "#0f766e".to_string(),
+            icon: "city".to_string(),
+            tier: "standard".to_string(),
             description: "Downtown's go-to.".to_string(),
-            savings_apr: 1.8, loan_apr: 8.5, loan_limit: 70_000.0,
-            loan_term_months: 36, interest_schedule: InterestSchedule::Monthly,
-            late_fee: 30.0, min_payment_pct: 2.0,
+            savings_apr: 1.8,
+            loan_apr: 8.5,
+            loan_limit: 70_000.0,
+            loan_term_months: 36,
+            interest_schedule: InterestSchedule::Monthly,
+            late_fee: 30.0,
+            min_payment_pct: 2.0,
         },
     ]
 }
@@ -554,7 +611,10 @@ mod tests {
             r#"<banks><bank id="Y"><interest_schedule>fortnightly</interest_schedule></bank></banks>"#,
             &quiet(),
         );
-        assert_eq!(defs.get("Y").unwrap().interest_schedule, InterestSchedule::Monthly);
+        assert_eq!(
+            defs.get("Y").unwrap().interest_schedule,
+            InterestSchedule::Monthly
+        );
     }
 
     #[test]

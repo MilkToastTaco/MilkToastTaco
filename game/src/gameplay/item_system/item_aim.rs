@@ -42,20 +42,12 @@ pub fn aim_from_stick(x: f32, y: f32, deadzone: f32) -> Option<f32> {
 /// Gun sprite center for `aim`: the walker pos plus half the muzzle offset
 /// along the aim dir (the gun orbits the player as the aim swings around).
 /// Garbage in reads as the walker pos (never NaN out).
-pub fn muzzle_pos(
-    player_x: f32,
-    player_y: f32,
-    aim: f32,
-    muzzle_offset: f32,
-) -> (f32, f32) {
+pub fn muzzle_pos(player_x: f32, player_y: f32, aim: f32, muzzle_offset: f32) -> (f32, f32) {
     if !player_x.is_finite() || !player_y.is_finite() || !aim.is_finite() {
         return (player_x, player_y);
     }
     let offset = muzzle_offset.max(0.0);
-    (
-        player_x + aim.cos() * offset,
-        player_y + aim.sin() * offset,
-    )
+    (player_x + aim.cos() * offset, player_y + aim.sin() * offset)
 }
 
 /// Right-hand perpendicular of an aim bearing (Y-up, CCW-positive world:
@@ -68,17 +60,15 @@ pub fn right_of_aim(aim: f32) -> (f32, f32) {
 /// to the shooter's RIGHT (see [`right_of_aim`]) — the gun rides at the hip
 /// instead of the chest, orbiting the walker as the aim swings around.
 /// Garbage in reads as the walker pos (never NaN out).
-pub fn gun_hold_pos(
-    player_x: f32,
-    player_y: f32,
-    aim: f32,
-    forward: f32,
-    side: f32,
-) -> (f32, f32) {
+pub fn gun_hold_pos(player_x: f32, player_y: f32, aim: f32, forward: f32, side: f32) -> (f32, f32) {
     if !player_x.is_finite() || !player_y.is_finite() || !aim.is_finite() {
         return (player_x, player_y);
     }
-    let forward = if forward.is_finite() { forward.max(0.0) } else { 0.0 };
+    let forward = if forward.is_finite() {
+        forward.max(0.0)
+    } else {
+        0.0
+    };
     let side = if side.is_finite() { side } else { 0.0 };
     let (rx, ry) = right_of_aim(aim);
     (
@@ -94,11 +84,12 @@ pub fn muzzle_tip_pos(hold_x: f32, hold_y: f32, aim: f32, forward: f32) -> (f32,
     if !hold_x.is_finite() || !hold_y.is_finite() || !aim.is_finite() {
         return (hold_x, hold_y);
     }
-    let forward = if forward.is_finite() { forward.max(0.0) } else { 0.0 };
-    (
-        hold_x + aim.cos() * forward,
-        hold_y + aim.sin() * forward,
-    )
+    let forward = if forward.is_finite() {
+        forward.max(0.0)
+    } else {
+        0.0
+    };
+    (hold_x + aim.cos() * forward, hold_y + aim.sin() * forward)
 }
 
 /// Sprite `rotation.z` for the gun art, whose barrel points UP as drawn:
@@ -119,7 +110,9 @@ mod item_aim_tests {
     fn world_delta_points_where_pushed() {
         assert!((aim_from_world_delta(10.0, 0.0).unwrap() - 0.0).abs() < 1e-6);
         assert!((aim_from_world_delta(0.0, 10.0).unwrap() - FRAC_PI_2).abs() < 1e-6);
-        assert!((aim_from_world_delta(-5.0, 0.0).unwrap().abs() - std::f32::consts::PI).abs() < 1e-6);
+        assert!(
+            (aim_from_world_delta(-5.0, 0.0).unwrap().abs() - std::f32::consts::PI).abs() < 1e-6
+        );
     }
 
     #[test]

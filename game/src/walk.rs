@@ -295,7 +295,11 @@ mod walk_tests {
     fn caps_at_max_speed() {
         let mut s = WalkState::default();
         s.step(wish(1.0, 0.0), &params(), 10.0);
-        assert!((s.pace() - params().max_speed).abs() < 1e-3, "pace: {}", s.pace());
+        assert!(
+            (s.pace() - params().max_speed).abs() < 1e-3,
+            "pace: {}",
+            s.pace()
+        );
     }
 
     #[test]

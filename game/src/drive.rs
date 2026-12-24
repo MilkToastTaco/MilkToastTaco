@@ -299,8 +299,7 @@ impl DriveState {
         );
         if dt.is_finite() && dt > 0.0 {
             self.yaw_rate = (right - left) * 0.5 * turn_rate;
-            self.heading =
-                (self.heading + self.yaw_rate * dt).rem_euclid(std::f32::consts::TAU);
+            self.heading = (self.heading + self.yaw_rate * dt).rem_euclid(std::f32::consts::TAU);
         }
     }
 
@@ -475,8 +474,8 @@ impl DriveState {
             // (they unload under hard acceleration, so the nose washes
             // out when you power out of a bend).
             let lateral_limit = tire_acceleration * front_grip;
-            let lateral_delta = (target.dot(side) - lateral_speed)
-                .clamp(-lateral_limit * dt, lateral_limit * dt);
+            let lateral_delta =
+                (target.dot(side) - lateral_speed).clamp(-lateral_limit * dt, lateral_limit * dt);
             self.vel =
                 fwd * (forward_speed + forward_delta) + side * (lateral_speed + lateral_delta);
             self.pos += self.vel * dt;
@@ -1297,7 +1296,10 @@ mod drive_tests {
             grip: 0.8,
             rolling: 1.5,
         });
-        assert!(gravel < tarmac, "gravel {gravel} should corner less than tarmac {tarmac}");
+        assert!(
+            gravel < tarmac,
+            "gravel {gravel} should corner less than tarmac {tarmac}"
+        );
         assert!(gravel > 0.0, "the truck should still turn on gravel");
     }
 
@@ -1313,10 +1315,7 @@ mod drive_tests {
                 speed: 200.0,
                 ..Default::default()
             };
-            let surface = Surface {
-                grip: 1.0,
-                rolling,
-            };
+            let surface = Surface { grip: 1.0, rolling };
             for _ in 0..60 {
                 s.step_on(coast, &p, 1.0 / 60.0, &settings, surface);
             }
@@ -1358,9 +1357,8 @@ mod drive_tests {
         }
         assert!(state.accel_long < 0.0, "braking should be negative");
         // The yaw ceiling now sits on the lightened rear axle.
-        let rear_limit = ADVANCED_TIRE_ACCELERATION * (1.0 + state.accel_long
-            / ADVANCED_TIRE_ACCELERATION
-            * p.load_transfer);
+        let rear_limit = ADVANCED_TIRE_ACCELERATION
+            * (1.0 + state.accel_long / ADVANCED_TIRE_ACCELERATION * p.load_transfer);
         assert!(
             rear_limit < ADVANCED_TIRE_ACCELERATION,
             "the rear axle should be lighter under braking ({rear_limit})"
@@ -1390,15 +1388,20 @@ mod drive_tests {
         };
         let light = run(12.0);
         let heavy = run(3.0);
-        assert!(heavy < light, "heavy {heavy} should turn in slower than light {light}");
+        assert!(
+            heavy < light,
+            "heavy {heavy} should turn in slower than light {light}"
+        );
         assert!(heavy > 0.0, "the truck should still turn");
     }
 
     #[test]
     fn mass_picks_the_yaw_response() {
         // A light runabout snaps around; a hauler takes a moment.
-        assert!(crate::vehicles::yaw_response_for_mass(1000.0)
-            > crate::vehicles::yaw_response_for_mass(9000.0));
+        assert!(
+            crate::vehicles::yaw_response_for_mass(1000.0)
+                > crate::vehicles::yaw_response_for_mass(9000.0)
+        );
         // Garbage mass falls back to a mid-weight default.
         assert!(crate::vehicles::yaw_response_for_mass(f64::NAN) > 0.0);
         assert!(crate::vehicles::yaw_response_for_mass(-5.0) > 0.0);

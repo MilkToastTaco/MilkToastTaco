@@ -593,13 +593,18 @@ fn world_save_folder(settings: &crate::world_terrain::WorldTerrainSettings) -> S
     let path = if settings.world_dir.is_absolute() {
         settings.world_dir.clone()
     } else {
-        std::env::current_dir().unwrap_or_default().join(&settings.world_dir)
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(&settings.world_dir)
     };
     let mut hash = 0xcbf29ce484222325_u64;
     for byte in path.to_string_lossy().as_bytes() {
         hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
     }
-    format!("world_{hash:016x}_{}_{}", settings.center.x, settings.center.z)
+    format!(
+        "world_{hash:016x}_{}_{}",
+        settings.center.x, settings.center.z
+    )
 }
 
 fn save_time(world: &World) -> Result<Value, String> {

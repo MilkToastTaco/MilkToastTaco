@@ -151,7 +151,10 @@ pub struct LookAngles {
 
 impl Default for LookAngles {
     fn default() -> Self {
-        Self { yaw: 0.0, pitch: 0.0 }
+        Self {
+            yaw: 0.0,
+            pitch: 0.0,
+        }
     }
 }
 
@@ -402,19 +405,14 @@ impl Plugin for PlayerPlugin {
             .init_resource::<PlacedToolAdjustment>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
-            .add_systems(
-                Update,
-                (
-                    look_player,
-                    move_player,
-                    follow_camera,
-                )
-                    .chain(),
-            )
+            .add_systems(Update, (look_player, move_player, follow_camera).chain())
             .add_systems(Update, update_world_camera_clip);
         app.add_systems(
             EguiPrimaryContextPass,
-            ((update_camera_keyboard, toggle_camera_mode).chain(), lock_cursor),
+            (
+                (update_camera_keyboard, toggle_camera_mode).chain(),
+                lock_cursor,
+            ),
         );
     }
 }
@@ -429,7 +427,9 @@ fn spawn_player(
     world_settings: Option<Res<WorldTerrainSettings>>,
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
 ) {
-    let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
+    let world_mode = world_settings
+        .as_ref()
+        .is_some_and(|settings| settings.enabled);
     let ground = if world_mode {
         world_chunks
             .as_ref()
@@ -444,7 +444,11 @@ fn spawn_player(
         &format!(
             "Spawned walker at (0.0, {:.2}, 6.0){}",
             y,
-            if world_mode { " in world-chunk mode" } else { "" }
+            if world_mode {
+                " in world-chunk mode"
+            } else {
+                ""
+            }
         ),
     );
     commands.spawn((
@@ -485,7 +489,11 @@ fn update_world_camera_clip(
     if !settings.enabled {
         return;
     }
-    let radius = if settings.radius_override { settings.radius } else { configuration.render_distance };
+    let radius = if settings.radius_override {
+        settings.radius
+    } else {
+        configuration.render_distance
+    };
     let far = (radius as f32 + 2.0) * 1_500.0;
     for mut projection in &mut cameras {
         if matches!(&*projection, Projection::Perspective(perspective) if perspective.far != far) {
@@ -593,10 +601,7 @@ fn toggle_camera_mode(
         CameraMode::First => CameraMode::Third,
         CameraMode::Third => CameraMode::First,
     };
-    crate::logging::note(
-        "player",
-        &format!("Camera mode changed to {:?}", *mode),
-    );
+    crate::logging::note("player", &format!("Camera mode changed to {:?}", *mode));
 }
 
 // Click captures the mouse for looking (hidden + locked); opening the
@@ -730,9 +735,9 @@ fn look_player(
                 if speed > 0.5 {
                     let heading = transform.rotation.to_euler(EulerRot::YXZ).0;
                     let difference = (heading - vehicle_camera.yaw + PI).rem_euclid(TAU) - PI;
-                    vehicle_camera.yaw =
-                        (vehicle_camera.yaw + difference * damp_factor(0.8, time.delta_secs()))
-                            .rem_euclid(TAU);
+                    vehicle_camera.yaw = (vehicle_camera.yaw
+                        + difference * damp_factor(0.8, time.delta_secs()))
+                    .rem_euclid(TAU);
                 }
             }
         }
@@ -808,7 +813,12 @@ fn move_player(
     spatial: SpatialQuery,
     terrain_colliders: Query<Entity, TerrainColliderFilter>,
     mut players: Query<
-        (Entity, &mut Transform, &mut PlayerHeading, &mut PlayerVelocity),
+        (
+            Entity,
+            &mut Transform,
+            &mut PlayerHeading,
+            &mut PlayerVelocity,
+        ),
         With<Player>,
     >,
 ) {
@@ -821,7 +831,9 @@ fn move_player(
     {
         return;
     }
-    let world_mode = world_settings.as_ref().is_some_and(|settings| settings.enabled);
+    let world_mode = world_settings
+        .as_ref()
+        .is_some_and(|settings| settings.enabled);
     let half_extent = if world_mode {
         Vec2::splat(f32::MAX)
     } else {
@@ -847,8 +859,11 @@ fn move_player(
 
     for (entity, mut transform, mut heading, mut velocity) in players.iter_mut() {
         if world_mode
-            && world_chunks.as_ref()
-                .and_then(|chunks| chunks.sample_render_height(transform.translation.x, transform.translation.z))
+            && world_chunks
+                .as_ref()
+                .and_then(|chunks| {
+                    chunks.sample_render_height(transform.translation.x, transform.translation.z)
+                })
                 .is_none()
         {
             continue;
@@ -914,7 +929,8 @@ fn move_player(
 
         // Vertical: fall / land (feet never sink — that sampling IS the
         // terrain collision, and rising land steps you up for free).
-        let ground_now = ground_height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
+        let ground_now =
+            ground_height(transform.translation.x, transform.translation.z) + STAND_OFFSET;
         let (new_y, new_vy, _) =
             integrate_vertical(transform.translation.y, velocity.0.y, ground_now, dt);
         let start = transform.translation;
@@ -1042,18 +1058,28 @@ mod tests {
     #[test]
     fn world_camera_far_plane_tracks_render_distance() {
         let mut app = App::new();
-        app.insert_resource(WorldTerrainSettings { enabled: true, ..default() })
-            .insert_resource(crate::configuration::GameConfiguration::default())
-            .add_systems(Update, update_world_camera_clip);
-        let camera = app.world_mut().spawn((FollowCamera, Projection::default())).id();
+        app.insert_resource(WorldTerrainSettings {
+            enabled: true,
+            ..default()
+        })
+        .insert_resource(crate::configuration::GameConfiguration::default())
+        .add_systems(Update, update_world_camera_clip);
+        let camera = app
+            .world_mut()
+            .spawn((FollowCamera, Projection::default()))
+            .id();
         app.update();
-        let Projection::Perspective(projection) = app.world().get::<Projection>(camera).unwrap() else {
+        let Projection::Perspective(projection) = app.world().get::<Projection>(camera).unwrap()
+        else {
             panic!("expected perspective camera");
         };
         assert_eq!(projection.far, 4_500.0);
-        app.world_mut().resource_mut::<crate::configuration::GameConfiguration>().render_distance = 4;
+        app.world_mut()
+            .resource_mut::<crate::configuration::GameConfiguration>()
+            .render_distance = 4;
         app.update();
-        let Projection::Perspective(projection) = app.world().get::<Projection>(camera).unwrap() else {
+        let Projection::Perspective(projection) = app.world().get::<Projection>(camera).unwrap()
+        else {
             panic!("expected perspective camera");
         };
         assert_eq!(projection.far, 9_000.0);
@@ -1071,7 +1097,9 @@ mod tests {
     fn camera_input_app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(0.1)))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+                0.1,
+            )))
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<EditorState>()
             .init_resource::<Driving>()
@@ -1089,7 +1117,10 @@ mod tests {
             .add_systems(Update, (toggle_camera_mode, look_player).chain());
         app.world_mut().spawn((
             PrimaryWindow,
-            CursorOptions { grab_mode: CursorGrabMode::Locked, ..default() },
+            CursorOptions {
+                grab_mode: CursorGrabMode::Locked,
+                ..default()
+            },
         ));
         app
     }
@@ -1099,13 +1130,18 @@ mod tests {
         keys.reset_all();
         keys.press(key);
         app.update();
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
     }
 
     #[test]
     fn player_save_round_trip_restores_position_motion_and_camera() {
         let mut world = World::new();
-        world.insert_resource(LookAngles { yaw: 1.2, pitch: 0.3 });
+        world.insert_resource(LookAngles {
+            yaw: 1.2,
+            pitch: 0.3,
+        });
         world.insert_resource(CameraMode::Third);
         let player = world
             .spawn((
@@ -1162,11 +1198,14 @@ mod tests {
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
         app.world_mut().resource_mut::<JobBoardMenu>().open = false;
 
-        let vehicle = app.world_mut().spawn((
-            Vehicle,
-            Transform::from_rotation(Quat::from_rotation_y(1.0)),
-            LinearVelocity::default(),
-        )).id();
+        let vehicle = app
+            .world_mut()
+            .spawn((
+                Vehicle,
+                Transform::from_rotation(Quat::from_rotation_y(1.0)),
+                LinearVelocity::default(),
+            ))
+            .id();
         app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
         press_camera_key(&mut app, KeyCode::KeyC);
         let camera = app.world().resource::<VehicleCamera>();
@@ -1174,7 +1213,10 @@ mod tests {
         assert!((camera.yaw - 1.0).abs() < 1e-5);
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
         press_camera_key(&mut app, KeyCode::KeyC);
-        assert_eq!(app.world().resource::<VehicleCamera>().mode, VehicleCameraMode::Fixed);
+        assert_eq!(
+            app.world().resource::<VehicleCamera>().mode,
+            VehicleCameraMode::Fixed
+        );
         app.world_mut().resource_mut::<Driving>().vehicle = None;
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
     }
@@ -1200,14 +1242,15 @@ mod tests {
     #[test]
     fn free_vehicle_look_holds_when_stopped_and_preserves_walking_look() {
         let mut app = camera_input_app();
-        let vehicle = app.world_mut().spawn((
-            Vehicle,
-            Transform::default(),
-            LinearVelocity::default(),
-        )).id();
+        let vehicle = app
+            .world_mut()
+            .spawn((Vehicle, Transform::default(), LinearVelocity::default()))
+            .id();
         app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
         press_camera_key(&mut app, KeyCode::KeyC);
-        app.world_mut().write_message(MouseMotion { delta: Vec2::new(-200.0, 100.0) });
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(-200.0, 100.0),
+        });
         app.update();
         let camera = app.world().resource::<VehicleCamera>();
         assert!((camera.yaw - 0.5).abs() < 1e-5);
@@ -1218,18 +1261,28 @@ mod tests {
         }
         assert!((app.world().resource::<VehicleCamera>().yaw - 0.5).abs() < 1e-5);
 
-        let cursor = app.world_mut().query_filtered::<&mut CursorOptions, With<PrimaryWindow>>()
-            .single_mut(app.world_mut()).unwrap();
+        let cursor = app
+            .world_mut()
+            .query_filtered::<&mut CursorOptions, With<PrimaryWindow>>()
+            .single_mut(app.world_mut())
+            .unwrap();
         cursor.into_inner().grab_mode = CursorGrabMode::None;
-        app.world_mut().write_message(MouseMotion { delta: Vec2::new(100.0, 0.0) });
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(100.0, 0.0),
+        });
         app.update();
         assert!((app.world().resource::<VehicleCamera>().yaw - 0.5).abs() < 1e-5);
 
-        let cursor = app.world_mut().query_filtered::<&mut CursorOptions, With<PrimaryWindow>>()
-            .single_mut(app.world_mut()).unwrap();
+        let cursor = app
+            .world_mut()
+            .query_filtered::<&mut CursorOptions, With<PrimaryWindow>>()
+            .single_mut(app.world_mut())
+            .unwrap();
         cursor.into_inner().grab_mode = CursorGrabMode::Locked;
         app.world_mut().resource_mut::<EditorState>().open = true;
-        app.world_mut().write_message(MouseMotion { delta: Vec2::new(100.0, 0.0) });
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(100.0, 0.0),
+        });
         app.update();
         assert!((app.world().resource::<VehicleCamera>().yaw - 0.5).abs() < 1e-5);
     }
@@ -1238,15 +1291,20 @@ mod tests {
     fn free_vehicle_look_recentres_for_both_directions_across_yaw_wrap() {
         for speed in [-5.0, 5.0] {
             let mut app = camera_input_app();
-            let vehicle = app.world_mut().spawn((
-                Vehicle,
-                Transform::from_rotation(Quat::from_rotation_y(0.1)),
-                LinearVelocity(Vec3::new(0.0, 0.0, speed)),
-            )).id();
+            let vehicle = app
+                .world_mut()
+                .spawn((
+                    Vehicle,
+                    Transform::from_rotation(Quat::from_rotation_y(0.1)),
+                    LinearVelocity(Vec3::new(0.0, 0.0, speed)),
+                ))
+                .id();
             app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
             press_camera_key(&mut app, KeyCode::KeyC);
             app.world_mut().resource_mut::<VehicleCamera>().yaw = TAU - 0.1;
-            app.world_mut().write_message(MouseMotion { delta: Vec2::new(-40.0, 0.0) });
+            app.world_mut().write_message(MouseMotion {
+                delta: Vec2::new(-40.0, 0.0),
+            });
             app.update();
             assert!(app.world().resource::<VehicleCamera>().yaw.abs() < 1e-5);
             app.world_mut().resource_mut::<VehicleCamera>().yaw = TAU - 0.1;
@@ -1293,13 +1351,18 @@ mod tests {
             bevy::transform::TransformPlugin,
             PhysicsPlugins::default(),
         ))
-            .init_asset::<Mesh>()
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
-        let player = app.world_mut().spawn((
-            RigidBody::Kinematic,
-            Collider::capsule(BODY_RADIUS, BODY_LENGTH),
-            Transform::from_xyz(0.0, 0.9, 0.0),
-        )).id();
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let player = app
+            .world_mut()
+            .spawn((
+                RigidBody::Kinematic,
+                Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+                Transform::from_xyz(0.0, 0.9, 0.0),
+            ))
+            .id();
         app.world_mut().spawn((
             RigidBody::Static,
             Collider::cuboid(0.2, 4.0, 20.0),
@@ -1324,7 +1387,11 @@ mod tests {
             app.update();
         }
         let probe = app.world().resource::<SweepProbe>();
-        assert!(probe.result.x > 1.3 && probe.result.x < 1.51, "{:?}", probe.result);
+        assert!(
+            probe.result.x > 1.3 && probe.result.x < 1.51,
+            "{:?}",
+            probe.result
+        );
         assert!(probe.result.z > 2.8, "{:?}", probe.result);
         {
             let mut probe = app.world_mut().resource_mut::<SweepProbe>();
@@ -1345,7 +1412,9 @@ mod tests {
             PhysicsPlugins::default(),
         ))
         .init_asset::<Mesh>()
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )))
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<EditorState>()
         .init_resource::<InventoryMenu>()
@@ -1365,21 +1434,28 @@ mod tests {
             }),
         })
         .add_systems(Update, move_player);
-        app.world_mut().spawn(Terrain { config: Default::default() });
+        app.world_mut().spawn(Terrain {
+            config: Default::default(),
+        });
         app.world_mut().spawn((
             RigidBody::Static,
             Collider::cuboid(0.2, 4.0, 20.0),
             Transform::from_xyz(2.0, 1.0, 0.0),
         ));
-        let player = app.world_mut().spawn((
-            Player,
-            PlayerHeading(0.0),
-            PlayerVelocity::default(),
-            RigidBody::Kinematic,
-            Collider::capsule(BODY_RADIUS, BODY_LENGTH),
-            Transform::from_xyz(0.0, STAND_OFFSET, 0.0),
-        )).id();
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyD);
+        let player = app
+            .world_mut()
+            .spawn((
+                Player,
+                PlayerHeading(0.0),
+                PlayerVelocity::default(),
+                RigidBody::Kinematic,
+                Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+                Transform::from_xyz(0.0, STAND_OFFSET, 0.0),
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
         app.finish();
         app.cleanup();
         for _ in 0..120 {
@@ -1391,19 +1467,28 @@ mod tests {
         for _ in 0..10 {
             app.update();
         }
-        assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            before
+        );
         app.world_mut().resource_mut::<EditorState>().open = false;
         app.world_mut().resource_mut::<InventoryMenu>().open = true;
         for _ in 0..10 {
             app.update();
         }
-        assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            before
+        );
         app.world_mut().resource_mut::<InventoryMenu>().open = false;
         app.world_mut().resource_mut::<RadialMenu>().open = true;
         for _ in 0..10 {
             app.update();
         }
-        assert_eq!(app.world().get::<Transform>(player).unwrap().translation, before);
+        assert_eq!(
+            app.world().get::<Transform>(player).unwrap().translation,
+            before
+        );
         app.world_mut().resource_mut::<RadialMenu>().open = false;
         app.world_mut().resource_mut::<UiKeyboardBlocked>().0 = true;
         app.world_mut()
@@ -1440,20 +1525,28 @@ mod tests {
         ))
         .init_asset::<Mesh>()
         .insert_resource(Gravity(Vec3::ZERO))
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
-        let player = app.world_mut().spawn((
-            Player,
-            RigidBody::Kinematic,
-            Collider::capsule(BODY_RADIUS, BODY_LENGTH),
-            Transform::default(),
-        )).id();
-        let vehicle = app.world_mut().spawn((
-            Vehicle,
-            RigidBody::Dynamic,
-            Collider::cuboid(1.0, 1.0, 1.0),
-            LinearVelocity(Vec3::X * 5.0),
-            Transform::from_xyz(-3.0, 0.0, 0.0),
-        )).id();
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / 60.0,
+        )));
+        let player = app
+            .world_mut()
+            .spawn((
+                Player,
+                RigidBody::Kinematic,
+                Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+                Transform::default(),
+            ))
+            .id();
+        let vehicle = app
+            .world_mut()
+            .spawn((
+                Vehicle,
+                RigidBody::Dynamic,
+                Collider::cuboid(1.0, 1.0, 1.0),
+                LinearVelocity(Vec3::X * 5.0),
+                Transform::from_xyz(-3.0, 0.0, 0.0),
+            ))
+            .id();
         app.finish();
         app.cleanup();
         for _ in 0..90 {
@@ -1462,12 +1555,18 @@ mod tests {
         let stopped = app.world().get::<Transform>(vehicle).unwrap().translation.x;
         assert!(stopped < -0.75, "vehicle passed through player: {stopped}");
         app.world_mut().entity_mut(player).insert(ColliderDisabled);
-        app.world_mut().get_mut::<LinearVelocity>(vehicle).unwrap().0 = Vec3::X * 5.0;
+        app.world_mut()
+            .get_mut::<LinearVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::X * 5.0;
         for _ in 0..60 {
             app.update();
         }
         let passed = app.world().get::<Transform>(vehicle).unwrap().translation.x;
-        assert!(passed > 0.8, "vehicle did not pass disabled collider: {passed}");
+        assert!(
+            passed > 0.8,
+            "vehicle did not pass disabled collider: {passed}"
+        );
     }
 
     // Helper: fresh input state with exactly these keys held.
@@ -1499,10 +1598,7 @@ mod tests {
             Vec2::new(1.0, 0.0)
         );
         assert_eq!(wish_dir(&held(&[]), Vec2::ZERO), Vec2::ZERO);
-        let diag = wish_dir(
-            &held(&[KeyCode::KeyW, KeyCode::KeyD]),
-            Vec2::ZERO,
-        );
+        let diag = wish_dir(&held(&[KeyCode::KeyW, KeyCode::KeyD]), Vec2::ZERO);
         assert!((diag.length() - 1.0).abs() < 1e-6, "diag {:?}", diag);
         assert_eq!(
             wish_dir(&held(&[]), Vec2::new(0.0, 1.0)),

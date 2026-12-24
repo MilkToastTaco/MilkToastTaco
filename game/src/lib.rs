@@ -23,9 +23,9 @@ use bevy::prelude::*;
 
 pub mod avatar;
 pub mod bus;
-pub mod culling;
 pub mod collision;
 pub mod config;
+pub mod culling;
 pub mod day_cycle;
 pub mod delivery;
 pub mod downed;
@@ -37,8 +37,8 @@ pub mod map_data;
 pub mod map_editor;
 pub mod medical;
 pub mod overlay;
-pub mod police;
 pub mod players;
+pub mod police;
 pub mod props;
 pub mod road_network;
 pub mod roads;
@@ -47,9 +47,9 @@ pub mod status;
 pub mod surfaces;
 pub mod terrain;
 pub mod usable_items;
+pub mod vehicle_parts;
 pub mod vehicles;
 pub mod walk;
-pub mod vehicle_parts;
 pub mod wallet;
 
 // The central event bus + save codec/registry/manager live under
@@ -71,7 +71,7 @@ pub use gameplay::{
 // Re-export the pieces integrators reach for most often.
 pub use avatar::{AvatarMode, AvatarPlugin};
 pub use bus::{bus_sink_for, BusResource, EventBusPlugin};
-pub use culling::{CullingSettings, CullingPlugin};
+pub use culling::{CullingPlugin, CullingSettings};
 pub use day_cycle::{DayCyclePlugin, TimeOfDay};
 pub use drive::{DriveInput, DriveParams, DriveState, HeadlightMount, PlayerTruck};
 pub use input::{drive_input, enter_exit_pressed, walk_wish};
@@ -124,9 +124,7 @@ pub fn run() {
         .add_plugins(
             DefaultPlugins
                 .set(bevy::log::LogPlugin {
-                    custom_layer: |_| {
-                        Some(Box::new(mtt_logging::MarkdownLogLayer::new("Game")))
-                    },
+                    custom_layer: |_| Some(Box::new(mtt_logging::MarkdownLogLayer::new("Game"))),
                     ..default()
                 })
                 .set(WindowPlugin {

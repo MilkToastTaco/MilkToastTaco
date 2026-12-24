@@ -41,7 +41,7 @@ use super::vehicle::CargoRow;
 use super::vehicle::{self, Vehicle};
 use super::vehicle_controller as controller;
 use super::vehicle_damage as damage;
-use super::vehicle_defs::{FamilyRow, VehicleDef, VehicleDefs, def_families, insurance_label};
+use super::vehicle_defs::{def_families, insurance_label, FamilyRow, VehicleDef, VehicleDefs};
 use super::vehicle_engine as engine;
 use super::vehicle_engine_sim as engine_sim;
 use super::vehicle_fuel as fuel;
@@ -59,8 +59,7 @@ pub type EventSink = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 pub type CargoWeightFn = Arc<dyn Fn(&VehicleDef, &[CargoRow]) -> f64 + Send + Sync>;
 
 /// Engine sub-component blocks shown by `engine_info` (the mod-shop view).
-pub const SUB_PART_BLOCKS: &[&str] =
-    &["starter", "crankshaft", "injectors", "pistons", "radiator"];
+pub const SUB_PART_BLOCKS: &[&str] = &["starter", "crankshaft", "injectors", "pistons", "radiator"];
 
 /// Outcome of [`VehicleSystem::tick`].
 #[derive(Debug, Clone)]
@@ -209,12 +208,10 @@ impl VehicleSystem {
         let fuel_spec = fuel::fuel_spec(d);
         let cargo = &d.cargo;
         let num = |m: &super::vehicle_spec::SpecMap, k: &str| {
-            m.get(k).map(|v| {
-                match v {
-                    super::vehicle_spec::SpecValue::Int(i) => json!(*i),
-                    super::vehicle_spec::SpecValue::Float(f) => json!(*f),
-                    super::vehicle_spec::SpecValue::Text(s) => json!(s),
-                }
+            m.get(k).map(|v| match v {
+                super::vehicle_spec::SpecValue::Int(i) => json!(*i),
+                super::vehicle_spec::SpecValue::Float(f) => json!(*f),
+                super::vehicle_spec::SpecValue::Text(s) => json!(s),
             })
         };
         json!({
@@ -350,13 +347,9 @@ impl VehicleSystem {
             "fitted_sub_parts": fitted,
             "def_id": d.id,
         });
-        if let Some(iid) = instance_id.and_then(|s| {
-            if s.trim().is_empty() {
-                None
-            } else {
-                Some(s)
-            }
-        }) {
+        if let Some(iid) =
+            instance_id.and_then(|s| if s.trim().is_empty() { None } else { Some(s) })
+        {
             if let Some(veh) = self.vehicles.get(iid) {
                 let live = self.vehicle_view(veh);
                 report["live"] = json!({
@@ -471,7 +464,10 @@ impl VehicleSystem {
 
     /// Full view dicts for all live vehicles.
     pub fn list(&self) -> Vec<serde_json::Value> {
-        self.vehicles.values().map(|v| self.vehicle_view(v)).collect()
+        self.vehicles
+            .values()
+            .map(|v| self.vehicle_view(v))
+            .collect()
     }
 
     /// Enrich a Vehicle with computed fields (condition, fuel %, gear...).
@@ -487,9 +483,7 @@ impl VehicleSystem {
         let gear = transmission::estimate_gear(veh.speed_ms, d, phys.top_speed_ms);
         let espec = engine::engine_spec(d);
         let rpm = if veh.engine_on {
-            espec.idle_rpm
-                + (espec.redline_rpm - espec.idle_rpm)
-                    * veh.throttle.max(0.0).min(1.0)
+            espec.idle_rpm + (espec.redline_rpm - espec.idle_rpm) * veh.throttle.max(0.0).min(1.0)
         } else {
             0.0
         };
@@ -505,17 +499,16 @@ impl VehicleSystem {
         let extra_kg = (self.cargo_weight_kg)(d, &veh.cargo).max(0.0);
         let mut v = veh.to_json();
         // `Map::insert` takes owned keys; this keeps the view code readable.
-        fn put(obj: &mut serde_json::Map<String, serde_json::Value>, k: &str, val: serde_json::Value) {
+        fn put(
+            obj: &mut serde_json::Map<String, serde_json::Value>,
+            k: &str,
+            val: serde_json::Value,
+        ) {
             obj.insert(k.to_string(), val);
         }
         if let Some(obj) = v.as_object_mut() {
             // Backfill from the def so pre-year saves still report correctly.
-            if obj
-                .get("year")
-                .map(|y| y.is_null())
-                .unwrap_or(true)
-                && d.year.is_some()
-            {
+            if obj.get("year").map(|y| y.is_null()).unwrap_or(true) && d.year.is_some() {
                 put(obj, "year", json!(d.year));
             }
             if obj
@@ -527,15 +520,18 @@ impl VehicleSystem {
             {
                 put(obj, "family", json!(d.family));
             }
-            put(obj, 
+            put(
+                obj,
                 "power_kw",
                 json!((turbo::effective_power_kw(d) * 10.0).round() / 10.0),
             );
-            put(obj, 
+            put(
+                obj,
                 "torque_nm",
                 json!((turbo::effective_torque_nm(d) * 10.0).round() / 10.0),
             );
-            put(obj, 
+            put(
+                obj,
                 "power_boost_pct",
                 json!(turbo::turbo_spec(d).power_boost_pct),
             );
@@ -543,37 +539,44 @@ impl VehicleSystem {
             put(obj, "idle_rpm", json!(espec.idle_rpm));
             put(obj, "redline_rpm", json!(espec.redline_rpm));
             put(obj, "engine_source", json!(espec.engine_source));
-            put(obj, 
+            put(
+                obj,
                 "bsfc_gpkwh",
                 json!((espec.bsfc_gpkwh * 10.0).round() / 10.0),
             );
-            put(obj, 
+            put(
+                obj,
                 "coolant_temp_c",
                 json!((veh.coolant_temp_c * 10.0).round() / 10.0),
             );
             put(obj, "coolant_state", json!(coolant_state));
             put(obj, "cargo", json!(veh.cargo));
             put(obj, "cargo_kg", json!(extra_kg));
-            put(obj, 
+            put(
+                obj,
                 "total_mass_kg",
                 json!(((phys.mass_kg + extra_kg) * 10.0).round() / 10.0),
             );
-            put(obj, 
+            put(
+                obj,
                 "condition",
                 json!((damage::overall_condition(&veh.damage, d) * 100.0).round() / 100.0),
             );
-            put(obj,
+            put(
+                obj,
                 "fuel_pct",
                 json!((fuel::fuel_pct(veh.fuel_l, spec_fuel.capacity) * 100.0).round() / 100.0),
             );
             put(obj, "fuel_capacity", json!(spec_fuel.capacity));
             put(obj, "fuel_unit", json!(spec_fuel.unit));
-            put(obj, 
+            put(
+                obj,
                 "speed_kmh",
                 json!((veh.speed_ms * 3.6 * 100.0).round() / 100.0),
             );
             put(obj, "gear", json!(gear));
-            put(obj, 
+            put(
+                obj,
                 "destroyed",
                 json!(damage::is_destroyed(&veh.damage, d)),
             );
@@ -583,7 +586,11 @@ impl VehicleSystem {
             put(obj, "version", json!(d.economy.version));
             put(obj, "depreciation", json!(d.economy.depreciation));
             put(obj, "insurance_type", json!(d.insurance.ins_type));
-            put(obj, "insurance_label", json!(insurance_label(d.insurance.ins_type)));
+            put(
+                obj,
+                "insurance_label",
+                json!(insurance_label(d.insurance.ins_type)),
+            );
             put(obj, "insured_value", json!(d.insurance.insured_value));
             put(obj, "roadworthy", json!(d.compliance.roadworthy));
         }
@@ -734,7 +741,10 @@ impl VehicleSystem {
             }),
         );
         if destroyed {
-            self.shout("vehicle.destroyed", json!({"instance_id": iid, "def_id": def_id}));
+            self.shout(
+                "vehicle.destroyed",
+                json!({"instance_id": iid, "def_id": def_id}),
+            );
         }
         Ok(self.vehicle_view(self.vehicles.get(instance_id).expect("checked")))
     }
@@ -765,7 +775,12 @@ impl VehicleSystem {
                 }
             }
         }
-        let iid = self.vehicles.get(instance_id).expect("checked").instance_id.clone();
+        let iid = self
+            .vehicles
+            .get(instance_id)
+            .expect("checked")
+            .instance_id
+            .clone();
         self.shout(
             "vehicle.repaired",
             json!({"instance_id": iid, "part": repaired}),
@@ -940,15 +955,10 @@ impl VehicleSystem {
                     }
                 }
             }
-            veh.heading_deg = controller::heading_after_steer(
-                veh.heading_deg,
-                veh.steering,
-                veh.speed_ms,
-                dt_f,
-            );
+            veh.heading_deg =
+                controller::heading_after_steer(veh.heading_deg, veh.steering, veh.speed_ms, dt_f);
             if running {
-                let rate =
-                    engine::fuel_rate_l_per_h(&def, veh.throttle, true, penalty);
+                let rate = engine::fuel_rate_l_per_h(&def, veh.throttle, true, penalty);
                 veh.fuel_l = fuel::consume(veh.fuel_l, rate, dt_f);
                 if fuel::is_starved(veh.fuel_l) {
                     veh.engine_on = false;
@@ -974,8 +984,7 @@ impl VehicleSystem {
             let thermal_kw =
                 burn_rate / 3600.0 * fuel_props.rho_kg_l * fuel_props.lhv_j_kg / 1000.0;
             let brake_kw = rated_kw * if running { veh.throttle } else { 0.0 };
-            let heat_kw =
-                engine_sim::COOLANT_SHARE * (thermal_kw - brake_kw).max(0.0);
+            let heat_kw = engine_sim::COOLANT_SHARE * (thermal_kw - brake_kw).max(0.0);
             let prev_temp = veh.coolant_temp_c;
             let engine_damage = veh.damage.get("engine").copied().unwrap_or(0.0);
             veh.coolant_temp_c =
@@ -1030,9 +1039,7 @@ impl VehicleSystem {
         let obj = match state.as_object() {
             Some(o) => o,
             None => {
-                self.warn(format!(
-                    "vehicle_sim load: expected object, got {state}"
-                ));
+                self.warn(format!("vehicle_sim load: expected object, got {state}"));
                 return;
             }
         };
@@ -1074,10 +1081,7 @@ impl VehicleSystem {
                 ));
             }
             if let Some(d) = self.defs.get(&veh.def_id) {
-                veh.fuel_l = veh
-                    .fuel_l
-                    .max(0.0)
-                    .min(fuel::fuel_spec(d).capacity);
+                veh.fuel_l = veh.fuel_l.max(0.0).min(fuel::fuel_spec(d).capacity);
             }
             self.vehicles.insert(veh.instance_id.clone(), veh);
         }
@@ -1126,7 +1130,12 @@ pub fn discover_data_dir(kind: &str) -> Option<PathBuf> {
             }
         }
     }
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("data").join(kind));
+    candidates.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("data")
+            .join(kind),
+    );
     candidates.into_iter().find(|p| p.is_dir())
 }
 
@@ -1146,7 +1155,11 @@ mod tests {
             "expected real data defs, got {}",
             sys.def_count()
         );
-        assert!(sys.part_count() > 10, "expected parts, got {}", sys.part_count());
+        assert!(
+            sys.part_count() > 10,
+            "expected parts, got {}",
+            sys.part_count()
+        );
         let ids: Vec<String> = sys
             .list_defs(None, None)
             .iter()
@@ -1202,16 +1215,8 @@ mod tests {
             ("1983_toyota_hilux_spacecab", 40.0, 120.0),
             ("2004_toyota_landcruiser_singlecab", 60.0, 160.0),
             ("2004_toyota_landcruiser_troopcarrier", 60.0, 160.0),
-            (
-                "2004_toyota_landcruiser_troopcarrier_offroad",
-                60.0,
-                160.0,
-            ),
-            (
-                "2004_toyota_landcruiser_troopcarrier_extreme",
-                80.0,
-                220.0,
-            ),
+            ("2004_toyota_landcruiser_troopcarrier_offroad", 60.0, 160.0),
+            ("2004_toyota_landcruiser_troopcarrier_extreme", 80.0, 220.0),
             ("1993_suzuki_carry", 15.0, 60.0),
             ("2025_gmc_sierra_denali_3500_hd", 250.0, 450.0),
             ("2018_mack_anthem", 250.0, 450.0),
@@ -1243,9 +1248,6 @@ mod tests {
         // Opted out of the inherited turbo.
         assert_eq!(d2020.part_key("turbo"), None);
         // Own engine.
-        assert_eq!(
-            d2020.part_key("engine").as_deref(),
-            Some("volvo/d17a")
-        );
+        assert_eq!(d2020.part_key("engine").as_deref(), Some("volvo/d17a"));
     }
 }

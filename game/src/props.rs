@@ -234,10 +234,8 @@ fn parse_prop_element(el: roxmltree::Node) -> Option<PropDef> {
         .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
         .unwrap_or_else(|| collision.is_solid_shape());
     // `blocks` defaults to everybody when solid, nobody when decor.
-    let (blocks_vehicle, blocks_walk) = parse_blocks(
-        el.attribute("blocks"),
-        solid && collision.is_solid_shape(),
-    );
+    let (blocks_vehicle, blocks_walk) =
+        parse_blocks(el.attribute("blocks"), solid && collision.is_solid_shape());
     let occluder_radius = el
         .attribute("occluder_radius")
         .and_then(|v| v.parse::<f32>().ok())
@@ -271,7 +269,10 @@ fn parse_blocks(raw: Option<&str>, default_all: bool) -> (bool, bool) {
     };
     let mut vehicle = false;
     let mut walk = false;
-    for word in raw.split([',', ' ', '|', '+']).map(|w| w.trim().to_lowercase()) {
+    for word in raw
+        .split([',', ' ', '|', '+'])
+        .map(|w| w.trim().to_lowercase())
+    {
         match word.as_str() {
             "" | "none" => {}
             "all" | "both" | "everyone" => {
@@ -385,7 +386,10 @@ pub fn load_props_catalog() -> PropCatalog {
             }
         },
         Err(e) => {
-            bevy::log::warn!("props: cannot read {}: {e}, using built-ins", path.display());
+            bevy::log::warn!(
+                "props: cannot read {}: {e}, using built-ins",
+                path.display()
+            );
             fallback_catalog()
         }
     }
@@ -606,8 +610,7 @@ mod props_tests {
     fn textures_with(kinds: &[&str]) -> PropTextures {
         let mut t = PropTextures::default();
         for k in kinds {
-            t.handles
-                .insert(k.to_string(), Handle::<Image>::default());
+            t.handles.insert(k.to_string(), Handle::<Image>::default());
         }
         t
     }
@@ -776,13 +779,7 @@ mod props_tests {
             },
         ];
         app.add_systems(Startup, move |mut commands: Commands| {
-            let n = stamp_props(
-                &mut commands,
-                &catalog,
-                &textures,
-                &props,
-                PropLayer::Base,
-            );
+            let n = stamp_props(&mut commands, &catalog, &textures, &props, PropLayer::Base);
             assert_eq!(n, 1);
         });
         app.update();
@@ -807,7 +804,13 @@ mod props_tests {
             rotation: 1.0,
         }];
         app.add_systems(Startup, move |mut commands: Commands| {
-            stamp_props(&mut commands, &catalog, &textures, &props, PropLayer::Preview);
+            stamp_props(
+                &mut commands,
+                &catalog,
+                &textures,
+                &props,
+                PropLayer::Preview,
+            );
         });
         app.update();
         let mut query = app
@@ -833,8 +836,14 @@ mod props_tests {
     #[test]
     fn active_prop_id_prefers_catalog_hits() {
         let catalog = sample_catalog();
-        assert_eq!(active_prop_id(&catalog, "traffic_cone_small1"), "traffic_cone_small1");
-        assert_eq!(active_prop_id(&catalog, "mega_tree_9000"), DEFAULT_PROP_KIND);
+        assert_eq!(
+            active_prop_id(&catalog, "traffic_cone_small1"),
+            "traffic_cone_small1"
+        );
+        assert_eq!(
+            active_prop_id(&catalog, "mega_tree_9000"),
+            DEFAULT_PROP_KIND
+        );
         assert_eq!(active_prop_id(&catalog, ""), DEFAULT_PROP_KIND);
     }
 }

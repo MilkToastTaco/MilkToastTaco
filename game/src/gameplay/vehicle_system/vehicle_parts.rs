@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::vehicle_spec::{SpecMap, get_opt_s, parse_spec_element};
+use super::vehicle_spec::{get_opt_s, parse_spec_element, SpecMap};
 
 /// Part kinds the vehicle loader resolves on matching `<vehicle>` blocks.
 pub const PART_TYPES: &[&str] = &[
@@ -90,7 +90,10 @@ pub struct PartSummary {
 }
 
 fn parse_bool(raw: &str) -> bool {
-    matches!(raw.trim().to_lowercase().as_str(), "true" | "1" | "yes" | "y")
+    matches!(
+        raw.trim().to_lowercase().as_str(),
+        "true" | "1" | "yes" | "y"
+    )
 }
 
 fn parse_fits(el: roxmltree::Node) -> HashMap<String, Vec<String>> {
@@ -683,7 +686,5 @@ fn collect_xml_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Read a single spec attribute as f64 with fallback.
 pub fn spec_f(spec: &SpecMap, key: &str, default: f64) -> f64 {
-    spec.get(key)
-        .map(|v| v.as_f64(default))
-        .unwrap_or(default)
+    spec.get(key).map(|v| v.as_f64(default)).unwrap_or(default)
 }

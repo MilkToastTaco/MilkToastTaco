@@ -6,12 +6,14 @@ use avian3d::prelude::{Gravity, PhysicsSystems};
 use bevy::prelude::*;
 
 use crate::configuration::GameConfiguration;
-use crate::editor::{EditorState, TerrainMeshTasks, dirty_chunks};
-use crate::maps::{HeightGrid, HeightsKind, TerrainHeights, find_maps_dir};
+use crate::editor::{dirty_chunks, EditorState, TerrainMeshTasks};
+use crate::maps::{find_maps_dir, HeightGrid, HeightsKind, TerrainHeights};
 use crate::physics::TerrainColliderTasks;
 use crate::terrain::{TerrainChunk, TerrainConfig};
-use crate::tire_tracks::{SurfaceCache, TrackState, road_covers, road_overlaps_disc, terrain_softness};
-use crate::vehicle::{Vehicle, VehicleConfig, VehicleState, drive_vehicles};
+use crate::tire_tracks::{
+    road_covers, road_overlaps_disc, terrain_softness, SurfaceCache, TrackState,
+};
+use crate::vehicle::{drive_vehicles, Vehicle, VehicleConfig, VehicleState};
 use crate::world_terrain::WorldTerrainSettings;
 
 const QUEUE_CELL: f32 = 0.20;
@@ -278,7 +280,10 @@ fn apply_pending_deformation(
         return;
     }
     let HeightsKind::Grid(grid) = &mut heights.kind else {
-        crate::logging::error("terrain_deformation", "Cannot deform terrain without a height grid");
+        crate::logging::error(
+            "terrain_deformation",
+            "Cannot deform terrain without a height grid",
+        );
         deformation.clear_pending();
         return;
     };
@@ -300,7 +305,11 @@ fn apply_pending_deformation(
                 depth,
                 config.max_depth,
             ) {
-                dirty.extend(dirty_chunks(&terrain_config, dab.point.xz(), radius + grid.cell));
+                dirty.extend(dirty_chunks(
+                    &terrain_config,
+                    dab.point.xz(),
+                    radius + grid.cell,
+                ));
             }
         }
     }
@@ -368,7 +377,11 @@ impl DeformationState {
         self.deltas.clone()
     }
 
-    pub(crate) fn restore_deltas(&mut self, touched: &HashSet<usize>, values: &HashMap<usize, f32>) {
+    pub(crate) fn restore_deltas(
+        &mut self,
+        touched: &HashSet<usize>,
+        values: &HashMap<usize, f32>,
+    ) {
         for index in touched {
             if let Some(&delta) = values.get(index) {
                 self.deltas.insert(*index, delta);
@@ -506,14 +519,7 @@ mod tests {
     fn terrain_regeneration_discards_session_overlay() {
         let mut grid = flat_terrain();
         let mut state = DeformationState::default();
-        apply_dab(
-            &mut grid,
-            &mut state.deltas,
-            Vec2::ZERO,
-            0.6,
-            0.2,
-            0.4,
-        );
+        apply_dab(&mut grid, &mut state.deltas, Vec2::ZERO, 0.6, 0.2, 0.4);
         state.pending.insert(IVec3::ZERO, PendingDab::default());
         state.reset(42);
         assert!(state.deltas.is_empty() && state.pending.is_empty());

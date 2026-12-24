@@ -45,9 +45,7 @@ fn xml_escape(s: &str) -> String {
 /// rows first), three decimals, one row per line. Round-trips through
 /// [`parse_objects_xml`].
 pub fn serialize_objects(objects: &[MapObject]) -> String {
-    let mut out = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<objects>\n",
-    );
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<objects>\n");
     for obj in objects {
         out.push_str(&format!(
             "    <object id=\"{}\" kind=\"{}\" x=\"{:.3}\" y=\"{:.3}\" z=\"{:.3}\" yaw=\"{:.3}\" scale=\"{:.3}\" />\n",
@@ -66,7 +64,11 @@ pub fn serialize_objects(objects: &[MapObject]) -> String {
 
 // Parse one f32 attribute, warning-flavoured: `None` when missing/bad.
 fn num(node: &roxmltree::Node, key: &str) -> Option<f32> {
-    node.attribute(key)?.trim().parse::<f32>().ok().filter(|v| v.is_finite())
+    node.attribute(key)?
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite())
 }
 
 /// Parse an objects XML document. Returns the good rows plus one warning
@@ -188,8 +190,24 @@ mod tests {
     #[test]
     fn serialize_roundtrips() {
         let objects = vec![
-            MapObject { id: "a&b".to_string(), kind: "rock".to_string(), x: 1.5, y: Some(2.25), z: -3.0, yaw: 0.5, scale: 1.5 },
-            MapObject { id: "floater".to_string(), kind: "tree".to_string(), x: 0.0, y: None, z: 0.0, yaw: 0.0, scale: 1.0 },
+            MapObject {
+                id: "a&b".to_string(),
+                kind: "rock".to_string(),
+                x: 1.5,
+                y: Some(2.25),
+                z: -3.0,
+                yaw: 0.5,
+                scale: 1.5,
+            },
+            MapObject {
+                id: "floater".to_string(),
+                kind: "tree".to_string(),
+                x: 0.0,
+                y: None,
+                z: 0.0,
+                yaw: 0.0,
+                scale: 1.0,
+            },
         ];
         let (back, warnings) = parse_objects_xml(&serialize_objects(&objects));
         assert!(warnings.is_empty());

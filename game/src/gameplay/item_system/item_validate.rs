@@ -75,7 +75,10 @@ pub fn validate_usable_items_str(xml: &str) -> Vec<UsableIssue> {
             issues.push(UsableIssue::new(
                 "<file>",
                 "unexpected_tag",
-                format!("unexpected <{}> (expected <usable_item>)", node.tag_name().name()),
+                format!(
+                    "unexpected <{}> (expected <usable_item>)",
+                    node.tag_name().name()
+                ),
             ));
             continue;
         }
@@ -115,10 +118,18 @@ fn validate_usable_node(
         id_raw.clone()
     };
     if name.is_empty() {
-        issues.push(UsableIssue::new(&label, "missing_name", "missing <name> (hotbar shows item_N)".to_string()));
+        issues.push(UsableIssue::new(
+            &label,
+            "missing_name",
+            "missing <name> (hotbar shows item_N)".to_string(),
+        ));
     }
     if id_raw.is_empty() {
-        issues.push(UsableIssue::new(&label, "missing_id", "missing <item_id>".to_string()));
+        issues.push(UsableIssue::new(
+            &label,
+            "missing_id",
+            "missing <item_id>".to_string(),
+        ));
         return;
     }
     if id_raw.parse::<i32>().is_err() {
@@ -222,8 +233,14 @@ mod item_validate_tests {
                       gun_art=\"g.png\" bullet_art=\"b.png\" /></usable_item>\
              </usable_items>",
         );
-        assert!(issues.iter().any(|i| i.code == "duplicate_id"), "{issues:?}");
-        assert!(issues.iter().any(|i| i.code == "bad_ballistics"), "{issues:?}");
+        assert!(
+            issues.iter().any(|i| i.code == "duplicate_id"),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.code == "bad_ballistics"),
+            "{issues:?}"
+        );
     }
 
     #[test]
@@ -231,6 +248,9 @@ mod item_validate_tests {
         let issues = validate_usable_items_str(
             "<usable_items><usable_item><name>g</name><item_id>60</item_id><kind>gun</kind></usable_item></usable_items>",
         );
-        assert!(issues.iter().any(|i| i.code == "missing_gun_block"), "{issues:?}");
+        assert!(
+            issues.iter().any(|i| i.code == "missing_gun_block"),
+            "{issues:?}"
+        );
     }
 }

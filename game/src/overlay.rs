@@ -73,8 +73,7 @@ impl PoliceRadarState {
         };
         self.radar_range = radar_range;
         if dt > 0.0 {
-            self.sweep_angle = (self.sweep_angle
-                + std::f32::consts::TAU * dt / sweep_seconds)
+            self.sweep_angle = (self.sweep_angle + std::f32::consts::TAU * dt / sweep_seconds)
                 .rem_euclid(std::f32::consts::TAU);
             self.blips.retain(|_, blip| {
                 blip.age += dt;
@@ -211,14 +210,7 @@ struct OverlayHudWorld<'w, 's> {
     delivery: Option<Res<'w, crate::delivery::DeliveryRuntime>>,
     unconscious_message: Option<Res<'w, UnconsciousMessageImage>>,
     officers: Query<'w, 's, &'static PoliceOfficer>,
-    hotbars: Query<
-        'w,
-        's,
-        (
-            &'static Player,
-            &'static crate::usable_items::PlayerHotbar,
-        ),
-    >,
+    hotbars: Query<'w, 's, (&'static Player, &'static crate::usable_items::PlayerHotbar)>,
     camera: Query<'w, 's, &'static Transform, With<Camera>>,
     time: Res<'w, Time>,
     radar: Local<'s, PoliceRadarState>,
@@ -274,19 +266,14 @@ fn overlay_ui_system(
                 .collect();
             hud_world.radar.update(
                 hud_world.time.delta_secs(),
-                hud_world
-                    .police_settings
-                    .as_ref()
-                    .map_or(
-                        crate::police::PoliceSettings::default().radar_sweep_seconds,
-                        |settings| settings.radar_sweep_seconds,
-                    ),
-                hud_world
-                    .police_settings
-                    .as_ref()
-                    .map_or(crate::police::PoliceSettings::default().radar_range, |settings| {
-                        settings.radar_range
-                    }),
+                hud_world.police_settings.as_ref().map_or(
+                    crate::police::PoliceSettings::default().radar_sweep_seconds,
+                    |settings| settings.radar_sweep_seconds,
+                ),
+                hud_world.police_settings.as_ref().map_or(
+                    crate::police::PoliceSettings::default().radar_range,
+                    |settings| settings.radar_range,
+                ),
                 camera.translation.truncate(),
                 &officers,
             );
@@ -333,12 +320,8 @@ fn overlay_ui_system(
     let keyboard_player = roster.as_ref().and_then(|roster| roster.keyboard_holder());
     let current_name = players
         .iter()
-        .find(|(player, .., vehicle)| {
-            Some(player.id) == keyboard_player && vehicle.is_some()
-        })
-        .and_then(|(_, _, _, _, _, _, vehicle, _, _)| {
-            vehicle.map(|vehicle| vehicle.id.clone())
-        })
+        .find(|(player, .., vehicle)| Some(player.id) == keyboard_player && vehicle.is_some())
+        .and_then(|(_, _, _, _, _, _, vehicle, _, _)| vehicle.map(|vehicle| vehicle.id.clone()))
         .and_then(|id| catalog.as_ref()?.get(&id))
         .map(|e| e.name.clone())
         .or_else(|| {
@@ -695,11 +678,7 @@ fn police_radar_widget(ui: &mut egui::Ui, state: &PoliceRadarState, scale: f32) 
         } else {
             egui::Color32::from_rgba_unmultiplied(75, 255, 110, alpha)
         };
-        painter.circle_filled(
-            center + offset,
-            3.0 * scale,
-            color,
-        );
+        painter.circle_filled(center + offset, 3.0 * scale, color);
     }
     painter.text(
         rect.center_top() + egui::vec2(0.0, 5.0 * scale),
@@ -732,21 +711,24 @@ fn delivery_minimap_widget(ui: &mut egui::Ui, player: Vec2, destination: Vec2, s
         egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
     );
     painter.line_segment(
-        [center + egui::vec2(-radius, 0.0), center + egui::vec2(radius, 0.0)],
+        [
+            center + egui::vec2(-radius, 0.0),
+            center + egui::vec2(radius, 0.0),
+        ],
         egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
     );
     painter.line_segment(
-        [center + egui::vec2(0.0, -radius), center + egui::vec2(0.0, radius)],
+        [
+            center + egui::vec2(0.0, -radius),
+            center + egui::vec2(0.0, radius),
+        ],
         egui::Stroke::new(0.7 * scale, egui::Color32::from_gray(65)),
     );
 
     let offset = destination - player;
     let marker_offset = delivery_marker_offset(offset, radius - 7.0 * scale);
     let marker = center + marker_offset;
-    painter.line_segment(
-        [center, marker],
-        egui::Stroke::new(1.5 * scale, color),
-    );
+    painter.line_segment([center, marker], egui::Stroke::new(1.5 * scale, color));
     painter.circle_filled(center, 3.0 * scale, egui::Color32::from_rgb(100, 220, 130));
     painter.circle_filled(marker, 4.0 * scale, color);
     painter.circle_stroke(
@@ -799,13 +781,12 @@ fn vehicle_menu_system(
         .filter(|id| ids.contains(id))
         .or_else(|| ids.first().copied());
     // The rig that player currently drives (their own, not the world's).
-    let current_id: Option<String> = target
-        .and_then(|id| {
-            players
-                .iter()
-                .find(|(player, _)| player.id == id)
-                .and_then(|(_, vehicle)| vehicle.map(|vehicle| vehicle.id.clone()))
-        });
+    let current_id: Option<String> = target.and_then(|id| {
+        players
+            .iter()
+            .find(|(player, _)| player.id == id)
+            .and_then(|(_, vehicle)| vehicle.map(|vehicle| vehicle.id.clone()))
+    });
     let mut close = false;
     let mut want: Option<String> = None;
     egui::Window::new(format!("Vehicles ({catalog_len}) — V to close"))
@@ -1080,10 +1061,17 @@ mod overlay_tests {
     fn fps_label_keeps_a_constant_width() {
         // The action tray resizes with its content, so a readout that
         // changed width (99 -> 100) made the whole bar jitter.
-        let widths: Vec<usize> = [None, Some(9.0), Some(59.0), Some(99.0), Some(100.0), Some(999.0)]
-            .iter()
-            .map(|fps| fps_label(*fps).chars().count())
-            .collect();
+        let widths: Vec<usize> = [
+            None,
+            Some(9.0),
+            Some(59.0),
+            Some(99.0),
+            Some(100.0),
+            Some(999.0),
+        ]
+        .iter()
+        .map(|fps| fps_label(*fps).chars().count())
+        .collect();
         assert!(
             widths.windows(2).all(|pair| pair[0] == pair[1]),
             "FPS label width changed: {widths:?}"
@@ -1212,9 +1200,6 @@ mod overlay_tests {
         let far = delivery_marker_offset(Vec2::new(0.0, 5000.0), radius);
         assert!((near.length() - radius * 0.5).abs() < 1e-5);
         assert!((far.length() - radius).abs() < 1e-5);
-        assert_eq!(
-            delivery_marker_offset(Vec2::ZERO, radius),
-            egui::Vec2::ZERO
-        );
+        assert_eq!(delivery_marker_offset(Vec2::ZERO, radius), egui::Vec2::ZERO);
     }
 }

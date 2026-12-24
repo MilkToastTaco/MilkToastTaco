@@ -33,8 +33,7 @@ use std::path::PathBuf;
 // dirt. All run the road band along image +Y; the sealed band sits
 // off-center (see `BAND_OFFSET_X`), gravel and dirt fill their (narrower)
 // images edge to edge.
-pub const ROAD_TEXTURE: &str =
-    "2D/world/textures/road/2lane_narrow_sealed_road1_double_lines.png";
+pub const ROAD_TEXTURE: &str = "2D/world/textures/road/2lane_narrow_sealed_road1_double_lines.png";
 pub const GRAVEL_ROAD_TEXTURE: &str =
     "2D/world/textures/road/2lane_narrow_gravel_road_good_condition_double_lines1.png";
 pub const DIRT_ROAD_TEXTURE: &str =
@@ -245,7 +244,10 @@ fn spawn_roads(mut commands: Commands, asset_server: Res<AssetServer>) {
         let path = texture_path_for(kind);
         let probe = assets_dir.join(path.replace('/', std::path::MAIN_SEPARATOR_STR));
         if !probe.is_file() {
-            bevy::log::warn!("roads: texture missing at {}, skipping {kind:?} roads", probe.display());
+            bevy::log::warn!(
+                "roads: texture missing at {}, skipping {kind:?} roads",
+                probe.display()
+            );
             continue;
         }
         let handle: Handle<Image> = asset_server.load(path);
@@ -352,7 +354,13 @@ pub fn sample_spline(road: &RoadSpline) -> Vec<Vec2> {
     let mut out = Vec::with_capacity(segments.len() * SAMPLES_PER_SEGMENT + 1);
     for (p0, p1, p2, p3) in &segments {
         for k in 0..SAMPLES_PER_SEGMENT {
-            out.push(catmull_rom(*p0, *p1, *p2, *p3, k as f32 / SAMPLES_PER_SEGMENT as f32));
+            out.push(catmull_rom(
+                *p0,
+                *p1,
+                *p2,
+                *p3,
+                k as f32 / SAMPLES_PER_SEGMENT as f32,
+            ));
         }
     }
     out.push(if road.closed {
@@ -400,7 +408,10 @@ fn frame_at(line: &[Vec2], cum: &[f32], total: f32, d: f32, closed: bool) -> Opt
     } else {
         d.clamp(0.0, total)
     };
-    let i = cum.partition_point(|c| *c <= d).saturating_sub(1).min(line.len() - 2);
+    let i = cum
+        .partition_point(|c| *c <= d)
+        .saturating_sub(1)
+        .min(line.len() - 2);
     let span = (cum[i + 1] - cum[i]).max(1e-6);
     let t = ((d - cum[i]) / span).clamp(0.0, 1.0);
     let pos = line[i].lerp(line[i + 1], t);
@@ -421,10 +432,7 @@ fn frame_at(line: &[Vec2], cum: &[f32], total: f32, d: f32, closed: bool) -> Opt
 pub fn sprite_placement(frame: &TileFrame, kind: RoadKind) -> (Vec2, Quat) {
     let rotation = Quat::from_rotation_z(frame.angle - PI / 2.0 + TILE_ROTATION_OFFSET);
     let offset = rotation * Vec3::new(band_offset_for(kind) * ROAD_SCALE, 0.0, 0.0);
-    (
-        frame.pos - Vec2::new(offset.x, offset.y),
-        rotation,
-    )
+    (frame.pos - Vec2::new(offset.x, offset.y), rotation)
 }
 
 #[cfg(test)]
@@ -512,7 +520,10 @@ mod roads_tests {
         assert!((line.first().expect("sampled") - line.last().expect("sampled")).length() < 1e-3);
         let total: f32 = line.windows(2).map(|w| w[0].distance(w[1])).sum();
         let step = scaled_tile_len() / TILE_DENSITY as f32;
-        assert_eq!(tile_frames(&line, true).len(), (total / step).round() as usize);
+        assert_eq!(
+            tile_frames(&line, true).len(),
+            (total / step).round() as usize
+        );
     }
 
     #[test]

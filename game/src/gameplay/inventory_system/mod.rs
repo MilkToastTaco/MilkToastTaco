@@ -30,5 +30,5 @@ pub mod inventory_validate;
 
 // Convenient re-exports for the most common types.
 pub use inventory_defs::{ItemDef, ItemDefs};
-pub use inventory_system::{Inventory, InventoryStack, INVENTORY_SAVE_KEY, DEFAULT_MAX_WEIGHT};
-pub use inventory_validate::{ItemIssue, validate_items_str};
+pub use inventory_system::{Inventory, InventoryStack, DEFAULT_MAX_WEIGHT, INVENTORY_SAVE_KEY};
+pub use inventory_validate::{validate_items_str, ItemIssue};

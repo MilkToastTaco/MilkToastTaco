@@ -29,12 +29,7 @@ pub fn clamp_inputs(throttle: f64, brake: f64, steering: f64) -> ClampedInputs {
 }
 
 /// New heading after steering (vehicles need speed to turn).
-pub fn heading_after_steer(
-    heading_deg: f64,
-    steering: f64,
-    speed_ms: f64,
-    dt_s: f64,
-) -> f64 {
+pub fn heading_after_steer(heading_deg: f64, steering: f64, speed_ms: f64, dt_s: f64) -> f64 {
     if !heading_deg.is_finite()
         || !steering.is_finite()
         || !speed_ms.is_finite()

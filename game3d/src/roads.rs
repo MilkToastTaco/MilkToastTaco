@@ -58,7 +58,9 @@ fn mesh_bounds(mesh: &Mesh) -> Option<(Vec2, Vec2)> {
         .iter()
         .fold(None, |bounds: Option<(Vec2, Vec2)>, point| {
             let point = Vec2::new(point[0], point[2]);
-            Some(bounds.map_or((point, point), |(min, max)| (min.min(point), max.max(point))))
+            Some(bounds.map_or((point, point), |(min, max)| {
+                (min.min(point), max.max(point))
+            }))
         })
 }
 
@@ -426,11 +428,12 @@ fn rebuild_roads(
                         let texture = assets
                             .load_builder()
                             .with_settings(|settings: &mut ImageLoaderSettings| {
-                                settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                                    address_mode_u: ImageAddressMode::Repeat,
-                                    address_mode_v: ImageAddressMode::Repeat,
-                                    ..ImageSamplerDescriptor::linear()
-                                });
+                                settings.sampler =
+                                    ImageSampler::Descriptor(ImageSamplerDescriptor {
+                                        address_mode_u: ImageAddressMode::Repeat,
+                                        address_mode_v: ImageAddressMode::Repeat,
+                                        ..ImageSamplerDescriptor::linear()
+                                    });
                             })
                             .load(ROAD_TEXTURE);
                         let handle = meshes.add(mesh);
@@ -478,7 +481,10 @@ fn rebuild_roads(
         let sources: Vec<&Mesh> = sources.iter().collect();
         build_road_mesh(&roads, &sources)
     });
-    render.task = Some(RoadJob { task, roads_revision });
+    render.task = Some(RoadJob {
+        task,
+        roads_revision,
+    });
     render.dirty = false;
 }
 
@@ -689,8 +695,12 @@ mod tests {
             .init_resource::<RoadRender>()
             .insert_resource(def)
             .add_systems(Update, rebuild_roads);
-        let terrain = app.world_mut().resource_mut::<Assets<Mesh>>().add(sloped_terrain(0.0));
-        app.world_mut().spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(terrain)));
+        let terrain = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(sloped_terrain(0.0));
+        app.world_mut()
+            .spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(terrain)));
         app.update();
         assert!(app.world().resource::<RoadRender>().task.is_some());
         app.world_mut().resource_mut::<MapDef>().roads.clear();
@@ -713,7 +723,10 @@ mod tests {
             .init_resource::<RoadRender>()
             .insert_resource(def)
             .add_systems(Update, rebuild_roads);
-        let near = app.world_mut().resource_mut::<Assets<Mesh>>().add(sloped_terrain(0.0));
+        let near = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(sloped_terrain(0.0));
         let mut distant = sloped_terrain(0.0);
         let Some(bevy::render::mesh::VertexAttributeValues::Float32x3(points)) =
             distant.attribute_mut(Mesh::ATTRIBUTE_POSITION)
@@ -724,10 +737,13 @@ mod tests {
             point[0] += 100.0;
         }
         let distant = app.world_mut().resource_mut::<Assets<Mesh>>().add(distant);
-        app.world_mut().spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(near)));
-        app.world_mut().spawn((TerrainChunk { coord: IVec2::X }, Mesh3d(distant.clone())));
+        app.world_mut()
+            .spawn((TerrainChunk { coord: IVec2::ZERO }, Mesh3d(near)));
+        app.world_mut()
+            .spawn((TerrainChunk { coord: IVec2::X }, Mesh3d(distant.clone())));
         wait_for_road(&mut app);
-        app.world_mut().write_message(AssetEvent::<Mesh>::Modified { id: distant.id() });
+        app.world_mut()
+            .write_message(AssetEvent::<Mesh>::Modified { id: distant.id() });
         app.update();
         let render = app.world().resource::<RoadRender>();
         assert!(render.task.is_none() && !render.dirty);

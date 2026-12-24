@@ -128,10 +128,7 @@ mod tests {
     fn scalar_shapes_match_python() {
         assert_eq!(parse_scalar("12"), SpecValue::Int(12));
         assert_eq!(parse_scalar("12.5"), SpecValue::Float(12.5));
-        assert_eq!(
-            parse_scalar("road"),
-            SpecValue::Text("road".to_string())
-        );
+        assert_eq!(parse_scalar("road"), SpecValue::Text("road".to_string()));
         assert_eq!(get_f(&SpecMap::new(), "x", 3.0), 3.0);
     }
 }

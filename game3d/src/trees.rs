@@ -850,11 +850,9 @@ mod tests {
             300,
             false,
         );
-        assert!(
-            fixed_scale
-                .values()
-                .all(|tree| tree.transform.scale == Vec3::ONE)
-        );
+        assert!(fixed_scale
+            .values()
+            .all(|tree| tree.transform.scale == Vec3::ONE));
     }
 
     #[test]
@@ -890,11 +888,10 @@ mod tests {
         assert!(app.world().get::<Collider>(branches).is_some());
         assert!(app.world().get::<RigidBody>(branches).is_none());
         assert!(app.world().get::<RigidBody>(root).is_some());
-        assert!(
-            app.world()
-                .get::<TreeBranchCollisionsPrepared>(root)
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get::<TreeBranchCollisionsPrepared>(root)
+            .is_some());
         assert!(app.world().get::<Collider>(leaves).is_none());
 
         app.world_mut()
@@ -903,22 +900,20 @@ mod tests {
         app.update();
         assert!(app.world().get::<Collider>(branches).is_none());
         assert!(app.world().get::<RigidBody>(root).is_none());
-        assert!(
-            app.world()
-                .get::<TreeBranchCollisionsPrepared>(root)
-                .is_none()
-        );
+        assert!(app
+            .world()
+            .get::<TreeBranchCollisionsPrepared>(root)
+            .is_none());
 
         app.world_mut()
             .resource_mut::<GameConfiguration>()
             .tree_collisions_enabled = true;
         app.update();
         assert!(app.world().get::<Collider>(branches).is_some());
-        assert!(
-            app.world()
-                .get::<TreeBranchCollisionsPrepared>(root)
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get::<TreeBranchCollisionsPrepared>(root)
+            .is_some());
     }
 
     #[test]

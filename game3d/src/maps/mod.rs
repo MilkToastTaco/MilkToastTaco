@@ -32,9 +32,9 @@ pub mod objects;
 pub mod roads;
 pub mod topographic;
 
-pub use heightmap::{BrushOp, GridHeightSource, HeightGrid, bake_grid, parse_heights_csv};
-pub use objects::{MapObject, kind_color, parse_objects_xml, serialize_objects};
-pub use roads::{Road, parse_roads_xml, serialize_roads};
+pub use heightmap::{bake_grid, parse_heights_csv, BrushOp, GridHeightSource, HeightGrid};
+pub use objects::{kind_color, parse_objects_xml, serialize_objects, MapObject};
+pub use roads::{parse_roads_xml, serialize_roads, Road};
 
 /// Active map when nothing (or nothing valid) is requested.
 pub const DEFAULT_MAP_ID: &str = "default_hills";
@@ -268,10 +268,7 @@ pub fn parse_map_xml(text: &str, id: &str) -> Result<MapDef, String> {
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "chunks");
     let chunks = match chunks_node {
-        Some(node) => UVec2::new(
-            attr_num(&node, "x", 5),
-            attr_num(&node, "y", 5),
-        ),
+        Some(node) => UVec2::new(attr_num(&node, "x", 5), attr_num(&node, "y", 5)),
         None => UVec2::new(5, 5),
     };
     // Optional file references (<heightmap file="..." />, <objects ...>).
@@ -301,7 +298,7 @@ pub fn parse_map_xml(text: &str, id: &str) -> Result<MapDef, String> {
         density_file: file_ref("density"),
         objects_file: file_ref("objects"),
         roads_file: file_ref("roads"),
-        grid_active: false, // resolved by the loader below, not the XML
+        grid_active: false,  // resolved by the loader below, not the XML
         objects: Vec::new(), // loaded from the objects file below
         roads: Vec::new(),
     })
@@ -318,7 +315,10 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
         Err(_) => {
             crate::logging::warning(
                 "maps",
-                &format!("{} missing — using builtin fallback hills", map_file.display()),
+                &format!(
+                    "{} missing — using builtin fallback hills",
+                    map_file.display()
+                ),
             );
             let (def, heights) = builtin_heights(MapDef::builtin(id));
             return (def, heights);
@@ -356,7 +356,10 @@ pub fn load_map(maps_dir: &Path, id: &str) -> (MapDef, TerrainHeights) {
     if def.density_file.is_some() {
         crate::logging::warning(
             "maps",
-            &format!("Map '{}' has legacy volumetric terrain; using its heightmap or noise instead", def.id),
+            &format!(
+                "Map '{}' has legacy volumetric terrain; using its heightmap or noise instead",
+                def.id
+            ),
         );
     }
     (def, heights)
@@ -410,7 +413,11 @@ fn load_height_grid(maps_dir: &Path, id: &str, def: &MapDef) -> Option<HeightGri
         Err(_) => {
             crate::logging::warning(
                 "maps",
-                &format!("{} missing — using noise fallback for '{}'", path.display(), def.id),
+                &format!(
+                    "{} missing — using noise fallback for '{}'",
+                    path.display(),
+                    def.id
+                ),
             );
             return None;
         }
@@ -508,9 +515,13 @@ impl Plugin for MapsPlugin {
                 noise,
             ));
         }
-        crate::logging::note("benchmark", &format!(
-            "Map data load: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0
-        ));
+        crate::logging::note(
+            "benchmark",
+            &format!(
+                "Map data load: {:.2} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            ),
+        );
         crate::logging::note(
             "maps",
             &format!(
@@ -540,10 +551,19 @@ mod tests {
     #[test]
     fn active_map_id_parses_flags() {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(active_map_id(&args(&["game", "--map=green_vale"])), "green_vale");
-        assert_eq!(active_map_id(&args(&["game", "--map", "green_vale"])), "green_vale");
+        assert_eq!(
+            active_map_id(&args(&["game", "--map=green_vale"])),
+            "green_vale"
+        );
+        assert_eq!(
+            active_map_id(&args(&["game", "--map", "green_vale"])),
+            "green_vale"
+        );
         assert_eq!(active_map_id(&args(&["game"])), DEFAULT_MAP_ID);
-        assert_eq!(active_map_id(&args(&["game", "--map=../../../evil"])), "evil");
+        assert_eq!(
+            active_map_id(&args(&["game", "--map=../../../evil"])),
+            "evil"
+        );
         assert_eq!(active_map_id(&args(&["game", "--map="])), DEFAULT_MAP_ID);
     }
 
@@ -567,7 +587,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(def.id, "vale");
-        assert_eq!((def.name.as_str(), def.author.as_str()), ("Green Vale", "Tom"));
+        assert_eq!(
+            (def.name.as_str(), def.author.as_str()),
+            ("Green Vale", "Tom")
+        );
         assert_eq!(def.version, 2);
         assert_eq!(def.chunks, UVec2::new(4, 9));
         // 4x9 tiles = 36 chunks of land.

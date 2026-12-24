@@ -14,7 +14,7 @@
 //! slides further and brakes later) and scrub off speed faster.
 
 use crate::map_data::RoadKind;
-use crate::roads::{RoadSpline, sample_spline};
+use crate::roads::{sample_spline, RoadSpline};
 use bevy::prelude::*;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -114,7 +114,10 @@ impl SurfaceDefs {
         let document = roxmltree::Document::parse(xml).map_err(|e| e.to_string())?;
         let root = document.root_element();
         if root.tag_name().name() != "surfaces" {
-            return Err(format!("expected <surfaces>, found <{}>", root.tag_name().name()));
+            return Err(format!(
+                "expected <surfaces>, found <{}>",
+                root.tag_name().name()
+            ));
         }
         let mut defs: Vec<SurfaceDef> = Vec::new();
         for node in root.children().filter(|n| n.has_tag_name("surface")) {
@@ -153,7 +156,10 @@ impl SurfaceDefs {
             .iter()
             .position(|def| def.id == default_id)
             .unwrap_or(0);
-        Ok(SurfaceDefs { defs, default_index })
+        Ok(SurfaceDefs {
+            defs,
+            default_index,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -288,10 +294,7 @@ impl SurfaceMap {
 
 // Grid cell coordinates for a world position.
 fn cell_of(pos: Vec2, cell: f32) -> (i32, i32) {
-    (
-        (pos.x / cell).floor() as i32,
-        (pos.y / cell).floor() as i32,
-    )
+    ((pos.x / cell).floor() as i32, (pos.y / cell).floor() as i32)
 }
 
 // Bevy plugin: owns the surface catalog + the baked map, and keeps the
@@ -390,7 +393,11 @@ mod surface_tests {
     #[test]
     fn the_real_surfaces_file_loads() {
         let defs = SurfaceDefs::load_default();
-        assert!(defs.len() >= 3, "need the real data file, got {}", defs.len());
+        assert!(
+            defs.len() >= 3,
+            "need the real data file, got {}",
+            defs.len()
+        );
         // The road kinds must all find a surface.
         for kind in [RoadKind::Sealed, RoadKind::Gravel, RoadKind::Dirt] {
             assert!(
@@ -447,7 +454,10 @@ mod surface_tests {
         // On the road: gravel.
         assert_eq!(map.index_at(Vec2::new(500.0, 0.0)), gravel);
         // Far off the road: the default surface.
-        assert_eq!(map.index_at(Vec2::new(5000.0, 5000.0)), defs.default_index());
+        assert_eq!(
+            map.index_at(Vec2::new(5000.0, 5000.0)),
+            defs.default_index()
+        );
         // The resolved surface carries the multipliers.
         let surface = map.surface_at(Vec2::new(500.0, 0.0), &defs);
         assert!((surface.grip - 0.8).abs() < 1e-6);

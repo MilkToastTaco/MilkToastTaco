@@ -215,9 +215,7 @@ impl SaveManager {
 
     fn warn(&self, message: String) {
         // Warnings must never break saves (same philosophy as the bus).
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            (self.warn)(message)
-        }));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.warn)(message)));
     }
 
     // -- path helpers (mirror launcher/src/main.rs) --------------------------
@@ -243,7 +241,9 @@ impl SaveManager {
     /// Legacy slot layout for a profile: `saves/profile_<id>/game_saves/`.
     /// Only used by the migration path (see [`Self::migrate_legacy_save`]).
     pub fn legacy_game_saves_dir(&self, profile_id: u8) -> Result<PathBuf, SaveError> {
-        Ok(self.profile_dir(profile_id)?.join(LEGACY_GAME_SAVES_DIR_NAME))
+        Ok(self
+            .profile_dir(profile_id)?
+            .join(LEGACY_GAME_SAVES_DIR_NAME))
     }
 
     /// Ensure the saves root exists + remove leftover `*.xml.tmp` files from
@@ -369,19 +369,14 @@ impl SaveManager {
     /// Unknown sections warn + skip, corrupt rows warn + skip, per-system
     /// load failures warn + continue — the load still succeeds as long as
     /// the file itself parses. Version mismatches warn but are attempted.
-    pub fn load(
-        &self,
-        profile_id: u8,
-        registry: &SaveRegistry,
-    ) -> Result<LoadReport, SaveError> {
+    pub fn load(&self, profile_id: u8, registry: &SaveRegistry) -> Result<LoadReport, SaveError> {
         self.resolve_root()?;
         // A profile saved with the old slot layout is folded into the new
         // one first, so legacy progress still loads.
         self.migrate_legacy_save(profile_id);
         let path = self.save_file(profile_id)?;
-        let text = std::fs::read_to_string(&path).map_err(|e| {
-            SaveError::Io(format!("could not read save {profile_id}: {e}"))
-        })?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| SaveError::Io(format!("could not read save {profile_id}: {e}")))?;
         let parsed = parse_save_file(&text)?;
         if parsed.version != SAVE_VERSION.to_string() {
             self.warn(format!(
@@ -433,7 +428,9 @@ impl SaveManager {
                 });
                 if let Err(emit_err) = bus.emit("save.game_loaded", payload, "save_manager", false)
                 {
-                    self.warn(format!("save event 'save.game_loaded' not emitted: {emit_err}"));
+                    self.warn(format!(
+                        "save event 'save.game_loaded' not emitted: {emit_err}"
+                    ));
                 }
                 Err(e)
             }
@@ -443,10 +440,7 @@ impl SaveManager {
     /// Read one save file's decoded provider states WITHOUT touching live
     /// systems (dashboard/inspector parity with Python's `load_save`).
     /// Returns `None` when the file is missing; `Err` when it is corrupt.
-    pub fn peek(
-        &self,
-        profile_id: u8,
-    ) -> Result<Option<HashMap<String, SaveState>>, SaveError> {
+    pub fn peek(&self, profile_id: u8) -> Result<Option<HashMap<String, SaveState>>, SaveError> {
         // Legacy slot saves are folded in first, so peeking sees them too.
         self.migrate_legacy_save(profile_id);
         let path = self.save_file(profile_id)?;
@@ -765,9 +759,8 @@ fn existing_created_unix(path: &Path) -> Option<u64> {
 fn parse_save_file(text: &str) -> Result<ParsedSave, SaveError> {
     // Header attrs via the same hand-rolled parse as the launcher (robust to
     // attribute order / quote style, no hard dependency on element order).
-    let save_tag = save_tag_slice(text).ok_or_else(|| {
-        SaveError::Corrupt("missing <save> root element".to_string())
-    })?;
+    let save_tag = save_tag_slice(text)
+        .ok_or_else(|| SaveError::Corrupt("missing <save> root element".to_string()))?;
     let name = parse_attr_str(save_tag, "name")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -1095,7 +1088,12 @@ mod tests {
             .register_fns("good", || Ok(serde_json::json!(1)), |_| Ok(()), vec![])
             .unwrap();
         registry
-            .register_fns("bad", || Err("boom".to_string()), |_| Err("boom".to_string()), vec![])
+            .register_fns(
+                "bad",
+                || Err("boom".to_string()),
+                |_| Err("boom".to_string()),
+                vec![],
+            )
             .unwrap();
         let path = manager.save(2, "Grace", &registry, None).unwrap();
         assert!(path.is_file());
@@ -1119,7 +1117,9 @@ mod tests {
                 vec!["career".to_string()],
             )
             .unwrap();
-        manager.save(1, "ModeFilter", &registry, Some("military")).unwrap();
+        manager
+            .save(1, "ModeFilter", &registry, Some("military"))
+            .unwrap();
         let states = manager.peek(1).unwrap().unwrap();
         assert!(states.contains_key("shared"));
         assert!(!states.contains_key("career_only"));
@@ -1130,7 +1130,12 @@ mod tests {
     fn info_delete_lifecycle() {
         let (manager, mut registry, _, _root) = harness("lifecycle");
         registry
-            .register_fns("demo", || Ok(serde_json::json!({"n": 1})), |_| Ok(()), vec![])
+            .register_fns(
+                "demo",
+                || Ok(serde_json::json!({"n": 1})),
+                |_| Ok(()),
+                vec![],
+            )
             .unwrap();
         // No save yet: the profile simply has nothing to play.
         let info = manager.save_info(1).unwrap();
@@ -1173,7 +1178,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("save.xml{TMP_SUFFIX}")), "stale").unwrap();
         assert_eq!(manager.cleanup_stale_tmps(), 1);
-        assert!(warnings.lock().unwrap().iter().any(|w| w.contains("stale tmp")));
+        assert!(warnings
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|w| w.contains("stale tmp")));
         manager.save(1, "Atomic", &registry, None).unwrap();
         assert!(!dir.join(format!("save.xml{TMP_SUFFIX}")).exists());
     }
@@ -1212,13 +1221,21 @@ mod tests {
             false,
         )
         .unwrap();
-        manager.save_with_bus(1, "BusSave", &registry, Some("career"), &bus).unwrap();
-        manager.load_with_bus(1, &registry, Some("career"), &bus).unwrap();
+        manager
+            .save_with_bus(1, "BusSave", &registry, Some("career"), &bus)
+            .unwrap();
+        manager
+            .load_with_bus(1, &registry, Some("career"), &bus)
+            .unwrap();
         // Failed loads still emit with success=false.
         let _ = manager.load_with_bus(9, &registry, Some("career"), &bus);
         let seen = seen.lock().unwrap().clone();
         assert!(seen.contains(&"save.game_saved".to_string()), "{seen:?}");
-        assert_eq!(seen.iter().filter(|t| *t == "save.game_loaded").count(), 2, "{seen:?}");
+        assert_eq!(
+            seen.iter().filter(|t| *t == "save.game_loaded").count(),
+            2,
+            "{seen:?}"
+        );
         // Payload validation against data/bus_events.xml stays warn-only:
         // delivery happened regardless.
     }
@@ -1253,7 +1270,12 @@ mod tests {
     fn legacy_slot_save_is_migrated_to_the_profile_save() {
         let (manager, mut registry, warnings, _root) = harness("legacy");
         registry
-            .register_fns("demo", || Ok(serde_json::json!({"n": 5})), |_| Ok(()), vec![])
+            .register_fns(
+                "demo",
+                || Ok(serde_json::json!({"n": 5})),
+                |_| Ok(()),
+                vec![],
+            )
             .unwrap();
         // Old layout: saves/profile_1/game_saves/game_save_3/save.xml
         let legacy_dir = manager
@@ -1289,7 +1311,11 @@ mod tests {
         // The old progress is still in there.
         let states = manager.peek(1).unwrap().unwrap();
         assert!(states.contains_key("demo"));
-        assert!(warnings.lock().unwrap().iter().any(|w| w.contains("migrated")));
+        assert!(warnings
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|w| w.contains("migrated")));
     }
 
     #[test]

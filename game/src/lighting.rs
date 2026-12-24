@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use bevy_firefly::prelude::*;
 use std::f32::consts::PI;
 
-use crate::day_cycle::{DEFAULT_START_HOUR, TimeOfDay, clock_label, wrap_time};
+use crate::day_cycle::{clock_label, wrap_time, TimeOfDay, DEFAULT_START_HOUR};
 use crate::drive::HeadlightMount;
 
 // How dark nights get by default, 0 (bright) .. 1 (pitch black).
@@ -498,10 +498,7 @@ impl Plugin for LightingPlugin {
                     tag_occluders,
                 ),
             )
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                lighting_ui_system,
-            );
+            .add_systems(bevy_egui::EguiPrimaryContextPass, lighting_ui_system);
     }
 }
 
@@ -541,11 +538,7 @@ fn spawn_lights(mut commands: Commands) {
         commands.spawn((
             HeadlightCone { owner },
             PointLight2d {
-                color: Color::srgb_u8(
-                    HEADLIGHT_COLOR.0,
-                    HEADLIGHT_COLOR.1,
-                    HEADLIGHT_COLOR.2,
-                ),
+                color: Color::srgb_u8(HEADLIGHT_COLOR.0, HEADLIGHT_COLOR.1, HEADLIGHT_COLOR.2),
                 intensity: HEADLIGHT_INTENSITY,
                 radius: mount.radius_px,
                 angle: LightAngle {
@@ -635,10 +628,7 @@ fn spawn_lights(mut commands: Commands) {
 }
 
 // `L` toggles the lighting window (keyboard-only, like `V`/`Tab`).
-fn toggle_lighting_ui(
-    keys: Res<ButtonInput<KeyCode>>,
-    mut cycle: ResMut<DayNightCycle>,
-) {
+fn toggle_lighting_ui(keys: Res<ButtonInput<KeyCode>>, mut cycle: ResMut<DayNightCycle>) {
     if keys.just_pressed(KeyCode::KeyL) {
         cycle.ui_open = !cycle.ui_open;
     }
@@ -714,13 +704,17 @@ fn follow_truck_headlight(
     mount: Res<HeadlightMount>,
     mut query: Query<(&HeadlightCone, &mut Transform, &mut PointLight2d)>,
 ) {
-    let cars: Vec<(crate::players::PlayerId, Vec2, f32, HeadlightMode, HeadlightMount)> = players
+    let cars: Vec<(
+        crate::players::PlayerId,
+        Vec2,
+        f32,
+        HeadlightMode,
+        HeadlightMount,
+    )> = players
         .iter()
         .map(|(p, c, l, vehicle)| {
             // Each rig hangs its own headlight (the mount is per vehicle).
-            let mount = vehicle
-                .map(|vehicle| vehicle.mount)
-                .unwrap_or(*mount);
+            let mount = vehicle.map(|vehicle| vehicle.mount).unwrap_or(*mount);
             (p.id, c.pos, c.heading, l.headlight, mount)
         })
         .collect();
@@ -918,10 +912,7 @@ fn kick_impact_flashes(
 // despawns — the kick re-arms it, so rapid fire re-pops instead of
 // churning entities through the render pipeline. Garbage `dt` is ignored
 // (the pop freezes a frame rather than jumping).
-fn tick_impact_flashes(
-    time: Res<Time>,
-    mut pops: Query<(&mut ImpactPop, &mut PointLight2d)>,
-) {
+fn tick_impact_flashes(time: Res<Time>, mut pops: Query<(&mut ImpactPop, &mut PointLight2d)>) {
     let dt = time.delta_secs();
     if dt <= 0.0 || !dt.is_finite() {
         return;
@@ -994,9 +985,9 @@ fn tag_occluders(
         }
     }
     for entity in &trucks {
-        commands.entity(entity).insert(
-            Occluder2d::rectangle(150.0, 66.0).with_z_sorting(true),
-        );
+        commands
+            .entity(entity)
+            .insert(Occluder2d::rectangle(150.0, 66.0).with_z_sorting(true));
     }
 }
 
@@ -1446,7 +1437,9 @@ mod lighting_tests {
         );
         // OnFootDim: noon drops to the overcast ceiling on foot, stays
         // bright behind the wheel; nights pass through either way.
-        assert!((los_dimmed_ambient(noon, LineOfSightMode::OnFootDim, true) - LOS_DAY_DIM).abs() < 1e-6);
+        assert!(
+            (los_dimmed_ambient(noon, LineOfSightMode::OnFootDim, true) - LOS_DAY_DIM).abs() < 1e-6
+        );
         assert_eq!(
             los_dimmed_ambient(noon, LineOfSightMode::OnFootDim, false),
             noon
@@ -1456,7 +1449,10 @@ mod lighting_tests {
             night
         );
         // AlwaysDim ceilings even with nobody on foot.
-        assert!((los_dimmed_ambient(noon, LineOfSightMode::AlwaysDim, false) - LOS_DAY_DIM).abs() < 1e-6);
+        assert!(
+            (los_dimmed_ambient(noon, LineOfSightMode::AlwaysDim, false) - LOS_DAY_DIM).abs()
+                < 1e-6
+        );
         assert_eq!(
             los_dimmed_ambient(night, LineOfSightMode::AlwaysDim, false),
             night

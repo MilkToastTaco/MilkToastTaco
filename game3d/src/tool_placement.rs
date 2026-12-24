@@ -5,6 +5,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
+use crate::electrical::CarBattery;
 use crate::inventory::{
     InventoryMenu, ItemCatalog, ItemRadialActionSelected, PlacedToolAdjustmentSelected,
     PlacedToolPickupSelected, PlayerInventory,
@@ -14,6 +15,7 @@ use crate::notifications::{NotificationCenter, NotificationLevel};
 use crate::player::{CameraMode, FollowCamera, Player};
 use crate::storage::StorageContainerInventory;
 use crate::terrain::HeightSource;
+use crate::wires::WireNetwork;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -455,11 +457,13 @@ fn apply_preview_materials(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn confirm_placement(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    catalog: Option<Res<ItemCatalog>>,
     mut players: Query<&mut PlayerInventory, With<Player>>,
     mut state: ResMut<ToolPlacementState>,
     mut camera_mode: ResMut<CameraMode>,
@@ -501,18 +505,33 @@ fn confirm_placement(
         );
         return;
     }
-    commands
-        .entity(preview_entity)
-        .remove::<PlacementPreview>()
-        .insert((
-            PlacedToolProp {
-                item_id,
-                owner: player,
-                rotation_degrees,
-                head_angle_degrees: 0.0,
-            },
-            NewlyPlacedToolProp,
-        ));
+    let mut placed_entity = commands.entity(preview_entity);
+    placed_entity.remove::<PlacementPreview>().insert((
+        PlacedToolProp {
+            item_id,
+            owner: player,
+            rotation_degrees,
+            head_angle_degrees: 0.0,
+        },
+        NewlyPlacedToolProp,
+    ));
+    if let Some(capacity_ah) = catalog
+        .as_deref()
+        .and_then(|catalog| catalog.get(item_id))
+        .and_then(|item| item.battery_capacity_ah)
+    {
+        match CarBattery::new(capacity_ah) {
+            Ok(battery) => {
+                placed_entity.insert(battery);
+            }
+            Err(error) => {
+                crate::logging::error(
+                    "tool_placement",
+                    &format!("Could not initialize battery item {item_id}: {error}"),
+                );
+            }
+        }
+    }
     crate::logging::note("tool_placement", "Placed a static tool model");
     let remaining_stack = inventory
         .active_slots()
@@ -883,31 +902,25 @@ fn update_total_station_head_adjustment(
 
     let mut changed = tilt_delta != 0.0 || rotation_delta != 0.0;
     if changed {
-        state.angle_degrees = next_head_angle(state.angle_degrees, tilt_delta, state.max_tilt_degrees);
+        state.angle_degrees =
+            next_head_angle(state.angle_degrees, tilt_delta, state.max_tilt_degrees);
         state.rotation_degrees = next_frame_rotation(state.rotation_degrees, rotation_delta);
     } else if let Some(aim_target) = aim_target
         .as_deref()
         .filter(|target| target.station == Some(state.prop))
     {
-        if let (Some(target), Ok(sensor)) =
-            (aim_target.position, global_transforms.get(state.head))
+        if let (Some(target), Ok(sensor)) = (aim_target.position, global_transforms.get(state.head))
         {
             let forward = -sensor.forward().as_vec3().normalize_or_zero();
             let toward = target - sensor.translation();
             let along = toward.dot(forward);
             let miss = (toward - forward * along).length();
-            if along > 0.0
-                && along <= 500.0
-                && miss <= STATION_AUTO_AIM_TOLERANCE_METERS
-            {
+            if along > 0.0 && along <= 500.0 && miss <= STATION_AUTO_AIM_TOLERANCE_METERS {
                 if let Some((rotation_delta, tilt_delta)) = station_aim_deltas(forward, toward) {
                     state.rotation_degrees =
                         next_frame_rotation(state.rotation_degrees, rotation_delta);
-                    state.angle_degrees = next_head_angle(
-                        state.angle_degrees,
-                        tilt_delta,
-                        state.max_tilt_degrees,
-                    );
+                    state.angle_degrees =
+                        next_head_angle(state.angle_degrees, tilt_delta, state.max_tilt_degrees);
                     changed = true;
                 }
             }
@@ -915,12 +928,7 @@ fn update_total_station_head_adjustment(
     }
 
     if changed {
-        apply_total_station_pose(
-            &state,
-            &mut frame,
-            &mut head,
-            &mut prop,
-        );
+        apply_total_station_pose(&state, &mut frame, &mut head, &mut prop);
     }
     adjustment.mode = Some(PlacedToolAdjustmentMode::TotalStation(state));
 }
@@ -938,9 +946,8 @@ fn station_aim_deltas(forward: Vec3, toward: Vec3) -> Option<(f32, f32)> {
             .atan2(Vec2::new(direction.x, direction.z).length())
             .to_degrees()
     };
-    let heading_delta = (heading(toward) - heading(forward) + 180.0)
-        .rem_euclid(FULL_ROTATION_DEGREES)
-        - 180.0;
+    let heading_delta =
+        (heading(toward) - heading(forward) + 180.0).rem_euclid(FULL_ROTATION_DEGREES) - 180.0;
     Some((heading_delta, pitch(toward) - pitch(forward)))
 }
 
@@ -1075,17 +1082,26 @@ fn update_prism_pole_height_adjustment(
     }
 }
 
+type PlacedToolsForPickup<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Transform,
+        &'static PlacedToolProp,
+        Option<&'static StorageContainerInventory>,
+        Option<&'static CarBattery>,
+    ),
+>;
+
+#[allow(clippy::too_many_arguments)]
 fn pick_up_placed_tool(
     mut commands: Commands,
     catalog: Option<Res<ItemCatalog>>,
     mut actions: MessageReader<PlacedToolPickupSelected>,
     mut players: Query<(&Transform, &mut PlayerInventory), With<Player>>,
-    placed_tools: Query<(
-        Entity,
-        &Transform,
-        &PlacedToolProp,
-        Option<&StorageContainerInventory>,
-    )>,
+    placed_tools: PlacedToolsForPickup<'_, '_>,
+    wires: Option<Res<WireNetwork>>,
     mut inventory_menu: ResMut<InventoryMenu>,
     mut notifications: Option<ResMut<NotificationCenter>>,
 ) {
@@ -1097,7 +1113,7 @@ fn pick_up_placed_tool(
         let Ok((player_transform, mut inventory)) = players.get_mut(action.player) else {
             continue;
         };
-        let Ok((entity, transform, placed, storage)) = placed_tools.get(target) else {
+        let Ok((entity, transform, placed, storage, battery)) = placed_tools.get(target) else {
             continue;
         };
         if entity != target
@@ -1112,6 +1128,18 @@ fn pick_up_placed_tool(
         }
         if storage.is_some_and(|storage| !storage.is_empty()) {
             let message = "You cannot pick up a storage container with items in it.";
+            inventory_menu.status = Some(message.to_string());
+            if let Some(notifications) = notifications.as_deref_mut() {
+                notifications.notify_with_level(NotificationLevel::Warning, message);
+            }
+            continue;
+        }
+        if battery.is_some_and(|battery| {
+            wires
+                .as_deref()
+                .is_some_and(|wires| wires.has_attached_cable(battery.id()))
+        }) {
+            let message = "Disconnect the battery cables before picking up this battery.";
             inventory_menu.status = Some(message.to_string());
             if let Some(notifications) = notifications.as_deref_mut() {
                 notifications.notify_with_level(NotificationLevel::Warning, message);
@@ -1706,10 +1734,7 @@ mod tests {
 
         assert!(app.world().get_entity(placed_container).is_ok());
         assert_eq!(
-            app.world()
-                .resource::<InventoryMenu>()
-                .status
-                .as_deref(),
+            app.world().resource::<InventoryMenu>().status.as_deref(),
             Some("You cannot pick up a storage container with items in it.")
         );
         assert_eq!(
@@ -1779,14 +1804,12 @@ mod tests {
 
     #[test]
     fn station_aim_delta_uses_world_heading_and_elevation() {
-        let (rotation, tilt) =
-            station_aim_deltas(Vec3::NEG_Z, Vec3::X).expect("horizontal target");
+        let (rotation, tilt) = station_aim_deltas(Vec3::NEG_Z, Vec3::X).expect("horizontal target");
         assert_eq!(rotation, -90.0);
         assert_eq!(tilt, 0.0);
 
         let (rotation, tilt) =
-            station_aim_deltas(Vec3::NEG_Z, Vec3::new(0.0, 1.0, -1.0))
-                .expect("elevated target");
+            station_aim_deltas(Vec3::NEG_Z, Vec3::new(0.0, 1.0, -1.0)).expect("elevated target");
         assert_eq!(rotation, 0.0);
         assert_eq!(tilt, 45.0);
         assert!(station_aim_deltas(Vec3::ZERO, Vec3::Z).is_none());
@@ -1883,29 +1906,32 @@ mod tests {
                 .rotation_degrees,
             expected_rotation
         );
-        assert!(app
-            .world()
-            .get::<Transform>(frame)
-            .unwrap()
-            .rotation
-            .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5));
+        assert!(
+            app.world()
+                .get::<Transform>(frame)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5)
+        );
         let expected_head_rotation = Quat::from_rotation_y(expected_rotation.to_radians())
             * Quat::from_rotation_x(HEAD_ANGLE_STEP_DEGREES.to_radians());
-        assert!(app
-            .world()
-            .get::<Transform>(head)
-            .unwrap()
-            .rotation
-            .abs_diff_eq(expected_head_rotation, 1e-5));
-        assert!(app
-            .world()
-            .get::<Transform>(head)
-            .unwrap()
-            .translation
-            .abs_diff_eq(
-                Quat::from_rotation_y(expected_rotation.to_radians()) * Vec3::X,
-                1e-5
-            ));
+        assert!(
+            app.world()
+                .get::<Transform>(head)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(expected_head_rotation, 1e-5)
+        );
+        assert!(
+            app.world()
+                .get::<Transform>(head)
+                .unwrap()
+                .translation
+                .abs_diff_eq(
+                    Quat::from_rotation_y(expected_rotation.to_radians()) * Vec3::X,
+                    1e-5
+                )
+        );
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -1949,12 +1975,13 @@ mod tests {
         ) * Quat::from_rotation_x(
             (HEAD_ANGLE_STEP_DEGREES + HEAD_ANGLE_SCROLL_STEP_DEGREES).to_radians(),
         );
-        assert!(app
-            .world()
-            .get::<Transform>(head)
-            .unwrap()
-            .rotation
-            .abs_diff_eq(expected_head_rotation, 1e-5));
+        assert!(
+            app.world()
+                .get::<Transform>(head)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(expected_head_rotation, 1e-5)
+        );
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -2056,15 +2083,16 @@ mod tests {
                 .rotation_degrees,
             FRAME_ROTATION_STEP_DEGREES
         );
-        assert!(app
-            .world()
-            .get::<Transform>(prop)
-            .unwrap()
-            .rotation
-            .abs_diff_eq(
-                Quat::from_rotation_y(FRAME_ROTATION_STEP_DEGREES.to_radians()),
-                1e-5
-            ));
+        assert!(
+            app.world()
+                .get::<Transform>(prop)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(
+                    Quat::from_rotation_y(FRAME_ROTATION_STEP_DEGREES.to_radians()),
+                    1e-5
+                )
+        );
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -2112,12 +2140,13 @@ mod tests {
                 .rotation_degrees,
             expected_rotation
         );
-        assert!(app
-            .world()
-            .get::<Transform>(prop)
-            .unwrap()
-            .rotation
-            .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5));
+        assert!(
+            app.world()
+                .get::<Transform>(prop)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5)
+        );
         assert_eq!(
             app.world()
                 .resource::<PlacedToolAdjustment>()
@@ -2188,12 +2217,13 @@ mod tests {
                 .rotation_degrees,
             expected_rotation
         );
-        assert!(app
-            .world()
-            .get::<Transform>(prop)
-            .unwrap()
-            .rotation
-            .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5));
+        assert!(
+            app.world()
+                .get::<Transform>(prop)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(Quat::from_rotation_y(expected_rotation.to_radians()), 1e-5)
+        );
     }
 
     #[test]

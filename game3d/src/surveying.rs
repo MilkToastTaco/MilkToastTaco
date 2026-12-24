@@ -1,7 +1,7 @@
 //! Total Station controls, prism tracking and the visible surveying laser.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::inventory::{
     InventoryMenu, ItemCatalog, PlacedToolActivationSelected, PlacedToolAdjustmentSelected,
@@ -10,8 +10,8 @@ use crate::maps::TerrainHeights;
 use crate::player::Player;
 use crate::terrain::HeightSource;
 use crate::tool_placement::{
-    PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp,
-    STATION_AUTO_AIM_TOLERANCE_METERS, StationAimTarget, TotalStationAnglesSet,
+    PlacedToolAdjustment, PlacedToolProp, StationAimTarget, TotalStationAnglesSet,
+    PLACED_TOOL_PICKUP_RANGE, STATION_AUTO_AIM_TOLERANCE_METERS,
 };
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;

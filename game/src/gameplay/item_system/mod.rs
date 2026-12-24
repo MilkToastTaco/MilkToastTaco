@@ -38,10 +38,13 @@ pub mod item_system;
 pub mod item_validate;
 
 // Convenient re-exports for the most common types.
-pub use item_aim::{aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim, muzzle_pos, muzzle_tip_pos, right_of_aim};
+pub use item_aim::{
+    aim_from_stick, aim_from_world_delta, gun_hold_pos, gun_rotation_for_aim, muzzle_pos,
+    muzzle_tip_pos, right_of_aim,
+};
 pub use item_defs::{GunDef, UsableItemDef, UsableItemDefs, UsableKind};
 pub use item_gun::GunState;
 pub use item_hotbar::{Hotbar, HOTBAR_SLOTS};
 pub use item_projectile::Projectile;
 pub use item_system::{can_fire, fire_bullet};
-pub use item_validate::{UsableIssue, validate_usable_items_str};
+pub use item_validate::{validate_usable_items_str, UsableIssue};

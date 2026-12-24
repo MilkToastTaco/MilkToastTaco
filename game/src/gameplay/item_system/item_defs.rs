@@ -300,7 +300,8 @@ fn parse_gun_node(node: &roxmltree::Node) -> GunDef {
         let attr = |k: &str| c.attribute(k);
         gun.fire_interval = parse_f(attr("fire_interval"), gun.fire_interval).clamp(0.02, 5.0);
         gun.bullet_speed = parse_f(attr("bullet_speed"), gun.bullet_speed).clamp(50.0, 4000.0);
-        gun.bullet_lifetime = parse_f(attr("bullet_lifetime"), gun.bullet_lifetime).clamp(0.05, 10.0);
+        gun.bullet_lifetime =
+            parse_f(attr("bullet_lifetime"), gun.bullet_lifetime).clamp(0.05, 10.0);
         gun.damage = parse_f(attr("damage"), gun.damage).max(0.0);
         gun.muzzle_offset = parse_f(attr("muzzle_offset"), gun.muzzle_offset).clamp(0.0, 200.0);
         gun.side_offset = parse_f(attr("side_offset"), gun.side_offset).clamp(-60.0, 60.0);
@@ -319,8 +320,7 @@ fn parse_gun_node(node: &roxmltree::Node) -> GunDef {
 }
 
 fn parse_usable_node(node: &roxmltree::Node) -> Result<UsableItemDef, String> {
-    let id_raw =
-        child_text(node, "item_id").ok_or_else(|| "missing <item_id>".to_string())?;
+    let id_raw = child_text(node, "item_id").ok_or_else(|| "missing <item_id>".to_string())?;
     let item_id: i32 = id_raw
         .parse()
         .map_err(|_| format!("invalid <item_id> '{id_raw}'"))?;

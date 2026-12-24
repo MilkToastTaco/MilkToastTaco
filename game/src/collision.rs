@@ -181,7 +181,13 @@ pub fn circle_vs_circle(a_pos: Vec2, a_r: f32, b_pos: Vec2, b_r: f32) -> Option<
 // Push to move a circle out of an oriented box (None when separated).
 // Covers the circle-center-inside-the-box case by pushing along the
 // least-penetrating face (so spawning inside a shed still escapes).
-pub fn circle_vs_obb(circle_pos: Vec2, r: f32, obb_pos: Vec2, obb_angle: f32, half: Vec2) -> Option<Vec2> {
+pub fn circle_vs_obb(
+    circle_pos: Vec2,
+    r: f32,
+    obb_pos: Vec2,
+    obb_angle: f32,
+    half: Vec2,
+) -> Option<Vec2> {
     let local = rotate(circle_pos - obb_pos, -obb_angle);
     let clamped = local.clamp(-half, half);
     if clamped != local {
@@ -211,7 +217,14 @@ pub fn circle_vs_obb(circle_pos: Vec2, r: f32, obb_pos: Vec2, obb_angle: f32, ha
 
 // Push to move box A out of box B via 2D SAT (None when separated).
 // Returns the minimal translation vector for A. Touching counts as free.
-pub fn obb_vs_obb(a_pos: Vec2, a_angle: f32, a_half: Vec2, b_pos: Vec2, b_angle: f32, b_half: Vec2) -> Option<Vec2> {
+pub fn obb_vs_obb(
+    a_pos: Vec2,
+    a_angle: f32,
+    a_half: Vec2,
+    b_pos: Vec2,
+    b_angle: f32,
+    b_half: Vec2,
+) -> Option<Vec2> {
     let axes = [
         rotate(Vec2::X, a_angle),
         rotate(Vec2::Y, a_angle),
@@ -247,8 +260,15 @@ pub fn obb_vs_obb(a_pos: Vec2, a_angle: f32, a_half: Vec2, b_pos: Vec2, b_angle:
 // Push to move a circle mover out of one static (None when clear).
 fn push_circle_out_of_static(pos: Vec2, radius: f32, s: &StaticCollider) -> Option<Vec2> {
     match s.shape {
-        StaticShape::Circle { pos: sp, radius: sr } => circle_vs_circle(pos, radius, sp, sr),
-        StaticShape::Rect { pos: sp, angle, half } => circle_vs_obb(pos, radius, sp, angle, half),
+        StaticShape::Circle {
+            pos: sp,
+            radius: sr,
+        } => circle_vs_circle(pos, radius, sp, sr),
+        StaticShape::Rect {
+            pos: sp,
+            angle,
+            half,
+        } => circle_vs_obb(pos, radius, sp, angle, half),
     }
 }
 
@@ -257,12 +277,15 @@ fn push_circle_out_of_static(pos: Vec2, radius: f32, s: &StaticCollider) -> Opti
 // either body by the same depth).
 fn push_obb_out_of_static(pos: Vec2, angle: f32, half: Vec2, s: &StaticCollider) -> Option<Vec2> {
     match s.shape {
-        StaticShape::Circle { pos: sp, radius: sr } => {
-            circle_vs_obb(sp, sr, pos, angle, half).map(|p| -p)
-        }
-        StaticShape::Rect { pos: sp, angle: sa, half: sh } => {
-            obb_vs_obb(pos, angle, half, sp, sa, sh)
-        }
+        StaticShape::Circle {
+            pos: sp,
+            radius: sr,
+        } => circle_vs_obb(sp, sr, pos, angle, half).map(|p| -p),
+        StaticShape::Rect {
+            pos: sp,
+            angle: sa,
+            half: sh,
+        } => obb_vs_obb(pos, angle, half, sp, sa, sh),
     }
 }
 
@@ -275,7 +298,11 @@ pub fn slide_velocity(vel: Vec2, push: Vec2) -> Vec2 {
     }
     let n = push / d;
     let into = vel.dot(n);
-    if into < 0.0 { vel - n * into } else { vel }
+    if into < 0.0 {
+        vel - n * into
+    } else {
+        vel
+    }
 }
 
 // Separate a disc from a static list (multi-pass so corners resolve).
@@ -435,7 +462,11 @@ pub fn parked_slide_step(vel: Vec2, dt: f32) -> (Vec2, Vec2) {
     }
     let kept = (-PARKED_SHOVE_FRICTION * dt).exp();
     let next = vel * kept;
-    let next = if next.length() < 5.0 { Vec2::ZERO } else { next };
+    let next = if next.length() < 5.0 {
+        Vec2::ZERO
+    } else {
+        next
+    };
     (next * dt, next)
 }
 
@@ -623,8 +654,14 @@ fn resolve_vehicle_collisions(
             continue;
         }
         let half = vehicle_half_extents_for_visual(&vehicle.visual);
-        let (pos, vel, speed) =
-            resolve_vehicle(state.pos, state.heading, half, state.vel, state.speed, &list);
+        let (pos, vel, speed) = resolve_vehicle(
+            state.pos,
+            state.heading,
+            half,
+            state.vel,
+            state.speed,
+            &list,
+        );
         let push = pos - state.pos;
         if push.length_squared() < 1e-8 {
             continue;
@@ -765,9 +802,14 @@ mod collision_tests {
     #[test]
     fn circle_inside_box_escapes() {
         // Spawned dead-center: any escape beats staying buried.
-        let push = circle_vs_obb(Vec2::ZERO, 10.0, Vec2::ZERO, 0.0, Vec2::new(50.0, 20.0)).expect("inside");
+        let push = circle_vs_obb(Vec2::ZERO, 10.0, Vec2::ZERO, 0.0, Vec2::new(50.0, 20.0))
+            .expect("inside");
         assert!(push.length() > 29.0, "push {push:?} too short to escape");
-        let freed = resolve_circle(Vec2::ZERO, 10.0, &[wall_at(0.0, 0.0, Vec2::new(50.0, 20.0))]);
+        let freed = resolve_circle(
+            Vec2::ZERO,
+            10.0,
+            &[wall_at(0.0, 0.0, Vec2::new(50.0, 20.0))],
+        );
         assert!(circle_vs_obb(freed, 10.0, Vec2::ZERO, 0.0, Vec2::new(50.0, 20.0)).is_none());
     }
 
@@ -848,7 +890,10 @@ mod collision_tests {
         ];
         let fixed = resolve_circle(Vec2::new(-40.0, -40.0), 20.0, &walls);
         for w in &walls {
-            assert!(push_circle_out_of_static(fixed, 20.0, w).is_none(), "still stuck: {fixed:?}");
+            assert!(
+                push_circle_out_of_static(fixed, 20.0, w).is_none(),
+                "still stuck: {fixed:?}"
+            );
         }
     }
 
@@ -958,9 +1003,17 @@ mod collision_tests {
         // Separated now.
         assert!(obb_vs_obb(out_a.pos, 0.0, half, out_b.pos, 0.0, half).is_none());
         // Shove traded both ways: A rocks back at 60% of B's approach…
-        assert!((out_a.vel.x + 150.0 * CAR_SHOVE_TRANSFER).abs() < 1e-3, "{:?}", out_a.vel);
+        assert!(
+            (out_a.vel.x + 150.0 * CAR_SHOVE_TRANSFER).abs() < 1e-3,
+            "{:?}",
+            out_a.vel
+        );
         // …and B rocks back at 60% of A's.
-        assert!((out_b.vel.x - 200.0 * CAR_SHOVE_TRANSFER).abs() < 1e-3, "{:?}", out_b.vel);
+        assert!(
+            (out_b.vel.x - 200.0 * CAR_SHOVE_TRANSFER).abs() < 1e-3,
+            "{:?}",
+            out_b.vel
+        );
         assert_eq!(out_a.heading, 0.0);
         assert_eq!(out_b.heading, 0.0);
     }
@@ -988,7 +1041,10 @@ mod collision_tests {
         let push_a = out_a.pos - a.pos;
         let push_b = out_b.pos - b.pos;
         assert!(push_a.length() < 1e-3, "rammer deflected: {push_a:?}");
-        assert!((push_b - Vec2::new(13.0, 0.0)).length() < 1e-3, "victim short: {push_b:?}");
+        assert!(
+            (push_b - Vec2::new(13.0, 0.0)).length() < 1e-3,
+            "victim short: {push_b:?}"
+        );
         assert!((out_b.vel - Vec2::new(200.0 * CAR_SHOVE_TRANSFER, 0.0)).length() < 1e-3);
         assert_eq!(out_b.speed, 0.0, "parked car gained wheel speed");
         assert!(out_a.speed < 200.0, "rammer kept full speed");
@@ -1008,7 +1064,10 @@ mod collision_tests {
             v = next;
         }
         assert_eq!(v, Vec2::ZERO);
-        assert_eq!(parked_slide_step(Vec2::new(3.0, 0.0), 1.0 / 60.0).1, Vec2::ZERO);
+        assert_eq!(
+            parked_slide_step(Vec2::new(3.0, 0.0), 1.0 / 60.0).1,
+            Vec2::ZERO
+        );
         assert_eq!(parked_slide_step(Vec2::new(50.0, 0.0), 0.0).0, Vec2::ZERO);
     }
 
