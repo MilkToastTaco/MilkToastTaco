@@ -58,6 +58,7 @@ pub struct ItemDefinition {
     pub placement_repeat: bool,
     pub storage_capacity_kg: Option<f64>,
     pub battery_capacity_ah: Option<f32>,
+    pub solar_output_ah_per_game_hour: Option<f32>,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -1347,6 +1348,20 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     None
                 })
         });
+        let solar_output_ah_per_game_hour = child_text(&node, "solar_output_ah_per_game_hour")
+            .and_then(|value| {
+                value
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|output| output.is_finite() && *output > 0.0)
+                    .or_else(|| {
+                        crate::logging::warning(
+                            "inventory",
+                            &format!("Item {id} has an invalid solar output; ignoring it"),
+                        );
+                        None
+                    })
+            });
         if items
             .insert(
                 id,
@@ -1370,6 +1385,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_repeat,
                     storage_capacity_kg,
                     battery_capacity_ah,
+                    solar_output_ah_per_game_hour,
                 },
             )
             .is_some()
@@ -2852,6 +2868,27 @@ mod tests {
             Some("3D/misc/car_battery.glb")
         );
         assert_eq!(catalog.radial_options(battery.id)[0].id, "place");
+    }
+
+    #[test]
+    fn solar_panel_item_defines_daylight_output_and_placement_action() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Medium Solar Panel</item_name><item_id>9016</item_id>
+                    <weight>25</weight><category>tool</category>
+                    <solar_output_ah_per_game_hour>2.0</solar_output_ah_per_game_hour>
+                    <placement_model>3D/misc/solar_panel.glb</placement_model>
+                    <radial_options><option id="place" label="Place Solar Panel"/></radial_options>
+                </item>
+            </items>"#,
+        );
+        let panel = catalog.get(crate::electrical::SOLAR_PANEL_ITEM_ID).unwrap();
+        assert_eq!(panel.solar_output_ah_per_game_hour, Some(2.0));
+        assert_eq!(
+            panel.placement_model.as_deref(),
+            Some("3D/misc/solar_panel.glb")
+        );
+        assert_eq!(catalog.radial_options(panel.id)[0].id, "place");
     }
 
     #[test]

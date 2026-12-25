@@ -49,5 +49,9 @@
                  type="item"
                  item_id="9015"
                  price="200"/>
+        <product id="medium_solar_panel"
+                 type="item"
+                 item_id="9016"
+                 price="350"/>
     </category>
 </shop>

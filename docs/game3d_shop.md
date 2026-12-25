@@ -5,7 +5,8 @@ Press **P** to open the Game3D Shop. Products are listed by the categories in
 Total Station for **$1,200**, the Survey Prism Pole for **$130**, Surveyor Pegs
 for **$10 each**, Walkie Talkies for **$130**, and Storage Containers for
 **$250**, Wire Cable for **$30 each**, Wire Removers for **$15**, the GPS
-Map Device for **$160**, and the Car Battery for **$200**. Choose
+Map Device for **$160**, the Car Battery for **$200**, and the Medium Solar
+Panel for **$350**. Choose
 **Add to Cart** on each product to build your order. The cart
 shows each item's quantity and price; choose **Remove one** to remove a single
 unit. Select a personal bank account and choose **Buy Cart** to purchase
@@ -70,6 +71,8 @@ other product types are reserved for future shop additions.
 
 Wire Cable and the Wire Remover are described in the
 [Game3D Wire guide](game3d_wires.md).
+The Car Battery and Medium Solar Panel are described in the
+[Game3D Electrical guide](game3d_electrical.md).
 
 ## Using the Total Station
 

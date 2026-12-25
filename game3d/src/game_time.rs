@@ -4,7 +4,7 @@ use std::fmt;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Default clock settings for a new world.
 pub const DEFAULT_START_HOUR: f32 = 10.0;
@@ -192,7 +192,7 @@ pub(crate) fn normalize_saved_time(clock: &mut GameTime, state: &Value) {
     clock.normalize();
 }
 
-fn tick_game_time(time: Res<Time>, mut game_time: ResMut<GameTime>) {
+pub(crate) fn tick_game_time(time: Res<Time>, mut game_time: ResMut<GameTime>) {
     game_time.advance(time.delta_secs());
 }
 

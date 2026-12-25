@@ -77,8 +77,8 @@ pick it up from the radial menu.
 Buy Wire Cable for **$30 each**, move it into an active slot and choose
 **Place Wire** from the radial menu. Left-click to mark points along the
 terrain, walk and look around between points, then press **Enter** or **Esc**
-to finish. Right-click a Car Battery terminal to connect a cable end; each
-connection uses one cable. The Wire Remover costs **$15**; equip it from its
+to finish. Right-click a Car Battery or Solar Panel terminal to connect a
+cable end; each connection uses one cable. The Wire Remover costs **$15**; equip it from its
 radial option, aim at a wire section and right-click to remove just that
 section. See the [Game3D Wire guide](game3d_wires.md) for colours and save
 details.
@@ -87,8 +87,13 @@ Buy the **Car Battery** from the **P** Shop for **$200**, move it into an
 active slot and choose **Place Car Battery**. Right-click to place it. Look
 at a placed battery to see its charge; new batteries start empty with a
 capacity of 100 Ah. While placing wire, right-click either battery terminal to
-attach the cable end. Battery charge and its terminal connections are saved
-with the world; the wires do not power anything yet.
+attach the cable end. The **Medium Solar Panel** costs **$350** and produces
+up to 2 Ah per in-game daylight hour. Connect its positive and negative
+terminals to the matching battery terminals to charge it; output fades at
+dawn/dusk and stops at night. Look at the panel to see its output and charging
+status. Both device identities, their terminal connections and battery charge
+are saved with the world. See the
+[Game3D Electrical guide](game3d_electrical.md) for details.
 
 Each successful Shop checkout also adds a light **Paper Receipt** to your
 inventory. It can be moved to an active slot or stored in a nearby container.

@@ -687,4 +687,28 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>Medium Solar Panel</item_name>
+        <item_id>9016</item_id>
+        <value>350</value>
+        <item_description>A placeable solar panel that produces up to 2 Ah per in-game daylight hour.</item_description>
+        <weight>25</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Medium Solar Panel"/>
+        </radial_options>
+        <radial_controls>
+            <control>Right-click to place; connect positive and negative terminals to a battery with Wire Cable</control>
+            <control>Look at the panel to see its current output</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_generic_solar_panel_medium.glb</placement_model>
+        <solar_output_ah_per_game_hour>2.0</solar_output_ah_per_game_hour>
+        <tags>
+            <tag>tool</tag>
+            <tag>electrical</tag>
+            <tag>solar</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
+
 </items>

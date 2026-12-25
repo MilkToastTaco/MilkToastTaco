@@ -5,7 +5,7 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::electrical::CarBattery;
+use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::{
     InventoryMenu, ItemCatalog, ItemRadialActionSelected, PlacedToolAdjustmentSelected,
     PlacedToolPickupSelected, PlayerInventory,
@@ -528,6 +528,23 @@ fn confirm_placement(
                 crate::logging::error(
                     "tool_placement",
                     &format!("Could not initialize battery item {item_id}: {error}"),
+                );
+            }
+        }
+    }
+    if let Some(output_ah_per_game_hour) = catalog
+        .as_deref()
+        .and_then(|catalog| catalog.get(item_id))
+        .and_then(|item| item.solar_output_ah_per_game_hour)
+    {
+        match SolarPanel::new(output_ah_per_game_hour) {
+            Ok(panel) => {
+                placed_entity.insert(panel);
+            }
+            Err(error) => {
+                crate::logging::error(
+                    "tool_placement",
+                    &format!("Could not initialize solar-panel item {item_id}: {error}"),
                 );
             }
         }
@@ -1091,6 +1108,7 @@ type PlacedToolsForPickup<'w, 's> = Query<
         &'static PlacedToolProp,
         Option<&'static StorageContainerInventory>,
         Option<&'static CarBattery>,
+        Option<&'static SolarPanel>,
     ),
 >;
 
@@ -1113,7 +1131,9 @@ fn pick_up_placed_tool(
         let Ok((player_transform, mut inventory)) = players.get_mut(action.player) else {
             continue;
         };
-        let Ok((entity, transform, placed, storage, battery)) = placed_tools.get(target) else {
+        let Ok((entity, transform, placed, storage, battery, solar_panel)) =
+            placed_tools.get(target)
+        else {
             continue;
         };
         if entity != target
@@ -1134,12 +1154,15 @@ fn pick_up_placed_tool(
             }
             continue;
         }
-        if battery.is_some_and(|battery| {
+        let electrical_id = battery
+            .map(CarBattery::id)
+            .or_else(|| solar_panel.map(SolarPanel::id));
+        if electrical_id.is_some_and(|equipment_id| {
             wires
                 .as_deref()
-                .is_some_and(|wires| wires.has_attached_cable(battery.id()))
+                .is_some_and(|wires| wires.has_attached_cable(equipment_id))
         }) {
-            let message = "Disconnect the battery cables before picking up this battery.";
+            let message = "Disconnect the cables before picking up this electrical item.";
             inventory_menu.status = Some(message.to_string());
             if let Some(notifications) = notifications.as_deref_mut() {
                 notifications.notify_with_level(NotificationLevel::Warning, message);
@@ -1456,6 +1479,19 @@ mod tests {
         )
     }
 
+    fn solar_panel_catalog() -> ItemCatalog {
+        parse_item_catalog(
+            r#"<items>
+                <item><item_name>Medium Solar Panel</item_name><item_id>9016</item_id>
+                    <weight>10</weight><category>tool</category>
+                    <radial_options><option id="place" label="Place Medium Solar Panel"/></radial_options>
+                    <placement_model>3D/misc/mtt_generic_solar_panel_medium.glb</placement_model>
+                    <solar_output_ah_per_game_hour>2.0</solar_output_ah_per_game_hour>
+                </item>
+            </items>"#,
+        )
+    }
+
     fn placement_test_app() -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -1613,6 +1649,44 @@ mod tests {
         let inventory = app.world().get::<PlayerInventory>(player).unwrap();
         assert_eq!(inventory.active_slots()[0].as_ref().unwrap().quantity, 2);
         assert!(inventory.placed_items().next().is_none());
+    }
+
+    #[test]
+    fn placing_a_solar_panel_initializes_its_electrical_component() {
+        let catalog = solar_panel_catalog();
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 9016, 1).unwrap();
+        assert!(inventory.move_to_active(9016, 0));
+
+        let mut app = placement_test_app();
+        app.insert_resource(catalog);
+        let player = app.world_mut().spawn((Player, inventory)).id();
+        let preview = app
+            .world_mut()
+            .spawn((Transform::default(), PlacementPreview))
+            .id();
+        {
+            let mut state = app.world_mut().resource_mut::<ToolPlacementState>();
+            state.active = true;
+            state.item_id = Some(9016);
+            state.player = Some(player);
+            state.active_slot = Some(0);
+            state.preview_entity = Some(preview);
+            state.preview_position = Some(Vec3::ZERO);
+            state.preview_rotation_degrees = Some(0.0);
+        }
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+
+        app.world_mut().run_schedule(Update);
+
+        let panel = app
+            .world()
+            .get::<SolarPanel>(preview)
+            .expect("placed solar panel has its electrical component");
+        assert_eq!(panel.output_ah_per_game_hour(), 2.0);
+        assert!(app.world().get::<CarBattery>(preview).is_none());
     }
 
     #[test]

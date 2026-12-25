@@ -1,6 +1,6 @@
 //! Terrain-following wire placement, removal and named-save persistence.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
@@ -9,7 +9,8 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
 use crate::electrical::{
-    BatteryTerminal, BatteryTerminalAttachment, CarBattery, terminal_world_position,
+    CarBattery, ElectricalEquipmentKind, ElectricalTerminalAttachment, SolarPanel,
+    TerminalPolarity, terminal_world_position,
 };
 use crate::inventory::{ItemRadialActionSelected, PlayerInventory};
 use crate::maps::TerrainHeights;
@@ -85,16 +86,16 @@ impl WireColor {
 enum PendingWirePoint {
     Existing(u64),
     New(Vec3),
-    BatteryTerminal {
+    ElectricalTerminal {
         position: Vec3,
-        attachment: BatteryTerminalAttachment,
+        attachment: ElectricalTerminalAttachment,
     },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct WirePoint {
     position: Vec3,
-    attachment: Option<BatteryTerminalAttachment>,
+    attachment: Option<ElectricalTerminalAttachment>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -137,17 +138,116 @@ impl WireNetwork {
         self.points.get(&id).map(|point| point.position)
     }
 
-    fn point_attachment(&self, id: u64) -> Option<BatteryTerminalAttachment> {
+    fn point_attachment(&self, id: u64) -> Option<ElectricalTerminalAttachment> {
         self.points.get(&id).and_then(|point| point.attachment)
     }
 
-    pub(crate) fn has_attached_cable(&self, battery_id: Uuid) -> bool {
+    pub(crate) fn has_attached_cable(&self, equipment_id: Uuid) -> bool {
         self.segments.values().any(|segment| {
             [segment.start, segment.end].into_iter().any(|point_id| {
                 self.point_attachment(point_id)
-                    .is_some_and(|attachment| attachment.battery_id == battery_id)
+                    .is_some_and(|attachment| attachment.equipment_id == equipment_id)
             })
         })
+    }
+
+    pub(crate) fn has_matching_terminal_circuit(
+        &self,
+        solar_panel_id: Uuid,
+        battery_id: Uuid,
+    ) -> bool {
+        let panel_positive = self.terminal_points(
+            solar_panel_id,
+            ElectricalEquipmentKind::SolarPanel,
+            TerminalPolarity::Positive,
+        );
+        let panel_negative = self.terminal_points(
+            solar_panel_id,
+            ElectricalEquipmentKind::SolarPanel,
+            TerminalPolarity::Negative,
+        );
+        let battery_positive = self.terminal_points(
+            battery_id,
+            ElectricalEquipmentKind::Battery,
+            TerminalPolarity::Positive,
+        );
+        let battery_negative = self.terminal_points(
+            battery_id,
+            ElectricalEquipmentKind::Battery,
+            TerminalPolarity::Negative,
+        );
+        if panel_positive.is_empty()
+            || panel_negative.is_empty()
+            || battery_positive.is_empty()
+            || battery_negative.is_empty()
+        {
+            return false;
+        }
+
+        panel_positive.iter().any(|panel_positive| {
+            let positive_component = self.connected_component(*panel_positive);
+            let positive_matches = battery_positive
+                .iter()
+                .any(|battery_positive| positive_component.contains(battery_positive));
+            let negative_short = panel_negative
+                .iter()
+                .chain(&battery_negative)
+                .any(|point| positive_component.contains(point));
+            positive_matches
+                && !negative_short
+                && panel_negative.iter().any(|panel_negative| {
+                    let negative_component = self.connected_component(*panel_negative);
+                    battery_negative
+                        .iter()
+                        .any(|battery_negative| negative_component.contains(battery_negative))
+                        && !battery_positive
+                            .iter()
+                            .any(|battery_positive| negative_component.contains(battery_positive))
+                })
+        })
+    }
+
+    fn terminal_points(
+        &self,
+        equipment_id: Uuid,
+        equipment: ElectricalEquipmentKind,
+        terminal: TerminalPolarity,
+    ) -> Vec<u64> {
+        self.points
+            .iter()
+            .filter_map(|(id, point)| {
+                point
+                    .attachment
+                    .filter(|attachment| {
+                        attachment.equipment_id == equipment_id
+                            && attachment.equipment == equipment
+                            && attachment.terminal == terminal
+                    })
+                    .map(|_| *id)
+            })
+            .collect()
+    }
+
+    fn connected_component(&self, start: u64) -> BTreeSet<u64> {
+        let mut connected = BTreeSet::from([start]);
+        let mut pending = vec![start];
+        while let Some(point_id) = pending.pop() {
+            for segment in self.segments.values() {
+                let neighbor = if segment.start == point_id {
+                    Some(segment.end)
+                } else if segment.end == point_id {
+                    Some(segment.start)
+                } else {
+                    None
+                };
+                if let Some(neighbor) = neighbor {
+                    if connected.insert(neighbor) {
+                        pending.push(neighbor);
+                    }
+                }
+            }
+        }
+        connected
     }
 
     fn nearest_point(&self, position: Vec3, max_distance: f32) -> Option<u64> {
@@ -202,7 +302,7 @@ impl WireNetwork {
                     );
                     id
                 }
-                PendingWirePoint::BatteryTerminal {
+                PendingWirePoint::ElectricalTerminal {
                     position,
                     attachment,
                 } if position.is_finite() => {
@@ -219,7 +319,7 @@ impl WireNetwork {
                     );
                     id
                 }
-                PendingWirePoint::New(_) | PendingWirePoint::BatteryTerminal { .. } => {
+                PendingWirePoint::New(_) | PendingWirePoint::ElectricalTerminal { .. } => {
                     return Err("wire points must have finite positions".to_string());
                 }
             };
@@ -272,7 +372,7 @@ impl WireNetwork {
                 serde_json::json!({
                     "id": id,
                     "position": [position.position.x, position.position.y, position.position.z],
-                    "attachment": position.attachment.map(BatteryTerminalAttachment::to_value),
+                    "attachment": position.attachment.map(ElectricalTerminalAttachment::to_value),
                 })
             })
             .collect::<Vec<_>>();
@@ -311,7 +411,7 @@ impl WireNetwork {
                 };
                 let attachment = match point.get("attachment") {
                     Some(value) if value.is_null() => None,
-                    Some(value) => match BatteryTerminalAttachment::from_value(value) {
+                    Some(value) => match ElectricalTerminalAttachment::from_value(value) {
                         Ok(attachment) => Some(attachment),
                         Err(error) => {
                             crate::logging::warning(
@@ -428,39 +528,77 @@ fn point_segment_distance_squared_xz(point: Vec3, start: Vec3, end: Vec3) -> f32
     point.distance_squared(start + section * fraction)
 }
 
-fn aimed_battery_terminal(
+fn aimed_equipment_terminal(
     camera: &Transform,
     batteries: &Query<(Entity, &CarBattery, &GlobalTransform), With<PlacedToolProp>>,
+    panels: &Query<(Entity, &SolarPanel, &GlobalTransform), With<PlacedToolProp>>,
     root_children: &Query<&Children>,
     nodes: &Query<(Option<&Name>, Option<&Children>, Option<&GlobalTransform>)>,
-) -> Option<(Vec3, BatteryTerminalAttachment)> {
+) -> Option<(Vec3, ElectricalTerminalAttachment)> {
     let origin = camera.translation;
     let direction = camera.forward().as_vec3();
-    batteries
-        .iter()
-        .flat_map(|(entity, battery, _)| {
-            [BatteryTerminal::Positive, BatteryTerminal::Negative]
-                .into_iter()
-                .filter_map(move |terminal| {
-                    let position = terminal_world_position(entity, terminal, root_children, nodes)?;
-                    let offset = position - origin;
-                    let distance = offset.dot(direction);
-                    let miss = (offset - direction * distance).length_squared();
-                    (distance > 0.0
-                        && distance <= BATTERY_TERMINAL_AIM_DISTANCE_METERS
-                        && miss <= BATTERY_TERMINAL_AIM_RADIUS_METERS.powi(2))
-                    .then_some((
-                        position,
-                        BatteryTerminalAttachment {
-                            battery_id: battery.id(),
-                            terminal,
-                        },
-                        distance,
-                    ))
-                })
-        })
+    let mut targets = Vec::new();
+    for (entity, battery, _) in batteries {
+        for terminal in [TerminalPolarity::Positive, TerminalPolarity::Negative] {
+            push_aimed_terminal(
+                &mut targets,
+                entity,
+                ElectricalTerminalAttachment {
+                    equipment_id: battery.id(),
+                    equipment: ElectricalEquipmentKind::Battery,
+                    terminal,
+                },
+                origin,
+                direction,
+                root_children,
+                nodes,
+            );
+        }
+    }
+    for (entity, panel, _) in panels {
+        for terminal in [TerminalPolarity::Positive, TerminalPolarity::Negative] {
+            push_aimed_terminal(
+                &mut targets,
+                entity,
+                ElectricalTerminalAttachment {
+                    equipment_id: panel.id(),
+                    equipment: ElectricalEquipmentKind::SolarPanel,
+                    terminal,
+                },
+                origin,
+                direction,
+                root_children,
+                nodes,
+            );
+        }
+    }
+    targets
+        .into_iter()
         .min_by(|left, right| left.2.total_cmp(&right.2))
         .map(|(position, attachment, _)| (position, attachment))
+}
+
+fn push_aimed_terminal(
+    targets: &mut Vec<(Vec3, ElectricalTerminalAttachment, f32)>,
+    entity: Entity,
+    attachment: ElectricalTerminalAttachment,
+    origin: Vec3,
+    direction: Vec3,
+    root_children: &Query<&Children>,
+    nodes: &Query<(Option<&Name>, Option<&Children>, Option<&GlobalTransform>)>,
+) {
+    let Some(position) = terminal_world_position(entity, attachment, root_children, nodes) else {
+        return;
+    };
+    let offset = position - origin;
+    let distance = offset.dot(direction);
+    let miss = (offset - direction * distance).length_squared();
+    if distance > 0.0
+        && distance <= BATTERY_TERMINAL_AIM_DISTANCE_METERS
+        && miss <= BATTERY_TERMINAL_AIM_RADIUS_METERS.powi(2)
+    {
+        targets.push((position, attachment, distance));
+    }
 }
 
 /// Active placement preview and the player's equipped wire-removal tool.
@@ -551,7 +689,7 @@ fn handle_wire_actions(
                 if let Some(notifications) = notifications.as_deref_mut() {
                     notifications.notify_with_level(
                         NotificationLevel::Info,
-                        "Wire mode: left-click to add points, or right-click a battery terminal to attach a cable end.",
+                        "Wire mode: left-click to add points, or right-click an electrical terminal to attach a cable end.",
                     );
                 }
             }
@@ -587,6 +725,7 @@ fn update_wire_mode(
     mut players: Query<(&Transform, &mut PlayerInventory), With<Player>>,
     cameras: Query<&Transform, With<FollowCamera>>,
     batteries: Query<(Entity, &CarBattery, &GlobalTransform), With<PlacedToolProp>>,
+    panels: Query<(Entity, &SolarPanel, &GlobalTransform), With<PlacedToolProp>>,
     battery_root_children: Query<&Children>,
     battery_nodes: Query<(Option<&Name>, Option<&Children>, Option<&GlobalTransform>)>,
     cursors: Query<&CursorOptions, With<PrimaryWindow>>,
@@ -602,7 +741,13 @@ fn update_wire_mode(
         })
     });
     let terminal_target = camera.and_then(|camera| {
-        aimed_battery_terminal(camera, &batteries, &battery_root_children, &battery_nodes)
+        aimed_equipment_terminal(
+            camera,
+            &batteries,
+            &panels,
+            &battery_root_children,
+            &battery_nodes,
+        )
     });
     let target = terminal_target
         .map(|(position, _)| position)
@@ -630,14 +775,14 @@ fn update_wire_mode(
                     .is_ok_and(|cursor| cursor.grab_mode == CursorGrabMode::Locked)
             {
                 if state.points.is_empty() {
-                    state.points.push(PendingWirePoint::BatteryTerminal {
+                    state.points.push(PendingWirePoint::ElectricalTerminal {
                         position,
                         attachment,
                     });
                     if let Some(notifications) = notifications.as_deref_mut() {
                         notifications.notify_with_level(
                             NotificationLevel::Info,
-                            "Wire start attached to the battery terminal. Aim at a second terminal or point to continue.",
+                            "Wire start attached to an electrical terminal. Aim at a second terminal or point to continue.",
                         );
                     }
                 } else {
@@ -658,7 +803,7 @@ fn update_wire_mode(
                     } else if state.points.iter().any(|point| {
                         matches!(
                             point,
-                            PendingWirePoint::BatteryTerminal {
+                            PendingWirePoint::ElectricalTerminal {
                                 attachment: existing,
                                 ..
                             } if *existing == attachment
@@ -673,7 +818,7 @@ fn update_wire_mode(
                     } else {
                         let current_color = state.current_color;
                         state.section_colors.push(current_color);
-                        state.points.push(PendingWirePoint::BatteryTerminal {
+                        state.points.push(PendingWirePoint::ElectricalTerminal {
                             position,
                             attachment,
                         });
@@ -1103,7 +1248,7 @@ fn draw_wire_previews(
         .filter_map(|point| match point {
             PendingWirePoint::Existing(id) => network.point(*id),
             PendingWirePoint::New(position) => Some(*position),
-            PendingWirePoint::BatteryTerminal { position, .. } => Some(*position),
+            PendingWirePoint::ElectricalTerminal { position, .. } => Some(*position),
         })
         .collect::<Vec<_>>();
     for (index, pair) in pending_positions.windows(2).enumerate() {
@@ -1231,7 +1376,7 @@ fn wire_mode_controls(
                         .map(|stack| stack.quantity)
                         .unwrap_or_default();
                     ui.label(format!(
-                        "WIRE MODE  |  {}  |  {} cable(s) left  |  Left-click: point  |  Right-click: battery terminal  |  1/2/3: colour  |  Enter: finish",
+                        "WIRE MODE  |  {}  |  {} cable(s) left  |  Left-click: point  |  Right-click: electrical terminal  |  1/2/3: colour  |  Enter: finish",
                         state.current_color.label(),
                         cable_count.saturating_sub(state.section_colors.len() as u32),
                     ));
@@ -1417,15 +1562,16 @@ mod tests {
     #[test]
     fn terminal_attachments_round_trip_and_prevent_orphaned_batteries() {
         let battery_id = Uuid::new_v4();
-        let attachment = BatteryTerminalAttachment {
-            battery_id,
-            terminal: BatteryTerminal::Positive,
+        let attachment = ElectricalTerminalAttachment {
+            equipment_id: battery_id,
+            equipment: ElectricalEquipmentKind::Battery,
+            terminal: TerminalPolarity::Positive,
         };
         let mut network = WireNetwork::default();
         network
             .add_path(
                 &[
-                    PendingWirePoint::BatteryTerminal {
+                    PendingWirePoint::ElectricalTerminal {
                         position: Vec3::new(1.0, 0.4, 2.0),
                         attachment,
                     },
@@ -1445,6 +1591,95 @@ mod tests {
         let mut disconnected = restored;
         assert!(disconnected.remove_segment(1));
         assert!(!disconnected.has_attached_cable(battery_id));
+    }
+
+    #[test]
+    fn charging_requires_matching_positive_and_negative_cable_paths() {
+        let panel_id = Uuid::new_v4();
+        let battery_id = Uuid::new_v4();
+        let terminal = |equipment_id, equipment, terminal| PendingWirePoint::ElectricalTerminal {
+            position: Vec3::ZERO,
+            attachment: ElectricalTerminalAttachment {
+                equipment_id,
+                equipment,
+                terminal,
+            },
+        };
+        let mut network = WireNetwork::default();
+        network
+            .add_path(
+                &[
+                    terminal(
+                        panel_id,
+                        ElectricalEquipmentKind::SolarPanel,
+                        TerminalPolarity::Positive,
+                    ),
+                    PendingWirePoint::New(Vec3::new(1.0, 0.0, 0.0)),
+                    terminal(
+                        battery_id,
+                        ElectricalEquipmentKind::Battery,
+                        TerminalPolarity::Positive,
+                    ),
+                ],
+                &[WireColor::Red, WireColor::Red],
+            )
+            .unwrap();
+        network
+            .add_path(
+                &[
+                    terminal(
+                        panel_id,
+                        ElectricalEquipmentKind::SolarPanel,
+                        TerminalPolarity::Negative,
+                    ),
+                    PendingWirePoint::New(Vec3::new(1.0, 0.0, 1.0)),
+                    terminal(
+                        battery_id,
+                        ElectricalEquipmentKind::Battery,
+                        TerminalPolarity::Negative,
+                    ),
+                ],
+                &[WireColor::Black, WireColor::Black],
+            )
+            .unwrap();
+        assert!(network.has_matching_terminal_circuit(panel_id, battery_id));
+
+        let mut crossed_wires = WireNetwork::default();
+        crossed_wires
+            .add_path(
+                &[
+                    terminal(
+                        panel_id,
+                        ElectricalEquipmentKind::SolarPanel,
+                        TerminalPolarity::Positive,
+                    ),
+                    terminal(
+                        battery_id,
+                        ElectricalEquipmentKind::Battery,
+                        TerminalPolarity::Negative,
+                    ),
+                ],
+                &[WireColor::Red],
+            )
+            .unwrap();
+        crossed_wires
+            .add_path(
+                &[
+                    terminal(
+                        panel_id,
+                        ElectricalEquipmentKind::SolarPanel,
+                        TerminalPolarity::Negative,
+                    ),
+                    terminal(
+                        battery_id,
+                        ElectricalEquipmentKind::Battery,
+                        TerminalPolarity::Positive,
+                    ),
+                ],
+                &[WireColor::Black],
+            )
+            .unwrap();
+        assert!(!crossed_wires.has_matching_terminal_circuit(panel_id, battery_id));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
-use crate::electrical::CarBattery;
+use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::ItemCatalog;
 use crate::tool_placement::PlacedToolProp;
 
@@ -145,6 +145,7 @@ pub(crate) struct SavedPlacedTool {
     pub(crate) item_id: i32,
     pub(crate) inventory: Option<StorageContainerInventory>,
     battery: Option<CarBattery>,
+    solar_panel: Option<SolarPanel>,
     transform: Transform,
     rotation_degrees: f32,
     head_angle_degrees: f32,
@@ -202,6 +203,15 @@ pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_js
                 ));
             }
             saved_tool["battery"] = battery.to_value();
+        }
+        if let Some(panel) = entity.get::<SolarPanel>() {
+            if placed.item_id != crate::electrical::SOLAR_PANEL_ITEM_ID {
+                return Err(format!(
+                    "placed tool {} has solar-panel data for a non-panel item",
+                    entity.id()
+                ));
+            }
+            saved_tool["solar_panel"] = panel.to_value();
         }
         tools.push(saved_tool);
     }
@@ -281,6 +291,14 @@ fn parse_saved_placed_tool(
         }
         (None, None) => None,
     };
+    let solar_panel = match (item.solar_output_ah_per_game_hour, state.get("solar_panel")) {
+        (Some(output), Some(saved_panel)) => Some(SolarPanel::from_value(saved_panel, output)?),
+        (Some(output), None) => Some(SolarPanel::new(output)?),
+        (None, Some(_)) => {
+            return Err("non-panel item contains saved solar-panel data".to_string());
+        }
+        (None, None) => None,
+    };
     let translation = value_f32_array::<3>(&state["translation"])
         .ok_or_else(|| "placed tool has an invalid position".to_string())?;
     let rotation = value_f32_array::<4>(&state["rotation"])
@@ -304,6 +322,7 @@ fn parse_saved_placed_tool(
         item_id,
         inventory,
         battery,
+        solar_panel,
         transform,
         rotation_degrees,
         head_angle_degrees,
@@ -393,6 +412,9 @@ pub(crate) fn restore_placed_tools(
         if let Some(battery) = tool.battery {
             world.entity_mut(entity).insert(battery);
         }
+        if let Some(panel) = tool.solar_panel {
+            world.entity_mut(entity).insert(panel);
+        }
         if let Some(inventory) = tool.inventory {
             world.entity_mut(entity).insert(inventory);
         }
@@ -453,6 +475,9 @@ mod tests {
                 <item><item_name>Car Battery</item_name><item_id>9015</item_id><weight>18</weight>
                     <battery_capacity_ah>100</battery_capacity_ah>
                     <placement_model>3D/misc/mtt_generic_car_battery_with_terminals.glb</placement_model></item>
+                <item><item_name>Medium Solar Panel</item_name><item_id>9016</item_id><weight>25</weight>
+                    <solar_output_ah_per_game_hour>2</solar_output_ah_per_game_hour>
+                    <placement_model>3D/misc/mtt_generic_solar_panel_medium.glb</placement_model></item>
             </items>"#,
         )
     }
@@ -548,6 +573,41 @@ mod tests {
         assert_eq!(
             restored[0].battery.as_ref().map(CarBattery::charge_percent),
             Some(0.0)
+        );
+    }
+
+    #[test]
+    fn placed_solar_panel_save_keeps_its_unique_identity() {
+        let catalog = catalog();
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        let panel = SolarPanel::new(2.0).unwrap();
+        let panel_id = panel.id();
+        world.spawn((
+            Transform::from_xyz(2.0, 0.0, 3.0),
+            PlacedToolProp {
+                item_id: crate::electrical::SOLAR_PANEL_ITEM_ID,
+                owner,
+                rotation_degrees: 0.0,
+                head_angle_degrees: 0.0,
+            },
+            panel,
+        ));
+
+        let state = save_placed_tools(&world, owner).unwrap();
+        let restored = parse_saved_placed_tools(&catalog, &state);
+
+        assert_eq!(restored.len(), 1);
+        assert_eq!(
+            restored[0].solar_panel.as_ref().map(SolarPanel::id),
+            Some(panel_id)
+        );
+        assert_eq!(
+            restored[0]
+                .solar_panel
+                .as_ref()
+                .map(SolarPanel::output_ah_per_game_hour),
+            Some(2.0)
         );
     }
 
