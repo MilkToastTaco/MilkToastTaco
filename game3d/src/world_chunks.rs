@@ -202,7 +202,7 @@ impl WorldChunk {
     }
 
     /// Sample the triangles of the rendered mesh, including its resolution cap.
-    fn sample_render_surface(&self, x: f64, z: f64) -> Result<f32, String> {
+    pub(crate) fn sample_render_surface(&self, x: f64, z: f64) -> Result<f32, String> {
         self.validate_terrain_shape()?;
         if !x.is_finite() || !z.is_finite() {
             return Err("chunk-local position must be finite".to_string());

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
 
@@ -158,6 +159,7 @@ struct StreamBatch {
     radius: u32,
     neighborhood: WorldChunkNeighborhood,
     meshes: BTreeMap<ChunkCoord, Mesh>,
+    road_meshes: BTreeMap<(ChunkCoord, String), Mesh>,
 }
 
 /// Tag async terrain results so work from before a reset cannot be applied.
@@ -177,6 +179,28 @@ struct WorldStream {
     task: Option<Task<StreamTaskResult>>,
     requested: Option<(ChunkCoord, u32)>,
     startup_error: Option<String>,
+}
+
+#[derive(SystemParam)]
+struct WorldRoadAssets<'w> {
+    types: Res<'w, crate::world_roads::RoadTypes>,
+    materials: ResMut<'w, crate::world_roads::RoadMaterials>,
+    standard_materials: ResMut<'w, Assets<StandardMaterial>>,
+}
+
+#[derive(SystemParam)]
+struct WorldRoadRendering<'w, 's> {
+    assets: WorldRoadAssets<'w>,
+    chunks: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static crate::world_roads::WorldRoadChunk,
+            &'static mut Mesh3d,
+        ),
+        Without<WorldTerrainChunk>,
+    >,
 }
 
 #[derive(Default, Resource)]
@@ -214,7 +238,17 @@ impl Plugin for WorldTerrainPlugin {
         } else {
             None
         };
+        let (road_types, road_warnings) = if generator.is_some() {
+            crate::world_roads::RoadTypes::open(&settings.world_dir)
+        } else {
+            (crate::world_roads::RoadTypes::default(), Vec::new())
+        };
+        for warning in road_warnings {
+            crate::logging::warning("roads", &warning);
+        }
         app.insert_resource(ActiveGeneratedWorld(generator.clone()));
+        app.insert_resource(road_types)
+            .init_resource::<crate::world_roads::RoadMaterials>();
         let radius = if settings.radius_override {
             settings.radius
         } else {
@@ -443,6 +477,7 @@ fn load_area(
 fn build_batch(
     settings: &WorldTerrainSettings,
     generator: Option<&GeneratedWorld>,
+    road_types: &crate::world_roads::RoadTypes,
     target: ChunkCoord,
     radius: u32,
 ) -> Result<StreamBatch, String> {
@@ -463,14 +498,22 @@ fn build_batch(
             )),
         }
     }
+    let (mut road_meshes, road_warnings) = if let Some(generator) = generator {
+        crate::world_roads::build_neighborhood_meshes(&neighborhood.chunks, generator, road_types)
+    } else {
+        (BTreeMap::new(), Vec::new())
+    };
+    neighborhood.warnings.extend(road_warnings);
     neighborhood
         .chunks
         .retain(|coord, _| meshes.contains_key(coord));
+    road_meshes.retain(|(coord, _), _| meshes.contains_key(coord));
     Ok(StreamBatch {
         target,
         radius,
         neighborhood,
         meshes,
+        road_meshes,
     })
 }
 
@@ -499,8 +542,12 @@ fn stream_world(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<TerrainPbrMaterial>>,
     asset_server: Res<AssetServer>,
+    mut road_rendering: WorldRoadRendering,
     mut notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
-    mut chunks: Query<(Entity, &WorldTerrainChunk, &mut Mesh3d)>,
+    mut chunks: Query<
+        (Entity, &WorldTerrainChunk, &mut Mesh3d),
+        Without<crate::world_roads::WorldRoadChunk>,
+    >,
     mut active_world: ResMut<ActiveGeneratedWorld>,
 ) {
     if !settings.enabled || (settings.procedural && stream.generator.is_none()) {
@@ -536,7 +583,7 @@ fn stream_world(
                 stream.requested = None;
             } else {
                 match result.result {
-                    Ok(batch) if batch.target == target && batch.radius == radius => {
+                    Ok(mut batch) if batch.target == target && batch.radius == radius => {
                         for warning in &batch.neighborhood.warnings {
                             crate::logging::warning("world", warning);
                         }
@@ -557,6 +604,14 @@ fn stream_world(
                                 commands.entity(entity).despawn();
                             }
                         }
+                        for (entity, road, mut handle) in &mut road_rendering.chunks {
+                            let key = (road.coord, road.road_type.clone());
+                            if let Some(mesh) = batch.road_meshes.remove(&key) {
+                                *handle = Mesh3d(meshes.add(mesh));
+                            } else {
+                                commands.entity(entity).despawn();
+                            }
+                        }
                         if !pending.is_empty() {
                             let material = world_terrain_material(&asset_server, &mut materials);
                             for (coord, mesh) in pending {
@@ -569,6 +624,40 @@ fn stream_world(
                                     Mesh3d(meshes.add(mesh)),
                                     MeshMaterial3d(material.clone()),
                                     Transform::from_xyz(x, 0.0, z),
+                                ));
+                            }
+                        }
+                        if !batch.road_meshes.is_empty() {
+                            for ((coord, road_type_id), mesh) in batch.road_meshes {
+                                let Some(road_type) =
+                                    road_rendering.assets.types.get(&road_type_id)
+                                else {
+                                    crate::logging::warning(
+                                        "roads",
+                                        &format!(
+                                            "unknown road type '{road_type_id}' in mesh batch"
+                                        ),
+                                    );
+                                    continue;
+                                };
+                                let material = crate::world_roads::road_material(
+                                    road_type,
+                                    &asset_server,
+                                    &mut road_rendering.assets.standard_materials,
+                                    &mut road_rendering.assets.materials,
+                                );
+                                let x = (coord.x as i64 - settings.center.x as i64) as f64
+                                    * CHUNK_SIZE_METRES;
+                                let z = (coord.z as i64 - settings.center.z as i64) as f64
+                                    * CHUNK_SIZE_METRES;
+                                commands.spawn((
+                                    crate::world_roads::WorldRoadChunk {
+                                        coord,
+                                        road_type: road_type_id,
+                                    },
+                                    Mesh3d(meshes.add(mesh)),
+                                    MeshMaterial3d(material),
+                                    Transform::from_xyz(x as f32, 0.0, z as f32),
                                 ));
                             }
                         }
@@ -629,12 +718,13 @@ fn stream_world(
     {
         let settings = settings.clone();
         let generator = stream.generator.clone();
+        let road_types = road_rendering.assets.types.as_ref().clone();
         let generation = stream.generation;
         stream.requested = Some((target, radius));
         stream.task = Some(AsyncComputeTaskPool::get().spawn(async move {
             StreamTaskResult {
                 generation,
-                result: build_batch(&settings, generator.as_ref(), target, radius),
+                result: build_batch(&settings, generator.as_ref(), &road_types, target, radius),
             }
         }));
     }
@@ -656,6 +746,7 @@ fn spawn_world_terrain(
     asset_server: Res<AssetServer>,
     neighborhood: Res<WorldChunkNeighborhood>,
     stream: Option<Res<WorldStream>>,
+    mut road_assets: WorldRoadAssets,
 ) {
     if neighborhood.chunks.is_empty() {
         return;
@@ -716,6 +807,41 @@ fn spawn_world_terrain(
             Transform::from_xyz(translation_x as f32, 0.0, translation_z as f32),
         ));
     }
+    if let Some(generator) = stream.as_ref().and_then(|stream| stream.generator.as_ref()) {
+        let (road_meshes, warnings) = crate::world_roads::build_neighborhood_meshes(
+            &neighborhood.chunks,
+            generator,
+            &road_assets.types,
+        );
+        for warning in warnings {
+            crate::logging::warning("roads", &warning);
+        }
+        for ((coord, road_type_id), mesh) in road_meshes {
+            let Some(road_type) = road_assets.types.get(&road_type_id) else {
+                crate::logging::warning("roads", &format!("unknown road type '{road_type_id}'"));
+                continue;
+            };
+            let material = crate::world_roads::road_material(
+                road_type,
+                &asset_server,
+                &mut road_assets.standard_materials,
+                &mut road_assets.materials,
+            );
+            let translation_x =
+                (coord.x as i64 - neighborhood.center.x as i64) as f64 * CHUNK_SIZE_METRES;
+            let translation_z =
+                (coord.z as i64 - neighborhood.center.z as i64) as f64 * CHUNK_SIZE_METRES;
+            commands.spawn((
+                crate::world_roads::WorldRoadChunk {
+                    coord,
+                    road_type: road_type_id,
+                },
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material),
+                Transform::from_xyz(translation_x as f32, 0.0, translation_z as f32),
+            ));
+        }
+    }
     benchmark.report("World terrain");
 }
 
@@ -761,7 +887,10 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
             .init_asset::<TerrainPbrMaterial>()
+            .init_resource::<crate::world_roads::RoadMaterials>()
+            .insert_resource(crate::world_roads::RoadTypes::default())
             .insert_resource(neighborhood)
             .add_systems(Startup, spawn_world_terrain);
         app.update();
@@ -861,6 +990,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
             .init_asset::<Mesh>()
             .init_asset::<Image>()
+            .init_asset::<StandardMaterial>()
             .init_asset::<TerrainPbrMaterial>()
             .init_resource::<crate::notifications::NotificationCenter>()
             .insert_resource(settings)
@@ -880,6 +1010,11 @@ mod tests {
             .world()
             .resource::<crate::notifications::NotificationCenter>()
             .contains_message("World loaded successfully."));
+        assert!(root.join("roads.xml").is_file());
+        let mut roads = app
+            .world_mut()
+            .query::<&crate::world_roads::WorldRoadChunk>();
+        assert!(roads.iter(app.world()).count() > 0);
         app.world_mut()
             .get_mut::<Transform>(player)
             .unwrap()
@@ -898,6 +1033,13 @@ mod tests {
         assert!(area.chunks.contains_key(&ChunkCoord::new(2, 0)));
         assert!(!area.chunks.contains_key(&ChunkCoord::new(-1, 0)));
         assert!(area.contains_render_position(1_000.0, 0.0));
+        let loaded_coords = area.chunks.keys().copied().collect::<Vec<_>>();
+        let mut road_chunks = app
+            .world_mut()
+            .query::<&crate::world_roads::WorldRoadChunk>();
+        assert!(road_chunks
+            .iter(app.world())
+            .all(|road| loaded_coords.contains(&road.coord)));
 
         app.world_mut()
             .resource_mut::<GameConfiguration>()

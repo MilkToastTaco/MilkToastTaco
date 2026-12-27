@@ -314,7 +314,7 @@ impl GeneratedWorld {
         ) as f32
     }
 
-    fn height(&self, x: f64, z: f64) -> f64 {
+    pub(crate) fn height(&self, x: f64, z: f64) -> f64 {
         let continent = layered_noise(
             x,
             z,

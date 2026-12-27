@@ -50,6 +50,14 @@ replaced with generated terrain. Missing chunks are generated in memory,
 not written to disk. Conflicting saved edges are reconciled in memory only.
 Generated, explored and modified state is not tracked yet.
 
+Persistent-world country roads are also generated from the world's seed and
+global coordinates, with shared spline anchors across road regions. Route
+search favours gentler, less uneven terrain; chunk-local mesh ribbons follow
+the rendered terrain and keep their dirt texture aligned across chunk seams.
+Each new world receives its own `roads.xml` profile catalog, copied from
+`data/roads3d.xml`; see [Game3D persistent-world roads](game3d_roads.md) for
+the profile fields and current limitations.
+
 `F3 > Terrain > Chunk view distance` chooses a radius of 1–15 chunks in
 each horizontal direction. Each chunk is 1 km wide, so the maximum setting
 loads up to a 31 × 31 chunk area. Larger distances use substantially more

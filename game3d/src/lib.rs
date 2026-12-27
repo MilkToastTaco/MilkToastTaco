@@ -111,6 +111,7 @@ mod wires;
 pub mod world_chunks;
 pub mod world_coords;
 mod world_identity;
+mod world_roads;
 pub mod world_terrain;
 
 // Escape gives back the mouse first, then closes an open menu. It never quits.

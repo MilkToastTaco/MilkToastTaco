@@ -85,6 +85,9 @@
   world definitions keep their seed and resolution when upgraded. Editing
   persistent world chunks remains future work. The F3 Terrain menu can reset
   the expandable world with a new seed while keeping player and career saves.
+  Persistent-world roads use per-world road-class definitions and stable
+  seeded spline routes; their chunk-clipped dirt meshes follow stored terrain
+  and remain aligned as the world streams. See `docs/game3d_roads.md`.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,
