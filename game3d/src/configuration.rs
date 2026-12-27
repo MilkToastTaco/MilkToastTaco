@@ -13,6 +13,7 @@ pub(crate) const AUTO_SAVE_INTERVAL_MIN_SECONDS: u32 = 15;
 pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
 pub(crate) const TREE_VIEW_DISTANCE_MIN_M: u32 = 50;
 pub(crate) const TREE_VIEW_DISTANCE_MAX_M: u32 = 2_000;
+pub(crate) const TREE_MODEL_DISTANCE_MIN_M: u32 = 50;
 pub(crate) const FOG_STRENGTH_MAX_PERCENT: u32 = 100;
 pub(crate) const MAX_WILDLIFE_COUNT: u32 = 50;
 
@@ -34,6 +35,8 @@ pub(crate) struct GameConfiguration {
     pub(crate) wanted_level: u32,
     pub(crate) render_distance: u32,
     pub(crate) tree_view_distance_m: u32,
+    pub(crate) tree_billboards_enabled: bool,
+    pub(crate) tree_model_distance_m: u32,
     pub(crate) bushes_enabled: bool,
     pub(crate) fog_enabled: bool,
     pub(crate) fog_strength_percent: u32,
@@ -96,6 +99,8 @@ impl Default for GameConfiguration {
             wanted_level: 0,
             render_distance: 1,
             tree_view_distance_m: 300,
+            tree_billboards_enabled: false,
+            tree_model_distance_m: 150,
             bushes_enabled: true,
             fog_enabled: true,
             fog_strength_percent: 50,
@@ -299,6 +304,23 @@ fn configuration_menu(
                         );
                         ui.weak(
                             "Trees and bushes disappear beyond this distance. Higher distances keep more vegetation models loaded and may affect performance.",
+                        );
+                        ui.checkbox(&mut config.tree_billboards_enabled, "Enable Tree Billboards");
+                        let max_tree_model_distance_m = config.tree_view_distance_m;
+                        config.tree_model_distance_m = config
+                            .tree_model_distance_m
+                            .clamp(TREE_MODEL_DISTANCE_MIN_M, max_tree_model_distance_m);
+                        ui.add(
+                            egui::Slider::new(
+                                &mut config.tree_model_distance_m,
+                                TREE_MODEL_DISTANCE_MIN_M..=max_tree_model_distance_m,
+                            )
+                            .text("3D tree model range (m)")
+                            .integer()
+                            .step_by(10.0),
+                        );
+                        ui.weak(
+                            "Beyond this range, tree models are replaced with player-facing billboards up to the tree view distance.",
                         );
                         ui.checkbox(&mut config.bushes_enabled, "Enable Bushes");
                         ui.checkbox(&mut config.tree_scale_variation, "Vary tree sizes (±5%)");
@@ -615,6 +637,27 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
                 }
             },
         };
+    let tree_model_distance_m = match root.attribute("tree_model_distance_m") {
+        None => defaults
+            .tree_model_distance_m
+            .clamp(TREE_MODEL_DISTANCE_MIN_M, tree_view_distance_m),
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| (TREE_MODEL_DISTANCE_MIN_M..=tree_view_distance_m).contains(value))
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid tree_model_distance_m={raw:?}; using the default."),
+                );
+                defaults
+                    .tree_model_distance_m
+                    .clamp(TREE_MODEL_DISTANCE_MIN_M, tree_view_distance_m)
+            }
+        },
+    };
     let fog_strength_percent = match root.attribute("fog_strength_percent") {
         None => defaults.fog_strength_percent,
         Some(raw) => match raw
@@ -690,6 +733,12 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         wanted_level,
         render_distance,
         tree_view_distance_m,
+        tree_billboards_enabled: bool_attribute(
+            root.attribute("tree_billboards_enabled"),
+            "tree_billboards_enabled",
+            defaults.tree_billboards_enabled,
+        ),
+        tree_model_distance_m,
         bushes_enabled: bool_attribute(
             root.attribute("bushes_enabled"),
             "bushes_enabled",
@@ -751,6 +800,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          auto_save_notifications_enabled=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
+         tree_billboards_enabled=\"{}\" tree_model_distance_m=\"{}\" \
          bushes_enabled=\"{}\" fog_enabled=\"{}\" fog_strength_percent=\"{}\" \
          kangaroos_enabled=\"{}\" max_wildlife_count=\"{}\" \
          tree_scale_variation=\"{}\" tree_collisions_enabled=\"{}\" \
@@ -771,6 +821,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.wanted_level,
         configuration.render_distance,
         configuration.tree_view_distance_m,
+        configuration.tree_billboards_enabled,
+        configuration.tree_model_distance_m,
         configuration.bushes_enabled,
         configuration.fog_enabled,
         configuration.fog_strength_percent,
@@ -862,6 +914,8 @@ mod tests {
             wanted_level: 6,
             render_distance: 15,
             tree_view_distance_m: 640,
+            tree_billboards_enabled: true,
+            tree_model_distance_m: 420,
             bushes_enabled: false,
             fog_enabled: false,
             fog_strength_percent: 67,
@@ -875,7 +929,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -894,6 +948,8 @@ mod tests {
         assert_eq!(parsed.wanted_level, 0);
         assert_eq!(parsed.render_distance, 1);
         assert_eq!(parsed.tree_view_distance_m, 300);
+        assert!(!parsed.tree_billboards_enabled);
+        assert_eq!(parsed.tree_model_distance_m, 150);
         assert!(parsed.bushes_enabled);
         assert!(parsed.fog_enabled);
         assert_eq!(parsed.fog_strength_percent, 50);
@@ -916,6 +972,8 @@ mod tests {
         assert_eq!(legacy.wanted_level, 0);
         assert_eq!(legacy.render_distance, 1);
         assert_eq!(legacy.tree_view_distance_m, 300);
+        assert!(!legacy.tree_billboards_enabled);
+        assert_eq!(legacy.tree_model_distance_m, 150);
         assert!(legacy.bushes_enabled);
         assert!(legacy.fog_enabled);
         assert_eq!(legacy.fog_strength_percent, 50);
@@ -930,6 +988,14 @@ mod tests {
                 .unwrap()
                 .tree_view_distance_m,
             TREE_VIEW_DISTANCE_MAX_M
+        );
+        assert_eq!(
+            configuration_from_xml(
+                r#"<game3d_settings tree_view_distance_m="100" tree_model_distance_m="150" />"#
+            )
+            .unwrap()
+            .tree_model_distance_m,
+            100
         );
     }
 }

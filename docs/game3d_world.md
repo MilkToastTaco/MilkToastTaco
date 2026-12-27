@@ -81,7 +81,12 @@ re-created when you return. Higher distances keep many more vegetation
 models loaded and may affect performance. `Vary tree sizes (±5%)` adds
 stable per-tree scale variation and is enabled by default. `Tree branch collisions`
 is also enabled by default; it uses only the GLB's `Mesh_0` branch mesh,
-leaving leaves non-colliding.
+leaving leaves non-colliding. `F3 > Terrain > Enable Tree Billboards` is off
+by default. When enabled, the `3D tree model range` slider controls how close
+trees keep their full model (150 m by default, limited by the overall tree
+view distance). Farther trees use a transparent image that always faces the
+player until they reach the tree view distance; their 3D model and branch
+collider are unloaded and restored when the player comes closer.
 `Enable tree culling` hides tree scenes outside active 3D camera frustums; it
 is enabled by default and can be toggled in F3 Terrain settings. Off-screen
 trees remain loaded so their collision behavior is unchanged.

@@ -7,9 +7,13 @@ use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
-use crate::configuration::{GameConfiguration, TREE_VIEW_DISTANCE_MAX_M, TREE_VIEW_DISTANCE_MIN_M};
+use crate::configuration::{
+    GameConfiguration, TREE_MODEL_DISTANCE_MIN_M, TREE_VIEW_DISTANCE_MAX_M,
+    TREE_VIEW_DISTANCE_MIN_M,
+};
 use crate::generated_world::{ActiveGeneratedWorld, GeneratedWorld};
 use crate::player::Player;
 use crate::vehicle::Driving;
@@ -17,6 +21,11 @@ use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood};
 use crate::world_terrain::WorldTerrainSettings;
 
 const TREE_MODEL: &str = "3D/trees/tree_new_full_lod1.glb";
+const TREE_BILLBOARD_TEXTURE: &str = "3D/trees/tree_new_full_lod1_billboard_image.png";
+const TREE_BILLBOARD_HEIGHT_M: f32 = 22.0;
+const TREE_BILLBOARD_WIDTH_M: f32 = 14.67;
+// The PNG's transparent bottom margin would otherwise make the trunk float.
+const TREE_BILLBOARD_BOTTOM_PADDING_FRACTION: f32 = 0.078;
 const TREE_CELL_SIZE: f64 = 20.0;
 const VEGETATION_SLOPE_SAMPLE_DISTANCE_M: f64 = 32.0;
 const TREE_SCALE_VARIATION: f32 = 0.05;
@@ -41,6 +50,12 @@ struct TreePlacement {
 struct ProceduralTree;
 
 #[derive(Component)]
+struct TreeModelVisual;
+
+#[derive(Component)]
+struct TreeBillboardVisual;
+
+#[derive(Component)]
 struct ProceduralBush;
 
 #[derive(Component)]
@@ -52,11 +67,28 @@ struct TreeBranchCollisionsPrepared;
 #[derive(Resource, Default)]
 struct TreePopulation {
     entities: BTreeMap<TreeCell, Entity>,
+    generation: u64,
     last_player_position: Option<Vec2>,
     last_loaded_chunks: Vec<ChunkCoord>,
     last_view_distance_m: Option<u32>,
     last_scale_variation: Option<bool>,
     last_seed: Option<u32>,
+}
+
+#[derive(Resource)]
+struct TreeVisualAssets {
+    scene: Handle<WorldAsset>,
+    billboard_mesh: Handle<Mesh>,
+    billboard_material: Handle<StandardMaterial>,
+}
+
+#[derive(Resource, Default)]
+struct TreeBillboardUpdateState {
+    last_player_position: Option<Vec2>,
+    last_enabled: Option<bool>,
+    last_model_distance_m: Option<u32>,
+    last_view_distance_m: Option<u32>,
+    last_population_generation: Option<u64>,
 }
 
 #[derive(Resource, Default)]
@@ -102,6 +134,7 @@ type OtherEntityTransforms<'w, 's> = Query<
         Without<Player>,
         Without<ProceduralTree>,
         Without<ProceduralBush>,
+        Without<TreeBillboardVisual>,
     ),
 >;
 
@@ -117,6 +150,39 @@ struct VegetationUpdateContext<'w, 's> {
     asset_server: Res<'w, AssetServer>,
 }
 
+#[derive(SystemParam)]
+struct TreeBillboardUpdateContext<'w, 's> {
+    configuration: Res<'w, GameConfiguration>,
+    driving: Res<'w, Driving>,
+    players: Query<'w, 's, &'static Transform, With<Player>>,
+    transforms: OtherEntityTransforms<'w, 's>,
+}
+
+#[derive(SystemParam)]
+struct TreeBillboardAssetContext<'w> {
+    visual_assets: Res<'w, TreeVisualAssets>,
+    population: Res<'w, TreePopulation>,
+}
+
+type TreeBillboardRoots<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Transform, &'static Children),
+    (With<ProceduralTree>, Without<TreeBillboardVisual>),
+>;
+
+type TreeBillboardTransforms<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static mut Transform),
+    (
+        With<TreeBillboardVisual>,
+        Without<ProceduralTree>,
+        Without<ProceduralBush>,
+        Without<Player>,
+    ),
+>;
+
 pub(crate) struct ProceduralTreesPlugin;
 
 impl Plugin for ProceduralTreesPlugin {
@@ -129,13 +195,17 @@ impl Plugin for ProceduralTreesPlugin {
             app.init_resource::<TreePopulation>()
                 .init_resource::<BushPopulation>()
                 .init_resource::<TreeBranchColliderCache>()
+                .init_resource::<TreeBillboardUpdateState>()
+                .add_systems(Startup, setup_tree_visual_assets)
                 .add_systems(
                     Update,
                     (
                         update_procedural_trees,
                         update_procedural_bushes,
+                        update_tree_billboards,
                         update_tree_branch_collisions,
-                    ),
+                    )
+                        .chain(),
                 )
                 .add_systems(
                     PostUpdate,
@@ -152,6 +222,7 @@ impl Plugin for ProceduralTreesPlugin {
 fn update_procedural_trees(
     mut commands: Commands,
     context: VegetationUpdateContext,
+    visual_assets: Res<TreeVisualAssets>,
     mut population: ResMut<TreePopulation>,
     mut tree_transforms: Query<&mut Transform, (With<ProceduralTree>, Without<Player>)>,
 ) {
@@ -198,9 +269,6 @@ fn update_procedural_trees(
             false
         }
     });
-    let scene = context
-        .asset_server
-        .load(GltfAssetLabel::Scene(0).from_asset(TREE_MODEL));
     for (cell, placement) in desired {
         if let Some(entity) = population.entities.get(&cell).copied() {
             if let Ok(mut transform) = tree_transforms.get_mut(entity) {
@@ -209,13 +277,16 @@ fn update_procedural_trees(
             }
         }
         let entity = commands
-            .spawn((
-                ProceduralTree,
-                WorldAssetRoot(scene.clone()),
-                placement.transform,
-                Visibility::Visible,
-            ))
+            .spawn((ProceduralTree, placement.transform, Visibility::Visible))
             .id();
+        commands.entity(entity).with_children(|parent| {
+            parent.spawn((
+                TreeModelVisual,
+                WorldAssetRoot(visual_assets.scene.clone()),
+                Transform::default(),
+                Visibility::Visible,
+            ));
+        });
         population.entities.insert(cell, entity);
     }
     population.last_player_position = Some(player_position);
@@ -223,6 +294,157 @@ fn update_procedural_trees(
     population.last_view_distance_m = Some(context.configuration.tree_view_distance_m);
     population.last_scale_variation = Some(context.configuration.tree_scale_variation);
     population.last_seed = Some(world.seed());
+    population.generation = population.generation.wrapping_add(1);
+}
+
+fn setup_tree_visual_assets(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let image = asset_server.load(TREE_BILLBOARD_TEXTURE);
+    let material = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(image),
+        alpha_mode: AlphaMode::Mask(0.1),
+        cull_mode: None,
+        unlit: true,
+        ..default()
+    });
+    commands.insert_resource(TreeVisualAssets {
+        scene: asset_server.load(GltfAssetLabel::Scene(0).from_asset(TREE_MODEL)),
+        billboard_mesh: meshes.add(Mesh::from(Rectangle::new(
+            TREE_BILLBOARD_WIDTH_M,
+            TREE_BILLBOARD_HEIGHT_M,
+        ))),
+        billboard_material: material,
+    });
+}
+
+/// Replace distant tree scenes with camera-facing cards, restoring models
+/// inside the configured range and when billboards are disabled.
+fn update_tree_billboards(
+    mut commands: Commands,
+    context: TreeBillboardUpdateContext,
+    assets: TreeBillboardAssetContext,
+    mut state: ResMut<TreeBillboardUpdateState>,
+    trees: TreeBillboardRoots,
+    model_visuals: Query<(), With<TreeModelVisual>>,
+    mut billboards: TreeBillboardTransforms,
+) {
+    let focus = context
+        .driving
+        .vehicle
+        .and_then(|entity| context.transforms.get(entity).ok())
+        .or_else(|| context.players.iter().next());
+    let Some(focus) = focus else {
+        return;
+    };
+    let focus_position = Vec2::new(focus.translation.x, focus.translation.z);
+    let configuration = &context.configuration;
+    let model_distance_m = configuration.tree_model_distance_m.clamp(
+        TREE_MODEL_DISTANCE_MIN_M,
+        configuration.tree_view_distance_m,
+    );
+    let moved = state
+        .last_player_position
+        .is_none_or(|last| focus_position.distance_squared(last) >= 0.0625);
+    let settings_changed = state.last_enabled != Some(configuration.tree_billboards_enabled)
+        || state.last_model_distance_m != Some(model_distance_m)
+        || state.last_view_distance_m != Some(configuration.tree_view_distance_m)
+        || state.last_population_generation != Some(assets.population.generation);
+    if !moved && !settings_changed {
+        return;
+    }
+
+    let model_distance_squared = (model_distance_m as f32).powi(2);
+    for (tree, tree_transform, children) in &trees {
+        let tree_position = Vec2::new(tree_transform.translation.x, tree_transform.translation.z);
+        let direction = focus_position - tree_position;
+        let use_billboard = should_use_tree_billboard(
+            configuration.tree_billboards_enabled,
+            direction.length_squared(),
+            model_distance_squared,
+        );
+        let billboard_transform = Transform::from_xyz(
+            0.0,
+            TREE_BILLBOARD_HEIGHT_M * (0.5 - TREE_BILLBOARD_BOTTOM_PADDING_FRACTION),
+            0.0,
+        )
+        .with_rotation(billboard_local_rotation(tree_transform.rotation, direction));
+
+        let mut model_entity = None;
+        let mut billboard_entity = None;
+        for child in children.iter() {
+            if model_visuals.contains(child) {
+                model_entity = Some(child);
+            }
+            if let Ok((entity, mut transform)) = billboards.get_mut(child) {
+                *transform = billboard_transform;
+                billboard_entity = Some(entity);
+            }
+        }
+
+        if use_billboard {
+            if let Some(model) = model_entity {
+                commands.entity(model).despawn();
+                commands
+                    .entity(tree)
+                    .remove::<(TreeBranchCollisionsPrepared, RigidBody)>();
+            }
+            if billboard_entity.is_none() {
+                commands.entity(tree).with_children(|parent| {
+                    parent.spawn((
+                        TreeBillboardVisual,
+                        Mesh3d(assets.visual_assets.billboard_mesh.clone()),
+                        MeshMaterial3d(assets.visual_assets.billboard_material.clone()),
+                        billboard_transform,
+                        NotShadowCaster,
+                        Visibility::Visible,
+                    ));
+                });
+            }
+        } else {
+            if let Some(billboard) = billboard_entity {
+                commands.entity(billboard).despawn();
+            }
+            if model_entity.is_none() {
+                commands.entity(tree).with_children(|parent| {
+                    parent.spawn((
+                        TreeModelVisual,
+                        WorldAssetRoot(assets.visual_assets.scene.clone()),
+                        Transform::default(),
+                        Visibility::Visible,
+                    ));
+                });
+            }
+        }
+    }
+
+    state.last_player_position = Some(focus_position);
+    state.last_enabled = Some(configuration.tree_billboards_enabled);
+    state.last_model_distance_m = Some(model_distance_m);
+    state.last_view_distance_m = Some(configuration.tree_view_distance_m);
+    state.last_population_generation = Some(assets.population.generation);
+}
+
+fn billboard_local_rotation(parent_rotation: Quat, direction: Vec2) -> Quat {
+    let parent_yaw = parent_rotation.to_euler(EulerRot::YXZ).0;
+    let facing_yaw = if direction.length_squared() > f32::EPSILON {
+        direction.x.atan2(direction.y)
+    } else {
+        parent_yaw
+    };
+    Quat::from_rotation_y(facing_yaw - parent_yaw)
+}
+
+fn should_use_tree_billboard(
+    billboards_enabled: bool,
+    distance_squared: f32,
+    model_distance_squared: f32,
+) -> bool {
+    billboards_enabled && distance_squared > model_distance_squared
 }
 
 /// Stream deterministic bushes with the tree distance while retaining them
@@ -768,6 +990,90 @@ mod tests {
             bush_probability(0.8, 0.4, 800.0, 1.0, 0.35)
                 < bush_probability(0.8, 0.8, 800.0, 1.0, 0.35)
         );
+    }
+
+    #[test]
+    fn billboards_replace_models_only_beyond_the_configured_range() {
+        let model_distance_squared = 150.0_f32.powi(2);
+        assert!(!should_use_tree_billboard(
+            true,
+            model_distance_squared,
+            model_distance_squared
+        ));
+        assert!(should_use_tree_billboard(
+            true,
+            151.0_f32.powi(2),
+            model_distance_squared
+        ));
+        assert!(!should_use_tree_billboard(
+            false,
+            200.0_f32.powi(2),
+            model_distance_squared
+        ));
+    }
+
+    #[test]
+    fn billboard_local_rotation_faces_the_focus_despite_tree_yaw() {
+        let tree_rotation = Quat::from_rotation_y(0.7);
+        let local_rotation = billboard_local_rotation(tree_rotation, Vec2::new(10.0, 0.0));
+        let forward = tree_rotation * local_rotation * Vec3::Z;
+        assert!((forward - Vec3::X).length() < 1e-5);
+    }
+
+    #[test]
+    fn billboard_streaming_unloads_models_and_restores_them_inside_range() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GameConfiguration {
+                tree_billboards_enabled: true,
+                tree_model_distance_m: 100,
+                ..default()
+            })
+            .insert_resource(Driving::default())
+            .insert_resource(TreeVisualAssets {
+                scene: Handle::default(),
+                billboard_mesh: Handle::default(),
+                billboard_material: Handle::default(),
+            })
+            .init_resource::<TreePopulation>()
+            .init_resource::<TreeBillboardUpdateState>()
+            .add_systems(Update, update_tree_billboards);
+        app.world_mut()
+            .spawn((Player, Transform::default(), GlobalTransform::default()));
+        let tree = app
+            .world_mut()
+            .spawn((ProceduralTree, Transform::from_xyz(200.0, 0.0, 0.0)))
+            .id();
+        let model = app
+            .world_mut()
+            .spawn((
+                TreeModelVisual,
+                WorldAssetRoot(Handle::default()),
+                Transform::default(),
+            ))
+            .id();
+        app.world_mut().entity_mut(tree).add_child(model);
+
+        app.update();
+        let children = app.world().get::<Children>(tree).unwrap();
+        assert!(!children
+            .iter()
+            .any(|child| app.world().get::<TreeModelVisual>(child).is_some()));
+        assert!(children
+            .iter()
+            .any(|child| app.world().get::<TreeBillboardVisual>(child).is_some()));
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .tree_model_distance_m = 250;
+        app.update();
+        let children = app.world().get::<Children>(tree).unwrap();
+        assert!(children
+            .iter()
+            .any(|child| app.world().get::<TreeModelVisual>(child).is_some()));
+        assert!(!children
+            .iter()
+            .any(|child| app.world().get::<TreeBillboardVisual>(child).is_some()));
     }
 
     #[test]
