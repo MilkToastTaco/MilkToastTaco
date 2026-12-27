@@ -79,12 +79,14 @@
   continuous edge normals. World mode leaves the existing map/editor data untouched
   and disables the map-local sculpt editor. The default world streams
   terrain around the player or occupied vehicle; see `docs/game3d_world.md`.
-  The generated landscape has broad plains, valleys and seed-shaped mountain
+  The   generated landscape has broad plains, valleys and seed-shaped mountain
   ranges; latitude, elevation and moisture blend cold, forest and plains
-  ground textures, exposed stone and snowy peaks. Existing version 1 and 2
-  world definitions keep their seed and resolution when upgraded. Editing
-  persistent world chunks remains future work. The F3 Terrain menu can reset
-  the expandable world with a new seed while keeping player and career saves.
+  ground textures, exposed stone and snowy peaks. Moist mid-elevation slopes
+  support denser trees and bushes, while flats and high peaks stay sparser.
+  Existing version 1 and 2 world definitions keep their seed and resolution
+  when upgraded. Editing persistent world chunks remains future work. The F3
+  Terrain menu can reset the expandable world with a new seed while keeping
+  player and career saves.
   Persistent-world roads use per-world road-class definitions and stable
   seeded spline routes; their chunk-clipped dirt meshes follow stored terrain
   and remain aligned as the world streams. See `docs/game3d_roads.md`.

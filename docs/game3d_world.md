@@ -23,10 +23,10 @@ large-scale landforms. The continent, mountain, detail, biome and surface
 detail wavelengths are stored with the seed and resolution. Temperature
 varies by latitude and elevation; seeded moisture shapes nearby transitions
 between cold, forest and plains ground cover. Steep slopes and high elevations
-expose rock, with snow blending over cold high peaks. Trees use a separate
-seeded regional layer to form dense forest patches in suitable warm, moist
-lowlands, with a few scattered trees across plains; dry, cold and high-altitude
-biomes remain treeless or more sparsely covered. Player temperature also uses
+expose rock, with snow blending over cold high peaks. Seeded climate moisture
+and regional forest cover guide trees and bushes: warm, moist mid-elevation
+slopes grow the densest forest, while flatter ground and high peaks stay
+sparser. Dry and cold biomes remain mostly open. Player temperature also uses
 the regional climate and sampled terrain elevation, so higher ground is colder.
 
 Existing version 1 and 2 definitions are upgraded when opened. Their seed
@@ -71,7 +71,9 @@ camera's far plane follows the selected radius. The setting is saved in
 Trees in the expandable world use the `tree_new_full_lod1.glb` model and are
 placed from the world seed, so they stay in the same locations when chunks
 stream in and out. Forest coverage follows broad seeded regions, with possible
-tree locations about 24 m apart; plains retain a much lower tree density.
+tree locations about 20 m apart. Moisture, terrain slope and elevation shape
+the density: moist mid-elevation slopes grow the thickest forests, while flats
+and high peaks stay sparser; plains retain much lower tree density.
 `F3 > Terrain > Tree view distance` controls the circular
 distance around the player where tree and bush models are kept loaded
 (50–2,000 m, 300 m by default). Instances beyond it are removed and
@@ -85,8 +87,10 @@ is enabled by default and can be toggled in F3 Terrain settings. Off-screen
 trees remain loaded so their collision behavior is unchanged.
 The branch collider stays under the tree's static body, preserving the model's
 position and scale. Bushes use the `bush_new_1.glb` model and the same
-player-centred distance setting. Their seeded placement is much denser in
-forests than in plains. `F3 > Terrain > Enable Bushes` is on by default;
+player-centred distance setting. Their seeded placement is much denser on
+moist, sloping mid-elevation forest ground than on flats or high peaks, and
+remains denser in forests than in plains. `F3 > Terrain > Enable Bushes` is
+on by default;
 turning it off hides the bushes without removing their world placements. This
 toggle is saved with the rest of the configuration.
 Kangaroos are optional wildlife in the expandable world. Open

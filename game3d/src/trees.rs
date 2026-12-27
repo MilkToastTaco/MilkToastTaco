@@ -17,7 +17,8 @@ use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood};
 use crate::world_terrain::WorldTerrainSettings;
 
 const TREE_MODEL: &str = "3D/trees/tree_new_full_lod1.glb";
-const TREE_CELL_SIZE: f64 = 24.0;
+const TREE_CELL_SIZE: f64 = 20.0;
+const VEGETATION_SLOPE_SAMPLE_DISTANCE_M: f64 = 32.0;
 const TREE_SCALE_VARIATION: f32 = 0.05;
 const TREE_BRANCH_NODE: &str = "Mesh_0";
 const TREE_CULLING_CENTER_Y: f32 = 10.0;
@@ -492,8 +493,9 @@ fn tree_placements(
             };
             let [temperature, moisture] = world.climate(world_x, world_z, f64::from(height));
             let forest_cover = world.forest_cover(world_x, world_z);
+            let slope = terrain_slope(neighborhood, world_x, world_z, height);
             if hash_unit(hash, 3) as f32
-                >= tree_probability(temperature, moisture, height, forest_cover)
+                >= tree_probability(temperature, moisture, height, forest_cover, slope)
             {
                 continue;
             }
@@ -572,8 +574,9 @@ fn bush_placements(
             };
             let [temperature, moisture] = world.climate(world_x, world_z, f64::from(height));
             let forest_cover = world.forest_cover(world_x, world_z);
+            let slope = terrain_slope(neighborhood, world_x, world_z, height);
             if hash_unit(hash, 3) as f32
-                >= bush_probability(temperature, moisture, height, forest_cover)
+                >= bush_probability(temperature, moisture, height, forest_cover, slope)
             {
                 continue;
             }
@@ -598,30 +601,88 @@ fn bush_placements(
     placements
 }
 
-fn tree_probability(temperature: f32, moisture: f32, height: f32, forest_cover: f32) -> f32 {
+/// Estimate the local grade from loaded terrain, falling back to the inward
+/// direction when a candidate is at the edge of the loaded neighbourhood.
+fn terrain_slope(
+    neighborhood: &WorldChunkNeighborhood,
+    world_x: f64,
+    world_z: f64,
+    center_height: f32,
+) -> f32 {
+    let distance = VEGETATION_SLOPE_SAMPLE_DISTANCE_M;
+    let axis_slope = |offset_x: f64, offset_z: f64| {
+        sample_world_height(neighborhood, world_x + offset_x, world_z + offset_z)
+            .map(|height| (height - center_height) / distance as f32)
+            .or_else(|| {
+                sample_world_height(neighborhood, world_x - offset_x, world_z - offset_z)
+                    .map(|height| (center_height - height) / distance as f32)
+            })
+            .unwrap_or(0.0)
+    };
+    axis_slope(distance, 0.0).hypot(axis_slope(0.0, distance))
+}
+
+fn sample_world_height(
+    neighborhood: &WorldChunkNeighborhood,
+    world_x: f64,
+    world_z: f64,
+) -> Option<f32> {
+    let coord = ChunkCoord::from_world_position(world_x, world_z).ok()?;
+    let chunk = neighborhood.chunks.get(&coord)?;
+    let (local_x, local_z) = ChunkCoord::local_position(world_x, world_z).ok()?;
+    chunk.sample_height(local_x, local_z).ok()
+}
+
+fn terrain_density_factors(height: f32, slope: f32) -> (f32, f32) {
+    let slope_amount = density_smoothstep(((slope - 0.02) / 0.38).clamp(0.0, 1.0));
+    let slope_density = 0.85 + slope_amount * 0.5;
+    let mid_elevation = ((height - 100.0) / 500.0).clamp(0.0, 1.0);
+    let high_elevation = ((height - 1_400.0) / 1_100.0).clamp(0.0, 1.0);
+    let elevation_density = 0.9 + mid_elevation * 0.1 - high_elevation * 0.55;
+    (slope_density, elevation_density.max(0.0))
+}
+
+fn density_smoothstep(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    value * value * (3.0 - 2.0 * value)
+}
+
+fn tree_probability(
+    temperature: f32,
+    moisture: f32,
+    height: f32,
+    forest_cover: f32,
+    slope: f32,
+) -> f32 {
     if temperature < 0.16 || moisture < 0.28 || height > 2_500.0 {
         return 0.0;
     }
     let moisture_density = ((moisture - 0.28) / 0.52).clamp(0.0, 1.0).powf(1.25);
     let warmth = ((temperature - 0.16) / 0.44).clamp(0.0, 1.0);
-    let elevation = ((2_600.0 - height) / 1_000.0).clamp(0.0, 1.0);
+    let (slope_density, elevation_density) = terrain_density_factors(height, slope);
     let forest_factor = ((forest_cover - 0.48) / 0.24).clamp(0.0, 1.0);
     let forest_factor = forest_factor * forest_factor * (3.0 - 2.0 * forest_factor);
     let biome_density = 0.08 + forest_factor * 0.82;
-    (moisture_density * warmth * elevation * biome_density).clamp(0.0, 0.92)
+    (moisture_density * warmth * elevation_density * slope_density * biome_density).clamp(0.0, 0.92)
 }
 
-fn bush_probability(temperature: f32, moisture: f32, height: f32, forest_cover: f32) -> f32 {
+fn bush_probability(
+    temperature: f32,
+    moisture: f32,
+    height: f32,
+    forest_cover: f32,
+    slope: f32,
+) -> f32 {
     if temperature < 0.1 || moisture < 0.25 || height > 2_700.0 {
         return 0.0;
     }
     let moisture_density = ((moisture - 0.25) / 0.55).clamp(0.0, 1.0);
     let warmth = ((temperature - 0.1) / 0.5).clamp(0.0, 1.0);
-    let elevation = ((2_800.0 - height) / 1_500.0).clamp(0.0, 1.0);
+    let (slope_density, elevation_density) = terrain_density_factors(height, slope);
     let forest_factor = ((forest_cover - 0.42) / 0.3).clamp(0.0, 1.0);
     let forest_factor = forest_factor * forest_factor * (3.0 - 2.0 * forest_factor);
     let biome_density = 0.015 + forest_factor * 0.75;
-    (moisture_density * warmth * elevation * biome_density).clamp(0.0, 0.82)
+    (moisture_density * warmth * elevation_density * slope_density * biome_density).clamp(0.0, 0.82)
 }
 
 fn cell_hash(seed: u32, cell: TreeCell) -> u64 {
@@ -655,17 +716,20 @@ mod tests {
 
     #[test]
     fn climate_keeps_trees_out_of_dry_cold_and_high_biomes() {
-        assert_eq!(tree_probability(0.8, 0.2, 100.0, 1.0), 0.0);
-        assert_eq!(tree_probability(0.1, 0.8, 100.0, 1.0), 0.0);
-        assert_eq!(tree_probability(0.8, 0.8, 2_600.0, 1.0), 0.0);
-        assert!(tree_probability(0.8, 0.8, 100.0, 1.0) > 0.8);
-        assert!(tree_probability(0.8, 0.4, 100.0, 1.0) < tree_probability(0.8, 0.8, 100.0, 1.0));
+        assert_eq!(tree_probability(0.8, 0.2, 100.0, 1.0, 0.3), 0.0);
+        assert_eq!(tree_probability(0.1, 0.8, 100.0, 1.0, 0.3), 0.0);
+        assert_eq!(tree_probability(0.8, 0.8, 2_600.0, 1.0, 0.3), 0.0);
+        assert!(tree_probability(0.8, 0.8, 800.0, 1.0, 0.2) > 0.8);
+        assert!(
+            tree_probability(0.8, 0.4, 800.0, 1.0, 0.2)
+                < tree_probability(0.8, 0.8, 800.0, 1.0, 0.2)
+        );
     }
 
     #[test]
     fn forests_are_dense_while_plains_keep_scattered_trees() {
-        let plains = tree_probability(0.8, 0.8, 100.0, 0.0);
-        let forest = tree_probability(0.8, 0.8, 100.0, 1.0);
+        let plains = tree_probability(0.8, 0.8, 800.0, 0.0, 0.2);
+        let forest = tree_probability(0.8, 0.8, 800.0, 1.0, 0.2);
         assert!(plains > 0.0 && plains < 0.1);
         assert!(forest > 0.8);
         assert!(forest > plains * 10.0);
@@ -673,14 +737,53 @@ mod tests {
 
     #[test]
     fn bushes_are_sparse_on_plains_and_dense_in_forests() {
-        assert_eq!(bush_probability(0.8, 0.2, 100.0, 1.0), 0.0);
-        assert_eq!(bush_probability(0.1, 0.8, 100.0, 1.0), 0.0);
-        assert_eq!(bush_probability(0.8, 0.8, 2_800.0, 1.0), 0.0);
-        let plains = bush_probability(0.8, 0.8, 100.0, 0.0);
-        let forest = bush_probability(0.8, 0.8, 100.0, 1.0);
+        assert_eq!(bush_probability(0.8, 0.2, 100.0, 1.0, 0.3), 0.0);
+        assert_eq!(bush_probability(0.1, 0.8, 100.0, 1.0, 0.3), 0.0);
+        assert_eq!(bush_probability(0.8, 0.8, 2_800.0, 1.0, 0.3), 0.0);
+        let plains = bush_probability(0.8, 0.8, 800.0, 0.0, 0.2);
+        let forest = bush_probability(0.8, 0.8, 800.0, 1.0, 0.2);
         assert!(plains > 0.0 && plains < 0.02);
         assert!(forest > 0.75);
         assert!(forest > plains * 30.0);
+    }
+
+    #[test]
+    fn vegetation_density_favours_wet_mid_elevation_slopes() {
+        let flat_tree = tree_probability(0.8, 0.8, 800.0, 1.0, 0.0);
+        let hillside_tree = tree_probability(0.8, 0.8, 800.0, 1.0, 0.35);
+        let peak_tree = tree_probability(0.8, 0.8, 2_300.0, 1.0, 0.35);
+        assert!(hillside_tree > flat_tree);
+        assert!(hillside_tree > peak_tree);
+
+        let flat_bush = bush_probability(0.8, 0.8, 800.0, 1.0, 0.0);
+        let hillside_bush = bush_probability(0.8, 0.8, 800.0, 1.0, 0.35);
+        let peak_bush = bush_probability(0.8, 0.8, 2_600.0, 1.0, 0.35);
+        assert!(hillside_bush > flat_bush);
+        assert!(hillside_bush > peak_bush);
+        assert!(
+            tree_probability(0.8, 0.4, 800.0, 1.0, 0.35)
+                < tree_probability(0.8, 0.8, 800.0, 1.0, 0.35)
+        );
+        assert!(
+            bush_probability(0.8, 0.4, 800.0, 1.0, 0.35)
+                < bush_probability(0.8, 0.8, 800.0, 1.0, 0.35)
+        );
+    }
+
+    #[test]
+    fn terrain_slope_samples_loaded_heights_and_falls_back_at_chunk_edges() {
+        let coord = ChunkCoord::new(0, 0);
+        let mut chunk = crate::world_chunks::WorldChunk::blank(coord, 1).unwrap();
+        chunk.heights = vec![0.0, 200.0, 300.0, 500.0];
+        let neighborhood = WorldChunkNeighborhood {
+            center: coord,
+            radius: 0,
+            chunks: [(coord, chunk)].into_iter().collect(),
+            warnings: Vec::new(),
+        };
+        let expected = 0.2_f32.hypot(0.3);
+        assert!((terrain_slope(&neighborhood, 500.0, 500.0, 250.0) - expected).abs() < 1e-4);
+        assert!((terrain_slope(&neighborhood, 990.0, 500.0, 348.0) - expected).abs() < 1e-4);
     }
 
     #[test]
