@@ -10,10 +10,12 @@ use bevy::light::light_consts::lux;
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, GlobalAmbientLight};
 use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use serde::{Deserialize, Serialize};
 
-use crate::configuration::{FOG_STRENGTH_MAX_PERCENT, GameConfiguration, MAX_WILDLIFE_COUNT};
-use crate::game_time::{GameTime, clock_label};
+use crate::configuration::{GameConfiguration, FOG_STRENGTH_MAX_PERCENT, MAX_WILDLIFE_COUNT};
+use crate::game_time::{clock_label, GameTime};
+use crate::multiplayer::{MultiplayerMessage, MultiplayerSession, SessionMode};
 use crate::player::FollowCamera;
 
 const SUNRISE_HOUR: f32 = 6.0;
@@ -23,10 +25,43 @@ const FOG_BUILD_START_HOUR: f32 = 18.0;
 const FOG_PEAK_HOUR: f32 = 6.0;
 const FOG_CLEAR_HOUR: f32 = 10.0;
 const MAX_FOG_DENSITY: f32 = 0.0025;
+const LIGHTING_TOPIC: &str = "lighting.state";
+const LIGHTING_SYNC_INTERVAL_SECONDS: f32 = 0.1;
 
 /// Marks the one directional sunlight entity controlled by the world clock.
 #[derive(Component)]
 struct DaylightSun;
+
+/// Host-owned clock and fog values shared with joined clients.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct LightingSnapshot {
+    hours: f32,
+    running: bool,
+    day_length_seconds: f32,
+    total_days: u64,
+    fog_enabled: bool,
+    fog_strength_percent: u32,
+}
+
+impl LightingSnapshot {
+    fn is_valid(self) -> bool {
+        self.hours.is_finite()
+            && (0.0..24.0).contains(&self.hours)
+            && self.day_length_seconds.is_finite()
+            && (60.0..=7_200.0).contains(&self.day_length_seconds)
+            && self.fog_strength_percent <= FOG_STRENGTH_MAX_PERCENT
+    }
+}
+
+#[derive(Resource, Default)]
+struct ClientLightingState(Option<LightingSnapshot>);
+
+#[derive(Default)]
+struct LightingBroadcastState {
+    was_host: bool,
+    elapsed_seconds: f32,
+    last_error: Option<String>,
+}
 
 /// Whether the lighting controls are visible.
 #[derive(Resource, Default)]
@@ -40,13 +75,22 @@ pub struct SkyPlugin;
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LightingPanel>()
+            .init_resource::<ClientLightingState>()
             .insert_resource(GlobalAmbientLight {
                 color: Color::srgb(0.16, 0.22, 0.42),
                 brightness: NIGHT_AMBIENT,
                 ..default()
             })
             .add_systems(Startup, setup_atmosphere)
-            .add_systems(Update, (update_sun_and_ambient, update_weather_fog))
+            .add_systems(
+                Update,
+                (
+                    synchronize_lighting,
+                    update_sun_and_ambient,
+                    update_weather_fog,
+                )
+                    .chain(),
+            )
             .add_systems(
                 EguiPrimaryContextPass,
                 (toggle_lighting_panel, lighting_panel).chain(),
@@ -69,6 +113,129 @@ fn setup_atmosphere(
         },
         Transform::from_xyz(1.0, 1.0, 0.0).looking_at(Vec3::ZERO, Vec3::Z),
     ));
+}
+
+/// Send host clock and fog snapshots; clients only apply snapshots from player 1.
+fn synchronize_lighting(
+    time: Res<Time>,
+    session: Res<MultiplayerSession>,
+    mut clock: ResMut<GameTime>,
+    configuration: Res<GameConfiguration>,
+    mut incoming: MessageReader<MultiplayerMessage>,
+    mut client_state: ResMut<ClientLightingState>,
+    mut broadcast: Local<LightingBroadcastState>,
+) {
+    if session.is_client() {
+        for message in incoming.read() {
+            if message.topic != LIGHTING_TOPIC
+                || !accepts_lighting_message(session.mode(), message.from_player_id)
+            {
+                continue;
+            }
+
+            match message.decode::<LightingSnapshot>() {
+                Ok(snapshot) if snapshot.is_valid() => {
+                    apply_lighting_snapshot(snapshot, &mut clock, &mut client_state);
+                }
+                Ok(_) => crate::logging::warning(
+                    "multiplayer",
+                    "Ignoring invalid host lighting snapshot.",
+                ),
+                Err(error) => crate::logging::warning(
+                    "multiplayer",
+                    &format!("Ignoring invalid host lighting snapshot: {error}"),
+                ),
+            }
+        }
+        broadcast.was_host = false;
+        broadcast.elapsed_seconds = 0.0;
+        return;
+    }
+
+    if !session.is_host() {
+        for _ in incoming.read() {}
+        client_state.0 = None;
+        broadcast.was_host = false;
+        broadcast.elapsed_seconds = 0.0;
+        return;
+    }
+
+    for _ in incoming.read() {}
+
+    let elapsed = time.delta_secs().max(0.0);
+    if broadcast.was_host {
+        broadcast.elapsed_seconds += elapsed;
+    }
+    if broadcast.was_host && broadcast.elapsed_seconds < LIGHTING_SYNC_INTERVAL_SECONDS {
+        return;
+    }
+
+    let snapshot = LightingSnapshot {
+        hours: clock.hours,
+        running: clock.running,
+        day_length_seconds: clock.day_length_seconds,
+        total_days: clock.total_days,
+        fog_enabled: configuration.fog_enabled,
+        fog_strength_percent: configuration
+            .fog_strength_percent
+            .min(FOG_STRENGTH_MAX_PERCENT),
+    };
+    match session.broadcast_gameplay(LIGHTING_TOPIC, &snapshot) {
+        Ok(_) => {
+            broadcast.was_host = true;
+            broadcast.elapsed_seconds = 0.0;
+            broadcast.last_error = None;
+        }
+        Err(error) => {
+            if broadcast.last_error.as_deref() != Some(&error) {
+                crate::logging::warning(
+                    "multiplayer",
+                    &format!("Could not broadcast lighting state: {error}"),
+                );
+                broadcast.last_error = Some(error);
+            }
+        }
+    }
+}
+
+fn accepts_lighting_message(mode: SessionMode, from_player_id: u64) -> bool {
+    mode == SessionMode::Joined && from_player_id == 1
+}
+
+fn lighting_controls_enabled(mode: SessionMode) -> bool {
+    mode != SessionMode::Joined
+}
+
+fn apply_lighting_snapshot(
+    snapshot: LightingSnapshot,
+    clock: &mut GameTime,
+    client_state: &mut ClientLightingState,
+) {
+    clock.set_hours(snapshot.hours);
+    clock.running = snapshot.running;
+    clock.day_length_seconds = snapshot.day_length_seconds;
+    clock.total_days = snapshot.total_days;
+    client_state.0 = Some(snapshot);
+}
+
+fn fog_settings_for(
+    mode: SessionMode,
+    client_state: Option<LightingSnapshot>,
+    configuration: &GameConfiguration,
+) -> (bool, u32) {
+    if mode == SessionMode::Joined {
+        client_state
+            .map(|state| (state.fog_enabled, state.fog_strength_percent))
+            .unwrap_or((
+                configuration.fog_enabled,
+                configuration.fog_strength_percent,
+            ))
+    } else {
+        (
+            configuration.fog_enabled,
+            configuration.fog_strength_percent,
+        )
+    }
 }
 
 // The sun makes one circuit every 24 game hours. Its direct light fades
@@ -103,13 +270,13 @@ fn update_weather_fog(
     mut commands: Commands,
     clock: Res<GameTime>,
     configuration: Res<GameConfiguration>,
+    session: Res<MultiplayerSession>,
+    client_state: Res<ClientLightingState>,
     mut cameras: Query<(Entity, Option<&mut DistanceFog>), With<FollowCamera>>,
 ) {
-    let density = fog_density_for(
-        clock.hours,
-        configuration.fog_enabled,
-        configuration.fog_strength_percent,
-    );
+    let (fog_enabled, fog_strength_percent) =
+        fog_settings_for(session.mode(), client_state.0, &configuration);
+    let density = fog_density_for(clock.hours, fog_enabled, fog_strength_percent);
     for (entity, existing_fog) in &mut cameras {
         if density <= 0.0 {
             if existing_fog.is_some() {
@@ -198,6 +365,8 @@ fn lighting_panel(
     mut panel: ResMut<LightingPanel>,
     mut clock: ResMut<GameTime>,
     mut configuration: ResMut<GameConfiguration>,
+    session: Res<MultiplayerSession>,
+    client_state: Res<ClientLightingState>,
 ) {
     if !panel.open {
         return;
@@ -211,43 +380,66 @@ fn lighting_panel(
         .resizable(true)
         .open(&mut panel.open)
         .show(ctx, |ui| {
+            let client = session.is_client();
+            let controls_enabled = lighting_controls_enabled(session.mode());
+            if client {
+                ui.weak("The host controls lighting and fog for this world.");
+            }
             ui.label(sky_description(clock.hours));
-            let mut hours = clock.hours;
-            if ui
-                .add(egui::Slider::new(&mut hours, 0.0..=24.0).text("time"))
-                .changed()
-            {
-                clock.set_hours(hours);
-            }
-            ui.checkbox(&mut clock.running, "Run day/night cycle");
-            let mut day_minutes = clock.day_length_seconds / 60.0;
-            if ui
-                .add(
-                    egui::Slider::new(&mut day_minutes, 1.0..=120.0)
-                        .text("Day length")
-                        .suffix(" min"),
-                )
-                .changed()
-            {
-                clock.day_length_seconds = day_minutes * 60.0;
-            }
+            ui.add_enabled_ui(controls_enabled, |ui| {
+                let mut hours = clock.hours;
+                if ui
+                    .add(egui::Slider::new(&mut hours, 0.0..=24.0).text("time"))
+                    .changed()
+                {
+                    clock.set_hours(hours);
+                }
+                ui.checkbox(&mut clock.running, "Run day/night cycle");
+                let mut day_minutes = clock.day_length_seconds / 60.0;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut day_minutes, 1.0..=120.0)
+                            .text("Day length")
+                            .suffix(" min"),
+                    )
+                    .changed()
+                {
+                    clock.day_length_seconds = day_minutes * 60.0;
+                }
+            });
             ui.separator();
             ui.label("The sun, shadows, sky colour, and ambient light follow the clock.");
             ui.separator();
             egui::CollapsingHeader::new("Weather")
                 .default_open(true)
                 .show(ui, |ui| {
-                    ui.checkbox(&mut configuration.fog_enabled, "Enable Fog");
-                    ui.add_enabled_ui(configuration.fog_enabled, |ui| {
-                        ui.add(
-                            egui::Slider::new(
-                                &mut configuration.fog_strength_percent,
-                                0..=FOG_STRENGTH_MAX_PERCENT,
-                            )
-                            .text("Fog strength")
-                            .suffix("%")
-                            .integer(),
-                        );
+                    let (fog_enabled, fog_strength_percent) =
+                        fog_settings_for(session.mode(), client_state.0, &configuration);
+                    let mut editable_fog_enabled = fog_enabled;
+                    let mut editable_fog_strength = fog_strength_percent;
+                    ui.add_enabled_ui(controls_enabled, |ui| {
+                        if ui
+                            .checkbox(&mut editable_fog_enabled, "Enable Fog")
+                            .changed()
+                        {
+                            configuration.fog_enabled = editable_fog_enabled;
+                        }
+                        ui.add_enabled_ui(editable_fog_enabled, |ui| {
+                            if ui
+                                .add(
+                                    egui::Slider::new(
+                                        &mut editable_fog_strength,
+                                        0..=FOG_STRENGTH_MAX_PERCENT,
+                                    )
+                                    .text("Fog strength")
+                                    .suffix("%")
+                                    .integer(),
+                                )
+                                .changed()
+                            {
+                                configuration.fog_strength_percent = editable_fog_strength;
+                            }
+                        });
                     });
                     ui.weak("Fog builds overnight, peaks around sunrise, and fades by 10:00.");
                 });
@@ -355,6 +547,8 @@ mod tests {
                 ..default()
             })
             .insert_resource(GameConfiguration::default())
+            .insert_resource(MultiplayerSession::default())
+            .init_resource::<ClientLightingState>()
             .add_systems(Update, update_weather_fog);
         let camera = app
             .world_mut()
@@ -373,5 +567,91 @@ mod tests {
             .fog_enabled = false;
         app.update();
         assert!(app.world().get::<DistanceFog>(camera).is_none());
+    }
+
+    #[test]
+    fn lighting_updates_are_accepted_only_from_the_host_in_a_joined_session() {
+        assert!(accepts_lighting_message(SessionMode::Joined, 1));
+        assert!(!accepts_lighting_message(SessionMode::Joined, 2));
+        assert!(!accepts_lighting_message(SessionMode::Hosting, 1));
+        assert!(!accepts_lighting_message(SessionMode::Offline, 1));
+        assert!(!lighting_controls_enabled(SessionMode::Joined));
+        assert!(lighting_controls_enabled(SessionMode::Hosting));
+        assert!(lighting_controls_enabled(SessionMode::Offline));
+    }
+
+    #[test]
+    fn valid_host_snapshot_updates_the_client_clock_and_fog_settings() {
+        let snapshot = LightingSnapshot {
+            hours: 5.5,
+            running: false,
+            day_length_seconds: 900.0,
+            total_days: 42,
+            fog_enabled: false,
+            fog_strength_percent: 75,
+        };
+        assert!(snapshot.is_valid());
+
+        let mut clock = GameTime::default();
+        let mut client_state = ClientLightingState::default();
+        apply_lighting_snapshot(snapshot, &mut clock, &mut client_state);
+
+        assert_eq!(clock.hours, 5.5);
+        assert!(!clock.running);
+        assert_eq!(clock.day_length_seconds, 900.0);
+        assert_eq!(clock.total_days, 42);
+        assert_eq!(client_state.0, Some(snapshot));
+    }
+
+    #[test]
+    fn malformed_host_lighting_snapshots_are_rejected() {
+        let mut snapshot = LightingSnapshot {
+            hours: 5.5,
+            running: true,
+            day_length_seconds: 900.0,
+            total_days: 0,
+            fog_enabled: true,
+            fog_strength_percent: 50,
+        };
+        snapshot.hours = f32::NAN;
+        assert!(!snapshot.is_valid());
+
+        snapshot.hours = 5.5;
+        snapshot.day_length_seconds = 59.0;
+        assert!(!snapshot.is_valid());
+
+        snapshot.day_length_seconds = 900.0;
+        snapshot.fog_strength_percent = FOG_STRENGTH_MAX_PERCENT + 1;
+        assert!(!snapshot.is_valid());
+    }
+
+    #[test]
+    fn joined_clients_render_the_host_fog_settings_instead_of_local_preferences() {
+        let configuration = GameConfiguration {
+            fog_enabled: true,
+            fog_strength_percent: 25,
+            ..default()
+        };
+        let host_state = LightingSnapshot {
+            hours: 5.5,
+            running: true,
+            day_length_seconds: 900.0,
+            total_days: 0,
+            fog_enabled: false,
+            fog_strength_percent: 80,
+        };
+
+        assert_eq!(
+            fog_settings_for(SessionMode::Joined, Some(host_state), &configuration),
+            (false, 80)
+        );
+        assert_eq!(
+            fog_settings_for(SessionMode::Joined, None, &configuration),
+            (true, 25)
+        );
+        assert_eq!(
+            fog_settings_for(SessionMode::Offline, Some(host_state), &configuration),
+            (true, 25)
+        );
     }
 }

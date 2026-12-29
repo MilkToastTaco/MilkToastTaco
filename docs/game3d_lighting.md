@@ -14,6 +14,10 @@ The game's day/night clock drives this cycle, so changing the clock in the
 Lighting menu updates the fog as well. Fog colour follows the ambient light,
 keeping the haze dark at night rather than washing out the scene.
 
+In a LAN multiplayer world, the host's day/night clock and fog settings are
+shared with every client. Clients see lighting and fog changes as the host
+makes them, but the time and weather controls are read-only for joined players.
+
 The **Wildlife** section controls kangaroos in expandable worlds. They are
 disabled by default. When enabled, a random number of kangaroos up to the
 configured maximum (0–50, 8 by default) appear in nearby loaded chunks and

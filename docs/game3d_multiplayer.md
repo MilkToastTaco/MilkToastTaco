@@ -2,8 +2,8 @@
 
 Game3D supports local-network sessions for up to four players, including the
 host. The host runs the game and is authoritative for connected players'
-on-foot movement. Multiplayer is a staged feature: only player presence,
-walking, sprinting, and jumping are synchronized so far.
+on-foot movement, the world clock, and fog settings. Multiplayer is a staged
+feature, and most gameplay systems are not synchronized yet.
 
 ## Host a world
 
@@ -43,6 +43,8 @@ persists connected players' names, positions, and facing directions with it.
 - The host simulates connected players' walking, sprinting, and jumping and
   sends their authoritative positions to every client. Clients blend buffered
   snapshots to smooth movement for both their own character and other players.
+- The host's day/night clock and fog settings are shared with clients. The
+  lighting and weather controls are read-only for joined players.
 - Vehicles, inventory, shops, jobs, tools, placed objects, chat, and other
   gameplay actions are not synchronized yet.
 - Clients receive the host's generated-world definition, but do not download
