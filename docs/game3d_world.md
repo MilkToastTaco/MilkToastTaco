@@ -58,7 +58,7 @@ Each new world receives its own `roads.xml` profile catalog, copied from
 `data/roads3d.xml`; see [Game3D persistent-world roads](game3d_roads.md) for
 the profile fields and current limitations.
 
-`F3 > Terrain > Chunk view distance` chooses a radius of 1–15 chunks in
+`F3 > Performance > Chunk view distance` chooses a radius of 1–15 chunks in
 each horizontal direction. Each chunk is 1 km wide, so the maximum setting
 loads up to a 31 × 31 chunk area. Larger distances use substantially more
 memory and take longer to generate and mesh. The player or occupied vehicle
@@ -74,27 +74,27 @@ stream in and out. Forest coverage follows broad seeded regions, with possible
 tree locations about 20 m apart. Moisture, terrain slope and elevation shape
 the density: moist mid-elevation slopes grow the thickest forests, while flats
 and high peaks stay sparser; plains retain much lower tree density.
-`F3 > Terrain > Tree view distance` controls the circular
+`F3 > Performance > Tree view distance` controls the circular
 distance around the player where tree and bush models are kept loaded
 (50–2,000 m, 300 m by default). Instances beyond it are removed and
 re-created when you return. Higher distances keep many more vegetation
 models loaded and may affect performance. `Vary tree sizes (±5%)` adds
 stable per-tree scale variation and is enabled by default. `Tree branch collisions`
 is also enabled by default; it uses only the GLB's `Mesh_0` branch mesh,
-leaving leaves non-colliding. `F3 > Terrain > Enable Tree Billboards` is off
+leaving leaves non-colliding. `F3 > Performance > Enable Tree Billboards` is off
 by default. When enabled, the `3D tree model range` slider controls how close
 trees keep their full model (150 m by default, limited by the overall tree
 view distance). Farther trees use a transparent image that always faces the
 player until they reach the tree view distance; their 3D model and branch
 collider are unloaded and restored when the player comes closer.
 `Enable tree culling` hides tree scenes outside active 3D camera frustums; it
-is enabled by default and can be toggled in F3 Terrain settings. Off-screen
+is enabled by default and can be toggled in F3 Performance settings. Off-screen
 trees remain loaded so their collision behavior is unchanged.
 The branch collider stays under the tree's static body, preserving the model's
 position and scale. Bushes use the `bush_new_1.glb` model and the same
 player-centred distance setting. Their seeded placement is much denser on
 moist, sloping mid-elevation forest ground than on flats or high peaks, and
-remains denser in forests than in plains. `F3 > Terrain > Enable Bushes` is
+remains denser in forests than in plains. `F3 > Performance > Enable Bushes` is
 on by default;
 turning it off hides the bushes without removing their world placements. This
 toggle is saved with the rest of the configuration.

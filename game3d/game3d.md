@@ -91,7 +91,7 @@
   ranges; latitude, elevation and moisture blend cold, forest and plains
   ground textures, exposed stone and snowy peaks. Moist mid-elevation slopes
   support denser trees and bushes, while flats and high peaks stay sparser.
-  F3 Terrain settings can replace distant tree models with player-facing
+  F3 Performance settings can replace distant tree models with player-facing
   billboards up to the overall vegetation view distance. Existing version 1
   and 2 world definitions keep their seed and resolution when upgraded.
   Editing persistent world chunks remains future work. The F3 Terrain menu can

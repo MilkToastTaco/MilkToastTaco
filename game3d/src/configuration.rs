@@ -1,11 +1,11 @@
-//! Session configuration menu and toggles for optional gameplay effects.
+//! Saved session settings and the F3 configuration menu.
 
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::world_chunks::MAX_NEIGHBORHOOD_RADIUS;
 
@@ -14,14 +14,19 @@ pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
 pub(crate) const TREE_VIEW_DISTANCE_MIN_M: u32 = 50;
 pub(crate) const TREE_VIEW_DISTANCE_MAX_M: u32 = 2_000;
 pub(crate) const TREE_MODEL_DISTANCE_MIN_M: u32 = 50;
+pub(crate) const AMBIENT_OCCLUSION_THICKNESS_MIN: f32 = 0.0625;
+pub(crate) const AMBIENT_OCCLUSION_THICKNESS_MAX: f32 = 4.0;
 pub(crate) const FOG_STRENGTH_MAX_PERCENT: u32 = 100;
 pub(crate) const MAX_WILDLIFE_COUNT: u32 = 50;
 
-#[derive(Debug, Resource, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Resource, Clone, Copy, PartialEq)]
 pub(crate) struct GameConfiguration {
     pub(crate) terrain_deformation_enabled: bool,
     pub(crate) tire_tracks_enabled: bool,
     pub(crate) dirt_particles_enabled: bool,
+    pub(crate) ambient_occlusion_enabled: bool,
+    pub(crate) ambient_occlusion_quality: AmbientOcclusionQuality,
+    pub(crate) ambient_occlusion_thickness: f32,
     pub(crate) fps_limit: u32,
     pub(crate) show_time: bool,
     pub(crate) show_date: bool,
@@ -46,6 +51,52 @@ pub(crate) struct GameConfiguration {
     pub(crate) tree_scale_variation: bool,
     pub(crate) tree_collisions_enabled: bool,
     pub(crate) tree_culling_enabled: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AmbientOcclusionQuality {
+    Low,
+    #[default]
+    Medium,
+    High,
+    Ultra,
+}
+
+impl AmbientOcclusionQuality {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::Ultra => "Ultra",
+        }
+    }
+
+    fn from_xml(value: Option<&str>, default: Self) -> Self {
+        match value {
+            None => default,
+            Some("low") => Self::Low,
+            Some("medium") => Self::Medium,
+            Some("high") => Self::High,
+            Some("ultra") => Self::Ultra,
+            Some(value) => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid ambient_occlusion_quality={value:?}; using the default."),
+                );
+                default
+            }
+        }
+    }
+
+    fn xml_value(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Ultra => "ultra",
+        }
+    }
 }
 
 impl GameConfiguration {
@@ -87,6 +138,9 @@ impl Default for GameConfiguration {
             terrain_deformation_enabled: true,
             tire_tracks_enabled: true,
             dirt_particles_enabled: true,
+            ambient_occlusion_enabled: true,
+            ambient_occlusion_quality: AmbientOcclusionQuality::default(),
+            ambient_occlusion_thickness: 0.25,
             fps_limit: 60,
             show_time: true,
             show_date: true,
@@ -153,6 +207,7 @@ pub(crate) struct ConfigurationMenu {
 enum ConfigurationCategory {
     #[default]
     Terrain,
+    Performance,
     World,
     Multiplayer,
     Hud,
@@ -244,6 +299,15 @@ fn configuration_menu(
                 ui.vertical(|ui| {
                     ui.set_min_width(110.0);
                     if ui
+                        .selectable_label(
+                            category == ConfigurationCategory::Performance,
+                            "Performance",
+                        )
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Performance;
+                    }
+                    if ui
                         .selectable_label(category == ConfigurationCategory::Terrain, "Terrain")
                         .clicked()
                     {
@@ -296,62 +360,6 @@ fn configuration_menu(
                         );
                         ui.checkbox(&mut config.tire_tracks_enabled, "Enable tire tracks");
                         ui.checkbox(&mut config.dirt_particles_enabled, "Enable dirt particles");
-                        ui.add_space(12.0);
-                        ui.heading("Performance");
-                        ui.add(
-                            egui::Slider::new(&mut config.fps_limit, 1..=100)
-                                .text("FPS limit")
-                                .integer(),
-                        );
-                        ui.weak("Limits the game to this frame rate.");
-                        ui.add(
-                            egui::Slider::new(
-                                &mut config.render_distance,
-                                1..=MAX_NEIGHBORHOOD_RADIUS,
-                            )
-                                .text("Chunk view distance (chunks)")
-                                .integer(),
-                        );
-                        ui.weak(
-                            "Loads this many 1 km chunks in each direction (up to 31 x 31); higher settings use more memory and take longer to load.",
-                        );
-                        ui.add(
-                            egui::Slider::new(
-                                &mut config.tree_view_distance_m,
-                                TREE_VIEW_DISTANCE_MIN_M..=TREE_VIEW_DISTANCE_MAX_M,
-                            )
-                                .text("Tree view distance (m)")
-                                .integer()
-                                .step_by(10.0),
-                        );
-                        ui.weak(
-                            "Trees and bushes disappear beyond this distance. Higher distances keep more vegetation models loaded and may affect performance.",
-                        );
-                        ui.checkbox(&mut config.tree_billboards_enabled, "Enable Tree Billboards");
-                        let max_tree_model_distance_m = config.tree_view_distance_m;
-                        config.tree_model_distance_m = config
-                            .tree_model_distance_m
-                            .clamp(TREE_MODEL_DISTANCE_MIN_M, max_tree_model_distance_m);
-                        ui.add(
-                            egui::Slider::new(
-                                &mut config.tree_model_distance_m,
-                                TREE_MODEL_DISTANCE_MIN_M..=max_tree_model_distance_m,
-                            )
-                            .text("3D tree model range (m)")
-                            .integer()
-                            .step_by(10.0),
-                        );
-                        ui.weak(
-                            "Beyond this range, tree models are replaced with player-facing billboards up to the tree view distance.",
-                        );
-                        ui.checkbox(&mut config.bushes_enabled, "Enable Bushes");
-                        ui.checkbox(&mut config.tree_scale_variation, "Vary tree sizes (±5%)");
-                        ui.checkbox(&mut config.tree_collisions_enabled, "Tree branch collisions");
-                        ui.checkbox(&mut config.tree_culling_enabled, "Enable tree culling");
-                        ui.weak("Trees outside the camera view are not rendered.");
-                        if world_settings.as_ref().is_some_and(|settings| settings.radius_override) {
-                            ui.weak("The command-line world radius overrides this setting for this session.");
-                        }
                         ui.separator();
                         ui.heading("Expandable World");
                         if ui
@@ -368,6 +376,128 @@ fn configuration_menu(
                         } else {
                             ui.weak("World regeneration is available in the expandable world.");
                         }
+                    }
+                    ConfigurationCategory::Performance => {
+                        egui::ScrollArea::vertical()
+                            .max_height(560.0)
+                            .show(ui, |ui| {
+                                ui.heading("Ambient Occlusion");
+                                ui.checkbox(
+                                    &mut config.ambient_occlusion_enabled,
+                                    "Enable Ambient Occlusion",
+                                );
+                                ui.add_enabled_ui(config.ambient_occlusion_enabled, |ui| {
+                                    egui::ComboBox::from_label("Quality")
+                                        .selected_text(config.ambient_occlusion_quality.label())
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut config.ambient_occlusion_quality,
+                                                AmbientOcclusionQuality::Low,
+                                                "Low",
+                                            );
+                                            ui.selectable_value(
+                                                &mut config.ambient_occlusion_quality,
+                                                AmbientOcclusionQuality::Medium,
+                                                "Medium",
+                                            );
+                                            ui.selectable_value(
+                                                &mut config.ambient_occlusion_quality,
+                                                AmbientOcclusionQuality::High,
+                                                "High",
+                                            );
+                                            ui.selectable_value(
+                                                &mut config.ambient_occlusion_quality,
+                                                AmbientOcclusionQuality::Ultra,
+                                                "Ultra",
+                                            );
+                                        });
+                                    ui.add(
+                                        egui::Slider::new(
+                                            &mut config.ambient_occlusion_thickness,
+                                            AMBIENT_OCCLUSION_THICKNESS_MIN
+                                                ..=AMBIENT_OCCLUSION_THICKNESS_MAX,
+                                        )
+                                        .logarithmic(true)
+                                        .text("Occlusion thickness"),
+                                    );
+                                    ui.weak(
+                                        "Higher thickness makes nearby geometry occlude more light; very high values can add dark halos.",
+                                    );
+                                });
+                                ui.weak(
+                                    "Ambient occlusion adds contact shading. Higher quality uses more GPU time.",
+                                );
+                                ui.separator();
+                                ui.heading("Performance");
+                                ui.add(
+                                    egui::Slider::new(&mut config.fps_limit, 1..=100)
+                                        .text("FPS limit")
+                                        .integer(),
+                                );
+                                ui.weak("Limits the game to this frame rate.");
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut config.render_distance,
+                                        1..=MAX_NEIGHBORHOOD_RADIUS,
+                                    )
+                                    .text("Chunk view distance (chunks)")
+                                    .integer(),
+                                );
+                                ui.weak(
+                                    "Loads this many 1 km chunks in each direction (up to 31 x 31); higher settings use more memory and take longer to load.",
+                                );
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut config.tree_view_distance_m,
+                                        TREE_VIEW_DISTANCE_MIN_M..=TREE_VIEW_DISTANCE_MAX_M,
+                                    )
+                                    .text("Tree view distance (m)")
+                                    .integer()
+                                    .step_by(10.0),
+                                );
+                                ui.weak(
+                                    "Trees and bushes disappear beyond this distance. Higher distances keep more vegetation models loaded and may affect performance.",
+                                );
+                                ui.checkbox(
+                                    &mut config.tree_billboards_enabled,
+                                    "Enable Tree Billboards",
+                                );
+                                let max_tree_model_distance_m = config.tree_view_distance_m;
+                                config.tree_model_distance_m = config
+                                    .tree_model_distance_m
+                                    .clamp(TREE_MODEL_DISTANCE_MIN_M, max_tree_model_distance_m);
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut config.tree_model_distance_m,
+                                        TREE_MODEL_DISTANCE_MIN_M..=max_tree_model_distance_m,
+                                    )
+                                    .text("3D tree model range (m)")
+                                    .integer()
+                                    .step_by(10.0),
+                                );
+                                ui.weak(
+                                    "Beyond this range, tree models are replaced with player-facing billboards up to the tree view distance.",
+                                );
+                                ui.checkbox(&mut config.bushes_enabled, "Enable Bushes");
+                                ui.checkbox(
+                                    &mut config.tree_scale_variation,
+                                    "Vary tree sizes (±5%)",
+                                );
+                                ui.checkbox(
+                                    &mut config.tree_collisions_enabled,
+                                    "Tree branch collisions",
+                                );
+                                ui.checkbox(&mut config.tree_culling_enabled, "Enable tree culling");
+                                ui.weak("Trees outside the camera view are not rendered.");
+                                if world_settings
+                                    .as_ref()
+                                    .is_some_and(|settings| settings.radius_override)
+                                {
+                                    ui.weak(
+                                        "The command-line world radius overrides this setting for this session.",
+                                    );
+                                }
+                            });
                     }
                     ConfigurationCategory::World => {
                         ui.heading("Automatic saves");
@@ -679,6 +809,23 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         return Err("unexpected root element".to_string());
     }
     let defaults = GameConfiguration::default();
+    let ambient_occlusion_thickness = match root.attribute("ambient_occlusion_thickness") {
+        None => defaults.ambient_occlusion_thickness,
+        Some(raw) => match raw.parse::<f32>().ok().filter(|value| {
+            value.is_finite()
+                && (AMBIENT_OCCLUSION_THICKNESS_MIN..=AMBIENT_OCCLUSION_THICKNESS_MAX)
+                    .contains(value)
+        }) {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid ambient_occlusion_thickness={raw:?}; using the default."),
+                );
+                defaults.ambient_occlusion_thickness
+            }
+        },
+    };
     let fps_limit = match root.attribute("fps_limit") {
         None => defaults.fps_limit,
         Some(raw) => match raw
@@ -866,6 +1013,16 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "dirt_particles_enabled",
             defaults.dirt_particles_enabled,
         ),
+        ambient_occlusion_enabled: bool_attribute(
+            root.attribute("ambient_occlusion_enabled"),
+            "ambient_occlusion_enabled",
+            defaults.ambient_occlusion_enabled,
+        ),
+        ambient_occlusion_quality: AmbientOcclusionQuality::from_xml(
+            root.attribute("ambient_occlusion_quality"),
+            defaults.ambient_occlusion_quality,
+        ),
+        ambient_occlusion_thickness,
         fps_limit,
         show_time: bool_attribute(root.attribute("show_time"), "show_time", defaults.show_time),
         show_date: bool_attribute(root.attribute("show_date"), "show_date", defaults.show_date),
@@ -956,7 +1113,9 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
-         tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" fps_limit=\"{}\" \
+         tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" \
+         ambient_occlusion_enabled=\"{}\" ambient_occlusion_quality=\"{}\" \
+         ambient_occlusion_thickness=\"{}\" fps_limit=\"{}\" \
          show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
          show_altitude=\"{}\" \
          auto_save_enabled=\"{}\" auto_save_interval_seconds=\"{}\" \
@@ -972,6 +1131,9 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
         configuration.dirt_particles_enabled,
+        configuration.ambient_occlusion_enabled,
+        configuration.ambient_occlusion_quality.xml_value(),
+        configuration.ambient_occlusion_thickness,
         configuration.fps_limit,
         configuration.show_time,
         configuration.show_date,
@@ -1019,7 +1181,11 @@ fn apply_frame_limit(config: Res<GameConfiguration>, mut clock: Local<FrameLimit
 
 fn next_frame_deadline(deadline: Instant, frame_period: Duration, now: Instant) -> Instant {
     let next = deadline + frame_period;
-    if next > now { next } else { now + frame_period }
+    if next > now {
+        next
+    } else {
+        now + frame_period
+    }
 }
 
 #[cfg(test)]
@@ -1062,6 +1228,9 @@ mod tests {
             terrain_deformation_enabled: false,
             tire_tracks_enabled: false,
             dirt_particles_enabled: false,
+            ambient_occlusion_enabled: false,
+            ambient_occlusion_quality: AmbientOcclusionQuality::Ultra,
+            ambient_occlusion_thickness: 1.75,
             fps_limit: 42,
             show_time: false,
             show_date: true,
@@ -1091,12 +1260,18 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
         assert!(parsed.tire_tracks_enabled);
         assert!(parsed.dirt_particles_enabled);
+        assert!(parsed.ambient_occlusion_enabled);
+        assert_eq!(
+            parsed.ambient_occlusion_quality,
+            AmbientOcclusionQuality::default()
+        );
+        assert_eq!(parsed.ambient_occlusion_thickness, 0.25);
         assert_eq!(parsed.fps_limit, 60);
         assert!(parsed.show_time);
         assert!(!parsed.show_date);
@@ -1126,6 +1301,11 @@ mod tests {
         assert!(legacy.show_date);
         assert!(legacy.show_fps);
         assert!(!legacy.show_altitude);
+        assert!(legacy.ambient_occlusion_enabled);
+        assert_eq!(
+            legacy.ambient_occlusion_quality,
+            AmbientOcclusionQuality::default()
+        );
         assert!(legacy.auto_save_enabled);
         assert_eq!(legacy.auto_save_interval_seconds, 60);
         assert!(legacy.auto_save_notifications_enabled);

@@ -26,6 +26,17 @@ reduced mesh and collider build times. Occasional slow frames also occurred
 with both terrain effects disabled; the measurements do not identify their
 cause or guarantee a minimum frame rate on other hardware.
 
+The F3 **Performance** tab includes screen-space ambient occlusion (AO), which
+adds contact shading where nearby surfaces meet. It is enabled by default and
+offers Low, Medium, High and Ultra quality levels. The thickness control
+changes how much nearby geometry occludes light; very high values can create
+dark halos. AO requires multisample anti-aliasing (MSAA) to be disabled on the
+game camera, so the default MSAA setting is restored when AO is turned off.
+Some graphics devices may not support Bevy's AO effect.
+
+The same tab holds the frame-rate cap, chunk view distance and vegetation
+distance and rendering options.
+
 The performance monitor also writes a warning when the average frame rate
 over a completed one-second sample falls below 15 FPS. It emits one warning
 per low-performance period and rearms after the average recovers to 15 FPS.

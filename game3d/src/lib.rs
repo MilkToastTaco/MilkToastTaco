@@ -22,6 +22,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use std::path::{Path, PathBuf};
 
+use ambient_occlusion::AmbientOcclusionPlugin;
 use command_console::{CommandConsolePlugin, CommandConsoleState};
 use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
 use dirt_particles::DirtParticlePlugin;
@@ -62,6 +63,7 @@ use world_terrain::{WorldTerrainPlugin, WorldTerrainSettings};
 // (config + height sources + mesher / walker + follow cam / authored map
 // folders / sculpt panel), not inline here — they are meant to grow
 // (smooth voxels, vehicles, editor tools, ...) without touching this file.
+mod ambient_occlusion;
 mod benchmark;
 pub mod command_console;
 pub mod companies;
@@ -474,6 +476,7 @@ pub fn run() {
             TerrainPlugin,
             roads::RoadPlugin,
             PlayerPlugin,
+            AmbientOcclusionPlugin,
             physics::TerrainPhysicsPlugin,
             VehiclePlugin,
             MultiplayerPlugin,
