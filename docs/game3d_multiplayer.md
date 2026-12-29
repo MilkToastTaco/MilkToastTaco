@@ -39,7 +39,8 @@ persists connected players' names, positions, and facing directions with it.
 ## Current limits
 
 - The host simulates connected players' walking, sprinting, and jumping and
-  sends their authoritative positions to every client.
+  sends their authoritative positions to every client. Clients blend buffered
+  snapshots to smooth movement for both their own character and other players.
 - Vehicles, inventory, shops, jobs, tools, placed objects, chat, and other
   gameplay actions are not synchronized yet.
 - Clients receive the host's generated-world definition, but do not download

@@ -9,11 +9,12 @@ use mtt_multiplayer::{
 pub(crate) use mtt_multiplayer::{MAX_PLAYERS, MIN_PLAYERS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::maps::TerrainHeights;
@@ -26,6 +27,8 @@ const WALK_SPEED: f32 = 6.0;
 const SPRINT_MULTIPLIER: f32 = 1.8;
 const GRAVITY: f32 = 22.0;
 const JUMP_SPEED: f32 = 8.5;
+const CLIENT_INTERPOLATION_DELAY: Duration = Duration::from_millis(100);
+const MAX_CLIENT_SNAPSHOTS: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum SessionMode {
@@ -70,6 +73,14 @@ pub(crate) struct MultiplayerSession {
     client: Option<Mutex<LanClient>>,
     client_disconnected: bool,
     stop_host_requested: bool,
+    client_snapshots: VecDeque<TimedPlayerSnapshot>,
+}
+
+/// A client-side timestamped host snapshot, buffered for smooth rendering.
+#[derive(Clone, Debug)]
+struct TimedPlayerSnapshot {
+    received_at: Instant,
+    players: Vec<PlayerSnapshot>,
 }
 
 impl MultiplayerSession {
@@ -90,6 +101,7 @@ impl MultiplayerSession {
             client: None,
             client_disconnected: false,
             stop_host_requested: false,
+            client_snapshots: VecDeque::new(),
         }
     }
 
@@ -128,6 +140,7 @@ impl MultiplayerSession {
             client: Some(Mutex::new(client)),
             client_disconnected: false,
             stop_host_requested: false,
+            client_snapshots: VecDeque::new(),
         }
     }
 
@@ -486,7 +499,20 @@ fn update_client(
     let mut latest_snapshot = None;
     for event in client_events {
         match event {
-            ClientEvent::Snapshot(players) => latest_snapshot = Some(players),
+            ClientEvent::Snapshot(players) => {
+                let players = players
+                    .into_iter()
+                    .filter(valid_snapshot)
+                    .collect::<Vec<_>>();
+                session.client_snapshots.push_back(TimedPlayerSnapshot {
+                    received_at: Instant::now(),
+                    players: players.clone(),
+                });
+                while session.client_snapshots.len() > MAX_CLIENT_SNAPSHOTS {
+                    session.client_snapshots.pop_front();
+                }
+                latest_snapshot = Some(players);
+            }
             ClientEvent::Disconnected(reason) => {
                 session.status = "Disconnected from the host.".to_string();
                 session.error = Some(reason);
@@ -494,24 +520,37 @@ fn update_client(
             }
         }
     }
-    let Some(snapshot) = latest_snapshot else {
-        return;
-    };
 
-    let mut seen = BTreeMap::new();
-    session.players.clear();
-    for player in snapshot {
-        if !valid_snapshot(&player) {
-            continue;
+    if let Some(snapshot) = latest_snapshot {
+        session.players.clear();
+        for player in snapshot {
+            let is_host = player.player_id == 1;
+            session.players.insert(
+                player.player_id,
+                PlayerListing {
+                    name: player.name,
+                    host: is_host,
+                },
+            );
         }
-        let is_host = player.player_id == 1;
-        session.players.insert(
-            player.player_id,
-            PlayerListing {
-                name: player.name.clone(),
-                host: is_host,
-            },
-        );
+    }
+
+    // Render slightly behind the newest packet so snapshots can be blended
+    // even when network arrival times vary.
+    let render_time = Instant::now()
+        .checked_sub(CLIENT_INTERPOLATION_DELAY)
+        .unwrap_or_else(Instant::now);
+    while session.client_snapshots.len() > 2
+        && session
+            .client_snapshots
+            .get(1)
+            .is_some_and(|snapshot| snapshot.received_at <= render_time)
+    {
+        session.client_snapshots.pop_front();
+    }
+    let rendered_players = interpolate_players(&session.client_snapshots, render_time);
+    let mut seen = BTreeMap::new();
+    for player in rendered_players {
         if player.player_id == session.player_id {
             if let Ok(mut transform) = local_players.single_mut() {
                 transform.translation = Vec3::from_array(player.position);
@@ -552,6 +591,77 @@ fn update_client(
             session.avatars.insert(player_id, entity);
         }
     }
+}
+
+/// Blend player transforms between the two snapshots surrounding render time.
+fn interpolate_players(
+    snapshots: &VecDeque<TimedPlayerSnapshot>,
+    render_time: Instant,
+) -> Vec<PlayerSnapshot> {
+    let Some(first) = snapshots.front() else {
+        return Vec::new();
+    };
+    if render_time <= first.received_at || snapshots.len() == 1 {
+        return first.players.clone();
+    }
+
+    for index in 0..snapshots.len() - 1 {
+        let older = &snapshots[index];
+        let newer = &snapshots[index + 1];
+        if render_time <= newer.received_at {
+            let span = newer
+                .received_at
+                .duration_since(older.received_at)
+                .as_secs_f32();
+            if span <= f32::EPSILON {
+                return newer.players.clone();
+            }
+            let alpha = (render_time.duration_since(older.received_at).as_secs_f32() / span)
+                .clamp(0.0, 1.0);
+            return blend_player_snapshots(&older.players, &newer.players, alpha);
+        }
+    }
+
+    snapshots
+        .back()
+        .map_or_else(Vec::new, |snapshot| snapshot.players.clone())
+}
+
+/// Interpolate matching players and retain one-sided entries through joins/leaves.
+fn blend_player_snapshots(
+    older: &[PlayerSnapshot],
+    newer: &[PlayerSnapshot],
+    alpha: f32,
+) -> Vec<PlayerSnapshot> {
+    let older = older
+        .iter()
+        .map(|player| (player.player_id, player))
+        .collect::<BTreeMap<_, _>>();
+    let newer = newer
+        .iter()
+        .map(|player| (player.player_id, player))
+        .collect::<BTreeMap<_, _>>();
+    let mut blended = BTreeMap::new();
+
+    for (player_id, next) in &newer {
+        let mut player = (*next).clone();
+        if let Some(previous) = older.get(player_id) {
+            player.position = Vec3::from_array(previous.position)
+                .lerp(Vec3::from_array(next.position), alpha)
+                .to_array();
+            let yaw_delta = (next.yaw - previous.yaw + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            player.yaw = previous.yaw + yaw_delta * alpha;
+        }
+        blended.insert(*player_id, player);
+    }
+    for (player_id, previous) in older {
+        blended
+            .entry(player_id)
+            .or_insert_with(|| (*previous).clone());
+    }
+    blended.into_values().collect()
 }
 
 fn move_authoritative_avatar(
@@ -801,5 +911,55 @@ mod tests {
         fs::remove_dir_all(directory).unwrap();
 
         assert!(create_world_cache("<not-a-world />").is_err());
+    }
+
+    #[test]
+    fn interpolates_positions_and_takes_the_short_yaw_path() {
+        let start = Instant::now();
+        let snapshots = VecDeque::from([
+            TimedPlayerSnapshot {
+                received_at: start,
+                players: vec![PlayerSnapshot {
+                    player_id: 1,
+                    name: "Host".to_string(),
+                    position: [0.0, 2.0, 0.0],
+                    yaw: std::f32::consts::PI - 0.1,
+                }],
+            },
+            TimedPlayerSnapshot {
+                received_at: start + Duration::from_millis(100),
+                players: vec![PlayerSnapshot {
+                    player_id: 1,
+                    name: "Host".to_string(),
+                    position: [10.0, 4.0, 2.0],
+                    yaw: -std::f32::consts::PI + 0.1,
+                }],
+            },
+        ]);
+
+        let halfway = interpolate_players(&snapshots, start + Duration::from_millis(50));
+
+        assert_eq!(halfway.len(), 1);
+        assert_eq!(halfway[0].position, [5.0, 3.0, 1.0]);
+        assert!(halfway[0].yaw.abs() > 3.0);
+    }
+
+    #[test]
+    fn interpolated_snapshots_hold_the_latest_state_without_extrapolation() {
+        let start = Instant::now();
+        let snapshots = VecDeque::from([TimedPlayerSnapshot {
+            received_at: start,
+            players: vec![PlayerSnapshot {
+                player_id: 1,
+                name: "Host".to_string(),
+                position: [3.0, 2.0, 1.0],
+                yaw: 0.5,
+            }],
+        }]);
+
+        assert_eq!(
+            interpolate_players(&snapshots, start + Duration::from_secs(1))[0].position,
+            [3.0, 2.0, 1.0]
+        );
     }
 }
