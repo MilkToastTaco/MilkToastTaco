@@ -11,6 +11,8 @@ model opt in by default. Other world entities can participate by adding
   it up.
 - Keep holding **Right Mouse Button** to move the object with the camera aim.
 - Scroll the mouse wheel to adjust its distance, from 0.5 m to 3 m.
+- Hold **Ctrl** and move the mouse to rotate the held object instead of looking
+  around.
 - Release **Right Mouse Button** to drop it. It falls and collides with the
   world, then returns to a static body after it settles.
 - A collision whose measured contact force exceeds the item's configured
@@ -32,18 +34,24 @@ An item with a `<placement_model>` is holdable unless it explicitly opts out:
 ```xml
 <placement_model>3D/misc/example.glb</placement_model>
 <holdable>true</holdable>
-<hold_radius_m>0.3</hold_radius_m>
+<hold_mass_kg>2.5</hold_mass_kg>
 <hold_break_force_n>500</hold_break_force_n>
 ```
 
-The physics proxy is a sphere resting on the item's placement origin. The
-radius defaults to 0.25 m and must be between 0.03 m and 2 m. The break-force
-default is 500 N and accepts values from 1 N through 10,000 N. Set
-`<holdable>false</holdable>` for an item that should remain fixed.
+The physics system builds convex collision pieces from each mesh in the loaded
+model, preserving the model's proportions and major concave features while
+remaining suitable for dynamic bodies. Set `<holdable>false</holdable>` for an
+item that should remain fixed. `<hold_mass_kg>` tunes physical mass without
+changing inventory weight; it defaults to that weight. The break-force default
+is 500 N and accepts values from 1 N through 10,000 N.
 
-`HoldableObject::new(radius_m, mass_kg, break_force_n)` exposes the same
-interaction behavior for entities not created by item placement. Such an
-entity needs a `Transform`; the plugin creates its initial static collider.
+`HoldableObject::from_model(mass_kg, break_force_n)` opts another model-backed
+entity into mesh-derived collisions. `HoldableObject::new(radius_m, mass_kg,
+break_force_n)` remains available for entities without a model and uses a
+spherical proxy. Either kind needs a `Transform`; the plugin creates its
+initial static body. Held objects have extra angular damping to steady them in
+the air, but collision forces can still turn them; damping returns to its
+normal level when released.
 
 ## Physics and saves
 

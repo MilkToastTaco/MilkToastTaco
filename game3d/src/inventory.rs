@@ -60,7 +60,7 @@ pub struct ItemDefinition {
     pub battery_capacity_ah: Option<f32>,
     pub solar_output_ah_per_game_hour: Option<f32>,
     pub holdable: bool,
-    pub hold_radius_m: f32,
+    pub hold_mass_kg: f32,
     pub hold_break_force_n: f32,
 }
 
@@ -1214,19 +1214,19 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                 }
             })
             .unwrap_or(placement_model.is_some());
-        let hold_radius_m = child_text(&node, "hold_radius_m")
+        let hold_mass_kg = child_text(&node, "hold_mass_kg")
             .and_then(|value| value.parse::<f32>().ok())
-            .filter(|radius| radius.is_finite() && (0.03..=2.0).contains(radius))
+            .filter(|mass| mass.is_finite() && (0.05..=1_000.0).contains(mass))
             .or_else(|| {
-                if child_text(&node, "hold_radius_m").is_some() {
+                if child_text(&node, "hold_mass_kg").is_some() {
                     crate::logging::warning(
                         "inventory",
-                        &format!("Item {id} has an invalid hold radius; using 0.25 m"),
+                        &format!("Item {id} has an invalid hold mass; using its item weight"),
                     );
                 }
                 None
             })
-            .unwrap_or(0.25);
+            .unwrap_or((weight_kg as f32).clamp(0.05, 1_000.0));
         let hold_break_force_n = child_text(&node, "hold_break_force_n")
             .and_then(|value| value.parse::<f32>().ok())
             .filter(|force| force.is_finite() && (1.0..=10_000.0).contains(force))
@@ -1428,7 +1428,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     battery_capacity_ah,
                     solar_output_ah_per_game_hour,
                     holdable,
-                    hold_radius_m,
+                    hold_mass_kg,
                     hold_break_force_n,
                 },
             )
@@ -2899,22 +2899,23 @@ mod tests {
             r#"<items>
                 <item><item_name>Placed item</item_name><item_id>1</item_id><weight>2</weight>
                     <placement_model>3D/misc/placed.glb</placement_model>
-                    <hold_radius_m>0.4</hold_radius_m><hold_break_force_n>800</hold_break_force_n>
+                    <hold_mass_kg>3</hold_mass_kg><hold_break_force_n>800</hold_break_force_n>
                 </item>
                 <item><item_name>Not holdable</item_name><item_id>2</item_id><weight>1</weight>
                     <placement_model>3D/misc/fixed.glb</placement_model><holdable>false</holdable>
-                    <hold_radius_m>invalid</hold_radius_m><hold_break_force_n>0</hold_break_force_n>
+                    <hold_mass_kg>0</hold_mass_kg>
+                    <hold_break_force_n>0</hold_break_force_n>
                 </item>
             </items>"#,
         );
         let placed = catalog.get(1).unwrap();
         assert!(placed.holdable);
-        assert_eq!(placed.hold_radius_m, 0.4);
+        assert_eq!(placed.hold_mass_kg, 3.0);
         assert_eq!(placed.hold_break_force_n, 800.0);
 
         let fixed = catalog.get(2).unwrap();
         assert!(!fixed.holdable);
-        assert_eq!(fixed.hold_radius_m, 0.25);
+        assert_eq!(fixed.hold_mass_kg, 1.0);
         assert_eq!(fixed.hold_break_force_n, 500.0);
     }
 
@@ -3396,7 +3397,7 @@ mod tests {
             .get(GENERIC_DRONE_ITEM_ID)
             .expect("generic drone item");
         assert!(drone.holdable);
-        assert_eq!(drone.hold_radius_m, 0.35);
+        assert_eq!(drone.hold_mass_kg, 2.5);
         assert_eq!(drone.name, "Generic Drone");
         assert_eq!(
             drone.placement_model.as_deref(),

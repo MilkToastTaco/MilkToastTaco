@@ -1,7 +1,7 @@
 //! Reusable physics-backed interaction for objects in the Game3D world.
 
 use avian3d::prelude::*;
-use bevy::input::mouse::{MouseButton, MouseScrollUnit, MouseWheel};
+use bevy::input::mouse::{MouseButton, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 
@@ -26,16 +26,21 @@ const HOLD_DISTANCE_STEP_METERS: f32 = 0.25;
 const HOLD_SPRING_STIFFNESS: f32 = 180.0;
 const HOLD_SPRING_DAMPING: f32 = 28.0;
 const MAX_HOLD_FORCE_NEWTONS: f32 = 1_200.0;
+const DEFAULT_ANGULAR_DAMPING: f32 = 0.2;
+const HELD_ANGULAR_DAMPING: f32 = 2.5;
+const HELD_ROTATION_RADIANS_PER_PIXEL: f32 = 0.005;
 const SETTLE_SPEED_METERS_PER_SECOND: f32 = 0.12;
 const SETTLE_TIME_SECONDS: f32 = 0.5;
 
 /// Marks an entity as a physics-backed object the player can pick up.
 ///
 /// Add this component to a world entity with a `Transform` to use the
-/// interaction system outside the item-placement flow.
+/// interaction system outside the item-placement flow. Placed item roots can
+/// opt into collision geometry generated from their loaded model meshes.
 #[derive(Component, Clone, Debug)]
 pub struct HoldableObject {
     radius_m: f32,
+    model_colliders: bool,
     mass_kg: f32,
     break_force_n: f32,
     held: bool,
@@ -56,17 +61,25 @@ impl HoldableObject {
         }
         Ok(Self {
             radius_m,
+            model_colliders: false,
             mass_kg,
             break_force_n,
             held: false,
             settle_time: 0.0,
         })
     }
+
+    /// Builds convex collider pieces from each mesh in the loaded model hierarchy.
+    pub fn from_model(mass_kg: f32, break_force_n: f32) -> Result<Self, String> {
+        let mut holdable = Self::new(0.25, mass_kg, break_force_n)?;
+        holdable.model_colliders = true;
+        Ok(holdable)
+    }
 }
 
 #[derive(Resource, Default)]
-struct HeldObject {
-    entity: Option<Entity>,
+pub(crate) struct HeldObject {
+    pub(crate) entity: Option<Entity>,
     distance_m: f32,
 }
 
@@ -101,8 +114,7 @@ fn register_placed_holdables(
         if !item.holdable {
             continue;
         }
-        let mass_kg = (item.weight_kg as f32).clamp(0.05, 1_000.0);
-        match HoldableObject::new(item.hold_radius_m, mass_kg, item.hold_break_force_n) {
+        match HoldableObject::from_model(item.hold_mass_kg, item.hold_break_force_n) {
             Ok(holdable) => {
                 commands.entity(entity).insert(holdable);
             }
@@ -119,19 +131,26 @@ fn initialize_holdable_physics(
     added: Query<(Entity, &HoldableObject), Added<HoldableObject>>,
 ) {
     for (entity, holdable) in &added {
-        let radius = holdable.radius_m;
-        let collider = Collider::compound(vec![(
-            Vec3::Y * radius,
-            Quat::IDENTITY,
-            Collider::sphere(radius),
-        )]);
-        commands.entity(entity).insert((
+        let mut entity_commands = commands.entity(entity);
+        entity_commands.insert((
             RigidBody::Static,
-            collider,
             CollisionEventsEnabled,
             Mass(holdable.mass_kg),
+            AngularDamping(DEFAULT_ANGULAR_DAMPING),
             ConstantForce::default(),
         ));
+        if holdable.model_colliders {
+            entity_commands.insert(ColliderConstructorHierarchy::new(
+                ColliderConstructor::ConvexDecompositionFromMesh,
+            ));
+        } else {
+            let radius = holdable.radius_m;
+            entity_commands.insert(Collider::compound(vec![(
+                Vec3::Y * radius,
+                Quat::IDENTITY,
+                Collider::sphere(radius),
+            )]));
+        }
     }
 }
 
@@ -139,23 +158,30 @@ fn initialize_holdable_physics(
 fn update_world_interaction(
     time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut motion: MessageReader<MouseMotion>,
     mut scroll: MessageReader<MouseWheel>,
     mut commands: Commands,
     mut held: ResMut<HeldObject>,
     players: Query<(Entity, &Transform), With<Player>>,
     cameras: Query<&Transform, With<FollowCamera>>,
-    mut objects: Query<(
-        Entity,
-        &Transform,
-        &mut HoldableObject,
-        Option<&mut ConstantForce>,
-        Option<&LinearVelocity>,
-        Option<&AngularVelocity>,
-        Option<&RigidBody>,
-        Option<&StorageContainerInventory>,
-        Option<&CarBattery>,
-        Option<&SolarPanel>,
-    )>,
+    mut objects: Query<
+        (
+            Entity,
+            &mut Transform,
+            &mut HoldableObject,
+            Option<&mut ConstantForce>,
+            Option<&LinearVelocity>,
+            Option<&mut AngularVelocity>,
+            Option<&RigidBody>,
+            Option<&mut AngularDamping>,
+            Option<&RigidBodyColliders>,
+            Option<&StorageContainerInventory>,
+            Option<&CarBattery>,
+            Option<&SolarPanel>,
+        ),
+        (Without<Player>, Without<FollowCamera>),
+    >,
     blockers: InteractionBlockers,
     wires: Option<Res<WireNetwork>>,
     mut egui_contexts: EguiContexts,
@@ -163,6 +189,7 @@ fn update_world_interaction(
     contacts: Option<Res<ContactGraph>>,
     physics_time: Option<Res<Time<Physics>>>,
 ) {
+    let mouse_delta = motion.read().map(|event| event.delta).sum::<Vec2>();
     let pointer_busy = egui_contexts
         .ctx_mut()
         .map(|context| context.egui_wants_pointer_input())
@@ -172,8 +199,20 @@ fn update_world_interaction(
     let camera = cameras.single().ok();
 
     if let Some(entity) = held.entity {
-        let Ok((_, transform, mut holdable, force, velocity, _, _, _, _, _)) =
-            objects.get_mut(entity)
+        let Ok((
+            _,
+            mut transform,
+            mut holdable,
+            force,
+            velocity,
+            angular_velocity,
+            _,
+            angular_damping,
+            colliders,
+            _,
+            _,
+            _,
+        )) = objects.get_mut(entity)
         else {
             held.entity = None;
             return;
@@ -187,11 +226,23 @@ fn update_world_interaction(
         let impact_impulse = contacts
             .as_deref()
             .map(|graph| {
-                graph
+                let body_impulse = graph
                     .contact_pairs_with(entity)
                     .filter(|pair| pair.is_touching())
                     .map(|pair| pair.total_normal_impulse_magnitude())
-                    .sum::<f32>()
+                    .sum::<f32>();
+                let attached_impulse = colliders
+                    .into_iter()
+                    .flat_map(|body_colliders| body_colliders.iter())
+                    .map(|collider| {
+                        graph
+                            .contact_pairs_with(collider)
+                            .filter(|pair| pair.is_touching())
+                            .map(|pair| pair.total_normal_impulse_magnitude())
+                            .sum::<f32>()
+                    })
+                    .sum::<f32>();
+                body_impulse + attached_impulse
             })
             .unwrap_or_default();
         let impact_force = collision_force_newtons(impact_impulse, physics_delta);
@@ -203,6 +254,12 @@ fn update_world_interaction(
             if let Some(mut force) = force {
                 force.0 = Vec3::ZERO;
             }
+            set_angular_damping(
+                angular_damping,
+                &mut commands,
+                entity,
+                DEFAULT_ANGULAR_DAMPING,
+            );
             held.entity = None;
             crate::logging::note(
                 "world_interaction",
@@ -214,6 +271,12 @@ fn update_world_interaction(
             if let Some(mut force) = force {
                 force.0 = Vec3::ZERO;
             }
+            set_angular_damping(
+                angular_damping,
+                &mut commands,
+                entity,
+                DEFAULT_ANGULAR_DAMPING,
+            );
             held.entity = None;
         } else {
             let (Some((_, player_transform)), Some(camera)) = (player, camera) else {
@@ -222,9 +285,21 @@ fn update_world_interaction(
                 if let Some(mut force) = force {
                     force.0 = Vec3::ZERO;
                 }
+                set_angular_damping(
+                    angular_damping,
+                    &mut commands,
+                    entity,
+                    DEFAULT_ANGULAR_DAMPING,
+                );
                 held.entity = None;
                 return;
             };
+            if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+                rotate_held_object(&mut transform, camera, mouse_delta);
+                if let Some(mut angular_velocity) = angular_velocity {
+                    angular_velocity.0 = Vec3::ZERO;
+                }
+            }
             let target = hold_target(player_transform.translation, camera, held.distance_m);
             let current_velocity = velocity.map_or(Vec3::ZERO, |velocity| velocity.0);
             let spring_force = ((target - transform.translation) * HOLD_SPRING_STIFFNESS
@@ -235,6 +310,7 @@ fn update_world_interaction(
             } else {
                 commands.entity(entity).insert(ConstantForce(spring_force));
             }
+            set_angular_damping(angular_damping, &mut commands, entity, HELD_ANGULAR_DAMPING);
             holdable.settle_time = 0.0;
         }
     }
@@ -252,6 +328,10 @@ fn update_world_interaction(
                 true,
                 &filter,
             ) {
+                let target_entity = blockers
+                    .collider_bodies
+                    .get(hit.entity)
+                    .map_or(hit.entity, |collider| collider.body);
                 if let Ok((
                     target,
                     target_transform,
@@ -260,10 +340,12 @@ fn update_world_interaction(
                     _,
                     _,
                     _,
+                    _,
+                    _,
                     storage,
                     battery,
                     solar_panel,
-                )) = objects.get_mut(hit.entity)
+                )) = objects.get_mut(target_entity)
                 {
                     if player_transform
                         .translation
@@ -283,6 +365,7 @@ fn update_world_interaction(
                             RigidBody::Dynamic,
                             LinearVelocity::ZERO,
                             AngularVelocity::ZERO,
+                            AngularDamping(HELD_ANGULAR_DAMPING),
                             ConstantForce::default(),
                         ));
                     }
@@ -301,7 +384,18 @@ fn update_world_interaction(
     let Some(contacts) = contacts.as_deref() else {
         return;
     };
-    for (entity, _, mut holdable, force, velocity, angular_velocity, rigid_body, ..) in &mut objects
+    for (
+        entity,
+        _,
+        mut holdable,
+        force,
+        velocity,
+        angular_velocity,
+        rigid_body,
+        _,
+        colliders,
+        ..,
+    ) in &mut objects
     {
         if holdable.held || Some(entity) == held.entity {
             continue;
@@ -311,7 +405,15 @@ fn update_world_interaction(
         }
         let touching = contacts
             .contact_pairs_with(entity)
-            .any(|pair| pair.is_touching());
+            .any(|pair| pair.is_touching())
+            || colliders
+                .into_iter()
+                .flat_map(|body_colliders| body_colliders.iter())
+                .any(|collider| {
+                    contacts
+                        .contact_pairs_with(collider)
+                        .any(|pair| pair.is_touching())
+                });
         let linear_speed = velocity.map_or(f32::INFINITY, |velocity| velocity.length());
         let angular_speed = angular_velocity.map_or(f32::INFINITY, |velocity| velocity.length());
         if touching
@@ -333,7 +435,7 @@ fn update_world_interaction(
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-struct InteractionBlockers<'w> {
+struct InteractionBlockers<'w, 's> {
     editor: Res<'w, EditorState>,
     inventory: Res<'w, InventoryMenu>,
     radial: Res<'w, RadialMenu>,
@@ -347,9 +449,10 @@ struct InteractionBlockers<'w> {
     drone_flight: Res<'w, DroneFlightState>,
     walkie_talkie: Res<'w, WalkieTalkieState>,
     surveying: Res<'w, SurveyingController>,
+    collider_bodies: Query<'w, 's, &'static ColliderOf>,
 }
 
-impl InteractionBlockers<'_> {
+impl InteractionBlockers<'_, '_> {
     fn is_blocked(&self) -> bool {
         self.editor.open
             || self.inventory.open
@@ -390,6 +493,28 @@ fn hold_target(player_position: Vec3, camera: &Transform, distance_m: f32) -> Ve
     camera.translation + forward * distance_along_ray
 }
 
+fn rotate_held_object(transform: &mut Transform, camera: &Transform, mouse_delta: Vec2) {
+    let yaw = Quat::from_rotation_y(-mouse_delta.x * HELD_ROTATION_RADIANS_PER_PIXEL);
+    let pitch = Quat::from_axis_angle(
+        camera.right().as_vec3(),
+        -mouse_delta.y * HELD_ROTATION_RADIANS_PER_PIXEL,
+    );
+    transform.rotation = yaw * pitch * transform.rotation;
+}
+
+fn set_angular_damping(
+    damping: Option<Mut<'_, AngularDamping>>,
+    commands: &mut Commands,
+    entity: Entity,
+    value: f32,
+) {
+    if let Some(mut damping) = damping {
+        damping.0 = value;
+    } else {
+        commands.entity(entity).insert(AngularDamping(value));
+    }
+}
+
 fn scroll_steps(event: &MouseWheel) -> f32 {
     let steps = match event.unit {
         MouseScrollUnit::Line => event.y,
@@ -428,12 +553,12 @@ mod tests {
     }
 
     #[test]
-    fn placed_models_start_as_static_holdable_physics_bodies() {
+    fn placed_models_use_static_mesh_based_physics_bodies() {
         let catalog = crate::inventory::parse_item_catalog(
             r#"<items>
                 <item><item_name>Drone</item_name><item_id>9013</item_id><weight>0.8</weight>
                     <placement_model>3D/misc/drone.glb</placement_model>
-                    <hold_radius_m>0.35</hold_radius_m>
+                    <hold_mass_kg>2.5</hold_mass_kg>
                 </item>
             </items>"#,
         );
@@ -455,6 +580,13 @@ mod tests {
                 },
             ))
             .id();
+        let custom = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                HoldableObject::new(0.2, 1.0, 500.0).unwrap(),
+            ))
+            .id();
 
         app.update();
 
@@ -462,8 +594,14 @@ mod tests {
             app.world().get::<RigidBody>(entity),
             Some(&RigidBody::Static)
         );
-        assert!(app.world().get::<Collider>(entity).is_some());
+        assert!(app
+            .world()
+            .get::<ColliderConstructorHierarchy>(entity)
+            .is_some());
         assert!(app.world().get::<HoldableObject>(entity).is_some());
+        assert_eq!(app.world().get::<Mass>(entity).unwrap().0, 2.5);
+        assert!(app.world().get::<Collider>(entity).is_none());
+        assert!(app.world().get::<Collider>(custom).is_some());
     }
 
     #[test]
@@ -522,5 +660,21 @@ mod tests {
         let camera = Transform::from_xyz(0.0, 1.72, 0.0).looking_to(Dir3::NEG_Z, Vec3::Y);
         let target = hold_target(Vec3::new(0.0, 1.0, 0.0), &camera, 2.0);
         assert!((target.distance(Vec3::new(0.0, 1.0, 0.0)) - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn ctrl_mouse_rotation_changes_both_object_axes() {
+        let camera = Transform::default();
+        let mut object = Transform::default();
+        rotate_held_object(&mut object, &camera, Vec2::new(100.0, 50.0));
+        assert!(object.rotation.dot(Quat::IDENTITY).abs() < 0.999);
+        assert!(object.rotation.is_finite());
+    }
+
+    #[test]
+    fn model_based_objects_keep_their_original_mesh_collider_source() {
+        let object = HoldableObject::from_model(2.5, 500.0).unwrap();
+        assert!(object.model_colliders);
+        assert!(HoldableObject::from_model(f32::INFINITY, 500.0).is_err());
     }
 }

@@ -661,6 +661,7 @@ fn lock_cursor(
 fn look_player(
     time: Res<Time>,
     gamepads: Query<&Gamepad>,
+    hold_control: LookHoldControl,
     keyboard_blocked: Res<UiKeyboardBlocked>,
     mut motion: MessageReader<MouseMotion>,
     editor: Res<EditorState>,
@@ -697,9 +698,15 @@ fn look_player(
     let locked = cursors
         .single()
         .is_ok_and(|c| c.grab_mode == CursorGrabMode::Locked);
+    let rotating_held_object = hold_control
+        .held_object
+        .as_ref()
+        .is_some_and(|held| held.entity.is_some())
+        && (hold_control.keys.pressed(KeyCode::ControlLeft)
+            || hold_control.keys.pressed(KeyCode::ControlRight));
     let mut moved = false;
     for event in motion.read() {
-        if !locked {
+        if !locked || rotating_held_object {
             continue;
         }
         if driving.vehicle.is_some() {
@@ -744,6 +751,12 @@ fn look_player(
             }
         }
     }
+}
+
+#[derive(SystemParam)]
+struct LookHoldControl<'w> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    held_object: Option<Res<'w, crate::world_interaction::HeldObject>>,
 }
 
 // Sweep the walker's capsule against props, vehicles, and boundary walls.
@@ -1287,6 +1300,26 @@ mod tests {
         });
         app.update();
         assert!((app.world().resource::<VehicleCamera>().yaw - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn ctrl_mouse_motion_rotates_a_held_object_without_turning_the_camera() {
+        let mut app = camera_input_app();
+        app.insert_resource(crate::world_interaction::HeldObject::default());
+        app.world_mut()
+            .resource_mut::<crate::world_interaction::HeldObject>()
+            .entity = Some(Entity::PLACEHOLDER);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ControlLeft);
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(100.0, 50.0),
+        });
+
+        app.update();
+
+        assert_eq!(app.world().resource::<LookAngles>().yaw, 0.0);
+        assert_eq!(app.world().resource::<LookAngles>().pitch, 0.0);
     }
 
     #[test]

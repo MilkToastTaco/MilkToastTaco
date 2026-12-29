@@ -31,11 +31,11 @@ the exposed edges of loaded persistent chunks, while shared edges stay
 open. A missing or malformed mesh is reported and does not create a
 success-shaped fallback collider.
 
-Placed item models can opt into Game3D's world interaction system. They use a
-small spherical proxy collider while static, become dynamic while held or
-falling, and return to static once they settle. This lets the world holdables
-participate in Avian collisions without requiring full mesh colliders. See
-`game3d_world_interaction.md` for controls and item authoring.
+Placed item models can opt into Game3D's world interaction system. Convex
+collider pieces are generated from their loaded model meshes, so each prop's
+collision follows its own shape while remaining compatible with dynamic
+bodies. Props are static until held or falling, then return to static once
+they settle. See `game3d_world_interaction.md` for controls and item authoring.
 
 The occupied starter vehicle is the first dynamic body: four suspension rays
 query these colliders, then apply springs and tyre forces to the chassis.
