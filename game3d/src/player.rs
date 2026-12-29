@@ -33,6 +33,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
+use crate::configuration::ConfigurationMenu;
 use crate::editor::EditorState;
 use crate::gamepad_input;
 use crate::inventory::{InventoryMenu, RadialMenu};
@@ -613,6 +614,7 @@ fn toggle_camera_mode(
 fn lock_cursor(
     mouse: Res<ButtonInput<MouseButton>>,
     editor: Res<EditorState>,
+    configuration: Option<Res<ConfigurationMenu>>,
     inventory: Res<InventoryMenu>,
     radial: Res<RadialMenu>,
     vehicle_menu: Res<VehicleMenu>,
@@ -633,7 +635,8 @@ fn lock_cursor(
         cursor.visible = false;
         return;
     }
-    if editor.open
+    if configuration.as_ref().is_some_and(|menu| menu.open)
+        || editor.open
         || inventory.open
         || radial.open
         || vehicle_menu.open
@@ -656,6 +659,24 @@ fn lock_cursor(
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }
+}
+
+pub(crate) fn handle_client_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut configuration: ResMut<ConfigurationMenu>,
+    mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    if let Ok(mut cursor) = cursors.single_mut() {
+        if cursor.grab_mode != CursorGrabMode::None {
+            cursor.grab_mode = CursorGrabMode::None;
+            cursor.visible = true;
+            return;
+        }
+    }
+    configuration.open = false;
 }
 
 // Mouse look requires capture; vehicle recentering also works without it.
@@ -1187,6 +1208,81 @@ mod tests {
             },
         ));
         app
+    }
+
+    #[test]
+    fn open_configuration_menu_releases_cursor() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<EditorState>()
+            .init_resource::<ConfigurationMenu>()
+            .init_resource::<InventoryMenu>()
+            .init_resource::<RadialMenu>()
+            .init_resource::<VehicleMenu>()
+            .init_resource::<JobBoardMenu>()
+            .init_resource::<ShopMenu>()
+            .init_resource::<ToolPlacementState>()
+            .init_resource::<PlacedToolAdjustment>()
+            .init_resource::<bevy_egui::EguiUserTextures>()
+            .add_systems(Update, lock_cursor);
+        let window = app
+            .world_mut()
+            .spawn((
+                PrimaryWindow,
+                CursorOptions {
+                    grab_mode: CursorGrabMode::Locked,
+                    visible: false,
+                    ..default()
+                },
+            ))
+            .id();
+        app.world_mut().resource_mut::<ConfigurationMenu>().open = true;
+
+        app.update();
+
+        let cursor = app.world().get::<CursorOptions>(window).unwrap();
+        assert_eq!(cursor.grab_mode, CursorGrabMode::None);
+        assert!(cursor.visible);
+    }
+
+    #[test]
+    fn client_escape_unlocks_cursor_before_closing_the_configuration_menu() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ConfigurationMenu>()
+            .add_systems(Update, handle_client_escape);
+        let window = app
+            .world_mut()
+            .spawn((
+                PrimaryWindow,
+                CursorOptions {
+                    grab_mode: CursorGrabMode::Locked,
+                    visible: false,
+                    ..default()
+                },
+            ))
+            .id();
+        app.world_mut().resource_mut::<ConfigurationMenu>().open = true;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+
+        app.update();
+
+        let cursor = app.world().get::<CursorOptions>(window).unwrap();
+        assert_eq!(cursor.grab_mode, CursorGrabMode::None);
+        assert!(cursor.visible);
+        assert!(app.world().resource::<ConfigurationMenu>().open);
+
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(KeyCode::Escape);
+        }
+        app.update();
+
+        assert!(!app.world().resource::<ConfigurationMenu>().open);
     }
 
     fn press_camera_key(app: &mut App, key: KeyCode) {

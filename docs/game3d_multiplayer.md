@@ -29,6 +29,8 @@ operating system asks whether Game3D may communicate on a private network,
 allow it for LAN discovery and connections. The host can stop the session at
 any time. From Game3D, clients can choose **F3 > Multiplayer > Disconnect and
 Return to Launcher**.
+While the mouse is captured, press `Escape` to release it. Opening the F3 menu
+also makes the cursor available; press `Escape` again to close that menu.
 
 The in-game player name comes from the selected Launcher profile. Clients do
 not load or save their own world data; the host owns the world save and

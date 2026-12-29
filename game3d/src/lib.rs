@@ -490,7 +490,8 @@ pub fn run() {
         app.init_resource::<EditorState>()
             .init_resource::<inventory::InventoryMenu>()
             .init_resource::<inventory::RadialMenu>()
-            .init_resource::<VehicleMenu>();
+            .init_resource::<VehicleMenu>()
+            .add_systems(Update, player::handle_client_escape);
     } else {
         app.add_plugins((
             tire_tracks::TireTrackPlugin,
