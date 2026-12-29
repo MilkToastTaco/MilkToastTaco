@@ -52,3 +52,6 @@ persists connected players' names, positions, and facing directions with it.
 LAN discovery uses a local-network broadcast and gameplay uses a direct
 connection to the host. This feature does not provide Internet matchmaking or
 a relay service.
+
+For the Game3D system-facing multiplayer API and synchronization guidance, see
+[Game3D Multiplayer API](game3d_multiplayer_api.md).

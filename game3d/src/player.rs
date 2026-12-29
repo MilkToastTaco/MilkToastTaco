@@ -869,7 +869,7 @@ fn move_player(
     if ui
         .multiplayer
         .as_ref()
-        .is_some_and(|session| session.is_client())
+        .is_some_and(|session| !session.is_authoritative())
     {
         return;
     }

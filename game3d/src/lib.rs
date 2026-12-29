@@ -81,7 +81,7 @@ pub mod jobs;
 pub mod logging;
 mod map_device;
 pub mod maps;
-mod multiplayer;
+pub mod multiplayer;
 pub mod notifications;
 pub mod ownership;
 mod performance;

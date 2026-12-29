@@ -1,6 +1,7 @@
 //! Shared LAN discovery and authoritative player transport for MTT games.
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
@@ -11,11 +12,12 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const DISCOVERY_PORT: u16 = 37_191;
 pub const MIN_PLAYERS: u8 = 2;
 pub const MAX_PLAYERS: u8 = 4;
 const MAX_MESSAGE_BYTES: usize = 16 * 1024;
+const MAX_GAMEPLAY_TOPIC_BYTES: usize = 64;
 const MAX_WORLD_DEFINITION_BYTES: usize = 8 * 1024;
 const NETWORK_TICK: Duration = Duration::from_millis(50);
 
@@ -63,17 +65,57 @@ pub struct PlayerSnapshot {
     pub yaw: f32,
 }
 
+/// A namespaced typed-as-JSON gameplay message carried over the LAN session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GameplayMessage {
+    pub topic: String,
+    pub payload: Value,
+}
+
+impl GameplayMessage {
+    /// Create a validated message from any JSON-serializable payload.
+    pub fn new<T: Serialize>(topic: impl Into<String>, payload: &T) -> Result<Self, String> {
+        let message = Self {
+            topic: topic.into(),
+            payload: serde_json::to_value(payload)
+                .map_err(|error| format!("could not encode gameplay message: {error}"))?,
+        };
+        validate_gameplay_message(&message)?;
+        Ok(message)
+    }
+
+    /// Decode this message payload into the receiving system's own data type.
+    pub fn decode<T: DeserializeOwned>(&self) -> Result<T, String> {
+        serde_json::from_value(self.payload.clone())
+            .map_err(|error| format!("gameplay message payload did not match: {error}"))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostEvent {
-    Connected { player_id: u64, player_name: String },
-    Input { player_id: u64, input: PlayerInput },
-    Disconnected { player_id: u64, player_name: String },
+    Connected {
+        player_id: u64,
+        player_name: String,
+    },
+    Input {
+        player_id: u64,
+        input: PlayerInput,
+    },
+    Gameplay {
+        player_id: u64,
+        message: GameplayMessage,
+    },
+    Disconnected {
+        player_id: u64,
+        player_name: String,
+    },
     ServerError(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClientEvent {
     Snapshot(Vec<PlayerSnapshot>),
+    Gameplay(GameplayMessage),
     Disconnected(String),
 }
 
@@ -90,6 +132,7 @@ enum ClientMessage {
         player_name: String,
     },
     Input(PlayerInput),
+    Gameplay(GameplayMessage),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -103,12 +146,14 @@ enum ServerMessage {
         reason: String,
     },
     Snapshot(Vec<PlayerSnapshot>),
+    Gameplay(GameplayMessage),
 }
 
 struct HostShared {
     advertisement: Arc<RwLock<ServerAdvertisement>>,
     players: Arc<Mutex<BTreeMap<u64, String>>>,
     snapshots: Arc<RwLock<Vec<PlayerSnapshot>>>,
+    gameplay_senders: Arc<Mutex<BTreeMap<u64, Sender<GameplayMessage>>>>,
     next_player_id: AtomicU64,
     stop: Arc<AtomicBool>,
     events: Sender<HostEvent>,
@@ -150,6 +195,7 @@ impl LanHost {
             advertisement: Arc::new(RwLock::new(advertisement)),
             players: Arc::new(Mutex::new(BTreeMap::new())),
             snapshots: Arc::new(RwLock::new(Vec::new())),
+            gameplay_senders: Arc::new(Mutex::new(BTreeMap::new())),
             next_player_id: AtomicU64::new(2),
             stop: Arc::new(AtomicBool::new(false)),
             events: events_tx,
@@ -219,6 +265,40 @@ impl LanHost {
             .collect();
         *write_lock(&self.shared.snapshots) = valid_players;
     }
+
+    /// Send a gameplay message to every connected client.
+    pub fn broadcast_gameplay<T: Serialize>(
+        &self,
+        topic: &str,
+        payload: &T,
+    ) -> Result<usize, String> {
+        let message = GameplayMessage::new(topic, payload)?;
+        let mut senders = mutex_lock(&self.shared.gameplay_senders);
+        let mut sent = 0;
+        senders.retain(|_, sender| match sender.send(message.clone()) {
+            Ok(()) => {
+                sent += 1;
+                true
+            }
+            Err(_) => false,
+        });
+        Ok(sent)
+    }
+
+    /// Send a gameplay message to one connected client.
+    pub fn send_gameplay_to<T: Serialize>(
+        &self,
+        player_id: u64,
+        topic: &str,
+        payload: &T,
+    ) -> Result<(), String> {
+        let message = GameplayMessage::new(topic, payload)?;
+        mutex_lock(&self.shared.gameplay_senders)
+            .get(&player_id)
+            .ok_or_else(|| format!("player {player_id} is not connected"))?
+            .send(message)
+            .map_err(|_| format!("could not send a gameplay message to player {player_id}"))
+    }
 }
 
 impl Drop for LanHost {
@@ -237,6 +317,7 @@ pub struct LanClient {
     pub advertisement: ServerAdvertisement,
     pub world_definition_xml: String,
     input: Sender<PlayerInput>,
+    gameplay: Sender<GameplayMessage>,
     events: Receiver<ClientEvent>,
     stop: Arc<AtomicBool>,
     shutdown_stream: TcpStream,
@@ -274,7 +355,7 @@ impl LanClient {
                 world_definition_xml,
             } => (player_id, advertisement, world_definition_xml),
             ServerMessage::Rejected { reason } => return Err(reason),
-            ServerMessage::Snapshot(_) => {
+            ServerMessage::Snapshot(_) | ServerMessage::Gameplay(_) => {
                 return Err("the host sent an unexpected message during join".to_string())
             }
         };
@@ -294,12 +375,15 @@ impl LanClient {
             .try_clone()
             .map_err(|error| format!("could not prepare the game connection: {error}"))?;
         let (input_tx, input_rx) = mpsc::channel();
+        let (gameplay_tx, gameplay_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
         let worker = thread::Builder::new()
             .name("mtt-lan-client".to_string())
-            .spawn(move || client_worker(stream, writer, input_rx, event_tx, worker_stop))
+            .spawn(move || {
+                client_worker(stream, writer, input_rx, gameplay_rx, event_tx, worker_stop)
+            })
             .map_err(|error| format!("could not start the LAN connection: {error}"))?;
 
         Ok(Self {
@@ -307,6 +391,7 @@ impl LanClient {
             advertisement,
             world_definition_xml,
             input: input_tx,
+            gameplay: gameplay_tx,
             events: event_rx,
             stop,
             shutdown_stream,
@@ -316,6 +401,14 @@ impl LanClient {
 
     pub fn send_input(&self, input: PlayerInput) {
         let _ = self.input.send(sanitize_input(input));
+    }
+
+    /// Queue a typed gameplay message for the host.
+    pub fn send_gameplay<T: Serialize>(&self, topic: &str, payload: &T) -> Result<(), String> {
+        let message = GameplayMessage::new(topic, payload)?;
+        self.gameplay
+            .send(message)
+            .map_err(|_| "the connection to the host is no longer available".to_string())
     }
 
     pub fn try_recv_event(&self) -> Option<ClientEvent> {
@@ -447,6 +540,32 @@ fn valid_snapshot(snapshot: &PlayerSnapshot) -> bool {
         && snapshot.yaw.is_finite()
 }
 
+fn validate_gameplay_message(message: &GameplayMessage) -> Result<(), String> {
+    let topic = message.topic.as_bytes();
+    if topic.is_empty()
+        || topic.len() > MAX_GAMEPLAY_TOPIC_BYTES
+        || !topic
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/'))
+    {
+        return Err(format!(
+            "gameplay topics must be 1-{MAX_GAMEPLAY_TOPIC_BYTES} ASCII letters, numbers, dots, underscores, hyphens, or slashes"
+        ));
+    }
+
+    let message_size = serde_json::to_vec(&ClientMessage::Gameplay(message.clone()))
+        .map_err(|error| format!("could not encode gameplay message: {error}"))?
+        .len();
+    if message_size + 1 > MAX_MESSAGE_BYTES {
+        return Err("gameplay message exceeded the network size limit".to_string());
+    }
+    Ok(())
+}
+
+fn invalid_data(error: String) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
 fn sanitize_input(mut input: PlayerInput) -> PlayerInput {
     if !input.yaw.is_finite() {
         input.yaw = 0.0;
@@ -518,7 +637,7 @@ fn serve_client_inner(mut stream: TcpStream, shared: Arc<HostShared>) -> io::Res
             protocol_version,
             player_name,
         } => (protocol_version, player_name),
-        ClientMessage::Input(_) => {
+        ClientMessage::Input(_) | ClientMessage::Gameplay(_) => {
             write_message(
                 &mut writer,
                 &ServerMessage::Rejected {
@@ -579,6 +698,8 @@ fn serve_client_inner(mut stream: TcpStream, shared: Arc<HostShared>) -> io::Res
         shared: Arc::clone(&shared),
         player_id,
     };
+    let (gameplay_sender, gameplay_receiver) = mpsc::channel();
+    mutex_lock(&shared.gameplay_senders).insert(player_id, gameplay_sender);
     let advertisement = read_lock(&shared.advertisement).clone();
     write_message(
         &mut writer,
@@ -613,16 +734,25 @@ fn serve_client_inner(mut stream: TcpStream, shared: Arc<HostShared>) -> io::Res
                 while let Some(newline) = pending.iter().position(|byte| *byte == b'\n') {
                     let line = pending.drain(..=newline).collect::<Vec<_>>();
                     let message: ClientMessage = decode_line(&line)?;
-                    if let ClientMessage::Input(input) = message {
-                        let _ = shared.events.send(HostEvent::Input {
-                            player_id,
-                            input: sanitize_input(input),
-                        });
-                    } else {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "client sent another greeting after joining",
-                        ));
+                    match message {
+                        ClientMessage::Input(input) => {
+                            let _ = shared.events.send(HostEvent::Input {
+                                player_id,
+                                input: sanitize_input(input),
+                            });
+                        }
+                        ClientMessage::Gameplay(message) => {
+                            validate_gameplay_message(&message).map_err(invalid_data)?;
+                            let _ = shared
+                                .events
+                                .send(HostEvent::Gameplay { player_id, message });
+                        }
+                        ClientMessage::Hello { .. } => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "client sent another greeting after joining",
+                            ));
+                        }
                     }
                 }
             }
@@ -632,6 +762,9 @@ fn serve_client_inner(mut stream: TcpStream, shared: Arc<HostShared>) -> io::Res
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 ) => {}
             Err(error) => return Err(error),
+        }
+        while let Ok(message) = gameplay_receiver.try_recv() {
+            write_message(&mut writer, &ServerMessage::Gameplay(message))?;
         }
         if Instant::now() >= next_snapshot {
             let players = read_lock(&shared.snapshots).clone();
@@ -655,6 +788,7 @@ impl Drop for HostPlayerGuard {
 }
 
 fn unregister_player(shared: &HostShared, player_id: u64) {
+    mutex_lock(&shared.gameplay_senders).remove(&player_id);
     let removed = mutex_lock(&shared.players).remove(&player_id);
     if let Some(player_name) = removed {
         let count = mutex_lock(&shared.players).len() + 1;
@@ -709,6 +843,7 @@ fn client_worker(
     mut reader: TcpStream,
     mut writer: TcpStream,
     inputs: Receiver<PlayerInput>,
+    gameplay: Receiver<GameplayMessage>,
     events: Sender<ClientEvent>,
     stop: Arc<AtomicBool>,
 ) {
@@ -717,9 +852,15 @@ fn client_worker(
     let mut pending = Vec::new();
     let mut scratch = [0_u8; 4096];
     let mut disconnect_reason = "the host closed the connection".to_string();
-    while !stop.load(Ordering::Acquire) {
+    'worker: while !stop.load(Ordering::Acquire) {
         while let Ok(input) = inputs.try_recv() {
             latest_input = sanitize_input(input);
+        }
+        while let Ok(message) = gameplay.try_recv() {
+            if let Err(error) = write_message(&mut writer, &ClientMessage::Gameplay(message)) {
+                disconnect_reason = format!("connection to host failed: {error}");
+                break 'worker;
+            }
         }
         if Instant::now() >= next_input {
             if let Err(error) = write_message(&mut writer, &ClientMessage::Input(latest_input)) {
@@ -746,6 +887,14 @@ fn client_worker(
                                 .take(usize::from(MAX_PLAYERS))
                                 .collect();
                             let _ = events.send(ClientEvent::Snapshot(valid));
+                        }
+                        Ok(ServerMessage::Gameplay(message)) => {
+                            if let Err(error) = validate_gameplay_message(&message) {
+                                disconnect_reason = format!("invalid host message: {error}");
+                                stop.store(true, Ordering::Release);
+                                break;
+                            }
+                            let _ = events.send(ClientEvent::Gameplay(message));
                         }
                         Ok(ServerMessage::Rejected { reason }) => {
                             disconnect_reason = reason;
@@ -918,6 +1067,18 @@ mod tests {
     }
 
     #[test]
+    fn gameplay_messages_validate_topics_and_decode_typed_payloads() {
+        let payload = serde_json::json!({ "item_id": 7, "quantity": 2 });
+        let message = GameplayMessage::new("inventory.transfer.request", &payload).unwrap();
+        let decoded: serde_json::Value = message.decode().unwrap();
+        assert_eq!(decoded, payload);
+        assert!(GameplayMessage::new("inventory transfer", &payload).is_err());
+        assert!(
+            GameplayMessage::new("inventory.transfer", &"x".repeat(MAX_MESSAGE_BYTES)).is_err()
+        );
+    }
+
+    #[test]
     fn loopback_host_accepts_a_client_and_sends_authoritative_snapshots() {
         let host = LanHost::start(HostSettings {
             game_name: "Test LAN World".to_string(),
@@ -997,6 +1158,77 @@ mod tests {
         assert!(
             snapshot_received,
             "client did not receive the host snapshot"
+        );
+
+        let request = serde_json::json!({ "item_id": 7, "quantity": 2 });
+        client
+            .send_gameplay("inventory.transfer.request", &request)
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut request_received = false;
+        while Instant::now() < deadline {
+            if matches!(
+                host.try_recv_event(),
+                Some(HostEvent::Gameplay { player_id: 2, message })
+                    if message.topic == "inventory.transfer.request" && message.payload == request
+            ) {
+                request_received = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            request_received,
+            "host did not receive the gameplay request"
+        );
+
+        let update = serde_json::json!({ "weight": 12.5 });
+        assert_eq!(
+            host.broadcast_gameplay("inventory.changed", &update)
+                .unwrap(),
+            1
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut update_received = false;
+        while Instant::now() < deadline {
+            if matches!(
+                client.try_recv_event(),
+                Some(ClientEvent::Gameplay(message))
+                    if message.topic == "inventory.changed" && message.payload == update
+            ) {
+                update_received = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            update_received,
+            "client did not receive the gameplay update"
+        );
+
+        host.send_gameplay_to(
+            2,
+            "inventory.result",
+            &serde_json::json!({"accepted": true}),
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut direct_message_received = false;
+        while Instant::now() < deadline {
+            if matches!(
+                client.try_recv_event(),
+                Some(ClientEvent::Gameplay(message))
+                    if message.topic == "inventory.result"
+                        && message.payload == serde_json::json!({"accepted": true})
+            ) {
+                direct_message_received = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            direct_message_received,
+            "client did not receive the targeted gameplay message"
         );
     }
 }

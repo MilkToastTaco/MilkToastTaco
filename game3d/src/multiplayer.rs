@@ -1,13 +1,14 @@
 //! LAN session controls and authoritative on-foot player synchronization.
 
+use bevy::ecs::message::MessageWriter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use mtt_multiplayer::{
     ClientEvent, HostEvent, HostSettings, LanClient, LanHost, PlayerInput, PlayerSnapshot,
 };
-pub(crate) use mtt_multiplayer::{MAX_PLAYERS, MIN_PLAYERS};
-use serde::{Deserialize, Serialize};
+pub use mtt_multiplayer::{MAX_PLAYERS, MIN_PLAYERS};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -30,18 +31,22 @@ const JUMP_SPEED: f32 = 8.5;
 const CLIENT_INTERPOLATION_DELAY: Duration = Duration::from_millis(100);
 const MAX_CLIENT_SNAPSHOTS: usize = 8;
 
+/// The role this Game3D process has in its current LAN session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum SessionMode {
+pub enum SessionMode {
     #[default]
     Offline,
     Hosting,
     Joined,
 }
 
+/// A connected player's stable identity and host/client role.
 #[derive(Clone, Debug)]
-pub(crate) struct PlayerListing {
-    pub(crate) name: String,
-    pub(crate) host: bool,
+pub struct PlayerListing {
+    /// Player's Launcher profile name.
+    pub name: String,
+    /// Whether this player is the session host.
+    pub host: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -58,7 +63,7 @@ pub(crate) struct MultiplayerSaveRecords {
 
 /// Session state shared by the F3 panel, input path, and LAN synchronization.
 #[derive(Resource)]
-pub(crate) struct MultiplayerSession {
+pub struct MultiplayerSession {
     pub(crate) mode: SessionMode,
     pub(crate) player_name: String,
     pub(crate) game_name: String,
@@ -144,12 +149,45 @@ impl MultiplayerSession {
         }
     }
 
-    pub(crate) fn is_client(&self) -> bool {
+    /// Current multiplayer role.
+    pub fn mode(&self) -> SessionMode {
+        self.mode
+    }
+
+    /// True when this process has joined another player's session.
+    pub fn is_client(&self) -> bool {
         self.mode == SessionMode::Joined
     }
 
-    pub(crate) fn players(&self) -> impl Iterator<Item = &PlayerListing> {
+    /// True when this process is hosting the authoritative multiplayer world.
+    pub fn is_host(&self) -> bool {
+        self.mode == SessionMode::Hosting
+    }
+
+    /// True when gameplay state should be simulated and committed locally.
+    pub fn is_authoritative(&self) -> bool {
+        !self.is_client()
+    }
+
+    /// The stable network identity of this session's local player.
+    pub fn local_player_id(&self) -> u64 {
+        self.player_id
+    }
+
+    /// Find a connected player's listing by its stable network identity.
+    pub fn player(&self, player_id: u64) -> Option<&PlayerListing> {
+        self.players.get(&player_id)
+    }
+
+    pub fn players(&self) -> impl Iterator<Item = &PlayerListing> {
         self.players.values()
+    }
+
+    /// Iterate connected players together with their stable network identities.
+    pub fn players_with_ids(&self) -> impl Iterator<Item = (u64, &PlayerListing)> {
+        self.players
+            .iter()
+            .map(|(player_id, player)| (*player_id, player))
     }
 
     pub(crate) fn send_input(&self, input: PlayerInput) {
@@ -158,6 +196,54 @@ impl MultiplayerSession {
                 client.send_input(input);
             }
         }
+    }
+
+    /// Send a client request to the authoritative host.
+    pub fn send_to_host<T: Serialize>(&self, topic: &str, payload: &T) -> Result<(), String> {
+        if !self.is_client() {
+            return Err("only a joined client can send gameplay messages to the host".to_string());
+        }
+        self.client
+            .as_ref()
+            .ok_or_else(|| "the client connection is unavailable".to_string())?
+            .lock()
+            .map_err(|_| "the client connection is unavailable".to_string())?
+            .send_gameplay(topic, payload)
+    }
+
+    /// Broadcast an authoritative update to all connected clients.
+    pub fn broadcast_gameplay<T: Serialize>(
+        &self,
+        topic: &str,
+        payload: &T,
+    ) -> Result<usize, String> {
+        if !self.is_host() {
+            return Err("only the host can broadcast gameplay messages".to_string());
+        }
+        self.host
+            .as_ref()
+            .ok_or_else(|| "the host connection is unavailable".to_string())?
+            .lock()
+            .map_err(|_| "the host connection is unavailable".to_string())?
+            .broadcast_gameplay(topic, payload)
+    }
+
+    /// Send an authoritative update to one connected client.
+    pub fn send_gameplay_to_player<T: Serialize>(
+        &self,
+        player_id: u64,
+        topic: &str,
+        payload: &T,
+    ) -> Result<(), String> {
+        if !self.is_host() {
+            return Err("only the host can send gameplay messages to a player".to_string());
+        }
+        self.host
+            .as_ref()
+            .ok_or_else(|| "the host connection is unavailable".to_string())?
+            .lock()
+            .map_err(|_| "the host connection is unavailable".to_string())?
+            .send_gameplay_to(player_id, topic, payload)
     }
 
     pub(crate) fn start_host(
@@ -213,6 +299,30 @@ impl MultiplayerSession {
         self.client = None;
         self.client_disconnected = true;
         self.status = "Disconnected from the host.".to_string();
+    }
+}
+
+/// Gameplay data delivered by the multiplayer transport to other game systems.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct MultiplayerMessage {
+    /// Identity of the client that sent this message, or player 1 (the host).
+    pub from_player_id: u64,
+    /// System-specific topic, such as `inventory.transfer.request`.
+    pub topic: String,
+    /// JSON payload decoded by the receiving gameplay system.
+    pub payload: Value,
+}
+
+impl MultiplayerMessage {
+    /// True when this message came from the session host (player 1).
+    pub fn is_from_host(&self) -> bool {
+        self.from_player_id == 1
+    }
+
+    /// Decode a message using the receiving system's own payload type.
+    pub fn decode<T: DeserializeOwned>(&self) -> Result<T, String> {
+        serde_json::from_value(self.payload.clone())
+            .map_err(|error| format!("multiplayer message payload did not match: {error}"))
     }
 }
 
@@ -301,12 +411,14 @@ struct AvatarAssets<'w> {
     materials: ResMut<'w, Assets<StandardMaterial>>,
 }
 
-pub(crate) struct MultiplayerPlugin;
+/// Installs the session, transport update systems, and gameplay-message channel.
+pub struct MultiplayerPlugin;
 
 impl Plugin for MultiplayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MultiplayerSession>()
             .init_resource::<MultiplayerSaveRecords>()
+            .add_message::<MultiplayerMessage>()
             .add_systems(Update, (update_host, update_client).chain())
             .add_systems(EguiPrimaryContextPass, multiplayer_overlay);
     }
@@ -325,6 +437,7 @@ fn update_host(
     mut commands: Commands,
     mut assets: AvatarAssets,
     terrain: TerrainSampling,
+    mut messages: MessageWriter<MultiplayerMessage>,
 ) {
     if session.stop_host_requested {
         for entity in session.avatars.values() {
@@ -335,7 +448,7 @@ fn update_host(
         session.stop_host_requested = false;
         return;
     }
-    if session.mode != SessionMode::Hosting {
+    if !session.is_host() {
         return;
     }
     let host_events = session
@@ -391,6 +504,15 @@ fn update_host(
                             ..input
                         };
                     }
+                }
+            }
+            HostEvent::Gameplay { player_id, message } => {
+                if session.player(player_id).is_some() {
+                    messages.write(MultiplayerMessage {
+                        from_player_id: player_id,
+                        topic: message.topic,
+                        payload: message.payload,
+                    });
                 }
             }
             HostEvent::Disconnected {
@@ -482,6 +604,7 @@ fn update_client(
         (Entity, &mut Transform, &NetworkAvatar),
         (With<NetworkAvatar>, Without<Player>),
     >,
+    mut messages: MessageWriter<MultiplayerMessage>,
 ) {
     if session.mode != SessionMode::Joined || session.client_disconnected {
         return;
@@ -512,6 +635,13 @@ fn update_client(
                     session.client_snapshots.pop_front();
                 }
                 latest_snapshot = Some(players);
+            }
+            ClientEvent::Gameplay(message) => {
+                messages.write(MultiplayerMessage {
+                    from_player_id: 1,
+                    topic: message.topic,
+                    payload: message.payload,
+                });
             }
             ClientEvent::Disconnected(reason) => {
                 session.status = "Disconnected from the host.".to_string();
@@ -551,7 +681,7 @@ fn update_client(
     let rendered_players = interpolate_players(&session.client_snapshots, render_time);
     let mut seen = BTreeMap::new();
     for player in rendered_players {
-        if player.player_id == session.player_id {
+        if player.player_id == session.local_player_id() {
             if let Ok(mut transform) = local_players.single_mut() {
                 transform.translation = Vec3::from_array(player.position);
                 transform.rotation = Quat::from_rotation_y(player.yaw);
@@ -855,7 +985,7 @@ fn multiplayer_overlay(mut contexts: EguiContexts, session: Res<MultiplayerSessi
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.strong(&session.game_name);
-                for player in session.players() {
+                for (_, player) in session.players_with_ids() {
                     let role = if player.host { "Host" } else { "Player" };
                     ui.label(format!("{role}: {}", player.name));
                 }
@@ -899,6 +1029,22 @@ mod tests {
             "--mp-join=not-an-address".to_string(),
         ];
         assert!(join_address_from_args(&invalid_address).is_err());
+    }
+
+    #[test]
+    fn offline_session_reports_authority_and_rejects_network_sends() {
+        let session = MultiplayerSession::offline("Tom".to_string());
+
+        assert_eq!(session.mode(), SessionMode::Offline);
+        assert!(session.is_authoritative());
+        assert!(!session.is_host());
+        assert!(!session.is_client());
+        assert_eq!(session.local_player_id(), 1);
+        assert!(session.send_to_host("test.request", &1_u32).is_err());
+        assert!(session.broadcast_gameplay("test.update", &1_u32).is_err());
+        assert!(session
+            .send_gameplay_to_player(2, "test.update", &1_u32)
+            .is_err());
     }
 
     #[test]

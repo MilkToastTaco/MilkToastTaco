@@ -1,0 +1,169 @@
+# Game3D Multiplayer API
+
+This guide is for Game3D systems that need to read session state or synchronize
+gameplay. The LAN transport and Game3D-facing helpers are available through the
+`game3d::multiplayer` module. The Game3D app already installs
+`MultiplayerPlugin`; gameplay systems should use its resources and messages,
+not open sockets or add another network loop.
+
+Examples below use these imports:
+
+```rust
+use bevy::ecs::message::MessageReader;
+use bevy::log::{info, warn};
+use bevy::prelude::Res;
+use serde::{Deserialize, Serialize};
+use mtt_game3d::multiplayer::{MultiplayerMessage, MultiplayerSession};
+```
+
+## Session roles and player identity
+
+Read `MultiplayerSession` as a Bevy resource. Its helpers describe this process'
+role and the stable player IDs assigned by the host:
+
+```rust
+fn inspect_session(session: Res<MultiplayerSession>) {
+    let local_id = session.local_player_id();
+    let hosting = session.is_host();
+    let joined = session.is_client();
+    let can_commit_shared_state = session.is_authoritative();
+
+    for (player_id, player) in session.players_with_ids() {
+        info!("{player_id}: {}", player.name);
+    }
+
+    let local_player = session.player(local_id);
+}
+```
+
+`mode()` returns `SessionMode::{Offline, Hosting, Joined}`. `players()` iterates
+listings without IDs, `players_with_ids()` includes IDs, and `player(id)` looks
+up one listing. Player 1 is the host. A joined client is not authoritative for
+shared world state; offline play and hosting are authoritative locally.
+
+Use `is_authoritative()` to keep host-owned gameplay from being independently
+simulated or saved by clients. `is_host()` is stricter and is appropriate when
+handling a network request or sending a host response. A client can submit an
+intent with `send_to_host`; it must not decide the result of that intent.
+
+## Gameplay messages
+
+Gameplay messages have a namespaced topic and a payload that implements
+`serde::Serialize`. On receipt, the system decodes the JSON payload into its
+own `serde::Deserialize` type. The transport supports these directions:
+
+| Helper | Allowed sender | Receivers |
+|---|---|---|
+| `send_to_host(topic, payload)` | Joined client | Host gameplay systems |
+| `broadcast_gameplay(topic, payload)` | Host | Every connected client |
+| `send_gameplay_to_player(id, topic, payload)` | Host | One connected client |
+
+`broadcast_gameplay` returns the number of connected clients the message was
+queued for. Each helper returns an error when used in the wrong session role,
+when serialization fails, or when the message cannot be queued.
+
+Use `MultiplayerMessage` with a Bevy `MessageReader` to receive messages. The
+plugin registers this message type. Each system gets its own reader and should
+ignore topics it does not own:
+
+```rust
+#[derive(Serialize, Deserialize)]
+struct TransferRequest {
+    item_id: u64,
+    quantity: u32,
+}
+
+#[derive(Serialize)]
+struct TransferUpdate {
+    item_id: u64,
+    quantity: u32,
+}
+
+fn handle_transfer_requests(
+    mut incoming: MessageReader<MultiplayerMessage>,
+    session: Res<MultiplayerSession>,
+) {
+    for message in incoming.read() {
+        if message.topic != "inventory.transfer.request" || !session.is_host() {
+            continue;
+        }
+        if session.player(message.from_player_id).is_none() {
+            continue;
+        }
+
+        let request: TransferRequest = match message.decode() {
+            Ok(request) => request,
+            Err(error) => {
+                warn!("Ignoring invalid inventory request: {error}");
+                continue;
+            }
+        };
+
+        // Validate the request against authoritative inventory and player state.
+        // `message.from_player_id` identifies the connected client that asked.
+        let _ = (request, message.from_player_id);
+    }
+}
+```
+
+A client can send a request like this:
+
+```rust
+fn request_transfer(
+    session: Res<MultiplayerSession>,
+    request: &TransferRequest,
+) {
+    if let Err(error) = session.send_to_host("inventory.transfer.request", request) {
+        warn!("Could not send inventory request: {error}");
+    }
+}
+```
+
+After validating and applying a request, the host should send the resulting
+authoritative state, not echo an untrusted client state:
+
+```rust
+fn publish_transfer_result(
+    session: Res<MultiplayerSession>,
+    update: &TransferUpdate,
+) {
+    if let Err(error) = session.broadcast_gameplay("inventory.changed", update) {
+        warn!("Could not publish inventory update: {error}");
+    }
+}
+```
+
+For private results, such as a request rejection, use
+`send_gameplay_to_player(message.from_player_id, topic, payload)`. On a client,
+host-originated messages identify player 1 in `from_player_id`; use
+`message.is_from_host()` when a handler needs to check that explicitly.
+
+Topics are 1–64 ASCII letters, numbers, `.`, `_`, `-`, or `/`; use lowercase
+dot-separated names and include the owning system and purpose, for example
+`vehicle.spawn.request` and `vehicle.spawned`. A complete encoded message is
+limited to 16 KiB. Messages are delivered over the connected TCP session; they
+are not an application-level acknowledgement that the receiver accepted or
+applied the payload. This transport change uses protocol version 2, so hosts
+and clients need mutually compatible builds.
+
+## Rules for new synchronized systems
+
+1. Decide who owns the truth. Shared state should be changed by the host; a
+   client sends an intent and waits for the host's result.
+2. Give the system its own topic namespace and small, versionable payload
+   structs. Do not send ECS entities, `Transform`s, or whole save documents.
+3. Read `MultiplayerMessage` in a dedicated system. Check the topic, session
+   role, sender identity, payload shape, permissions, and current world state
+   before applying anything.
+4. Broadcast only after the authoritative change succeeds. Use a targeted
+   response for private results and report send/decode errors through the
+   game's normal logging path.
+5. Add persistence through the existing save system when the data belongs in a
+   world save. Network delivery does not save gameplay state automatically.
+6. Add tests for invalid requests, role restrictions, successful state changes,
+   and the messages other clients should observe.
+
+The generic message channel makes systems easy to extend, but it does not
+automatically synchronize vehicles, inventory, jobs, tools, terrain, or any
+other feature. Each system still needs its own authority rules, validation,
+replication behavior, persistence, and tests.
