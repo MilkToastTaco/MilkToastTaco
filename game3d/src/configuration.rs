@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::world_chunks::MAX_NEIGHBORHOOD_RADIUS;
 
@@ -30,6 +30,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) auto_save_enabled: bool,
     pub(crate) auto_save_interval_seconds: u32,
     pub(crate) auto_save_notifications_enabled: bool,
+    pub(crate) multiplayer_host_notifications_enabled: bool,
     pub(crate) notification_duration_seconds: u32,
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
@@ -94,6 +95,7 @@ impl Default for GameConfiguration {
             auto_save_enabled: true,
             auto_save_interval_seconds: 60,
             auto_save_notifications_enabled: true,
+            multiplayer_host_notifications_enabled: true,
             notification_duration_seconds: 5,
             radio_message_duration_seconds: 3,
             wanted_level: 0,
@@ -198,6 +200,7 @@ fn configuration_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<ConfigurationMenu>,
     mut config: ResMut<GameConfiguration>,
+    mut notifications: Option<ResMut<crate::notifications::NotificationCenter>>,
     mut save_menu: ResMut<crate::save_system::SaveGameMenu>,
     world_settings: Option<Res<crate::world_terrain::WorldTerrainSettings>>,
     world_identity: Option<Res<crate::world_identity::WorldIdentity>>,
@@ -397,6 +400,13 @@ fn configuration_menu(
                         ui.label(format!("Player name: {}", multiplayer.player_name));
                         ui.weak("Your player name comes from the Launcher profile you selected.");
                         ui.separator();
+                        if !multiplayer.is_client() {
+                            ui.checkbox(
+                                &mut config.multiplayer_host_notifications_enabled,
+                                "Enable Multiplayer Host Notifications?",
+                            );
+                            ui.separator();
+                        }
                         match multiplayer.mode {
                             crate::multiplayer::SessionMode::Offline => {
                                 ui.heading("Host Options");
@@ -563,10 +573,25 @@ fn configuration_menu(
         match world_xml {
             Some(world_xml) => {
                 if let Err(error) = multiplayer.start_host(world_name, &world_xml) {
+                    crate::multiplayer::notify_host_notification(
+                        &config,
+                        notifications.as_deref_mut(),
+                        crate::notifications::NotificationLevel::Error,
+                        format!("Could not start hosting: {error}"),
+                    );
                     multiplayer.error = Some(error);
                 }
             }
-            None => multiplayer.error = Some("The current world cannot be shared.".to_string()),
+            None => {
+                let error = "The current world cannot be shared.".to_string();
+                crate::multiplayer::notify_host_notification(
+                    &config,
+                    notifications.as_deref_mut(),
+                    crate::notifications::NotificationLevel::Error,
+                    error.clone(),
+                );
+                multiplayer.error = Some(error);
+            }
         }
     }
     if stop_host_requested {
@@ -861,6 +886,11 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "auto_save_notifications_enabled",
             defaults.auto_save_notifications_enabled,
         ),
+        multiplayer_host_notifications_enabled: bool_attribute(
+            root.attribute("multiplayer_host_notifications_enabled"),
+            "multiplayer_host_notifications_enabled",
+            defaults.multiplayer_host_notifications_enabled,
+        ),
         notification_duration_seconds,
         radio_message_duration_seconds,
         wanted_level,
@@ -931,6 +961,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          show_altitude=\"{}\" \
          auto_save_enabled=\"{}\" auto_save_interval_seconds=\"{}\" \
          auto_save_notifications_enabled=\"{}\" \
+         multiplayer_host_notifications_enabled=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
          tree_billboards_enabled=\"{}\" tree_model_distance_m=\"{}\" \
@@ -949,6 +980,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.auto_save_enabled,
         configuration.auto_save_interval_seconds,
         configuration.auto_save_notifications_enabled,
+        configuration.multiplayer_host_notifications_enabled,
         configuration.notification_duration_seconds,
         configuration.radio_message_duration_seconds,
         configuration.wanted_level,
@@ -987,11 +1019,7 @@ fn apply_frame_limit(config: Res<GameConfiguration>, mut clock: Local<FrameLimit
 
 fn next_frame_deadline(deadline: Instant, frame_period: Duration, now: Instant) -> Instant {
     let next = deadline + frame_period;
-    if next > now {
-        next
-    } else {
-        now + frame_period
-    }
+    if next > now { next } else { now + frame_period }
 }
 
 #[cfg(test)]
@@ -1042,6 +1070,7 @@ mod tests {
             auto_save_enabled: false,
             auto_save_interval_seconds: 300,
             auto_save_notifications_enabled: false,
+            multiplayer_host_notifications_enabled: false,
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
             wanted_level: 6,
@@ -1062,7 +1091,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -1076,6 +1105,7 @@ mod tests {
         assert!(parsed.auto_save_enabled);
         assert_eq!(parsed.auto_save_interval_seconds, 60);
         assert!(parsed.auto_save_notifications_enabled);
+        assert!(parsed.multiplayer_host_notifications_enabled);
         assert_eq!(parsed.notification_duration_seconds, 5);
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
@@ -1099,6 +1129,7 @@ mod tests {
         assert!(legacy.auto_save_enabled);
         assert_eq!(legacy.auto_save_interval_seconds, 60);
         assert!(legacy.auto_save_notifications_enabled);
+        assert!(legacy.multiplayer_host_notifications_enabled);
         assert!(legacy.dirt_particles_enabled);
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);

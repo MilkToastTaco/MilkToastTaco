@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::configuration::GameConfiguration;
 
@@ -110,6 +110,14 @@ impl NotificationCenter {
         self.notifications
             .iter()
             .any(|notification| notification.message == message)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn message_count(&self, message: &str) -> usize {
+        self.notifications
+            .iter()
+            .filter(|notification| notification.message == message)
+            .count()
     }
 
     fn set_default_duration(&mut self, duration: Duration) {

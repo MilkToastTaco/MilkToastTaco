@@ -3,12 +3,12 @@
 use bevy::ecs::message::MessageWriter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use mtt_multiplayer::{
     ClientEvent, HostEvent, HostSettings, LanClient, LanHost, PlayerInput, PlayerSnapshot,
 };
 pub use mtt_multiplayer::{MAX_PLAYERS, MIN_PLAYERS};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -18,7 +18,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+use crate::configuration::GameConfiguration;
 use crate::maps::TerrainHeights;
+use crate::notifications::{NotificationCenter, NotificationLevel};
 use crate::player::{Player, STAND_OFFSET};
 use crate::terrain::HeightSource;
 use crate::world_chunks::WorldChunkNeighborhood;
@@ -79,6 +81,7 @@ pub struct MultiplayerSession {
     client_disconnected: bool,
     stop_host_requested: bool,
     client_snapshots: VecDeque<TimedPlayerSnapshot>,
+    last_notified_host_error: Option<String>,
 }
 
 /// A client-side timestamped host snapshot, buffered for smooth rendering.
@@ -107,6 +110,7 @@ impl MultiplayerSession {
             client_disconnected: false,
             stop_host_requested: false,
             client_snapshots: VecDeque::new(),
+            last_notified_host_error: None,
         }
     }
 
@@ -146,6 +150,7 @@ impl MultiplayerSession {
             client_disconnected: false,
             stop_host_requested: false,
             client_snapshots: VecDeque::new(),
+            last_notified_host_error: None,
         }
     }
 
@@ -273,6 +278,7 @@ impl MultiplayerSession {
             advertisement.max_players
         );
         self.error = None;
+        self.last_notified_host_error = None;
         self.players.clear();
         self.players.insert(
             1,
@@ -292,6 +298,7 @@ impl MultiplayerSession {
             self.stop_host_requested = true;
             self.status = "LAN hosting stopped.".to_string();
             self.error = None;
+            self.last_notified_host_error = None;
         }
     }
 
@@ -429,6 +436,8 @@ fn update_host(
     time: Res<Time>,
     mut session: ResMut<MultiplayerSession>,
     mut records: ResMut<MultiplayerSaveRecords>,
+    configuration: Res<GameConfiguration>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
     players: Query<&Transform, (With<Player>, Without<NetworkAvatar>)>,
     mut avatars: Query<
         (Entity, &mut Transform, &mut NetworkAvatar),
@@ -457,7 +466,14 @@ fn update_host(
         .and_then(|host| host.lock().ok())
         .map(|host| std::iter::from_fn(|| host.try_recv_event()).collect::<Vec<_>>());
     let Some(host_events) = host_events else {
-        session.error = Some("The LAN host service stopped unexpectedly.".to_string());
+        let error = "The LAN host service stopped unexpectedly.";
+        notify_host_error(
+            &mut session,
+            &configuration,
+            notifications.as_deref_mut(),
+            error,
+        );
+        session.error = Some(error.to_string());
         return;
     };
     for event in host_events {
@@ -466,6 +482,13 @@ fn update_host(
                 player_id,
                 player_name,
             } => {
+                session.last_notified_host_error = None;
+                notify_host_notification(
+                    &configuration,
+                    notifications.as_deref_mut(),
+                    NotificationLevel::Success,
+                    format!("{player_name} joined your multiplayer session."),
+                );
                 let position = records
                     .players
                     .get(&player_key(&player_name))
@@ -519,6 +542,7 @@ fn update_host(
                 player_id,
                 player_name,
             } => {
+                session.last_notified_host_error = None;
                 if let Some(entity) = session.avatars.remove(&player_id) {
                     if let Ok((_, transform, avatar)) = avatars.get_mut(entity) {
                         save_player_record(
@@ -531,12 +555,24 @@ fn update_host(
                     commands.entity(entity).despawn();
                 }
                 session.players.remove(&player_id);
+                notify_host_notification(
+                    &configuration,
+                    notifications.as_deref_mut(),
+                    NotificationLevel::Info,
+                    format!("{player_name} left your multiplayer session."),
+                );
                 crate::logging::note(
                     "multiplayer",
                     &format!("LAN player disconnected: {player_name}"),
                 );
             }
             HostEvent::ServerError(error) => {
+                notify_host_error(
+                    &mut session,
+                    &configuration,
+                    notifications.as_deref_mut(),
+                    &error,
+                );
                 session.error = Some(error.clone());
                 crate::logging::warning("multiplayer", &error);
             }
@@ -590,8 +626,49 @@ fn update_host(
         .and_then(|host| host.lock().ok())
         .map(|host| host.set_snapshot(snapshot));
     if snapshot_sent.is_none() {
-        session.error = Some("The LAN host service stopped unexpectedly.".to_string());
+        let error = "The LAN host service stopped unexpectedly.";
+        notify_host_error(
+            &mut session,
+            &configuration,
+            notifications.as_deref_mut(),
+            error,
+        );
+        session.error = Some(error.to_string());
     }
+}
+
+pub(crate) fn notify_host_notification(
+    configuration: &GameConfiguration,
+    notifications: Option<&mut NotificationCenter>,
+    level: NotificationLevel,
+    message: impl Into<String>,
+) {
+    if configuration.multiplayer_host_notifications_enabled {
+        if let Some(notifications) = notifications {
+            notifications.notify_with_level(level, message);
+        }
+    }
+}
+
+fn notify_host_error(
+    session: &mut MultiplayerSession,
+    configuration: &GameConfiguration,
+    notifications: Option<&mut NotificationCenter>,
+    message: &str,
+) {
+    if !configuration.multiplayer_host_notifications_enabled
+        || notifications.is_none()
+        || session.last_notified_host_error.as_deref() == Some(message)
+    {
+        return;
+    }
+    session.last_notified_host_error = Some(message.to_string());
+    notify_host_notification(
+        configuration,
+        notifications,
+        NotificationLevel::Error,
+        format!("Multiplayer error: {message}"),
+    );
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1001,6 +1078,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn host_notifications_follow_the_saved_setting() {
+        let mut configuration = GameConfiguration::default();
+        let mut notifications = NotificationCenter::default();
+        configuration.multiplayer_host_notifications_enabled = false;
+
+        notify_host_notification(
+            &configuration,
+            Some(&mut notifications),
+            NotificationLevel::Success,
+            "A player joined.",
+        );
+        assert!(!notifications.contains_message("A player joined."));
+
+        configuration.multiplayer_host_notifications_enabled = true;
+        notify_host_notification(
+            &configuration,
+            Some(&mut notifications),
+            NotificationLevel::Success,
+            "A player joined.",
+        );
+        assert!(notifications.contains_message("A player joined."));
+    }
+
+    #[test]
+    fn repeated_host_service_errors_are_deduplicated() {
+        let mut session = MultiplayerSession::default();
+        let configuration = GameConfiguration::default();
+        let mut notifications = NotificationCenter::default();
+
+        notify_host_error(
+            &mut session,
+            &configuration,
+            Some(&mut notifications),
+            "The LAN host service stopped unexpectedly.",
+        );
+        notify_host_error(
+            &mut session,
+            &configuration,
+            Some(&mut notifications),
+            "The LAN host service stopped unexpectedly.",
+        );
+
+        assert_eq!(
+            session.last_notified_host_error.as_deref(),
+            Some("The LAN host service stopped unexpectedly.")
+        );
+        assert_eq!(
+            notifications
+                .message_count("Multiplayer error: The LAN host service stopped unexpectedly."),
+            1
+        );
+    }
+
+    #[test]
     fn parses_profile_name_and_join_address() {
         let args = vec![
             "mtt_game3d".to_string(),
@@ -1042,9 +1173,11 @@ mod tests {
         assert_eq!(session.local_player_id(), 1);
         assert!(session.send_to_host("test.request", &1_u32).is_err());
         assert!(session.broadcast_gameplay("test.update", &1_u32).is_err());
-        assert!(session
-            .send_gameplay_to_player(2, "test.update", &1_u32)
-            .is_err());
+        assert!(
+            session
+                .send_gameplay_to_player(2, "test.update", &1_u32)
+                .is_err()
+        );
     }
 
     #[test]

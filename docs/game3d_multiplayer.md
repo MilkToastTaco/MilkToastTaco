@@ -15,7 +15,9 @@ walking, sprinting, and jumping are synchronized so far.
 
 The open world remains the host's world. The Multiplayer tab shows connected
 player names and the session capacity. Choose **Stop Hosting** to end the LAN
-session while keeping the world open.
+session while keeping the world open. By default, the host receives a
+notification when a player joins or leaves and when a multiplayer error occurs.
+Turn these notices on or off in **F3 > Multiplayer**.
 
 ## Join a world
 
