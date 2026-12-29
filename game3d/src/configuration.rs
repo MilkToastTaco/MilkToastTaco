@@ -17,6 +17,8 @@ pub(crate) const TREE_MODEL_DISTANCE_MIN_M: u32 = 50;
 pub(crate) const AMBIENT_OCCLUSION_THICKNESS_MIN: f32 = 0.0625;
 pub(crate) const AMBIENT_OCCLUSION_THICKNESS_MAX: f32 = 4.0;
 pub(crate) const FOG_STRENGTH_MAX_PERCENT: u32 = 100;
+pub(crate) const NAME_TAG_DISTANCE_MIN_M: u32 = 10;
+pub(crate) const NAME_TAG_DISTANCE_MAX_M: u32 = 2_000;
 pub(crate) const MAX_WILDLIFE_COUNT: u32 = 50;
 
 #[derive(Debug, Resource, Clone, Copy, PartialEq)]
@@ -36,6 +38,10 @@ pub(crate) struct GameConfiguration {
     pub(crate) auto_save_interval_seconds: u32,
     pub(crate) auto_save_notifications_enabled: bool,
     pub(crate) multiplayer_host_notifications_enabled: bool,
+    pub(crate) multiplayer_name_tags_enabled: bool,
+    pub(crate) multiplayer_name_tags_distance_enabled: bool,
+    pub(crate) multiplayer_name_tags_distance_m: u32,
+    pub(crate) multiplayer_show_name_tags: bool,
     pub(crate) notification_duration_seconds: u32,
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
@@ -150,6 +156,10 @@ impl Default for GameConfiguration {
             auto_save_interval_seconds: 60,
             auto_save_notifications_enabled: true,
             multiplayer_host_notifications_enabled: true,
+            multiplayer_name_tags_enabled: true,
+            multiplayer_name_tags_distance_enabled: false,
+            multiplayer_name_tags_distance_m: 100,
+            multiplayer_show_name_tags: true,
             notification_duration_seconds: 5,
             radio_message_duration_seconds: 3,
             wanted_level: 0,
@@ -535,6 +545,41 @@ fn configuration_menu(
                                 &mut config.multiplayer_host_notifications_enabled,
                                 "Enable Multiplayer Host Notifications?",
                             );
+                            ui.checkbox(
+                                &mut config.multiplayer_name_tags_enabled,
+                                "Enable Name Tags Server Wide?",
+                            );
+                            ui.checkbox(
+                                &mut config.multiplayer_name_tags_distance_enabled,
+                                "Enable Distance Based Player Name Tags?",
+                            );
+                            ui.add_enabled_ui(
+                                config.multiplayer_name_tags_distance_enabled,
+                                |ui| {
+                                    ui.add(
+                                        egui::Slider::new(
+                                            &mut config.multiplayer_name_tags_distance_m,
+                                            NAME_TAG_DISTANCE_MIN_M..=NAME_TAG_DISTANCE_MAX_M,
+                                        )
+                                        .text("Name Tag Distance")
+                                        .suffix(" m")
+                                        .integer(),
+                                    );
+                                },
+                            );
+                            ui.weak(
+                                "These settings apply to everyone in a session you host.",
+                            );
+                        } else {
+                            ui.checkbox(
+                                &mut config.multiplayer_show_name_tags,
+                                "Show Nametags?",
+                            );
+                            ui.weak(
+                                "This only changes which name tags you see; other players can still see yours.",
+                            );
+                        }
+                        if !multiplayer.is_client() {
                             ui.separator();
                         }
                         match multiplayer.mode {
@@ -570,7 +615,7 @@ fn configuration_menu(
                                 if !can_host {
                                     ui.weak("LAN hosting currently requires an expandable world.");
                                 }
-                                ui.weak("The host's computer is authoritative. Connected players can walk and jump; other gameplay actions and terrain edits will be synchronized in later updates.");
+                                ui.weak("The host's computer is authoritative. On-foot movement, the world clock, fog, and player name tags are shared; other gameplay actions and terrain edits are not synchronized yet.");
                                 if let Some(error) = &multiplayer.error {
                                     ui.colored_label(ui.visuals().error_fg_color, error);
                                 }
@@ -579,7 +624,7 @@ fn configuration_menu(
                                 ui.heading(&multiplayer.game_name);
                                 ui.label(&multiplayer.status);
                                 ui.label("The host's world is the source of truth and is saved with the host's world.");
-                                ui.weak("This first multiplayer update synchronizes on-foot movement only. Other gameplay actions and terrain edits are not synchronized yet.");
+                                ui.weak("On-foot movement, the world clock, fog, and player name tags are shared. Other gameplay actions and terrain edits are not synchronized yet.");
                                 ui.add_space(6.0);
                                 ui.label(format!(
                                     "Players: {} / {}",
@@ -601,7 +646,7 @@ fn configuration_menu(
                                 ui.heading(&multiplayer.game_name);
                                 ui.label(format!("World: {}", multiplayer.world_name));
                                 ui.label(&multiplayer.status);
-                                ui.weak("The host owns the world save. Only on-foot movement and jumping are synchronized in this first multiplayer update.");
+                                ui.weak("The host owns the world save and controls shared name-tag settings. Most gameplay actions and terrain edits are not synchronized yet.");
                                 ui.add_space(6.0);
                                 for player in multiplayer.players() {
                                     let role = if player.host { "Host" } else { "Player" };
@@ -980,6 +1025,26 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
+    let multiplayer_name_tags_distance_m = match root.attribute("multiplayer_name_tags_distance_m")
+    {
+        None => defaults.multiplayer_name_tags_distance_m,
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| (NAME_TAG_DISTANCE_MIN_M..=NAME_TAG_DISTANCE_MAX_M).contains(value))
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!(
+                        "Invalid multiplayer_name_tags_distance_m={raw:?}; using the default."
+                    ),
+                );
+                defaults.multiplayer_name_tags_distance_m
+            }
+        },
+    };
     let max_wildlife_count = match root.attribute("max_wildlife_count") {
         None => defaults.max_wildlife_count,
         Some(raw) => match raw
@@ -1047,6 +1112,22 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             root.attribute("multiplayer_host_notifications_enabled"),
             "multiplayer_host_notifications_enabled",
             defaults.multiplayer_host_notifications_enabled,
+        ),
+        multiplayer_name_tags_enabled: bool_attribute(
+            root.attribute("multiplayer_name_tags_enabled"),
+            "multiplayer_name_tags_enabled",
+            defaults.multiplayer_name_tags_enabled,
+        ),
+        multiplayer_name_tags_distance_enabled: bool_attribute(
+            root.attribute("multiplayer_name_tags_distance_enabled"),
+            "multiplayer_name_tags_distance_enabled",
+            defaults.multiplayer_name_tags_distance_enabled,
+        ),
+        multiplayer_name_tags_distance_m,
+        multiplayer_show_name_tags: bool_attribute(
+            root.attribute("multiplayer_show_name_tags"),
+            "multiplayer_show_name_tags",
+            defaults.multiplayer_show_name_tags,
         ),
         notification_duration_seconds,
         radio_message_duration_seconds,
@@ -1121,6 +1202,10 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          auto_save_enabled=\"{}\" auto_save_interval_seconds=\"{}\" \
          auto_save_notifications_enabled=\"{}\" \
          multiplayer_host_notifications_enabled=\"{}\" \
+         multiplayer_name_tags_enabled=\"{}\" \
+         multiplayer_name_tags_distance_enabled=\"{}\" \
+         multiplayer_name_tags_distance_m=\"{}\" \
+         multiplayer_show_name_tags=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
          tree_billboards_enabled=\"{}\" tree_model_distance_m=\"{}\" \
@@ -1143,6 +1228,10 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.auto_save_interval_seconds,
         configuration.auto_save_notifications_enabled,
         configuration.multiplayer_host_notifications_enabled,
+        configuration.multiplayer_name_tags_enabled,
+        configuration.multiplayer_name_tags_distance_enabled,
+        configuration.multiplayer_name_tags_distance_m,
+        configuration.multiplayer_show_name_tags,
         configuration.notification_duration_seconds,
         configuration.radio_message_duration_seconds,
         configuration.wanted_level,
@@ -1240,6 +1329,10 @@ mod tests {
             auto_save_interval_seconds: 300,
             auto_save_notifications_enabled: false,
             multiplayer_host_notifications_enabled: false,
+            multiplayer_name_tags_enabled: false,
+            multiplayer_name_tags_distance_enabled: true,
+            multiplayer_name_tags_distance_m: 315,
+            multiplayer_show_name_tags: false,
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
             wanted_level: 6,
@@ -1260,7 +1353,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -1281,6 +1374,10 @@ mod tests {
         assert_eq!(parsed.auto_save_interval_seconds, 60);
         assert!(parsed.auto_save_notifications_enabled);
         assert!(parsed.multiplayer_host_notifications_enabled);
+        assert!(parsed.multiplayer_name_tags_enabled);
+        assert!(!parsed.multiplayer_name_tags_distance_enabled);
+        assert_eq!(parsed.multiplayer_name_tags_distance_m, 100);
+        assert!(parsed.multiplayer_show_name_tags);
         assert_eq!(parsed.notification_duration_seconds, 5);
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
@@ -1310,6 +1407,10 @@ mod tests {
         assert_eq!(legacy.auto_save_interval_seconds, 60);
         assert!(legacy.auto_save_notifications_enabled);
         assert!(legacy.multiplayer_host_notifications_enabled);
+        assert!(legacy.multiplayer_name_tags_enabled);
+        assert!(!legacy.multiplayer_name_tags_distance_enabled);
+        assert_eq!(legacy.multiplayer_name_tags_distance_m, 100);
+        assert!(legacy.multiplayer_show_name_tags);
         assert!(legacy.dirt_particles_enabled);
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);

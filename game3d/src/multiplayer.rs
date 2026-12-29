@@ -18,10 +18,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-use crate::configuration::GameConfiguration;
+use crate::configuration::{GameConfiguration, NAME_TAG_DISTANCE_MAX_M, NAME_TAG_DISTANCE_MIN_M};
 use crate::maps::TerrainHeights;
 use crate::notifications::{NotificationCenter, NotificationLevel};
-use crate::player::{Player, STAND_OFFSET};
+use crate::player::{FollowCamera, Player, STAND_OFFSET};
 use crate::terrain::HeightSource;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
@@ -32,6 +32,8 @@ const GRAVITY: f32 = 22.0;
 const JUMP_SPEED: f32 = 8.5;
 const CLIENT_INTERPOLATION_DELAY: Duration = Duration::from_millis(100);
 const MAX_CLIENT_SNAPSHOTS: usize = 8;
+const NAME_TAG_SETTINGS_TOPIC: &str = "multiplayer.name_tags.settings";
+const NAME_TAG_SETTINGS_SYNC_INTERVAL_SECONDS: f32 = 0.1;
 
 /// The role this Game3D process has in its current LAN session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -406,6 +408,40 @@ struct NetworkAvatar {
     vertical_velocity: f32,
 }
 
+/// Server-owned visibility rules, replicated to clients for local rendering.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct NameTagServerSettings {
+    enabled: bool,
+    distance_enabled: bool,
+    distance_m: u32,
+}
+
+impl NameTagServerSettings {
+    fn from_configuration(configuration: &GameConfiguration) -> Self {
+        Self {
+            enabled: configuration.multiplayer_name_tags_enabled,
+            distance_enabled: configuration.multiplayer_name_tags_distance_enabled,
+            distance_m: configuration
+                .multiplayer_name_tags_distance_m
+                .clamp(NAME_TAG_DISTANCE_MIN_M, NAME_TAG_DISTANCE_MAX_M),
+        }
+    }
+
+    fn is_valid(self) -> bool {
+        (NAME_TAG_DISTANCE_MIN_M..=NAME_TAG_DISTANCE_MAX_M).contains(&self.distance_m)
+    }
+}
+
+#[derive(Resource, Default)]
+struct RemoteNameTagSettings(Option<NameTagServerSettings>);
+
+#[derive(Default)]
+struct NameTagSettingsBroadcast {
+    was_host: bool,
+    elapsed_seconds: f32,
+    last_error: Option<String>,
+}
+
 #[derive(SystemParam)]
 struct TerrainSampling<'w> {
     heights: Res<'w, TerrainHeights>,
@@ -426,10 +462,89 @@ impl Plugin for MultiplayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MultiplayerSession>()
             .init_resource::<MultiplayerSaveRecords>()
+            .init_resource::<RemoteNameTagSettings>()
             .add_message::<MultiplayerMessage>()
-            .add_systems(Update, (update_host, update_client).chain())
+            .add_systems(
+                Update,
+                (update_host, update_client, synchronize_name_tag_settings).chain(),
+            )
             .add_systems(EguiPrimaryContextPass, multiplayer_overlay);
     }
+}
+
+/// Replicate server-owned name-tag rules; clients only accept the host's copy.
+fn synchronize_name_tag_settings(
+    time: Res<Time>,
+    session: Res<MultiplayerSession>,
+    configuration: Res<GameConfiguration>,
+    mut incoming: MessageReader<MultiplayerMessage>,
+    mut remote_settings: ResMut<RemoteNameTagSettings>,
+    mut broadcast: Local<NameTagSettingsBroadcast>,
+) {
+    if session.is_client() {
+        for message in incoming.read() {
+            if !accepts_name_tag_settings(session.mode(), message) {
+                continue;
+            }
+            match message.decode::<NameTagServerSettings>() {
+                Ok(settings) if settings.is_valid() => {
+                    remote_settings.0 = Some(settings);
+                }
+                Ok(_) => crate::logging::warning(
+                    "multiplayer",
+                    "Ignoring invalid host name-tag settings.",
+                ),
+                Err(error) => crate::logging::warning(
+                    "multiplayer",
+                    &format!("Ignoring invalid host name-tag settings: {error}"),
+                ),
+            }
+        }
+        broadcast.was_host = false;
+        broadcast.elapsed_seconds = 0.0;
+        return;
+    }
+
+    if !session.is_host() {
+        for _ in incoming.read() {}
+        remote_settings.0 = None;
+        broadcast.was_host = false;
+        broadcast.elapsed_seconds = 0.0;
+        return;
+    }
+
+    for _ in incoming.read() {}
+
+    if broadcast.was_host {
+        broadcast.elapsed_seconds += time.delta_secs().max(0.0);
+    }
+    if broadcast.was_host && broadcast.elapsed_seconds < NAME_TAG_SETTINGS_SYNC_INTERVAL_SECONDS {
+        return;
+    }
+
+    let settings = NameTagServerSettings::from_configuration(&configuration);
+    match session.broadcast_gameplay(NAME_TAG_SETTINGS_TOPIC, &settings) {
+        Ok(_) => {
+            broadcast.was_host = true;
+            broadcast.elapsed_seconds = 0.0;
+            broadcast.last_error = None;
+        }
+        Err(error) => {
+            if broadcast.last_error.as_deref() != Some(&error) {
+                crate::logging::warning(
+                    "multiplayer",
+                    &format!("Could not broadcast name-tag settings: {error}"),
+                );
+                broadcast.last_error = Some(error);
+            }
+        }
+    }
+}
+
+fn accepts_name_tag_settings(mode: SessionMode, message: &MultiplayerMessage) -> bool {
+    mode == SessionMode::Joined
+        && message.topic == NAME_TAG_SETTINGS_TOPIC
+        && message.is_from_host()
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1050,7 +1165,15 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
     Ok(())
 }
 
-fn multiplayer_overlay(mut contexts: EguiContexts, session: Res<MultiplayerSession>) {
+fn multiplayer_overlay(
+    mut contexts: EguiContexts,
+    session: Res<MultiplayerSession>,
+    configuration: Res<GameConfiguration>,
+    remote_settings: Res<RemoteNameTagSettings>,
+    cameras: Query<(&Camera, &GlobalTransform), With<FollowCamera>>,
+    local_players: Query<&GlobalTransform, With<Player>>,
+    avatars: Query<(&NetworkAvatar, &GlobalTransform)>,
+) {
     if session.mode == SessionMode::Offline {
         return;
     }
@@ -1072,6 +1195,85 @@ fn multiplayer_overlay(mut contexts: EguiContexts, session: Res<MultiplayerSessi
                 }
             });
         });
+
+    let server_settings = if session.is_client() {
+        remote_settings.0
+    } else {
+        Some(NameTagServerSettings::from_configuration(&configuration))
+    };
+    let client_show = !session.is_client() || configuration.multiplayer_show_name_tags;
+    if !server_settings.is_some_and(|settings| settings.enabled) || !client_show {
+        return;
+    }
+
+    let Ok((camera, camera_transform)) = cameras.single() else {
+        return;
+    };
+    let viewer_position = local_players
+        .single()
+        .ok()
+        .map(|transform| transform.translation());
+    let viewport = ctx.viewport_rect();
+    for (avatar, transform) in &avatars {
+        if avatar.player_id == session.local_player_id()
+            || !should_show_name_tag(
+                server_settings,
+                client_show,
+                viewer_position,
+                transform.translation(),
+            )
+        {
+            continue;
+        }
+        let tag_position = transform.translation() + Vec3::Y * (STAND_OFFSET + 0.25);
+        let Ok(point) = camera
+            .world_to_viewport(camera_transform, tag_position)
+            .map(|pixel| egui::Pos2::new(pixel.x, pixel.y))
+        else {
+            continue;
+        };
+        if !viewport.contains(point) {
+            continue;
+        }
+
+        egui::Area::new(format!("mtt_multiplayer_nametag_{}", avatar.player_id).into())
+            .fixed_pos(point)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(egui::Color32::from_black_alpha(170))
+                    .corner_radius(4)
+                    .inner_margin(egui::Margin::symmetric(5, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(&avatar.name)
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        );
+                    });
+            });
+    }
+}
+
+fn should_show_name_tag(
+    settings: Option<NameTagServerSettings>,
+    client_show: bool,
+    viewer_position: Option<Vec3>,
+    target_position: Vec3,
+) -> bool {
+    let Some(settings) = settings else {
+        return false;
+    };
+    if !settings.enabled || !client_show {
+        return false;
+    }
+    if !settings.distance_enabled {
+        return true;
+    }
+    viewer_position
+        .is_some_and(|viewer| viewer.distance(target_position) <= settings.distance_m as f32)
 }
 
 #[cfg(test)]
@@ -1239,5 +1441,88 @@ mod tests {
             interpolate_players(&snapshots, start + Duration::from_secs(1))[0].position,
             [3.0, 2.0, 1.0]
         );
+    }
+
+    #[test]
+    fn name_tag_visibility_obeys_server_range_and_local_client_preference() {
+        let server_settings = NameTagServerSettings {
+            enabled: true,
+            distance_enabled: true,
+            distance_m: 100,
+        };
+        assert!(server_settings.is_valid());
+        assert!(should_show_name_tag(
+            Some(server_settings),
+            true,
+            Some(Vec3::ZERO),
+            Vec3::new(100.0, 0.0, 0.0),
+        ));
+        assert!(!should_show_name_tag(
+            Some(server_settings),
+            true,
+            Some(Vec3::ZERO),
+            Vec3::new(100.1, 0.0, 0.0),
+        ));
+        assert!(!should_show_name_tag(
+            Some(server_settings),
+            false,
+            Some(Vec3::ZERO),
+            Vec3::ZERO,
+        ));
+
+        let server_disabled = NameTagServerSettings {
+            enabled: false,
+            ..server_settings
+        };
+        assert!(!should_show_name_tag(
+            Some(server_disabled),
+            true,
+            Some(Vec3::ZERO),
+            Vec3::ZERO,
+        ));
+
+        let no_distance_limit = NameTagServerSettings {
+            distance_enabled: false,
+            ..server_settings
+        };
+        assert!(should_show_name_tag(
+            Some(no_distance_limit),
+            true,
+            None,
+            Vec3::splat(1_000_000.0),
+        ));
+        assert!(!should_show_name_tag(None, true, None, Vec3::ZERO));
+    }
+
+    #[test]
+    fn clients_only_accept_name_tag_settings_from_the_host() {
+        let host_update = MultiplayerMessage {
+            from_player_id: 1,
+            topic: NAME_TAG_SETTINGS_TOPIC.to_string(),
+            payload: Value::Null,
+        };
+        let client_update = MultiplayerMessage {
+            from_player_id: 2,
+            ..host_update.clone()
+        };
+        let unrelated = MultiplayerMessage {
+            topic: "player.state".to_string(),
+            ..host_update.clone()
+        };
+
+        assert!(accepts_name_tag_settings(SessionMode::Joined, &host_update));
+        assert!(!accepts_name_tag_settings(
+            SessionMode::Joined,
+            &client_update
+        ));
+        assert!(!accepts_name_tag_settings(
+            SessionMode::Hosting,
+            &host_update
+        ));
+        assert!(!accepts_name_tag_settings(
+            SessionMode::Offline,
+            &host_update
+        ));
+        assert!(!accepts_name_tag_settings(SessionMode::Joined, &unrelated));
     }
 }

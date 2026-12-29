@@ -2,8 +2,9 @@
 
 Game3D supports local-network sessions for up to four players, including the
 host. The host runs the game and is authoritative for connected players'
-on-foot movement, the world clock, and fog settings. Multiplayer is a staged
-feature, and most gameplay systems are not synchronized yet.
+on-foot movement, the world clock, fog settings, and server-wide name-tag
+rules. Multiplayer is a staged feature, and most gameplay systems are not
+synchronized yet.
 
 ## Host a world
 
@@ -38,6 +39,18 @@ The in-game player name comes from the selected Launcher profile. Clients do
 not load or save their own world data; the host owns the world save and
 persists connected players' names, positions, and facing directions with it.
 
+## Player name tags
+
+The host can manage name tags in **F3 > Multiplayer**. **Enable Name Tags
+Server Wide?** controls whether anyone in the session sees floating player
+names. **Enable Distance Based Player Name Tags?** limits them to nearby
+players; the distance can be set from 10 to 2,000 metres and starts at 100
+metres. With distance limiting off, visible name tags can be seen from anywhere.
+
+Joined players can turn off **Show Nametags?** to hide tags on their own screen.
+This does not hide their name from other players. The host's server-wide setting
+takes priority, so a client cannot turn tags on when the host has disabled them.
+
 ## Current limits
 
 - The host simulates connected players' walking, sprinting, and jumping and
@@ -45,6 +58,8 @@ persists connected players' names, positions, and facing directions with it.
   snapshots to smooth movement for both their own character and other players.
 - The host's day/night clock and fog settings are shared with clients. The
   lighting and weather controls are read-only for joined players.
+- Floating player name tags follow the host's visibility and distance settings,
+  while each client can hide tags locally.
 - Vehicles, inventory, shops, jobs, tools, placed objects, chat, and other
   gameplay actions are not synchronized yet.
 - Clients receive the host's generated-world definition, but do not download
