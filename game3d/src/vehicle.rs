@@ -429,6 +429,7 @@ impl Plugin for VehiclePlugin {
         app.init_resource::<Driving>()
             .init_resource::<VehicleResetRequest>()
             .init_resource::<PendingVehicleRestore>()
+            .init_resource::<Messages<VehicleSpawnRequested>>()
             .insert_resource(VehicleConfig::load())
             .add_systems(
                 FixedPostUpdate,
@@ -1194,6 +1195,17 @@ mod tests {
             .world()
             .iter_entities()
             .any(|entity| entity.get::<Vehicle>().is_some()));
+    }
+
+    #[test]
+    fn vehicle_plugin_initializes_spawn_requests_without_the_garage_menu() {
+        let mut app = App::new();
+        app.add_plugins(VehiclePlugin);
+
+        assert!(
+            app.world()
+                .contains_resource::<Messages<VehicleSpawnRequested>>()
+        );
     }
 
     fn driving_app(height: f32, ground: bool) -> (App, Entity) {
