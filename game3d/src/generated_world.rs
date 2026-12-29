@@ -231,7 +231,7 @@ impl GeneratedWorld {
         })
     }
 
-    fn to_xml(&self) -> String {
+    pub(crate) fn to_xml(&self) -> String {
         if self.generation_version >= 4 {
             format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<world version=\"4\" seed=\"{}\" resolution=\"{}\" height_scale=\"{}\" continent_wavelength=\"{}\" mountain_wavelength=\"{}\" detail_wavelength=\"{}\" biome_wavelength=\"{}\" surface_detail_wavelength=\"{}\" surface_detail_amplitude=\"{}\" />\n",

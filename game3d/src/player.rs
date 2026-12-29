@@ -38,6 +38,7 @@ use crate::gamepad_input;
 use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
+use crate::multiplayer::MultiplayerSession;
 use crate::player_stats::PlayerStats;
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
@@ -406,6 +407,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
             .add_systems(Update, (look_player, move_player, follow_camera).chain())
+            .add_systems(Update, send_multiplayer_input.after(move_player))
             .add_systems(Update, update_world_camera_clip);
         app.add_systems(
             EguiPrimaryContextPass,
@@ -810,6 +812,14 @@ fn sweep_player(
 // Per-frame walker: camera-relative wish -> smoothed velocity -> clamp to
 // land -> gravity/jump -> glue to the hills when below them -> face
 // travel (third) or the look yaw (first). Frozen while UI captures the keyboard.
+#[derive(SystemParam)]
+struct PlayerMovementUi<'w> {
+    editor: Res<'w, EditorState>,
+    inventory: Res<'w, InventoryMenu>,
+    radial: Res<'w, RadialMenu>,
+    multiplayer: Option<Res<'w, MultiplayerSession>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn move_player(
     time: Res<Time>,
@@ -819,9 +829,7 @@ fn move_player(
     heights: Res<TerrainHeights>,
     world_settings: Option<Res<WorldTerrainSettings>>,
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
-    editor: Res<EditorState>,
-    inventory: Res<InventoryMenu>,
-    radial: Res<RadialMenu>,
+    ui: PlayerMovementUi,
     look: Res<LookAngles>,
     driving: Res<Driving>,
     mode: Res<CameraMode>,
@@ -837,10 +845,17 @@ fn move_player(
         With<Player>,
     >,
 ) {
+    if ui
+        .multiplayer
+        .as_ref()
+        .is_some_and(|session| session.is_client())
+    {
+        return;
+    }
     // Freeze gameplay input while a text field or another modal UI owns it.
-    if editor.open
-        || inventory.open
-        || radial.open
+    if ui.editor.open
+        || ui.inventory.open
+        || ui.radial.open
         || input.keyboard_blocked.0
         || driving.vehicle.is_some()
     {
@@ -862,9 +877,9 @@ fn move_player(
             world_chunks
                 .as_ref()
                 .and_then(|chunks| chunks.sample_render_height(x, z))
-                .unwrap_or_else(|| heights.height(x, z))
+                .unwrap_or_else(|| heights.as_source().height(x, z))
         } else {
-            heights.height(x, z)
+            heights.as_source().height(x, z)
         }
     };
     let dt = time.delta_secs();
@@ -972,6 +987,40 @@ fn move_player(
         heading.0 = turn_towards(heading.0, goal, TURN_SPEED * dt);
         transform.rotation = Quat::from_rotation_y(heading.0);
     }
+}
+
+fn send_multiplayer_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    input: PlayerInputState,
+    look: Res<LookAngles>,
+    session: Option<Res<MultiplayerSession>>,
+) {
+    let Some(session) = session else {
+        return;
+    };
+    if !session.is_client() {
+        return;
+    }
+    let blocked = input.keyboard_blocked.0;
+    let wish = if blocked {
+        Vec2::ZERO
+    } else {
+        wish_dir(&keys, gamepad_input::left_stick(&input.gamepads))
+    };
+    let direction = camera_relative_wish(wish, look.yaw);
+    let jump = !blocked
+        && jump_requested(
+            &keys,
+            gamepad_input::button_just_pressed(&input.gamepads, GamepadButton::South),
+        );
+    let sprint =
+        !blocked && (keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight));
+    session.send_input(mtt_multiplayer::PlayerInput {
+        direction: [direction.x, direction.y],
+        yaw: look.yaw,
+        sprint,
+        jump,
+    });
 }
 
 // Per-frame camera: first-person eyes ride the head exactly (no smoothing

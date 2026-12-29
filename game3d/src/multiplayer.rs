@@ -1,0 +1,805 @@
+//! LAN session controls and authoritative on-foot player synchronization.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use mtt_multiplayer::{
+    ClientEvent, HostEvent, HostSettings, LanClient, LanHost, PlayerInput, PlayerSnapshot,
+};
+pub(crate) use mtt_multiplayer::{MAX_PLAYERS, MIN_PLAYERS};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use uuid::Uuid;
+
+use crate::maps::TerrainHeights;
+use crate::player::{Player, STAND_OFFSET};
+use crate::terrain::HeightSource;
+use crate::world_chunks::WorldChunkNeighborhood;
+use crate::world_terrain::WorldTerrainSettings;
+
+const WALK_SPEED: f32 = 6.0;
+const SPRINT_MULTIPLIER: f32 = 1.8;
+const GRAVITY: f32 = 22.0;
+const JUMP_SPEED: f32 = 8.5;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SessionMode {
+    #[default]
+    Offline,
+    Hosting,
+    Joined,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PlayerListing {
+    pub(crate) name: String,
+    pub(crate) host: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct SavedPlayer {
+    name: String,
+    position: [f32; 3],
+    yaw: f32,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct MultiplayerSaveRecords {
+    players: BTreeMap<String, SavedPlayer>,
+}
+
+/// Session state shared by the F3 panel, input path, and LAN synchronization.
+#[derive(Resource)]
+pub(crate) struct MultiplayerSession {
+    pub(crate) mode: SessionMode,
+    pub(crate) player_name: String,
+    pub(crate) game_name: String,
+    pub(crate) max_players: u8,
+    pub(crate) world_name: String,
+    pub(crate) status: String,
+    pub(crate) error: Option<String>,
+    player_id: u64,
+    players: BTreeMap<u64, PlayerListing>,
+    avatars: BTreeMap<u64, Entity>,
+    host: Option<Mutex<LanHost>>,
+    client: Option<Mutex<LanClient>>,
+    client_disconnected: bool,
+    stop_host_requested: bool,
+}
+
+impl MultiplayerSession {
+    pub(crate) fn offline(player_name: String) -> Self {
+        let game_name = default_game_name(&player_name);
+        Self {
+            mode: SessionMode::Offline,
+            player_name,
+            game_name,
+            max_players: MAX_PLAYERS,
+            world_name: String::new(),
+            status: "Not hosting or connected.".to_string(),
+            error: None,
+            player_id: 1,
+            players: BTreeMap::new(),
+            avatars: BTreeMap::new(),
+            host: None,
+            client: None,
+            client_disconnected: false,
+            stop_host_requested: false,
+        }
+    }
+
+    pub(crate) fn joined(player_name: String, client: LanClient) -> Self {
+        let player_id = client.player_id;
+        let game_name = client.advertisement.game_name.clone();
+        let world_name = client.advertisement.world_name.clone();
+        let host_name = client.advertisement.host_name.clone();
+        let mut players = BTreeMap::new();
+        players.insert(
+            1,
+            PlayerListing {
+                name: host_name,
+                host: true,
+            },
+        );
+        players.insert(
+            player_id,
+            PlayerListing {
+                name: player_name.clone(),
+                host: false,
+            },
+        );
+        Self {
+            mode: SessionMode::Joined,
+            player_name,
+            game_name,
+            max_players: client.advertisement.max_players,
+            world_name,
+            status: "Connected to the host. Player movement is server-authoritative.".to_string(),
+            error: None,
+            player_id,
+            players,
+            avatars: BTreeMap::new(),
+            host: None,
+            client: Some(Mutex::new(client)),
+            client_disconnected: false,
+            stop_host_requested: false,
+        }
+    }
+
+    pub(crate) fn is_client(&self) -> bool {
+        self.mode == SessionMode::Joined
+    }
+
+    pub(crate) fn players(&self) -> impl Iterator<Item = &PlayerListing> {
+        self.players.values()
+    }
+
+    pub(crate) fn send_input(&self, input: PlayerInput) {
+        if let Some(client) = &self.client {
+            if let Ok(client) = client.lock() {
+                client.send_input(input);
+            }
+        }
+    }
+
+    pub(crate) fn start_host(
+        &mut self,
+        world_name: &str,
+        world_definition_xml: &str,
+    ) -> Result<(), String> {
+        if self.mode != SessionMode::Offline {
+            return Err("Stop the current multiplayer session before hosting.".to_string());
+        }
+        let settings = HostSettings {
+            game_name: self.game_name.trim().to_string(),
+            host_name: self.player_name.trim().to_string(),
+            world_name: world_name.trim().to_string(),
+            max_players: self.max_players.clamp(MIN_PLAYERS, MAX_PLAYERS),
+            world_definition_xml: world_definition_xml.to_string(),
+        };
+        let host = LanHost::start(settings)?;
+        let advertisement = host.advertisement();
+        self.mode = SessionMode::Hosting;
+        self.game_name = advertisement.game_name.clone();
+        self.world_name = advertisement.world_name.clone();
+        self.max_players = advertisement.max_players;
+        self.player_id = 1;
+        self.status = format!(
+            "Hosting on LAN · up to {} players including you.",
+            advertisement.max_players
+        );
+        self.error = None;
+        self.players.clear();
+        self.players.insert(
+            1,
+            PlayerListing {
+                name: self.player_name.clone(),
+                host: true,
+            },
+        );
+        self.host = Some(Mutex::new(host));
+        Ok(())
+    }
+
+    pub(crate) fn request_stop_hosting(&mut self) {
+        if self.mode == SessionMode::Hosting {
+            self.host = None;
+            self.mode = SessionMode::Offline;
+            self.stop_host_requested = true;
+            self.status = "LAN hosting stopped.".to_string();
+            self.error = None;
+        }
+    }
+
+    pub(crate) fn request_disconnect(&mut self) {
+        self.client = None;
+        self.client_disconnected = true;
+        self.status = "Disconnected from the host.".to_string();
+    }
+}
+
+impl Default for MultiplayerSession {
+    fn default() -> Self {
+        Self::offline("Player".to_string())
+    }
+}
+
+fn default_game_name(player_name: &str) -> String {
+    let text = format!("{player_name}'s World");
+    text.chars().take(32).collect()
+}
+
+pub(crate) fn player_name_from_args(args: &[String]) -> Result<String, String> {
+    let mut name = None;
+    for argument in args.iter().skip(1) {
+        let Some(value) = argument.strip_prefix("--player-name=") else {
+            continue;
+        };
+        if name.is_some() {
+            return Err("specify --player-name only once".to_string());
+        }
+        mtt_multiplayer::validate_player_name(value)?;
+        name = Some(value.trim().to_string());
+    }
+    Ok(name.unwrap_or_else(|| "Player".to_string()))
+}
+
+pub(crate) fn join_address_from_args(args: &[String]) -> Result<Option<SocketAddr>, String> {
+    let mut address = None;
+    for argument in args.iter().skip(1) {
+        let Some(value) = argument.strip_prefix("--mp-join=") else {
+            continue;
+        };
+        if address.is_some() {
+            return Err("specify --mp-join only once".to_string());
+        }
+        let parsed = value.parse::<SocketAddr>().map_err(|_| {
+            "--mp-join must include an IPv4 or IPv6 address and TCP port".to_string()
+        })?;
+        address = Some(parsed);
+    }
+    Ok(address)
+}
+
+pub(crate) fn create_world_cache(world_definition_xml: &str) -> Result<PathBuf, String> {
+    if world_definition_xml.len() > 8 * 1024 {
+        return Err("the host's world definition is too large".to_string());
+    }
+    crate::generated_world::GeneratedWorld::parse(world_definition_xml)
+        .map_err(|error| format!("the host sent an invalid world definition: {error}"))?;
+    let directory = std::env::temp_dir().join(format!(
+        "mtt-game3d-multiplayer-{}",
+        Uuid::new_v4().simple()
+    ));
+    fs::create_dir(&directory)
+        .map_err(|error| format!("could not prepare the joined world: {error}"))?;
+    let definition_path = directory.join("world.xml");
+    if let Err(error) = fs::write(&definition_path, world_definition_xml) {
+        let _ = fs::remove_dir_all(&directory);
+        return Err(format!("could not prepare the joined world: {error}"));
+    }
+    Ok(directory)
+}
+
+#[derive(Component)]
+struct NetworkAvatar {
+    player_id: u64,
+    name: String,
+    input: PlayerInput,
+    jump_pending: bool,
+    vertical_velocity: f32,
+}
+
+#[derive(SystemParam)]
+struct TerrainSampling<'w> {
+    heights: Res<'w, TerrainHeights>,
+    world_settings: Option<Res<'w, WorldTerrainSettings>>,
+    world_chunks: Option<Res<'w, WorldChunkNeighborhood>>,
+}
+
+#[derive(SystemParam)]
+struct AvatarAssets<'w> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+}
+
+pub(crate) struct MultiplayerPlugin;
+
+impl Plugin for MultiplayerPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<MultiplayerSession>()
+            .init_resource::<MultiplayerSaveRecords>()
+            .add_systems(Update, (update_host, update_client).chain())
+            .add_systems(EguiPrimaryContextPass, multiplayer_overlay);
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn update_host(
+    time: Res<Time>,
+    mut session: ResMut<MultiplayerSession>,
+    mut records: ResMut<MultiplayerSaveRecords>,
+    players: Query<&Transform, (With<Player>, Without<NetworkAvatar>)>,
+    mut avatars: Query<
+        (Entity, &mut Transform, &mut NetworkAvatar),
+        (With<NetworkAvatar>, Without<Player>),
+    >,
+    mut commands: Commands,
+    mut assets: AvatarAssets,
+    terrain: TerrainSampling,
+) {
+    if session.stop_host_requested {
+        for entity in session.avatars.values() {
+            commands.entity(*entity).despawn();
+        }
+        session.avatars.clear();
+        session.players.clear();
+        session.stop_host_requested = false;
+        return;
+    }
+    if session.mode != SessionMode::Hosting {
+        return;
+    }
+    let host_events = session
+        .host
+        .as_ref()
+        .and_then(|host| host.lock().ok())
+        .map(|host| std::iter::from_fn(|| host.try_recv_event()).collect::<Vec<_>>());
+    let Some(host_events) = host_events else {
+        session.error = Some("The LAN host service stopped unexpectedly.".to_string());
+        return;
+    };
+    for event in host_events {
+        match event {
+            HostEvent::Connected {
+                player_id,
+                player_name,
+            } => {
+                let position = records
+                    .players
+                    .get(&player_key(&player_name))
+                    .filter(|record| valid_saved_player(record))
+                    .map(|record| record.position)
+                    .or_else(|| {
+                        players.single().ok().map(|host_transform| {
+                            let pos = host_transform.translation + Vec3::X * (player_id as f32);
+                            sampled_position(pos.x, pos.z, &terrain).to_array()
+                        })
+                    })
+                    .unwrap_or([0.0, STAND_OFFSET, 0.0]);
+                let entity = spawn_avatar(
+                    &mut commands,
+                    &mut assets,
+                    player_id,
+                    &player_name,
+                    Vec3::from_array(position),
+                    Color::srgb(0.9, 0.38, 0.24),
+                );
+                session.avatars.insert(player_id, entity);
+                session.players.insert(
+                    player_id,
+                    PlayerListing {
+                        name: player_name,
+                        host: false,
+                    },
+                );
+            }
+            HostEvent::Input { player_id, input } => {
+                if let Some(avatar_entity) = session.avatars.get(&player_id).copied() {
+                    if let Ok((_, _, mut avatar)) = avatars.get_mut(avatar_entity) {
+                        avatar.jump_pending |= input.jump;
+                        avatar.input = PlayerInput {
+                            jump: false,
+                            ..input
+                        };
+                    }
+                }
+            }
+            HostEvent::Disconnected {
+                player_id,
+                player_name,
+            } => {
+                if let Some(entity) = session.avatars.remove(&player_id) {
+                    if let Ok((_, transform, avatar)) = avatars.get_mut(entity) {
+                        save_player_record(
+                            &mut records,
+                            &avatar.name,
+                            &transform,
+                            avatar.input.yaw,
+                        );
+                    }
+                    commands.entity(entity).despawn();
+                }
+                session.players.remove(&player_id);
+                crate::logging::note(
+                    "multiplayer",
+                    &format!("LAN player disconnected: {player_name}"),
+                );
+            }
+            HostEvent::ServerError(error) => {
+                session.error = Some(error.clone());
+                crate::logging::warning("multiplayer", &error);
+            }
+        }
+    }
+
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    for (entity, mut transform, mut avatar) in &mut avatars {
+        if !session.avatars.values().any(|known| *known == entity) {
+            continue;
+        }
+        move_authoritative_avatar(&mut transform, &mut avatar, dt, &terrain);
+        save_player_record(&mut records, &avatar.name, &transform, avatar.input.yaw);
+    }
+
+    let local_transform = players.single().ok();
+    let mut snapshot = Vec::new();
+    if let Some(transform) = local_transform {
+        let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+        let local = PlayerSnapshot {
+            player_id: 1,
+            name: session.player_name.clone(),
+            position: transform.translation.to_array(),
+            yaw,
+        };
+        if valid_snapshot(&local) {
+            snapshot.push(local.clone());
+            session.players.insert(
+                1,
+                PlayerListing {
+                    name: local.name,
+                    host: true,
+                },
+            );
+        }
+    }
+    for (_, transform, avatar) in &mut avatars {
+        let player = PlayerSnapshot {
+            player_id: avatar.player_id,
+            name: avatar.name.clone(),
+            position: transform.translation.to_array(),
+            yaw: avatar.input.yaw,
+        };
+        if valid_snapshot(&player) {
+            snapshot.push(player);
+        }
+    }
+    let snapshot_sent = session
+        .host
+        .as_ref()
+        .and_then(|host| host.lock().ok())
+        .map(|host| host.set_snapshot(snapshot));
+    if snapshot_sent.is_none() {
+        session.error = Some("The LAN host service stopped unexpectedly.".to_string());
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn update_client(
+    mut session: ResMut<MultiplayerSession>,
+    mut commands: Commands,
+    mut assets: AvatarAssets,
+    mut local_players: Query<&mut Transform, (With<Player>, Without<NetworkAvatar>)>,
+    mut avatars: Query<
+        (Entity, &mut Transform, &NetworkAvatar),
+        (With<NetworkAvatar>, Without<Player>),
+    >,
+) {
+    if session.mode != SessionMode::Joined || session.client_disconnected {
+        return;
+    }
+    let client_events = session
+        .client
+        .as_ref()
+        .and_then(|client| client.lock().ok())
+        .map(|client| std::iter::from_fn(|| client.try_recv_event()).collect::<Vec<_>>());
+    let Some(client_events) = client_events else {
+        session.error = Some("The connection to the host stopped unexpectedly.".to_string());
+        session.client_disconnected = true;
+        return;
+    };
+    let mut latest_snapshot = None;
+    for event in client_events {
+        match event {
+            ClientEvent::Snapshot(players) => latest_snapshot = Some(players),
+            ClientEvent::Disconnected(reason) => {
+                session.status = "Disconnected from the host.".to_string();
+                session.error = Some(reason);
+                session.client_disconnected = true;
+            }
+        }
+    }
+    let Some(snapshot) = latest_snapshot else {
+        return;
+    };
+
+    let mut seen = BTreeMap::new();
+    session.players.clear();
+    for player in snapshot {
+        if !valid_snapshot(&player) {
+            continue;
+        }
+        let is_host = player.player_id == 1;
+        session.players.insert(
+            player.player_id,
+            PlayerListing {
+                name: player.name.clone(),
+                host: is_host,
+            },
+        );
+        if player.player_id == session.player_id {
+            if let Ok(mut transform) = local_players.single_mut() {
+                transform.translation = Vec3::from_array(player.position);
+                transform.rotation = Quat::from_rotation_y(player.yaw);
+            }
+            continue;
+        }
+        seen.insert(player.player_id, player);
+    }
+
+    let stale = session
+        .avatars
+        .keys()
+        .filter(|player_id| !seen.contains_key(player_id))
+        .copied()
+        .collect::<Vec<_>>();
+    for player_id in stale {
+        if let Some(entity) = session.avatars.remove(&player_id) {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    for (player_id, player) in seen {
+        if let Some(entity) = session.avatars.get(&player_id).copied() {
+            if let Ok((_, mut transform, _)) = avatars.get_mut(entity) {
+                transform.translation = Vec3::from_array(player.position);
+                transform.rotation = Quat::from_rotation_y(player.yaw);
+            }
+        } else {
+            let entity = spawn_avatar(
+                &mut commands,
+                &mut assets,
+                player_id,
+                &player.name,
+                Vec3::from_array(player.position),
+                avatar_color(player_id),
+            );
+            session.avatars.insert(player_id, entity);
+        }
+    }
+}
+
+fn move_authoritative_avatar(
+    transform: &mut Transform,
+    avatar: &mut NetworkAvatar,
+    dt: f32,
+    terrain: &TerrainSampling,
+) {
+    let direction = Vec2::from_array(avatar.input.direction).clamp_length_max(1.0);
+    let speed = WALK_SPEED
+        * if avatar.input.sprint {
+            SPRINT_MULTIPLIER
+        } else {
+            1.0
+        };
+    let mut next = transform.translation;
+    next.x += direction.x * speed * dt;
+    next.z += direction.y * speed * dt;
+    let ground = sampled_height(next.x, next.z, terrain) + STAND_OFFSET;
+    if avatar.jump_pending && transform.translation.y <= ground + 0.05 {
+        avatar.vertical_velocity = JUMP_SPEED;
+    }
+    avatar.jump_pending = false;
+    avatar.vertical_velocity -= GRAVITY * dt;
+    next.y = (transform.translation.y + avatar.vertical_velocity * dt).max(ground);
+    if next.y <= ground {
+        avatar.vertical_velocity = 0.0;
+    }
+    transform.translation = next;
+    transform.rotation = Quat::from_rotation_y(avatar.input.yaw);
+}
+
+fn spawn_avatar(
+    commands: &mut Commands,
+    assets: &mut AvatarAssets,
+    player_id: u64,
+    name: &str,
+    position: Vec3,
+    color: Color,
+) -> Entity {
+    commands
+        .spawn((
+            NetworkAvatar {
+                player_id,
+                name: name.to_string(),
+                input: PlayerInput::default(),
+                jump_pending: false,
+                vertical_velocity: 0.0,
+            },
+            Mesh3d(assets.meshes.add(Capsule3d::new(
+                crate::player::BODY_RADIUS,
+                crate::player::BODY_LENGTH,
+            ))),
+            MeshMaterial3d(assets.materials.add(StandardMaterial {
+                base_color: color,
+                ..default()
+            })),
+            Transform::from_translation(position),
+        ))
+        .id()
+}
+
+fn avatar_color(player_id: u64) -> Color {
+    match player_id % 4 {
+        0 => Color::srgb(0.95, 0.55, 0.15),
+        1 => Color::srgb(0.2, 0.5, 1.0),
+        2 => Color::srgb(0.9, 0.38, 0.24),
+        _ => Color::srgb(0.35, 0.8, 0.48),
+    }
+}
+
+fn sampled_position(x: f32, z: f32, terrain: &TerrainSampling) -> Vec3 {
+    Vec3::new(x, sampled_height(x, z, terrain) + STAND_OFFSET, z)
+}
+
+fn sampled_height(x: f32, z: f32, terrain: &TerrainSampling) -> f32 {
+    if terrain
+        .world_settings
+        .as_ref()
+        .is_some_and(|settings| settings.enabled)
+    {
+        terrain
+            .world_chunks
+            .as_ref()
+            .and_then(|chunks| chunks.sample_render_height(x, z))
+            .unwrap_or_else(|| terrain.heights.height(x, z))
+    } else {
+        terrain.heights.height(x, z)
+    }
+}
+
+fn save_player_record(
+    records: &mut MultiplayerSaveRecords,
+    name: &str,
+    transform: &Transform,
+    yaw: f32,
+) {
+    let record = SavedPlayer {
+        name: name.to_string(),
+        position: transform.translation.to_array(),
+        yaw,
+    };
+    if valid_saved_player(&record) {
+        records.players.insert(player_key(name), record);
+    }
+}
+
+fn player_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+fn valid_saved_player(player: &SavedPlayer) -> bool {
+    mtt_multiplayer::validate_player_name(&player.name).is_ok()
+        && player.position.iter().all(|value| value.is_finite())
+        && player.yaw.is_finite()
+        && player
+            .position
+            .iter()
+            .all(|value| value.abs() <= 100_000_000.0)
+}
+
+fn valid_snapshot(player: &PlayerSnapshot) -> bool {
+    player.player_id > 0
+        && mtt_multiplayer::validate_player_name(&player.name).is_ok()
+        && player.position.iter().all(|value| value.is_finite())
+        && player.yaw.is_finite()
+        && player
+            .position
+            .iter()
+            .all(|value| value.abs() <= 100_000_000.0)
+}
+
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    let mut records = world
+        .get_resource::<MultiplayerSaveRecords>()
+        .map(|records| records.players.clone())
+        .unwrap_or_default();
+    for entity in world.iter_entities() {
+        let Some(avatar) = entity.get::<NetworkAvatar>() else {
+            continue;
+        };
+        let Some(transform) = entity.get::<Transform>() else {
+            continue;
+        };
+        let record = SavedPlayer {
+            name: avatar.name.clone(),
+            position: transform.translation.to_array(),
+            yaw: avatar.input.yaw,
+        };
+        if valid_saved_player(&record) {
+            records.insert(player_key(&avatar.name), record);
+        }
+    }
+    Ok(serde_json::json!({
+        "players": records.into_values().collect::<Vec<_>>(),
+    }))
+}
+
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    let rows = state
+        .get("players")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "saved multiplayer player list is missing".to_string())?;
+    let mut records = BTreeMap::new();
+    for row in rows {
+        match serde_json::from_value::<SavedPlayer>(row.clone()) {
+            Ok(player) if valid_saved_player(&player) => {
+                records.insert(player_key(&player.name), player);
+            }
+            Ok(_) => crate::logging::warning("multiplayer", "skipping an invalid saved player"),
+            Err(error) => crate::logging::warning(
+                "multiplayer",
+                &format!("skipping an unreadable saved player: {error}"),
+            ),
+        }
+    }
+    world.resource_mut::<MultiplayerSaveRecords>().players = records;
+    Ok(())
+}
+
+fn multiplayer_overlay(mut contexts: EguiContexts, session: Res<MultiplayerSession>) {
+    if session.mode == SessionMode::Offline {
+        return;
+    }
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+    egui::Area::new("mtt_multiplayer_players".into())
+        .anchor(egui::Align2::LEFT_TOP, [12.0, 12.0])
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.strong(&session.game_name);
+                for player in session.players() {
+                    let role = if player.host { "Host" } else { "Player" };
+                    ui.label(format!("{role}: {}", player.name));
+                }
+                if let Some(error) = &session.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+            });
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_profile_name_and_join_address() {
+        let args = vec![
+            "mtt_game3d".to_string(),
+            "--player-name=Tom".to_string(),
+            "--mp-join=127.0.0.1:37192".to_string(),
+        ];
+
+        assert_eq!(player_name_from_args(&args).unwrap(), "Tom");
+        assert_eq!(
+            join_address_from_args(&args).unwrap(),
+            Some("127.0.0.1:37192".parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_or_invalid_multiplayer_arguments() {
+        let duplicate_name = vec![
+            "mtt_game3d".to_string(),
+            "--player-name=Tom".to_string(),
+            "--player-name=Sam".to_string(),
+        ];
+        assert!(player_name_from_args(&duplicate_name).is_err());
+
+        let invalid_address = vec![
+            "mtt_game3d".to_string(),
+            "--mp-join=not-an-address".to_string(),
+        ];
+        assert!(join_address_from_args(&invalid_address).is_err());
+    }
+
+    #[test]
+    fn validates_and_cleans_up_temporary_joined_world_data() {
+        let directory = create_world_cache(include_str!("../../data/world3d.xml")).unwrap();
+        assert_eq!(
+            fs::read_to_string(directory.join("world.xml")).unwrap(),
+            include_str!("../../data/world3d.xml")
+        );
+        fs::remove_dir_all(directory).unwrap();
+
+        assert!(create_world_cache("<not-a-world />").is_err());
+    }
+}

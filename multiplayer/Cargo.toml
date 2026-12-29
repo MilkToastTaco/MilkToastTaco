@@ -1,0 +1,10 @@
+[package]
+name = "mtt_multiplayer"
+version = "0.1.0"
+edition = "2021"
+description = "Shared LAN multiplayer discovery and transport for Milk Toast Taco."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }

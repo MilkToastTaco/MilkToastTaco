@@ -491,7 +491,7 @@ pub(crate) struct SaveSystemPlugin;
 impl Plugin for SaveSystemPlugin {
     fn build(&self, app: &mut App) {
         let mut registry = Game3dSaveRegistry::default();
-        let providers: [(&str, SaveFn, LoadFn); 10] = [
+        let providers: [(&str, SaveFn, LoadFn); 11] = [
             (
                 "companies",
                 Arc::new(crate::companies::save_state),
@@ -506,6 +506,11 @@ impl Plugin for SaveSystemPlugin {
                 "jobs",
                 Arc::new(crate::jobs::save_state),
                 Arc::new(crate::jobs::load_state),
+            ),
+            (
+                "multiplayer",
+                Arc::new(crate::multiplayer::save_state),
+                Arc::new(crate::multiplayer::load_state),
             ),
             (
                 "ownership",
@@ -628,6 +633,12 @@ fn load_time(world: &mut World, state: &Value) -> Result<(), String> {
 }
 
 fn load_world_state(world: &mut World) {
+    if world
+        .get_resource::<crate::multiplayer::MultiplayerSession>()
+        .is_some_and(|session| session.is_client())
+    {
+        return;
+    }
     let manager = world.resource::<Game3dSaveManager>().clone();
     let registry = world.resource::<Game3dSaveRegistry>().clone();
     match manager.load_world(&registry, world) {
@@ -642,6 +653,15 @@ fn load_world_state(world: &mut World) {
 }
 
 fn process_save_operation(world: &mut World) {
+    if world
+        .get_resource::<crate::multiplayer::MultiplayerSession>()
+        .is_some_and(|session| session.is_client())
+    {
+        if let Some(mut menu) = world.get_resource_mut::<SaveGameMenu>() {
+            menu.pending = None;
+        }
+        return;
+    }
     let operation = world
         .get_resource_mut::<SaveGameMenu>()
         .and_then(|mut menu| menu.pending.take());
@@ -682,6 +702,12 @@ fn process_save_operation(world: &mut World) {
 }
 
 fn autosave_world_state(world: &mut World) {
+    if world
+        .get_resource::<crate::multiplayer::MultiplayerSession>()
+        .is_some_and(|session| session.is_client())
+    {
+        return;
+    }
     let delta_secs = world.resource::<Time>().delta_secs();
     let configuration = *world.resource::<crate::configuration::GameConfiguration>();
     let should_save = {
@@ -737,10 +763,17 @@ fn notify_autosave_success(
 fn save_world_on_exit(
     mut close_requests: MessageReader<WindowCloseRequested>,
     mut app_exits: MessageReader<AppExit>,
+    multiplayer: Option<Res<crate::multiplayer::MultiplayerSession>>,
     manager: Res<Game3dSaveManager>,
     registry: Res<Game3dSaveRegistry>,
     world: &World,
 ) {
+    if multiplayer
+        .as_ref()
+        .is_some_and(|session| session.is_client())
+    {
+        return;
+    }
     let closing_window = close_requests.read().next().is_some();
     let exiting_app = app_exits.read().next().is_some();
     if !closing_window && !exiting_app {

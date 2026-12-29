@@ -19,7 +19,7 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
 use std::path::{Path, PathBuf};
 
 use command_console::{CommandConsolePlugin, CommandConsoleState};
@@ -36,6 +36,7 @@ use inventory::InventoryPlugin;
 use jobs::{JobBoardMenu, JobPlugin};
 use map_device::MapDevicePlugin;
 use maps::MapsPlugin;
+use multiplayer::{MultiplayerPlugin, MultiplayerSession};
 use notifications::NotificationPlugin;
 use ownership::OwnershipPlugin;
 use player::PlayerPlugin;
@@ -80,6 +81,7 @@ pub mod jobs;
 pub mod logging;
 mod map_device;
 pub mod maps;
+mod multiplayer;
 pub mod notifications;
 pub mod ownership;
 mod performance;
@@ -108,10 +110,10 @@ mod vehicle_menu;
 pub mod wallet;
 mod wildlife;
 mod wires;
-pub mod world_interaction;
 pub mod world_chunks;
 pub mod world_coords;
 mod world_identity;
+pub mod world_interaction;
 mod world_roads;
 pub mod world_terrain;
 
@@ -335,6 +337,20 @@ pub fn run() {
             return;
         }
     };
+    let player_name = match multiplayer::player_name_from_args(&args) {
+        Ok(name) => name,
+        Err(error) => {
+            logging::error("multiplayer", &error);
+            return;
+        }
+    };
+    let join_address = match multiplayer::join_address_from_args(&args) {
+        Ok(address) => address,
+        Err(error) => {
+            logging::error("multiplayer", &error);
+            return;
+        }
+    };
     let world_id = match world_identity::world_id_from_args(&args) {
         Ok(world_id) => world_id,
         Err(error) => {
@@ -342,17 +358,24 @@ pub fn run() {
             return;
         }
     };
-    let world_identity = match world_id {
-        Some(id) => match world_identity::load_world(profile_id, &id) {
+    if join_address.is_some() && world_id.is_some() {
+        logging::error(
+            "multiplayer",
+            "Joined clients use the host's world; do not specify --world-id.",
+        );
+        return;
+    }
+    let world_identity = match (join_address.is_some(), world_id) {
+        (true, _) => None,
+        (false, Some(id)) => match world_identity::load_world(profile_id, &id) {
             Ok(identity) => Some(identity),
             Err(error) => {
                 logging::error("world", &error);
                 return;
             }
         },
-        None => None,
+        (false, None) => None,
     };
-    let active_theme = theme::load_active_theme();
     let mut world_settings = match WorldTerrainSettings::from_args(&args) {
         Ok(settings) => settings,
         Err(error) => {
@@ -368,6 +391,32 @@ pub fn run() {
         world_settings.procedural = true;
         world_settings.world_dir = identity.directory.clone();
     }
+    let mut client_world_dir = None;
+    let multiplayer_session = if let Some(address) = join_address {
+        let client = match mtt_multiplayer::LanClient::connect(address, &player_name) {
+            Ok(client) => client,
+            Err(error) => {
+                logging::error("multiplayer", &error);
+                return;
+            }
+        };
+        let world_dir = match multiplayer::create_world_cache(&client.world_definition_xml) {
+            Ok(directory) => directory,
+            Err(error) => {
+                logging::error("multiplayer", &error);
+                return;
+            }
+        };
+        world_settings.enabled = true;
+        world_settings.procedural = true;
+        world_settings.world_dir = world_dir.clone();
+        client_world_dir = Some(world_dir);
+        MultiplayerSession::joined(player_name, client)
+    } else {
+        MultiplayerSession::offline(player_name)
+    };
+    let client_mode = multiplayer_session.is_client();
+    let active_theme = theme::load_active_theme();
     logging::note(
         "startup",
         &format!("Writing Markdown diagnostics to {}", log_path.display()),
@@ -382,6 +431,7 @@ pub fn run() {
     let mut app = App::new();
     app.insert_resource(theme::ActiveTheme(active_theme))
         .insert_resource(world_settings)
+        .insert_resource(multiplayer_session)
         .insert_resource(Time::<Fixed>::from_hz(120.0))
         .insert_resource(ClearColor(Color::BLACK))
         .add_plugins(
@@ -426,18 +476,31 @@ pub fn run() {
             PlayerPlugin,
             physics::TerrainPhysicsPlugin,
             VehiclePlugin,
+            MultiplayerPlugin,
+            SaveSystemPlugin,
+            GameTimePlugin,
+            SkyPlugin,
+            trees::ProceduralTreesPlugin,
+            FrameTimeDiagnosticsPlugin::default(),
+        ))
+        .add_systems(EguiPrimaryContextPass, fps_overlay)
+        .add_systems(Startup, log_game_ready);
+
+    if client_mode {
+        app.init_resource::<EditorState>()
+            .init_resource::<inventory::InventoryMenu>()
+            .init_resource::<inventory::RadialMenu>()
+            .init_resource::<VehicleMenu>();
+    } else {
+        app.add_plugins((
             tire_tracks::TireTrackPlugin,
             DirtParticlePlugin,
             terrain_deformation::TerrainDeformationPlugin,
-            SaveSystemPlugin,
             performance::PerformancePlugin,
-            GameTimePlugin,
-            SkyPlugin,
+            TemperaturePlugin,
+            WildlifePlugin,
+            PolicePlugin,
         ))
-        .add_plugins(TemperaturePlugin)
-        .add_plugins(trees::ProceduralTreesPlugin)
-        .add_plugins(WildlifePlugin)
-        .add_plugins(PolicePlugin)
         .add_plugins((
             wallet::WalletPlugin,
             companies::CompanyPlugin,
@@ -462,16 +525,23 @@ pub fn run() {
             ElectricalPlugin,
             WirePlugin,
         ))
-        .add_plugins((
-            EditorPlugin,
-            NotificationPlugin,
-            CommandConsolePlugin,
-            FrameTimeDiagnosticsPlugin::default(),
-        ))
-        .add_systems(EguiPrimaryContextPass, fps_overlay)
-        .add_systems(Update, handle_escape)
-        .add_systems(Startup, log_game_ready)
-        .run();
+        .add_plugins((EditorPlugin, NotificationPlugin, CommandConsolePlugin))
+        .add_systems(Update, handle_escape);
+    }
+
+    app.run();
+    drop(app);
+    if let Some(directory) = client_world_dir {
+        if let Err(error) = std::fs::remove_dir_all(&directory) {
+            logging::warning(
+                "multiplayer",
+                &format!(
+                    "Could not remove temporary joined-world data at {}: {error}",
+                    directory.display()
+                ),
+            );
+        }
+    }
 }
 
 fn log_game_ready() {

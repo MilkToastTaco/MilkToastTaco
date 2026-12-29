@@ -1,8 +1,10 @@
 # This is the experimental 3D renderer (`mtt_game3d`, Bevy 3D).
 
-- Launched from the Launcher (`launcher/`) — the "Play 3D (Experimental)"
-  button spawns `target/{debug,release}/mtt_game3d(.exe)` with no args
-  (it takes none yet; shows a friendly status if the binary isn't built).
+- Launched from the Launcher (`launcher/`) — **Play 3D (Experimental)**
+  opens the active profile's world picker; **Play 3D (Multiplayer)** scans the
+  local network and joins a selected host using the active profile name.
+  Game3D also accepts `--player-name=<name>` and `--mp-join=<address:port>`
+  for multiplayer launches.
 - Or run directly: `cargo run -p mtt_game3d`
 - Game3D uses the theme selected from **Launcher > Themes**. Add XML themes
   under `%APPDATA%\MilkToastTaco\themes\`; see `docs/themes.md` for the format.
@@ -11,6 +13,12 @@
   shadow-casting sun, and ambient light that changes from day through twilight
   to night. Press `L` for the Lighting panel to set the time, pause or resume
   the cycle, and choose how long an in-game day lasts.
+- LAN multiplayer supports up to four players including the host. Open an
+  expandable world, press `F3`, choose **Multiplayer**, then host the open
+  world. Clients join through the Launcher. The host owns the save; this
+  first milestone synchronizes on-foot movement and jumping only. Vehicles,
+  inventory, shops, gameplay actions, and edited terrain are not synchronized
+  yet. See [Game3D LAN Multiplayer](../docs/game3d_multiplayer.md).
 - A live, smoothed frames-per-second counter appears in the top-right corner.
   Press `F4` to open the Performance menu for session-average, lowest and
   highest FPS, plus a one-minute graph. Its green line shows each second's
@@ -140,7 +148,8 @@
   Vehicles, Inventory and the Radial Menu) before quitting. `T` regrows
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
-- Configuration (`F3`) has Terrain, HUD, Notifications, Police, and Save Games
+- Configuration (`F3`) has Terrain, World, Multiplayer, HUD, Notifications,
+  Police, and Save Games categories.
   categories. Notifications appear in the top-right corner, newest first,
   fade out automatically, and can be given a custom lifetime by gameplay
   systems. The Notifications category sets their default display time from

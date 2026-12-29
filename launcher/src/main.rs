@@ -1,6 +1,9 @@
 use eframe::egui;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
 
 // Python backend bridge (JSONL stdio). Allowed dead code until the
 // launcher UI actually opens a BackendBridge connection.
@@ -195,8 +198,14 @@ struct LauncherApp {
     renaming_profile_id: Option<u8>,
     rename_profile_name: String,
     show_game3d_world_menu: bool,
+    show_game3d_multiplayer_menu: bool,
     game3d_world_profile_id: Option<u8>,
+    game3d_multiplayer_profile_id: Option<u8>,
     game3d_worlds: Vec<worlds::WorldEntry>,
+    game3d_lan_games: Vec<mtt_multiplayer::DiscoveredGame>,
+    game3d_lan_scan: Option<Receiver<Result<Vec<mtt_multiplayer::DiscoveredGame>, String>>>,
+    game3d_lan_scan_running: bool,
+    game3d_lan_status: String,
     pending_world_delete: Option<worlds::WorldEntry>,
     new_game3d_world_name: String,
     game3d_world_error: String,
@@ -259,8 +268,14 @@ impl Default for LauncherApp {
             renaming_profile_id: None,
             rename_profile_name: String::new(),
             show_game3d_world_menu: false,
+            show_game3d_multiplayer_menu: false,
             game3d_world_profile_id: None,
+            game3d_multiplayer_profile_id: None,
             game3d_worlds: Vec::new(),
+            game3d_lan_games: Vec::new(),
+            game3d_lan_scan: None,
+            game3d_lan_scan_running: false,
+            game3d_lan_status: "Search your local network for hosted worlds.".to_string(),
             pending_world_delete: None,
             new_game3d_world_name: String::new(),
             game3d_world_error: String::new(),
@@ -651,6 +666,19 @@ impl LauncherApp {
             self.game3d_world_error = "Select a Launcher profile first.".to_string();
             return;
         };
+        let Some(profile_name) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+        else {
+            self.game3d_world_error = "The selected Launcher profile is unavailable.".to_string();
+            return;
+        };
+        if let Err(error) = mtt_multiplayer::validate_player_name(&profile_name) {
+            self.game3d_world_error = error;
+            return;
+        }
         let world = match worlds::load_world(profile_id, world_id) {
             Ok(world) => world,
             Err(error) => {
@@ -674,6 +702,7 @@ impl LauncherApp {
 
         let mut command = Command::new(&game_exe);
         command.arg(format!("--profile-id={profile_id}"));
+        command.arg(format!("--player-name={profile_name}"));
         command.arg(format!("--world-id={}", world.id));
         // Game3D resolves maps and assets from the repository root.
         command.current_dir(&root);
@@ -871,6 +900,243 @@ impl LauncherApp {
                 .find(|p| p.id == id)
                 .map(|p| p.name.clone())
         })
+    }
+
+    fn open_game3d_multiplayer_menu(&mut self) {
+        let Some(profile_id) = self.active_profile_id else {
+            self.status_message =
+                "Create or select a player profile before joining a Game3D LAN world.".to_string();
+            return;
+        };
+        self.game3d_multiplayer_profile_id = Some(profile_id);
+        self.game3d_lan_games.clear();
+        self.game3d_lan_status = "Search your local network for hosted worlds.".to_string();
+        self.show_game3d_multiplayer_menu = true;
+        self.refresh_game3d_lan_games();
+    }
+
+    fn refresh_game3d_lan_games(&mut self) {
+        if self.game3d_lan_scan_running {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        self.game3d_lan_scan = Some(receiver);
+        self.game3d_lan_scan_running = true;
+        self.game3d_lan_status = "Searching the local network…".to_string();
+        match std::thread::Builder::new()
+            .name("mtt-lan-browser".to_string())
+            .spawn(move || {
+                let result = mtt_multiplayer::discover_lan(Duration::from_secs(2));
+                let _ = sender.send(result);
+            }) {
+            Ok(_) => {}
+            Err(error) => {
+                self.game3d_lan_scan_running = false;
+                self.game3d_lan_scan = None;
+                self.game3d_lan_status = format!("Could not start LAN discovery: {error}");
+            }
+        }
+    }
+
+    fn poll_game3d_lan_scan(&mut self) {
+        let result = self.game3d_lan_scan.as_ref().map(Receiver::try_recv);
+        match result {
+            Some(Ok(Ok(games))) => {
+                self.game3d_lan_scan_running = false;
+                self.game3d_lan_status = if games.is_empty() {
+                    "No hosted worlds found on your local network.".to_string()
+                } else {
+                    format!("Found {} hosted world(s).", games.len())
+                };
+                self.game3d_lan_games = games;
+                self.game3d_lan_scan = None;
+            }
+            Some(Ok(Err(error))) => {
+                self.game3d_lan_scan_running = false;
+                self.game3d_lan_status = format!("LAN discovery failed: {error}");
+                self.game3d_lan_games.clear();
+                self.game3d_lan_scan = None;
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.game3d_lan_scan_running = false;
+                self.game3d_lan_status =
+                    "LAN discovery stopped before returning results.".to_string();
+                self.game3d_lan_games.clear();
+                self.game3d_lan_scan = None;
+            }
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+    }
+
+    fn launch_game3d_multiplayer(&mut self, address: SocketAddr, game_name: &str) {
+        let Some(profile_id) = self.game3d_multiplayer_profile_id else {
+            self.game3d_lan_status = "Select a Launcher profile first.".to_string();
+            return;
+        };
+        let Some(profile_name) = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+        else {
+            self.game3d_lan_status = "The selected Launcher profile is unavailable.".to_string();
+            return;
+        };
+        if let Err(error) = mtt_multiplayer::validate_player_name(&profile_name) {
+            self.game3d_lan_status = error;
+            return;
+        }
+        let root = game_root();
+        let Some(game_exe) = find_game3d_binary(&root) else {
+            let manifest = root.join("game3d").join("Cargo.toml");
+            self.status_details = Some(format!(
+                "Could not find the Game3D executable beside the launcher or in a Cargo target directory.\nBuild it with: cargo build --manifest-path \"{}\"",
+                manifest.display()
+            ));
+            self.status_message =
+                "Could not launch Play 3D (Multiplayer): the game has not been built.".to_string();
+            self.game3d_lan_status = self.status_message.clone();
+            return;
+        };
+
+        let mut command = Command::new(&game_exe);
+        command.arg(format!("--profile-id={profile_id}"));
+        command.arg(format!("--player-name={profile_name}"));
+        command.arg(format!("--mp-join={address}"));
+        command.current_dir(&root);
+        prepare_child_process(&mut command);
+
+        match command.spawn() {
+            Ok(_) => {
+                self.status_message = format!("Joining Game3D LAN world '{game_name}'...");
+                self.status_details = None;
+                self.show_game3d_multiplayer_menu = false;
+            }
+            Err(error) => {
+                self.status_details = Some(format!(
+                    "Executable: {}\nWorking directory: {}\nError: {}",
+                    game_exe.display(),
+                    root.display(),
+                    error
+                ));
+                let program = game_exe
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| game_exe.display().to_string());
+                self.status_message = format!("Failed to launch {program}: {error}");
+                self.game3d_lan_status = self.status_message.clone();
+            }
+        }
+    }
+
+    fn render_game3d_multiplayer_menu(&mut self, ctx: &egui::Context) {
+        self.poll_game3d_lan_scan();
+        if !self.show_game3d_multiplayer_menu {
+            return;
+        }
+        let Some(profile_id) = self.game3d_multiplayer_profile_id else {
+            self.show_game3d_multiplayer_menu = false;
+            return;
+        };
+        let profile_name = self
+            .profiles
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+            .unwrap_or_else(|| format!("Profile #{profile_id}"));
+        let games = self.game3d_lan_games.clone();
+        let status = self.game3d_lan_status.clone();
+        let mut open = true;
+        let mut close_requested = false;
+        let mut refresh = false;
+        let mut selected_game = None;
+
+        egui::Window::new("Play 3D (Multiplayer)")
+            .id("mtt_game3d_multiplayer_browser".into())
+            .collapsible(false)
+            .resizable(false)
+            .default_width(500.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(format!("Joining as {profile_name}"));
+                ui.horizontal(|ui| {
+                    if ui.button("Refresh").clicked() {
+                        refresh = true;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Close").clicked() {
+                            close_requested = true;
+                        }
+                    });
+                });
+                ui.separator();
+                if !games.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .max_height(280.0)
+                        .show(ui, |ui| {
+                            for game in &games {
+                                let advertisement = &game.advertisement;
+                                ui.group(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(&advertisement.game_name)
+                                                    .strong(),
+                                            );
+                                            ui.label(format!(
+                                                "Host: {} · World: {}",
+                                                advertisement.host_name, advertisement.world_name
+                                            ));
+                                            ui.label(format!(
+                                                "Players: {} / {} · {}",
+                                                advertisement.current_players,
+                                                advertisement.max_players,
+                                                game.address
+                                            ));
+                                        });
+                                        let compatible = advertisement.protocol_version
+                                            == mtt_multiplayer::PROTOCOL_VERSION;
+                                        let has_room = advertisement.current_players
+                                            < advertisement.max_players;
+                                        let button = if compatible {
+                                            "Join"
+                                        } else {
+                                            "Incompatible version"
+                                        };
+                                        if ui
+                                            .add_enabled(
+                                                compatible && has_room,
+                                                egui::Button::new(button),
+                                            )
+                                            .clicked()
+                                        {
+                                            selected_game = Some((
+                                                game.address,
+                                                advertisement.game_name.clone(),
+                                            ));
+                                        }
+                                        if !has_room {
+                                            ui.weak("Full");
+                                        }
+                                    });
+                                });
+                                ui.add_space(6.0);
+                            }
+                        });
+                }
+                ui.weak(
+                    "LAN games are visible only on the same local network. The host stores the world save.",
+                );
+                ui.weak(&status);
+            });
+
+        self.show_game3d_multiplayer_menu = open && !close_requested;
+        if refresh {
+            self.refresh_game3d_lan_games();
+        }
+        if let Some((address, game_name)) = selected_game {
+            self.launch_game3d_multiplayer(address, &game_name);
+        }
     }
 
     fn profile_button_label(&self) -> String {
@@ -3513,6 +3779,15 @@ impl eframe::App for LauncherApp {
                     {
                         self.open_game3d_world_menu();
                     }
+                    if ui
+                        .add_sized(
+                            [220.0, 32.0],
+                            egui::Button::new("Play 3D (Multiplayer)"),
+                        )
+                        .clicked()
+                    {
+                        self.open_game3d_multiplayer_menu();
+                    }
                     ui.add_space(15.0);
                     ui.label(egui::RichText::new("SETTINGS & COMMUNITY").heading().small());
                     ui.separator();
@@ -4060,6 +4335,7 @@ impl eframe::App for LauncherApp {
             });
         });
         self.render_game3d_world_menu(ctx);
+        self.render_game3d_multiplayer_menu(ctx);
     }
 }
 

@@ -1,0 +1,51 @@
+# Game3D LAN Multiplayer
+
+Game3D supports local-network sessions for up to four players, including the
+host. The host runs the game and is authoritative for connected players'
+on-foot movement. Multiplayer is a staged feature: only player presence,
+walking, sprinting, and jumping are synchronized so far.
+
+## Host a world
+
+1. In the Launcher, select the profile whose name you want to use in the
+   session and choose **Play 3D (Experimental)**.
+2. Open an expandable world, press `F3`, and select **Multiplayer**.
+3. Under **Host Options**, enter a game name, choose a maximum of 2–4 players
+   (including yourself), and choose **Host This World on LAN**.
+
+The open world remains the host's world. The Multiplayer tab shows connected
+player names and the session capacity. Choose **Stop Hosting** to end the LAN
+session while keeping the world open.
+
+## Join a world
+
+Select the profile to play as in the Launcher and choose **Play 3D
+(Multiplayer)**. The browser searches the local network and lists compatible
+sessions, their host and world names, player counts, and addresses. Choose
+**Join** for a session with an open slot. Use **Refresh** to search again.
+
+Joining requires network access to the host on the same local network. If the
+operating system asks whether Game3D may communicate on a private network,
+allow it for LAN discovery and connections. The host can stop the session at
+any time. From Game3D, clients can choose **F3 > Multiplayer > Disconnect and
+Return to Launcher**.
+
+The in-game player name comes from the selected Launcher profile. Clients do
+not load or save their own world data; the host owns the world save and
+persists connected players' names, positions, and facing directions with it.
+
+## Current limits
+
+- The host simulates connected players' walking, sprinting, and jumping and
+  sends their authoritative positions to every client.
+- Vehicles, inventory, shops, jobs, tools, placed objects, chat, and other
+  gameplay actions are not synchronized yet.
+- Clients receive the host's generated-world definition, but do not download
+  terrain-chunk edits or other modified world data. A client renders its own
+  temporary terrain cache and removes that cache when it exits.
+- A joined client cannot save the host's world. Local client saves are
+  disabled for the session.
+
+LAN discovery uses a local-network broadcast and gameplay uses a direct
+connection to the host. This feature does not provide Internet matchmaking or
+a relay service.

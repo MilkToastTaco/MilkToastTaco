@@ -152,6 +152,7 @@ enum ConfigurationCategory {
     #[default]
     Terrain,
     World,
+    Multiplayer,
     Hud,
     Notifications,
     Police,
@@ -165,6 +166,7 @@ impl Plugin for ConfigurationPlugin {
         app.insert_resource(ConfigurationSaveState::new(configuration))
             .insert_resource(configuration)
             .init_resource::<ConfigurationMenu>()
+            .init_resource::<crate::multiplayer::MultiplayerSession>()
             .add_systems(
                 EguiPrimaryContextPass,
                 (toggle_configuration_menu, configuration_menu).chain(),
@@ -191,6 +193,7 @@ fn configuration_toggle_requested(keys: &ButtonInput<KeyCode>, typing: bool) -> 
     !typing && keys.just_pressed(KeyCode::F3)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn configuration_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<ConfigurationMenu>,
@@ -198,7 +201,10 @@ fn configuration_menu(
     mut save_menu: ResMut<crate::save_system::SaveGameMenu>,
     world_settings: Option<Res<crate::world_terrain::WorldTerrainSettings>>,
     world_identity: Option<Res<crate::world_identity::WorldIdentity>>,
+    generated_world: Option<Res<crate::generated_world::ActiveGeneratedWorld>>,
     world_reset: Option<ResMut<crate::world_terrain::WorldResetControl>>,
+    mut multiplayer: ResMut<crate::multiplayer::MultiplayerSession>,
+    mut app_exit: MessageWriter<AppExit>,
 ) {
     if !menu.open {
         if let Some(mut reset) = world_reset {
@@ -214,11 +220,15 @@ fn configuration_menu(
     let can_regenerate_world = world_reset.is_some()
         && world_settings
             .as_ref()
-            .is_some_and(|settings| settings.enabled && settings.procedural);
+            .is_some_and(|settings| settings.enabled && settings.procedural)
+        && !multiplayer.is_client();
     let mut confirmation_open = world_reset
         .as_ref()
         .is_some_and(|reset| reset.confirmation_open);
     let mut reset_requested = false;
+    let mut host_requested = false;
+    let mut stop_host_requested = false;
+    let mut disconnect_requested = false;
     egui::Window::new("Configuration (F3)")
         .id("mtt_game3d_configuration".into())
         .default_pos([24.0, 60.0])
@@ -241,6 +251,15 @@ fn configuration_menu(
                         .clicked()
                     {
                         category = ConfigurationCategory::World;
+                    }
+                    if ui
+                        .selectable_label(
+                            category == ConfigurationCategory::Multiplayer,
+                            "Multiplayer",
+                        )
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Multiplayer;
                     }
                     if ui
                         .selectable_label(category == ConfigurationCategory::Hud, "HUD")
@@ -366,7 +385,96 @@ fn configuration_menu(
                             "Manual saves and saves on exit or when returning to the Launcher are unaffected.",
                         );
                         ui.separator();
-                        save_menu.draw(ui, world_identity.as_deref());
+                        if multiplayer.is_client() {
+                            ui.separator();
+                            ui.label("The host owns this world's save. This client does not save world data locally.");
+                        } else {
+                            save_menu.draw(ui, world_identity.as_deref());
+                        }
+                    }
+                    ConfigurationCategory::Multiplayer => {
+                        ui.heading("LAN Multiplayer");
+                        ui.label(format!("Player name: {}", multiplayer.player_name));
+                        ui.weak("Your player name comes from the Launcher profile you selected.");
+                        ui.separator();
+                        match multiplayer.mode {
+                            crate::multiplayer::SessionMode::Offline => {
+                                ui.heading("Host Options");
+                                ui.label("Host the world that is already open.");
+                                ui.weak(&multiplayer.status);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut multiplayer.game_name)
+                                        .hint_text("Game name")
+                                        .desired_width(260.0),
+                                );
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut multiplayer.max_players,
+                                        crate::multiplayer::MIN_PLAYERS
+                                            ..=crate::multiplayer::MAX_PLAYERS,
+                                    )
+                                    .text("Max players (including host)")
+                                    .integer(),
+                                );
+                                let can_host = world_settings.as_ref().is_some_and(|settings| {
+                                    settings.enabled && settings.procedural
+                                }) && generated_world
+                                    .as_ref()
+                                    .is_some_and(|world| world.0.is_some());
+                                if ui
+                                    .add_enabled(can_host, egui::Button::new("Host This World on LAN"))
+                                    .clicked()
+                                {
+                                    host_requested = true;
+                                }
+                                if !can_host {
+                                    ui.weak("LAN hosting currently requires an expandable world.");
+                                }
+                                ui.weak("The host's computer is authoritative. Connected players can walk and jump; other gameplay actions and terrain edits will be synchronized in later updates.");
+                                if let Some(error) = &multiplayer.error {
+                                    ui.colored_label(ui.visuals().error_fg_color, error);
+                                }
+                            }
+                            crate::multiplayer::SessionMode::Hosting => {
+                                ui.heading(&multiplayer.game_name);
+                                ui.label(&multiplayer.status);
+                                ui.label("The host's world is the source of truth and is saved with the host's world.");
+                                ui.weak("This first multiplayer update synchronizes on-foot movement only. Other gameplay actions and terrain edits are not synchronized yet.");
+                                ui.add_space(6.0);
+                                ui.label(format!(
+                                    "Players: {} / {}",
+                                    multiplayer.players().count(),
+                                    multiplayer.max_players
+                                ));
+                                for player in multiplayer.players() {
+                                    let role = if player.host { "Host" } else { "Player" };
+                                    ui.label(format!("{role}: {}", player.name));
+                                }
+                                if ui.button("Stop Hosting").clicked() {
+                                    stop_host_requested = true;
+                                }
+                                if let Some(error) = &multiplayer.error {
+                                    ui.colored_label(ui.visuals().error_fg_color, error);
+                                }
+                            }
+                            crate::multiplayer::SessionMode::Joined => {
+                                ui.heading(&multiplayer.game_name);
+                                ui.label(format!("World: {}", multiplayer.world_name));
+                                ui.label(&multiplayer.status);
+                                ui.weak("The host owns the world save. Only on-foot movement and jumping are synchronized in this first multiplayer update.");
+                                ui.add_space(6.0);
+                                for player in multiplayer.players() {
+                                    let role = if player.host { "Host" } else { "Player" };
+                                    ui.label(format!("{role}: {}", player.name));
+                                }
+                                if ui.button("Disconnect and Return to Launcher").clicked() {
+                                    disconnect_requested = true;
+                                }
+                                if let Some(error) = &multiplayer.error {
+                                    ui.colored_label(ui.visuals().error_fg_color, error);
+                                }
+                            }
+                        }
                     }
                     ConfigurationCategory::Hud => {
                         ui.heading("HUD");
@@ -443,6 +551,31 @@ fn configuration_menu(
     }
     menu.open = is_open;
     menu.category = category;
+    if host_requested {
+        let world_name = world_identity
+            .as_ref()
+            .map(|identity| identity.display_name.as_str())
+            .unwrap_or("Expandable World");
+        let world_xml = generated_world
+            .as_ref()
+            .and_then(|world| world.0.as_ref())
+            .map(crate::generated_world::GeneratedWorld::to_xml);
+        match world_xml {
+            Some(world_xml) => {
+                if let Err(error) = multiplayer.start_host(world_name, &world_xml) {
+                    multiplayer.error = Some(error);
+                }
+            }
+            None => multiplayer.error = Some("The current world cannot be shared.".to_string()),
+        }
+    }
+    if stop_host_requested {
+        multiplayer.request_stop_hosting();
+    }
+    if disconnect_requested {
+        multiplayer.request_disconnect();
+        app_exit.write(AppExit::Success);
+    }
     if let Some(mut reset) = world_reset {
         reset.confirmation_open = confirmation_open;
         if reset_requested {
