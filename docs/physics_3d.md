@@ -31,6 +31,12 @@ the exposed edges of loaded persistent chunks, while shared edges stay
 open. A missing or malformed mesh is reported and does not create a
 success-shaped fallback collider.
 
+Placed item models can opt into Game3D's world interaction system. They use a
+small spherical proxy collider while static, become dynamic while held or
+falling, and return to static once they settle. This lets the world holdables
+participate in Avian collisions without requiring full mesh colliders. See
+`game3d_world_interaction.md` for controls and item authoring.
+
 The occupied starter vehicle is the first dynamic body: four suspension rays
 query these colliders, then apply springs and tyre forces to the chassis.
 Unoccupied vehicles are static and their wheel simulation is paused, so they

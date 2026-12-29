@@ -6,6 +6,15 @@ use the window's close button to close it. The menu has two side-by-side
 panels: your inventory on the left and nearby inventories on the right.
 Opening the menu releases the mouse and pauses walking.
 
+Aim at a placed object within 3 m and hold **Right Mouse Button** to hold it.
+Keep holding the button while looking around to move it; use the scroll wheel
+to adjust its distance, and release the button to drop it. Dropped items fall
+and collide with the world before locking in place again. A hard collision can
+knock an object free from your hold. Connected electrical items and filled
+Storage Containers must be disconnected or emptied before they can be held.
+See the [Game3D World Interaction guide](game3d_world_interaction.md) for
+details and authoring options.
+
 The player can carry up to 50 kg; weights come from `data/items.xml`. Items in
 general storage and all five active slots count toward that limit. Search by
 item name or type in the left panel. Items are colour-coded by their catalogue

@@ -108,6 +108,7 @@ mod vehicle_menu;
 pub mod wallet;
 mod wildlife;
 mod wires;
+pub mod world_interaction;
 pub mod world_chunks;
 pub mod world_coords;
 mod world_identity;
@@ -454,6 +455,7 @@ pub fn run() {
             ShopPlugin,
             ToolPlacementPlugin,
             StoragePlugin,
+            world_interaction::WorldInteractionPlugin,
             SurveyingPlugin,
             RadioPlugin,
             FireToolsPlugin,

@@ -65,6 +65,10 @@ pub(crate) struct DroneFlightState {
 }
 
 impl DroneFlightState {
+    pub(crate) fn controls(&self, entity: Entity) -> bool {
+        self.active && self.drone == Some(entity)
+    }
+
     pub(crate) fn consume_escape(&mut self) -> bool {
         if self.active {
             self.escape_handled = true;
@@ -550,25 +554,32 @@ mod tests {
     fn saving_a_flying_drone_uses_its_grounded_position() {
         let mut world = World::new();
         let owner = world.spawn_empty().id();
-        world.spawn((
-            Transform::from_xyz(12.0, 30.0, -4.0).with_rotation(Quat::from_euler(
-                EulerRot::XYZ,
-                0.4,
-                0.7,
-                -0.2,
-            )),
-            PlacedToolProp {
-                item_id: GENERIC_DRONE_ITEM_ID,
-                owner,
-                rotation_degrees: 0.0,
-                head_angle_degrees: 0.0,
-            },
-            Drone {
-                velocity: Vec3::new(3.0, 0.0, -4.0),
-                yaw: 0.7,
-                ground_position: Vec3::new(12.0, 8.0, -4.0),
-            },
-        ));
+        let drone = world
+            .spawn((
+                Transform::from_xyz(12.0, 30.0, -4.0).with_rotation(Quat::from_euler(
+                    EulerRot::XYZ,
+                    0.4,
+                    0.7,
+                    -0.2,
+                )),
+                PlacedToolProp {
+                    item_id: GENERIC_DRONE_ITEM_ID,
+                    owner,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+                Drone {
+                    velocity: Vec3::new(3.0, 0.0, -4.0),
+                    yaw: 0.7,
+                    ground_position: Vec3::new(12.0, 8.0, -4.0),
+                },
+            ))
+            .id();
+        world.insert_resource(DroneFlightState {
+            active: true,
+            drone: Some(drone),
+            ..default()
+        });
 
         let saved = crate::storage::save_placed_tools(&world, owner).unwrap();
         let expected_rotation = Quat::from_rotation_y(0.7);
@@ -584,6 +595,44 @@ mod tests {
                 expected_rotation.y,
                 expected_rotation.z,
                 expected_rotation.w
+            ])
+        );
+    }
+
+    #[test]
+    fn saving_an_unpiloted_drone_keeps_its_current_transform() {
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        let current = Transform::from_xyz(20.0, 9.0, 5.0).with_rotation(Quat::from_euler(
+            EulerRot::XYZ,
+            0.2,
+            0.4,
+            -0.1,
+        ));
+        world.spawn((
+            current,
+            PlacedToolProp {
+                item_id: GENERIC_DRONE_ITEM_ID,
+                owner,
+                rotation_degrees: 0.0,
+                head_angle_degrees: 0.0,
+            },
+            Drone {
+                velocity: Vec3::ZERO,
+                yaw: 0.7,
+                ground_position: Vec3::new(12.0, 8.0, -4.0),
+            },
+        ));
+
+        let saved = crate::storage::save_placed_tools(&world, owner).unwrap();
+        assert_eq!(saved[0]["translation"], serde_json::json!([20.0, 9.0, 5.0]));
+        assert_eq!(
+            saved[0]["rotation"],
+            serde_json::json!([
+                current.rotation.x,
+                current.rotation.y,
+                current.rotation.z,
+                current.rotation.w
             ])
         );
     }
@@ -607,20 +656,27 @@ mod tests {
         source.insert_resource(catalog.clone());
         source.insert_resource(crate::inventory::NearbyInventory::default());
         let owner = source.spawn((Player, inventory)).id();
-        source.spawn((
-            Transform::from_xyz(12.0, 30.0, -4.0),
-            PlacedToolProp {
-                item_id: GENERIC_DRONE_ITEM_ID,
-                owner,
-                rotation_degrees: 0.0,
-                head_angle_degrees: 0.0,
-            },
-            Drone {
-                velocity: Vec3::ZERO,
-                yaw: 0.7,
-                ground_position: Vec3::new(12.0, 8.0, -4.0),
-            },
-        ));
+        let drone = source
+            .spawn((
+                Transform::from_xyz(12.0, 30.0, -4.0),
+                PlacedToolProp {
+                    item_id: GENERIC_DRONE_ITEM_ID,
+                    owner,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+                Drone {
+                    velocity: Vec3::ZERO,
+                    yaw: 0.7,
+                    ground_position: Vec3::new(12.0, 8.0, -4.0),
+                },
+            ))
+            .id();
+        source.insert_resource(DroneFlightState {
+            active: true,
+            drone: Some(drone),
+            ..default()
+        });
         let saved = crate::inventory::save_state(&source).unwrap();
 
         let mut app = App::new();

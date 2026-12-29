@@ -7,26 +7,26 @@ use std::path::{Component, Path, PathBuf};
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
 use crate::fire_tools::{
-    EQUIP_EXTINGUISHER_ACTION, ExtinguisherEquipment, FIRE_EXTINGUISHER_ITEM_ID,
+    ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
 use crate::gamepad_input::{self, button_just_pressed};
 use crate::map_device::{
-    ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID, MapDeviceState,
+    MapDeviceState, ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID,
     UNEQUIP_MAP_DEVICE_ACTION,
 };
-use crate::ownership::{PAPER_RECEIPT_ITEM_ID, ReceiptViewer, VIEW_RECEIPT_ACTION};
+use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
-    PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
+    PlacedToolAdjustment, PlacedToolProp, ToolPlacementState, PLACED_TOOL_PICKUP_RANGE,
 };
-use crate::wires::{EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState};
+use crate::wires::{WireModeState, EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -59,6 +59,9 @@ pub struct ItemDefinition {
     pub storage_capacity_kg: Option<f64>,
     pub battery_capacity_ah: Option<f32>,
     pub solar_output_ah_per_game_hour: Option<f32>,
+    pub holdable: bool,
+    pub hold_radius_m: f32,
+    pub hold_break_force_n: f32,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -1199,6 +1202,44 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                 None
             }
         });
+        let holdable = child_text(&node, "holdable")
+            .and_then(|value| match value.parse::<bool>() {
+                Ok(value) => Some(value),
+                Err(_) => {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("Item {id} has an invalid holdable setting; using its default"),
+                    );
+                    None
+                }
+            })
+            .unwrap_or(placement_model.is_some());
+        let hold_radius_m = child_text(&node, "hold_radius_m")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|radius| radius.is_finite() && (0.03..=2.0).contains(radius))
+            .or_else(|| {
+                if child_text(&node, "hold_radius_m").is_some() {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("Item {id} has an invalid hold radius; using 0.25 m"),
+                    );
+                }
+                None
+            })
+            .unwrap_or(0.25);
+        let hold_break_force_n = child_text(&node, "hold_break_force_n")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|force| force.is_finite() && (1.0..=10_000.0).contains(force))
+            .or_else(|| {
+                if child_text(&node, "hold_break_force_n").is_some() {
+                    crate::logging::warning(
+                        "inventory",
+                        &format!("Item {id} has an invalid hold break force; using 500 N"),
+                    );
+                }
+                None
+            })
+            .unwrap_or(500.0);
         let placement_adjustable_node =
             child_text(&node, "placement_adjustable_node").filter(|name| !name.is_empty());
         let placement_rotating_node =
@@ -1386,6 +1427,9 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     storage_capacity_kg,
                     battery_capacity_ah,
                     solar_output_ah_per_game_hour,
+                    holdable,
+                    hold_radius_m,
+                    hold_break_force_n,
                 },
             )
             .is_some()
@@ -2850,6 +2894,31 @@ mod tests {
     }
 
     #[test]
+    fn parses_world_interaction_settings_with_safe_defaults() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Placed item</item_name><item_id>1</item_id><weight>2</weight>
+                    <placement_model>3D/misc/placed.glb</placement_model>
+                    <hold_radius_m>0.4</hold_radius_m><hold_break_force_n>800</hold_break_force_n>
+                </item>
+                <item><item_name>Not holdable</item_name><item_id>2</item_id><weight>1</weight>
+                    <placement_model>3D/misc/fixed.glb</placement_model><holdable>false</holdable>
+                    <hold_radius_m>invalid</hold_radius_m><hold_break_force_n>0</hold_break_force_n>
+                </item>
+            </items>"#,
+        );
+        let placed = catalog.get(1).unwrap();
+        assert!(placed.holdable);
+        assert_eq!(placed.hold_radius_m, 0.4);
+        assert_eq!(placed.hold_break_force_n, 800.0);
+
+        let fixed = catalog.get(2).unwrap();
+        assert!(!fixed.holdable);
+        assert_eq!(fixed.hold_radius_m, 0.25);
+        assert_eq!(fixed.hold_break_force_n, 500.0);
+    }
+
+    #[test]
     fn car_battery_item_defines_capacity_and_placement_action() {
         let catalog = parse_item_catalog(
             r#"<items>
@@ -3287,11 +3356,9 @@ mod tests {
                 label: "Unequip Fire Extinguisher".to_string()
             })
         );
-        assert!(
-            extinguisher_options
-                .iter()
-                .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION)
-        );
+        assert!(extinguisher_options
+            .iter()
+            .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION));
 
         let lighter = catalog.get(9009).expect("lighter");
         assert_eq!(
@@ -3322,14 +3389,14 @@ mod tests {
                 label: "Unequip Wire Remover".to_string()
             })
         );
-        assert!(
-            remover_options
-                .iter()
-                .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION)
-        );
+        assert!(remover_options
+            .iter()
+            .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
         let drone = catalog
             .get(GENERIC_DRONE_ITEM_ID)
             .expect("generic drone item");
+        assert!(drone.holdable);
+        assert_eq!(drone.hold_radius_m, 0.35);
         assert_eq!(drone.name, "Generic Drone");
         assert_eq!(
             drone.placement_model.as_deref(),
@@ -3593,13 +3660,11 @@ mod tests {
 
         let legacy_player_state = PlayerInventory::default().save_state();
         load_state(&mut restored_world, &legacy_player_state).unwrap();
-        assert!(
-            restored_world
-                .get_resource::<NearbyInventory>()
-                .unwrap()
-                .items
-                .is_empty()
-        );
+        assert!(restored_world
+            .get_resource::<NearbyInventory>()
+            .unwrap()
+            .items
+            .is_empty());
     }
 
     #[test]

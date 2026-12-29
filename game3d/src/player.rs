@@ -648,7 +648,9 @@ fn lock_cursor(
         .ctx_mut()
         .map(|ctx| ctx.egui_wants_pointer_input())
         .unwrap_or(true);
-    if mouse.just_pressed(MouseButton::Left) && !pointer_busy {
+    if (mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right))
+        && !pointer_busy
+    {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }
