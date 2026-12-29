@@ -74,8 +74,9 @@ band and channel and press `Enter` in the chat field to transmit a message.
 Buy the **GPS Map Device** from the **P** Shop for **$160**, move it into an
 active slot and choose **Equip Map Device**. Its circular topographic minimap
 appears in the lower-right corner and follows the terrain around you. With the
-device selected, choose **Adjust Settings** to change the minimap's size; use
-**Unequip Map Device** to hide it.
+device selected, choose **Adjust Settings** to change its size or, in
+multiplayer, show or hide other players on your map. Use **Unequip Map Device**
+to hide it.
 
 Buy a Storage Container for **$250**, move it into an active slot and select
 **Place Storage Container** from the radial menu. Walk and look around while

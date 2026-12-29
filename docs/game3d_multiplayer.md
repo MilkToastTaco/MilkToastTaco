@@ -60,6 +60,9 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
   lighting and weather controls are read-only for joined players.
 - Floating player name tags follow the host's visibility and distance settings,
   while each client can hide tags locally.
+- Other players appear as coloured, facing-direction arrows on the GPS Map
+  Device when they are within its mapped area; each player can hide those arrows
+  locally in the device settings.
 - Vehicles, inventory, shops, jobs, tools, placed objects, chat, and other
   gameplay actions are not synchronized yet.
 - Clients receive the host's generated-world definition, but do not download

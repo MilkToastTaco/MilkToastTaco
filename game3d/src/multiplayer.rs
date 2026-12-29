@@ -198,6 +198,13 @@ impl MultiplayerSession {
             .map(|(player_id, player)| (*player_id, player))
     }
 
+    /// Iterate remote player IDs and their avatar entities for local displays.
+    pub(crate) fn remote_avatars(&self) -> impl Iterator<Item = (u64, Entity)> + '_ {
+        self.avatars
+            .iter()
+            .map(|(player_id, entity)| (*player_id, *entity))
+    }
+
     pub(crate) fn send_input(&self, input: PlayerInput) {
         if let Some(client) = &self.client {
             if let Ok(client) = client.lock() {

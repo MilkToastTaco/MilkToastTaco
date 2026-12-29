@@ -7,11 +7,14 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use crate::generated_world::ActiveGeneratedWorld;
 use crate::inventory::{ItemRadialActionSelected, PlayerInventory};
 use crate::maps::topographic::TopographicMap;
+use crate::multiplayer::MultiplayerSession;
 use crate::player::Player;
 use crate::terrain::TerrainConfig;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
-use crate::{maps::TerrainHeights, tool_placement::terrain_height};
+use crate::{
+    configuration::GameConfiguration, maps::TerrainHeights, tool_placement::terrain_height,
+};
 
 pub(crate) const GPS_MAP_DEVICE_ITEM_ID: i32 = 9014;
 pub(crate) const EQUIP_MAP_DEVICE_ACTION: &str = "equip_map_device";
@@ -239,12 +242,60 @@ fn player_marker_direction(rotation: Quat) -> egui::Vec2 {
     egui::vec2(forward.x, -forward.z).normalized()
 }
 
+/// Place a world X/Z position on the north-up map, excluding positions outside its circle.
+fn other_player_map_offset(
+    center_xz: Vec2,
+    player_xz: Vec2,
+    map_radius_px: f32,
+) -> Option<egui::Vec2> {
+    let relative = player_xz - center_xz;
+    if !relative.is_finite() || relative.length_squared() > MAP_RADIUS_METRES * MAP_RADIUS_METRES {
+        return None;
+    }
+
+    Some(egui::vec2(relative.x, -relative.y) * (map_radius_px / MAP_RADIUS_METRES))
+}
+
+fn other_player_marker_color(player_id: u64) -> egui::Color32 {
+    match player_id % 4 {
+        0 => egui::Color32::from_rgb(242, 140, 38),
+        1 => egui::Color32::from_rgb(51, 128, 255),
+        2 => egui::Color32::from_rgb(230, 97, 61),
+        _ => egui::Color32::from_rgb(89, 204, 122),
+    }
+}
+
+/// Draw the same facing arrow for the local player and remote map markers.
+fn paint_player_marker(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    direction: egui::Vec2,
+    marker_size: f32,
+    color: egui::Color32,
+) {
+    let side = egui::vec2(-direction.y, direction.x);
+    let tip = center + direction * marker_size;
+    let base = center - direction * marker_size * 0.72;
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            tip,
+            base + side * marker_size * 0.68,
+            base - side * marker_size * 0.68,
+        ],
+        color,
+        egui::Stroke::new(1.5, egui::Color32::from_gray(45)),
+    ));
+}
+
 /// Draw the cached map and its size controls in the primary egui pass.
 fn map_device_ui(
     mut contexts: EguiContexts,
     mut state: ResMut<MapDeviceState>,
+    mut configuration: ResMut<GameConfiguration>,
+    session: Res<MultiplayerSession>,
     mut texture_cache: Local<MapTextureCache>,
     players: Query<&Transform, With<Player>>,
+    remote_avatars: Query<&Transform, Without<Player>>,
 ) {
     if state.map.is_none() && !state.settings_open {
         return;
@@ -297,6 +348,29 @@ fn map_device_ui(
                         diameter * 0.5 - 1.0,
                         egui::Stroke::new(2.0, egui::Color32::from_gray(225)),
                     );
+                    if configuration.map_device_show_other_players {
+                        let map_center = Vec2::from_array(map.center_xz());
+                        let marker_size = (diameter * 0.04).clamp(6.0, 10.0);
+                        for (player_id, entity) in session.remote_avatars() {
+                            let Ok(transform) = remote_avatars.get(entity) else {
+                                continue;
+                            };
+                            let Some(offset) = other_player_map_offset(
+                                map_center,
+                                transform.translation.xz(),
+                                diameter * 0.5,
+                            ) else {
+                                continue;
+                            };
+                            paint_player_marker(
+                                &painter,
+                                rect.center() + offset,
+                                player_marker_direction(transform.rotation),
+                                marker_size,
+                                other_player_marker_color(player_id),
+                            );
+                        }
+                    }
                     painter.text(
                         egui::pos2(rect.center().x, rect.top() + diameter * 0.12),
                         egui::Align2::CENTER_CENTER,
@@ -306,20 +380,14 @@ fn map_device_ui(
                     );
                     if let Some(equipped) = state.equipped {
                         if let Ok(transform) = players.get(equipped.player) {
-                            let direction = player_marker_direction(transform.rotation);
-                            let side = egui::vec2(-direction.y, direction.x);
                             let marker_size = (diameter * 0.045).clamp(7.0, 12.0);
-                            let tip = rect.center() + direction * marker_size;
-                            let base = rect.center() - direction * marker_size * 0.72;
-                            painter.add(egui::Shape::convex_polygon(
-                                vec![
-                                    tip,
-                                    base + side * marker_size * 0.68,
-                                    base - side * marker_size * 0.68,
-                                ],
+                            paint_player_marker(
+                                &painter,
+                                rect.center(),
+                                player_marker_direction(transform.rotation),
+                                marker_size,
                                 egui::Color32::WHITE,
-                                egui::Stroke::new(1.5, egui::Color32::from_gray(45)),
-                            ));
+                            );
                         }
                     }
                     painter.text(
@@ -342,6 +410,10 @@ fn map_device_ui(
             .show(ctx, |ui| {
                 ui.label("Choose the circular minimap's display size.");
                 ui.add(egui::Slider::new(&mut state.diameter_px, 140.0..=360.0).text("Map size"));
+                ui.checkbox(
+                    &mut configuration.map_device_show_other_players,
+                    "Show other players on Map?",
+                );
             });
         state.settings_open = is_open;
     }
@@ -415,6 +487,29 @@ mod tests {
                 - egui::vec2(-1.0, 0.0))
             .length()
                 < 1e-6
+        );
+    }
+
+    #[test]
+    fn remote_markers_follow_the_north_up_map_and_stay_inside_its_range() {
+        let center = Vec2::new(100.0, 50.0);
+        let map_radius_px = 100.0;
+
+        assert_eq!(
+            other_player_map_offset(center, center + Vec2::new(25.0, 0.0), map_radius_px),
+            Some(egui::vec2(10.0, 0.0))
+        );
+        assert_eq!(
+            other_player_map_offset(center, center + Vec2::new(0.0, 25.0), map_radius_px),
+            Some(egui::vec2(0.0, -10.0))
+        );
+        assert_eq!(
+            other_player_map_offset(center, center + Vec2::new(0.0, -25.0), map_radius_px),
+            Some(egui::vec2(0.0, 10.0))
+        );
+        assert_eq!(
+            other_player_map_offset(center, center + Vec2::new(251.0, 0.0), map_radius_px),
+            None
         );
     }
 

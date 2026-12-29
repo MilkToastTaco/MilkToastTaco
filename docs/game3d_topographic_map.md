@@ -7,7 +7,8 @@ is shown with a green-to-rock palette, shaded relief and contour lines. Missing
 terrain samples remain transparent instead of being drawn as false land.
 Elevation colours and contour spacing use the terrain's full height scale, so
 a hill keeps the same map colour as you move across it. The player marker is an
-arrow showing the direction the player is facing.
+arrow showing the direction the player is facing. In multiplayer, other players
+inside the mapped area appear as coloured arrows that show their facing too.
 
 ## Using the device
 
@@ -16,8 +17,10 @@ five active slots and choose **Equip Map Device** from the **X** Radial Menu.
 The map covers a 500-metre-wide circle centred on the player and refreshes as
 the player moves or the terrain is edited.
 
-With the device selected, choose **Adjust Settings** to open the size slider.
-Choose **Unequip Map Device** to hide the minimap.
+With the device selected, choose **Adjust Settings** to change the map size or
+toggle **Show other players on Map?**. That saved, local setting only controls
+whether your map displays other players during multiplayer. Choose **Unequip
+Map Device** to hide the minimap.
 
 ## Terrain map API
 

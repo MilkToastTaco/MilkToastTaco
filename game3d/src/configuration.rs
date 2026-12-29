@@ -42,6 +42,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) multiplayer_name_tags_distance_enabled: bool,
     pub(crate) multiplayer_name_tags_distance_m: u32,
     pub(crate) multiplayer_show_name_tags: bool,
+    pub(crate) map_device_show_other_players: bool,
     pub(crate) notification_duration_seconds: u32,
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
@@ -160,6 +161,7 @@ impl Default for GameConfiguration {
             multiplayer_name_tags_distance_enabled: false,
             multiplayer_name_tags_distance_m: 100,
             multiplayer_show_name_tags: true,
+            map_device_show_other_players: true,
             notification_duration_seconds: 5,
             radio_message_duration_seconds: 3,
             wanted_level: 0,
@@ -1129,6 +1131,11 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "multiplayer_show_name_tags",
             defaults.multiplayer_show_name_tags,
         ),
+        map_device_show_other_players: bool_attribute(
+            root.attribute("map_device_show_other_players"),
+            "map_device_show_other_players",
+            defaults.map_device_show_other_players,
+        ),
         notification_duration_seconds,
         radio_message_duration_seconds,
         wanted_level,
@@ -1206,6 +1213,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          multiplayer_name_tags_distance_enabled=\"{}\" \
          multiplayer_name_tags_distance_m=\"{}\" \
          multiplayer_show_name_tags=\"{}\" \
+         map_device_show_other_players=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
          wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
          tree_billboards_enabled=\"{}\" tree_model_distance_m=\"{}\" \
@@ -1232,6 +1240,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.multiplayer_name_tags_distance_enabled,
         configuration.multiplayer_name_tags_distance_m,
         configuration.multiplayer_show_name_tags,
+        configuration.map_device_show_other_players,
         configuration.notification_duration_seconds,
         configuration.radio_message_duration_seconds,
         configuration.wanted_level,
@@ -1333,6 +1342,7 @@ mod tests {
             multiplayer_name_tags_distance_enabled: true,
             multiplayer_name_tags_distance_m: 315,
             multiplayer_show_name_tags: false,
+            map_device_show_other_players: false,
             notification_duration_seconds: 9,
             radio_message_duration_seconds: 7,
             wanted_level: 6,
@@ -1353,7 +1363,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" map_device_show_other_players="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -1378,6 +1388,7 @@ mod tests {
         assert!(!parsed.multiplayer_name_tags_distance_enabled);
         assert_eq!(parsed.multiplayer_name_tags_distance_m, 100);
         assert!(parsed.multiplayer_show_name_tags);
+        assert!(parsed.map_device_show_other_players);
         assert_eq!(parsed.notification_duration_seconds, 5);
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
@@ -1411,6 +1422,7 @@ mod tests {
         assert!(!legacy.multiplayer_name_tags_distance_enabled);
         assert_eq!(legacy.multiplayer_name_tags_distance_m, 100);
         assert!(legacy.multiplayer_show_name_tags);
+        assert!(legacy.map_device_show_other_players);
         assert!(legacy.dirt_particles_enabled);
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);
