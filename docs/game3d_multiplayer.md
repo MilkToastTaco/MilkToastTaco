@@ -54,8 +54,9 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
 ## Current limits
 
 - The host simulates connected players' walking, sprinting, and jumping and
-  sends their authoritative positions to every client. Clients blend buffered
-  snapshots to smooth movement for both their own character and other players.
+  sends authoritative movement snapshots to every client. Joined players
+  predict their own movement immediately and reconcile it against acknowledged
+  host inputs; other players are smoothed by blending buffered snapshots.
 - The host's day/night clock and fog settings are shared with clients. The
   lighting and weather controls are read-only for joined players.
 - Floating player name tags follow the host's visibility and distance settings,

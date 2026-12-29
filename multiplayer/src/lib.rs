@@ -12,7 +12,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 pub const DISCOVERY_PORT: u16 = 37_191;
 pub const MIN_PLAYERS: u8 = 2;
 pub const MAX_PLAYERS: u8 = 4;
@@ -50,6 +50,8 @@ pub struct HostSettings {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlayerInput {
+    /// Monotonically increasing client input number, acknowledged by snapshots.
+    pub sequence: u64,
     /// Camera-relative movement direction after normalization, in X/Z order.
     pub direction: [f32; 2],
     pub yaw: f32,
@@ -63,6 +65,10 @@ pub struct PlayerSnapshot {
     pub name: String,
     pub position: [f32; 3],
     pub yaw: f32,
+    /// Vertical movement speed needed to resume client-side prediction.
+    pub vertical_velocity: f32,
+    /// Latest input sequence applied by the authoritative host for this player.
+    pub last_processed_input_sequence: u64,
 }
 
 /// A namespaced typed-as-JSON gameplay message carried over the LAN session.
@@ -538,6 +544,7 @@ fn valid_snapshot(snapshot: &PlayerSnapshot) -> bool {
         && validate_player_name(&snapshot.name).is_ok()
         && snapshot.position.into_iter().all(f32::is_finite)
         && snapshot.yaw.is_finite()
+        && snapshot.vertical_velocity.is_finite()
 }
 
 fn validate_gameplay_message(message: &GameplayMessage) -> Result<(), String> {
@@ -1017,6 +1024,7 @@ mod tests {
     #[test]
     fn client_input_is_bounded_and_non_finite_values_are_neutralized() {
         let bounded = sanitize_input(PlayerInput {
+            sequence: 1,
             direction: [3.0, 4.0],
             yaw: 2.0,
             sprint: true,
@@ -1026,6 +1034,7 @@ mod tests {
         assert!((bounded.direction[1] - 0.8).abs() < 0.0001);
 
         let safe = sanitize_input(PlayerInput {
+            sequence: 2,
             direction: [f32::NAN, 1.0],
             yaw: f32::INFINITY,
             sprint: false,
@@ -1055,6 +1064,7 @@ mod tests {
     #[test]
     fn wire_messages_round_trip_with_line_delimiter() {
         let input = ClientMessage::Input(PlayerInput {
+            sequence: 1,
             direction: [0.25, -0.5],
             yaw: 1.25,
             sprint: true,
@@ -1114,6 +1124,7 @@ mod tests {
         assert!(connected, "host did not report the joined player");
 
         client.send_input(PlayerInput {
+            sequence: 1,
             direction: [0.5, -0.5],
             yaw: 0.5,
             sprint: true,
@@ -1127,7 +1138,10 @@ mod tests {
                 Some(HostEvent::Input {
                     player_id: 2,
                     input
-                }) if input.direction == [0.5, -0.5] && input.sprint && input.jump
+                }) if input.sequence == 1
+                    && input.direction == [0.5, -0.5]
+                    && input.sprint
+                    && input.jump
             ) {
                 input_received = true;
                 break;
@@ -1141,6 +1155,8 @@ mod tests {
             name: "Guest".to_string(),
             position: [1.0, 2.0, 3.0],
             yaw: 0.5,
+            vertical_velocity: 0.0,
+            last_processed_input_sequence: 1,
         }]);
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut snapshot_received = false;
@@ -1148,7 +1164,10 @@ mod tests {
             if matches!(
                 client.try_recv_event(),
                 Some(ClientEvent::Snapshot(players))
-                    if players.len() == 1 && players[0].position == [1.0, 2.0, 3.0]
+                    if players.len() == 1
+                        && players[0].position == [1.0, 2.0, 3.0]
+                        && players[0].vertical_velocity == 0.0
+                        && players[0].last_processed_input_sequence == 1
             ) {
                 snapshot_received = true;
                 break;

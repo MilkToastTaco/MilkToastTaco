@@ -143,8 +143,11 @@ dot-separated names and include the owning system and purpose, for example
 `vehicle.spawn.request` and `vehicle.spawned`. A complete encoded message is
 limited to 16 KiB. Messages are delivered over the connected TCP session; they
 are not an application-level acknowledgement that the receiver accepted or
-applied the payload. This transport change uses protocol version 2, so hosts
-and clients need mutually compatible builds.
+applied the payload. Movement inputs carry increasing sequence numbers, and
+authoritative snapshots acknowledge the latest input applied and include the
+vertical movement speed needed for client prediction replay. This transport
+change uses protocol version 3, so hosts and clients need mutually compatible
+builds.
 
 ## Rules for new synchronized systems
 

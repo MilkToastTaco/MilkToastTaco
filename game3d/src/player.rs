@@ -39,7 +39,7 @@ use crate::gamepad_input;
 use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
-use crate::multiplayer::MultiplayerSession;
+use crate::multiplayer::{predict_avatar_step, MultiplayerSession};
 use crate::player_stats::PlayerStats;
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
@@ -841,6 +841,13 @@ struct PlayerMovementUi<'w> {
     multiplayer: Option<Res<'w, MultiplayerSession>>,
 }
 
+#[derive(SystemParam)]
+struct PredictionTerrain<'w> {
+    heights: Res<'w, TerrainHeights>,
+    world_settings: Option<Res<'w, WorldTerrainSettings>>,
+    world_chunks: Option<Res<'w, WorldChunkNeighborhood>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn move_player(
     time: Res<Time>,
@@ -1011,12 +1018,15 @@ fn move_player(
 }
 
 fn send_multiplayer_input(
+    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     input: PlayerInputState,
     look: Res<LookAngles>,
-    session: Option<Res<MultiplayerSession>>,
+    terrain: PredictionTerrain,
+    mut players: Query<(&mut Transform, &mut PlayerVelocity), With<Player>>,
+    session: Option<ResMut<MultiplayerSession>>,
 ) {
-    let Some(session) = session else {
+    let Some(mut session) = session else {
         return;
     };
     if !session.is_client() {
@@ -1036,12 +1046,44 @@ fn send_multiplayer_input(
         );
     let sprint =
         !blocked && (keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight));
-    session.send_input(mtt_multiplayer::PlayerInput {
-        direction: [direction.x, direction.y],
-        yaw: look.yaw,
-        sprint,
-        jump,
-    });
+    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let sent_input = session.send_input(
+        mtt_multiplayer::PlayerInput {
+            sequence: 0,
+            direction: [direction.x, direction.y],
+            yaw: look.yaw,
+            sprint,
+            jump,
+        },
+        dt,
+    );
+
+    let world_mode = terrain
+        .world_settings
+        .as_ref()
+        .is_some_and(|settings| settings.enabled);
+    let height_source = terrain.heights.as_source();
+    if let Ok((mut transform, mut velocity)) = players.single_mut() {
+        predict_avatar_step(
+            &mut transform.translation,
+            &mut velocity.0.y,
+            sent_input,
+            dt,
+            |x, z| {
+                if world_mode {
+                    terrain
+                        .world_chunks
+                        .as_ref()
+                        .and_then(|chunks| chunks.sample_render_height(x, z))
+                        .unwrap_or_else(|| height_source.height(x, z))
+                } else {
+                    height_source.height(x, z)
+                }
+            },
+        );
+        transform.rotation = Quat::from_rotation_y(sent_input.yaw);
+        session.record_predicted_state(sent_input.sequence, transform.translation, velocity.0.y);
+    }
 }
 
 // Per-frame camera: first-person eyes ride the head exactly (no smoothing

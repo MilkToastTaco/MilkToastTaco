@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::configuration::{GameConfiguration, NAME_TAG_DISTANCE_MAX_M, NAME_TAG_DISTANCE_MIN_M};
 use crate::maps::TerrainHeights;
 use crate::notifications::{NotificationCenter, NotificationLevel};
-use crate::player::{FollowCamera, Player, STAND_OFFSET};
+use crate::player::{FollowCamera, Player, PlayerVelocity, STAND_OFFSET};
 use crate::terrain::HeightSource;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
@@ -32,6 +32,9 @@ const GRAVITY: f32 = 22.0;
 const JUMP_SPEED: f32 = 8.5;
 const CLIENT_INTERPOLATION_DELAY: Duration = Duration::from_millis(100);
 const MAX_CLIENT_SNAPSHOTS: usize = 8;
+const MAX_PREDICTED_INPUTS: usize = 128;
+const PREDICTION_CORRECTION_THRESHOLD: f32 = 0.2;
+const GENTLE_CORRECTION_FACTOR: f32 = 0.35;
 const NAME_TAG_SETTINGS_TOPIC: &str = "multiplayer.name_tags.settings";
 const NAME_TAG_SETTINGS_SYNC_INTERVAL_SECONDS: f32 = 0.1;
 
@@ -83,6 +86,10 @@ pub struct MultiplayerSession {
     client_disconnected: bool,
     stop_host_requested: bool,
     client_snapshots: VecDeque<TimedPlayerSnapshot>,
+    next_input_sequence: u64,
+    last_acknowledged_input_sequence: u64,
+    predicted_inputs: VecDeque<PredictedInput>,
+    oldest_dropped_input_sequence: Option<u64>,
     last_notified_host_error: Option<String>,
 }
 
@@ -91,6 +98,13 @@ pub struct MultiplayerSession {
 struct TimedPlayerSnapshot {
     received_at: Instant,
     players: Vec<PlayerSnapshot>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PredictedInput {
+    input: PlayerInput,
+    dt: f32,
+    state_after: Option<(Vec3, f32)>,
 }
 
 impl MultiplayerSession {
@@ -112,6 +126,10 @@ impl MultiplayerSession {
             client_disconnected: false,
             stop_host_requested: false,
             client_snapshots: VecDeque::new(),
+            next_input_sequence: 0,
+            last_acknowledged_input_sequence: 0,
+            predicted_inputs: VecDeque::new(),
+            oldest_dropped_input_sequence: None,
             last_notified_host_error: None,
         }
     }
@@ -153,6 +171,10 @@ impl MultiplayerSession {
             client_disconnected: false,
             stop_host_requested: false,
             client_snapshots: VecDeque::new(),
+            next_input_sequence: 0,
+            last_acknowledged_input_sequence: 0,
+            predicted_inputs: VecDeque::new(),
+            oldest_dropped_input_sequence: None,
             last_notified_host_error: None,
         }
     }
@@ -205,11 +227,40 @@ impl MultiplayerSession {
             .map(|(player_id, entity)| (*player_id, *entity))
     }
 
-    pub(crate) fn send_input(&self, input: PlayerInput) {
+    pub(crate) fn send_input(&mut self, mut input: PlayerInput, dt: f32) -> PlayerInput {
+        self.next_input_sequence = self.next_input_sequence.wrapping_add(1).max(1);
+        input.sequence = self.next_input_sequence;
+        if self.predicted_inputs.len() == MAX_PREDICTED_INPUTS {
+            if let Some(dropped) = self.predicted_inputs.pop_front() {
+                self.oldest_dropped_input_sequence
+                    .get_or_insert(dropped.input.sequence);
+            }
+        }
+        self.predicted_inputs.push_back(PredictedInput {
+            input,
+            dt,
+            state_after: None,
+        });
         if let Some(client) = &self.client {
             if let Ok(client) = client.lock() {
                 client.send_input(input);
             }
+        }
+        input
+    }
+
+    pub(crate) fn record_predicted_state(
+        &mut self,
+        sequence: u64,
+        position: Vec3,
+        vertical_velocity: f32,
+    ) {
+        if let Some(predicted) = self
+            .predicted_inputs
+            .iter_mut()
+            .find(|predicted| predicted.input.sequence == sequence)
+        {
+            predicted.state_after = Some((position, vertical_velocity));
         }
     }
 
@@ -561,7 +612,7 @@ fn update_host(
     mut records: ResMut<MultiplayerSaveRecords>,
     configuration: Res<GameConfiguration>,
     mut notifications: Option<ResMut<NotificationCenter>>,
-    players: Query<&Transform, (With<Player>, Without<NetworkAvatar>)>,
+    players: Query<(&Transform, &PlayerVelocity), (With<Player>, Without<NetworkAvatar>)>,
     mut avatars: Query<
         (Entity, &mut Transform, &mut NetworkAvatar),
         (With<NetworkAvatar>, Without<Player>),
@@ -618,7 +669,7 @@ fn update_host(
                     .filter(|record| valid_saved_player(record))
                     .map(|record| record.position)
                     .or_else(|| {
-                        players.single().ok().map(|host_transform| {
+                        players.single().ok().map(|(host_transform, _)| {
                             let pos = host_transform.translation + Vec3::X * (player_id as f32);
                             sampled_position(pos.x, pos.z, &terrain).to_array()
                         })
@@ -644,6 +695,9 @@ fn update_host(
             HostEvent::Input { player_id, input } => {
                 if let Some(avatar_entity) = session.avatars.get(&player_id).copied() {
                     if let Ok((_, _, mut avatar)) = avatars.get_mut(avatar_entity) {
+                        if input.sequence <= avatar.input.sequence {
+                            continue;
+                        }
                         avatar.jump_pending |= input.jump;
                         avatar.input = PlayerInput {
                             jump: false,
@@ -711,15 +765,17 @@ fn update_host(
         save_player_record(&mut records, &avatar.name, &transform, avatar.input.yaw);
     }
 
-    let local_transform = players.single().ok();
+    let local_player = players.single().ok();
     let mut snapshot = Vec::new();
-    if let Some(transform) = local_transform {
+    if let Some((transform, velocity)) = local_player {
         let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
         let local = PlayerSnapshot {
             player_id: 1,
             name: session.player_name.clone(),
             position: transform.translation.to_array(),
             yaw,
+            vertical_velocity: velocity.0.y,
+            last_processed_input_sequence: 0,
         };
         if valid_snapshot(&local) {
             snapshot.push(local.clone());
@@ -738,6 +794,8 @@ fn update_host(
             name: avatar.name.clone(),
             position: transform.translation.to_array(),
             yaw: avatar.input.yaw,
+            vertical_velocity: avatar.vertical_velocity,
+            last_processed_input_sequence: avatar.input.sequence,
         };
         if valid_snapshot(&player) {
             snapshot.push(player);
@@ -799,12 +857,16 @@ fn update_client(
     mut session: ResMut<MultiplayerSession>,
     mut commands: Commands,
     mut assets: AvatarAssets,
-    mut local_players: Query<&mut Transform, (With<Player>, Without<NetworkAvatar>)>,
+    mut local_players: Query<
+        (&mut Transform, &mut PlayerVelocity),
+        (With<Player>, Without<NetworkAvatar>),
+    >,
     mut avatars: Query<
         (Entity, &mut Transform, &NetworkAvatar),
         (With<NetworkAvatar>, Without<Player>),
     >,
     mut messages: MessageWriter<MultiplayerMessage>,
+    terrain: TerrainSampling,
 ) {
     if session.mode != SessionMode::Joined || session.client_disconnected {
         return;
@@ -820,6 +882,7 @@ fn update_client(
         return;
     };
     let mut latest_snapshot = None;
+    let mut latest_local_snapshot = None;
     for event in client_events {
         match event {
             ClientEvent::Snapshot(players) => {
@@ -827,6 +890,10 @@ fn update_client(
                     .into_iter()
                     .filter(valid_snapshot)
                     .collect::<Vec<_>>();
+                latest_local_snapshot = players
+                    .iter()
+                    .find(|player| player.player_id == session.local_player_id())
+                    .cloned();
                 session.client_snapshots.push_back(TimedPlayerSnapshot {
                     received_at: Instant::now(),
                     players: players.clone(),
@@ -848,6 +915,18 @@ fn update_client(
                 session.error = Some(reason);
                 session.client_disconnected = true;
             }
+        }
+    }
+
+    if let Some(authoritative) = latest_local_snapshot {
+        if let Ok((mut transform, mut velocity)) = local_players.single_mut() {
+            reconcile_local_player(
+                &mut session,
+                &authoritative,
+                &mut transform,
+                &mut velocity,
+                |x, z| sampled_height(x, z, &terrain),
+            );
         }
     }
 
@@ -882,10 +961,6 @@ fn update_client(
     let mut seen = BTreeMap::new();
     for player in rendered_players {
         if player.player_id == session.local_player_id() {
-            if let Ok(mut transform) = local_players.single_mut() {
-                transform.translation = Vec3::from_array(player.position);
-                transform.rotation = Quat::from_rotation_y(player.yaw);
-            }
             continue;
         }
         seen.insert(player.player_id, player);
@@ -921,6 +996,73 @@ fn update_client(
             session.avatars.insert(player_id, entity);
         }
     }
+}
+
+fn reconcile_local_player(
+    session: &mut MultiplayerSession,
+    authoritative: &PlayerSnapshot,
+    transform: &mut Transform,
+    velocity: &mut PlayerVelocity,
+    mut terrain_height: impl FnMut(f32, f32) -> f32,
+) {
+    let acknowledged = authoritative.last_processed_input_sequence;
+    if acknowledged > session.next_input_sequence
+        || acknowledged < session.last_acknowledged_input_sequence
+    {
+        return;
+    }
+
+    let acknowledged_prediction = session
+        .predicted_inputs
+        .iter()
+        .find(|predicted| predicted.input.sequence == acknowledged)
+        .and_then(|predicted| predicted.state_after);
+    let missing_unacknowledged_input = session
+        .oldest_dropped_input_sequence
+        .is_some_and(|sequence| acknowledged < sequence);
+    let close_enough = acknowledged_prediction.is_some_and(|(position, vertical_velocity)| {
+        position.distance(Vec3::from_array(authoritative.position))
+            <= PREDICTION_CORRECTION_THRESHOLD
+            && (vertical_velocity - authoritative.vertical_velocity).abs() <= 1.0
+    });
+
+    if missing_unacknowledged_input {
+        session.predicted_inputs.clear();
+    } else {
+        session
+            .predicted_inputs
+            .retain(|predicted| predicted.input.sequence > acknowledged);
+    }
+    session.oldest_dropped_input_sequence = None;
+    session.last_acknowledged_input_sequence = acknowledged;
+
+    let mut position = Vec3::from_array(authoritative.position);
+    let mut vertical_velocity = authoritative.vertical_velocity;
+    for predicted in &mut session.predicted_inputs {
+        predict_avatar_step(
+            &mut position,
+            &mut vertical_velocity,
+            predicted.input,
+            predicted.dt,
+            &mut terrain_height,
+        );
+        predicted.state_after = Some((position, vertical_velocity));
+    }
+
+    let replayed_yaw = session
+        .predicted_inputs
+        .back()
+        .map_or(authoritative.yaw, |predicted| predicted.input.yaw);
+    let reconciled_position = if close_enough && !missing_unacknowledged_input {
+        transform
+            .translation
+            .lerp(position, GENTLE_CORRECTION_FACTOR)
+    } else {
+        position
+    };
+    transform.translation = reconciled_position;
+    transform.rotation = Quat::from_rotation_y(replayed_yaw);
+    velocity.0.y = vertical_velocity;
 }
 
 /// Blend player transforms between the two snapshots surrounding render time.
@@ -1000,28 +1142,44 @@ fn move_authoritative_avatar(
     dt: f32,
     terrain: &TerrainSampling,
 ) {
-    let direction = Vec2::from_array(avatar.input.direction).clamp_length_max(1.0);
-    let speed = WALK_SPEED
-        * if avatar.input.sprint {
-            SPRINT_MULTIPLIER
-        } else {
-            1.0
-        };
-    let mut next = transform.translation;
+    let mut input = avatar.input;
+    input.jump = avatar.jump_pending;
+    predict_avatar_step(
+        &mut transform.translation,
+        &mut avatar.vertical_velocity,
+        input,
+        dt,
+        |x, z| sampled_height(x, z, terrain),
+    );
+    avatar.jump_pending = false;
+    transform.rotation = Quat::from_rotation_y(avatar.input.yaw);
+}
+
+/// Apply the host's kinematic movement step to both remote avatars and the
+/// joined client's locally predicted avatar.
+pub(crate) fn predict_avatar_step(
+    position: &mut Vec3,
+    vertical_velocity: &mut f32,
+    input: PlayerInput,
+    dt: f32,
+    mut terrain_height: impl FnMut(f32, f32) -> f32,
+) {
+    let dt = dt.clamp(0.0, 0.1);
+    let direction = Vec2::from_array(input.direction).clamp_length_max(1.0);
+    let speed = WALK_SPEED * if input.sprint { SPRINT_MULTIPLIER } else { 1.0 };
+    let mut next = *position;
     next.x += direction.x * speed * dt;
     next.z += direction.y * speed * dt;
-    let ground = sampled_height(next.x, next.z, terrain) + STAND_OFFSET;
-    if avatar.jump_pending && transform.translation.y <= ground + 0.05 {
-        avatar.vertical_velocity = JUMP_SPEED;
+    let ground = terrain_height(next.x, next.z) + STAND_OFFSET;
+    if input.jump && position.y <= ground + 0.05 {
+        *vertical_velocity = JUMP_SPEED;
     }
-    avatar.jump_pending = false;
-    avatar.vertical_velocity -= GRAVITY * dt;
-    next.y = (transform.translation.y + avatar.vertical_velocity * dt).max(ground);
+    *vertical_velocity -= GRAVITY * dt;
+    next.y = (position.y + *vertical_velocity * dt).max(ground);
     if next.y <= ground {
-        avatar.vertical_velocity = 0.0;
+        *vertical_velocity = 0.0;
     }
-    transform.translation = next;
-    transform.rotation = Quat::from_rotation_y(avatar.input.yaw);
+    *position = next;
 }
 
 fn spawn_avatar(
@@ -1287,6 +1445,122 @@ fn should_show_name_tag(
 mod tests {
     use super::*;
 
+    fn two_forward_predictions() -> (VecDeque<PredictedInput>, Vec3) {
+        let inputs = [
+            PlayerInput {
+                sequence: 1,
+                direction: [1.0, 0.0],
+                yaw: 0.0,
+                sprint: false,
+                jump: false,
+            },
+            PlayerInput {
+                sequence: 2,
+                direction: [1.0, 0.0],
+                yaw: 0.0,
+                sprint: false,
+                jump: false,
+            },
+        ];
+        let mut position = Vec3::Y * STAND_OFFSET;
+        let mut vertical_velocity = 0.0;
+        let mut predictions = VecDeque::new();
+        for input in inputs {
+            predict_avatar_step(&mut position, &mut vertical_velocity, input, 0.1, |_, _| {
+                0.0
+            });
+            predictions.push_back(PredictedInput {
+                input,
+                dt: 0.1,
+                state_after: Some((position, vertical_velocity)),
+            });
+        }
+        (predictions, position)
+    }
+
+    #[test]
+    fn predicted_avatar_step_applies_sprint_and_jump() {
+        let mut position = Vec3::Y * STAND_OFFSET;
+        let mut vertical_velocity = 0.0;
+        predict_avatar_step(
+            &mut position,
+            &mut vertical_velocity,
+            PlayerInput {
+                sequence: 1,
+                direction: [1.0, 0.0],
+                yaw: 0.0,
+                sprint: true,
+                jump: true,
+            },
+            0.1,
+            |_, _| 0.0,
+        );
+
+        assert!((position.x - 1.08).abs() < 0.0001);
+        assert!((position.y - (STAND_OFFSET + 0.63)).abs() < 0.0001);
+        assert!((vertical_velocity - 6.3).abs() < 0.0001);
+    }
+
+    #[test]
+    fn local_reconciliation_gently_corrects_close_states_and_replays_new_inputs() {
+        let (predicted_inputs, predicted_position) = two_forward_predictions();
+        let mut session = MultiplayerSession::offline("Client".to_string());
+        session.next_input_sequence = 2;
+        session.predicted_inputs = predicted_inputs;
+        let mut transform = Transform::from_translation(predicted_position);
+        let mut velocity = PlayerVelocity::default();
+        let authoritative = PlayerSnapshot {
+            player_id: 2,
+            name: "Client".to_string(),
+            position: [0.55, STAND_OFFSET, 0.0],
+            yaw: 0.0,
+            vertical_velocity: 0.0,
+            last_processed_input_sequence: 1,
+        };
+
+        reconcile_local_player(
+            &mut session,
+            &authoritative,
+            &mut transform,
+            &mut velocity,
+            |_, _| 0.0,
+        );
+
+        assert!(transform.translation.x > 1.15 && transform.translation.x < 1.2);
+        assert_eq!(session.predicted_inputs.len(), 1);
+        assert_eq!(session.predicted_inputs[0].input.sequence, 2);
+    }
+
+    #[test]
+    fn local_reconciliation_rewinds_large_divergence_before_replay() {
+        let (predicted_inputs, predicted_position) = two_forward_predictions();
+        let mut session = MultiplayerSession::offline("Client".to_string());
+        session.next_input_sequence = 2;
+        session.predicted_inputs = predicted_inputs;
+        let mut transform = Transform::from_translation(predicted_position);
+        let mut velocity = PlayerVelocity::default();
+        let authoritative = PlayerSnapshot {
+            player_id: 2,
+            name: "Client".to_string(),
+            position: [10.0, STAND_OFFSET, 0.0],
+            yaw: 0.0,
+            vertical_velocity: 0.0,
+            last_processed_input_sequence: 1,
+        };
+
+        reconcile_local_player(
+            &mut session,
+            &authoritative,
+            &mut transform,
+            &mut velocity,
+            |_, _| 0.0,
+        );
+
+        assert!((transform.translation.x - 10.6).abs() < 0.0001);
+        assert_eq!(session.predicted_inputs.len(), 1);
+        assert_eq!(session.predicted_inputs[0].input.sequence, 2);
+    }
+
     #[test]
     fn host_notifications_follow_the_saved_setting() {
         let mut configuration = GameConfiguration::default();
@@ -1411,6 +1685,8 @@ mod tests {
                     name: "Host".to_string(),
                     position: [0.0, 2.0, 0.0],
                     yaw: std::f32::consts::PI - 0.1,
+                    vertical_velocity: 0.0,
+                    last_processed_input_sequence: 0,
                 }],
             },
             TimedPlayerSnapshot {
@@ -1420,6 +1696,8 @@ mod tests {
                     name: "Host".to_string(),
                     position: [10.0, 4.0, 2.0],
                     yaw: -std::f32::consts::PI + 0.1,
+                    vertical_velocity: 0.0,
+                    last_processed_input_sequence: 0,
                 }],
             },
         ]);
@@ -1441,6 +1719,8 @@ mod tests {
                 name: "Host".to_string(),
                 position: [3.0, 2.0, 1.0],
                 yaw: 0.5,
+                vertical_velocity: 0.0,
+                last_processed_input_sequence: 0,
             }],
         }]);
 
