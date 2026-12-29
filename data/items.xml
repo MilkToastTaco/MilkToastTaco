@@ -410,6 +410,7 @@
             <control>Up/Down tilt; Left/Right rotate; wheel fast-adjusts (Shift+wheel tilts)</control>
         </radial_controls>
         <placement_model>3D/misc/mtt_total_station_improved2_with_seperate_head_parts.glb</placement_model>
+        <holdable>false</holdable>
         <hold_mass_kg>5.5</hold_mass_kg>
         <placement_autolevel>false</placement_autolevel>
         <placement_adjustable_node>total_station_sensor_and_optical_housing</placement_adjustable_node>
@@ -437,6 +438,7 @@
             <control>Nearby: X menu to adjust height/rotation or pick up</control>
         </radial_controls>
         <placement_model>3D/misc/mtt_survey_prism_pole1.glb</placement_model>
+        <holdable>false</holdable>
         <hold_mass_kg>2.5</hold_mass_kg>
         <placement_autolevel>false</placement_autolevel>
         <placement_height_default_meters>2.0</placement_height_default_meters>
@@ -466,6 +468,7 @@
             <control>WASD to walk and mouse to look while placing</control>
         </radial_controls>
         <placement_model>3D/misc/mtt_surveyer_peg_1.glb</placement_model>
+        <holdable>false</holdable>
         <hold_mass_kg>0.25</hold_mass_kg>
         <placement_allow_movement>true</placement_allow_movement>
         <placement_repeat>true</placement_repeat>

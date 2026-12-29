@@ -13,6 +13,8 @@ model opt in by default. Other world entities can participate by adding
 - Scroll the mouse wheel to adjust its distance, from 0.5 m to 3 m.
 - Hold **Ctrl** and move the mouse to rotate the held object instead of looking
   around.
+- Held objects are swept against their model colliders while moving, so the
+  hold spring stops them before terrain and other solid objects.
 - Release **Right Mouse Button** to drop it. It falls and collides with the
   world, then returns to a static body after it settles.
 - A collision whose measured contact force exceeds the item's configured
@@ -26,6 +28,9 @@ placing items, or using the wire tool.
 Filled Storage Containers and electrical items with connected cables cannot
 be held; empty the container or disconnect its cables first. This preserves
 the existing storage and electrical connection rules.
+Items can opt out with `<holdable>false</holdable>`; the Total Station, prism
+pole and surveyor pegs remain available through their existing placement and
+nearby tool menus rather than right-click holding.
 
 ## Item authoring
 

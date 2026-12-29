@@ -26,6 +26,7 @@ const HOLD_DISTANCE_STEP_METERS: f32 = 0.25;
 const HOLD_SPRING_STIFFNESS: f32 = 180.0;
 const HOLD_SPRING_DAMPING: f32 = 28.0;
 const MAX_HOLD_FORCE_NEWTONS: f32 = 1_200.0;
+const HOLD_COLLISION_CLEARANCE_METERS: f32 = 0.02;
 const DEFAULT_ANGULAR_DAMPING: f32 = 0.2;
 const HELD_ANGULAR_DAMPING: f32 = 2.5;
 const HELD_ROTATION_RADIANS_PER_PIXEL: f32 = 0.005;
@@ -301,6 +302,14 @@ fn update_world_interaction(
                 }
             }
             let target = hold_target(player_transform.translation, camera, held.distance_m);
+            let target = clamp_held_target(
+                target,
+                transform.translation,
+                colliders,
+                &blockers.collider_shapes,
+                &spatial,
+                entity,
+            );
             let current_velocity = velocity.map_or(Vec3::ZERO, |velocity| velocity.0);
             let spring_force = ((target - transform.translation) * HOLD_SPRING_STIFFNESS
                 - current_velocity * HOLD_SPRING_DAMPING)
@@ -450,6 +459,7 @@ struct InteractionBlockers<'w, 's> {
     walkie_talkie: Res<'w, WalkieTalkieState>,
     surveying: Res<'w, SurveyingController>,
     collider_bodies: Query<'w, 's, &'static ColliderOf>,
+    collider_shapes: Query<'w, 's, (&'static Collider, &'static GlobalTransform)>,
 }
 
 impl InteractionBlockers<'_, '_> {
@@ -491,6 +501,51 @@ fn hold_target(player_position: Vec3, camera: &Transform, distance_m: f32) -> Ve
     let distance_along_ray =
         (-projected_offset + (distance_m.powi(2) - perpendicular_sq).max(0.0).sqrt()).max(0.0);
     camera.translation + forward * distance_along_ray
+}
+
+fn clamp_held_target(
+    target: Vec3,
+    current_position: Vec3,
+    colliders: Option<&RigidBodyColliders>,
+    collider_shapes: &Query<(&Collider, &GlobalTransform)>,
+    spatial: &SpatialQuery,
+    body: Entity,
+) -> Vec3 {
+    let displacement = target - current_position;
+    let distance = displacement.length();
+    let Ok(direction) = Dir3::new(displacement) else {
+        return current_position;
+    };
+    let mut excluded_entities = vec![body];
+    if let Some(colliders) = colliders {
+        excluded_entities.extend(colliders.iter());
+    }
+    let filter = SpatialQueryFilter::from_excluded_entities(excluded_entities);
+    let mut safe_distance = distance;
+
+    if let Some(colliders) = colliders {
+        for collider_entity in colliders.iter() {
+            let Ok((collider, transform)) = collider_shapes.get(collider_entity) else {
+                continue;
+            };
+            let mut config = ShapeCastConfig::from_max_distance(safe_distance);
+            config.target_distance = HOLD_COLLISION_CLEARANCE_METERS;
+            config.ignore_origin_penetration = true;
+            if let Some(hit) = spatial.cast_shape(
+                collider,
+                transform.translation(),
+                transform.rotation(),
+                direction,
+                &config,
+                &filter,
+            ) {
+                safe_distance =
+                    safe_distance.min((hit.distance - HOLD_COLLISION_CLEARANCE_METERS).max(0.0));
+            }
+        }
+    }
+
+    current_position + *direction * safe_distance
 }
 
 fn rotate_held_object(transform: &mut Transform, camera: &Transform, mouse_delta: Vec2) {
@@ -543,6 +598,8 @@ fn collision_force_newtons(impulse_ns: f32, physics_delta: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::SystemState;
+    use bevy::time::TimeUpdateStrategy;
 
     #[test]
     fn holdable_rejects_invalid_physics_configuration() {
@@ -560,6 +617,10 @@ mod tests {
                     <placement_model>3D/misc/drone.glb</placement_model>
                     <hold_mass_kg>2.5</hold_mass_kg>
                 </item>
+                <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
+                    <weight>4</weight><placement_model>3D/misc/total_station.glb</placement_model>
+                    <holdable>false</holdable>
+                </item>
             </items>"#,
         );
         let mut app = App::new();
@@ -574,6 +635,18 @@ mod tests {
                 Transform::default(),
                 PlacedToolProp {
                     item_id: 9013,
+                    owner,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+            ))
+            .id();
+        let fixed = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                PlacedToolProp {
+                    item_id: 9003,
                     owner,
                     rotation_degrees: 0.0,
                     head_angle_degrees: 0.0,
@@ -601,7 +674,59 @@ mod tests {
         assert!(app.world().get::<HoldableObject>(entity).is_some());
         assert_eq!(app.world().get::<Mass>(entity).unwrap().0, 2.5);
         assert!(app.world().get::<Collider>(entity).is_none());
+        assert!(app.world().get::<HoldableObject>(fixed).is_none());
+        assert!(app.world().get::<RigidBody>(fixed).is_none());
         assert!(app.world().get::<Collider>(custom).is_some());
+    }
+
+    #[test]
+    fn held_collision_sweep_stops_before_solid_geometry() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Dynamic,
+                Collider::cuboid(0.5, 0.5, 0.5),
+                Transform::default(),
+            ))
+            .id();
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(1.0, 1.0, 1.0),
+            Transform::from_xyz(2.0, 0.0, 0.0),
+        ));
+        app.finish();
+        app.cleanup();
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let mut state: SystemState<(SpatialQuery, Query<(&Collider, &GlobalTransform)>)> =
+            SystemState::new(app.world_mut());
+        let (spatial, collider_shapes) = state.get(app.world()).unwrap();
+        let target = clamp_held_target(
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::ZERO,
+            app.world().get::<RigidBodyColliders>(body),
+            &collider_shapes,
+            &spatial,
+            body,
+        );
+
+        assert!(
+            (1.0..1.25).contains(&target.x),
+            "held target did not stop at the blocker: {target:?}"
+        );
     }
 
     #[test]
