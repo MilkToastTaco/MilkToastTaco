@@ -55,6 +55,8 @@ pub struct TerrainPhysicsPlugin;
 impl Plugin for TerrainPhysicsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainColliderTasks>()
+            .init_resource::<EditorState>()
+            .init_resource::<TerrainMeshTasks>()
             .add_systems(Startup, spawn_boundary_walls)
             .add_systems(Update, refresh_world_boundary_walls)
             .add_systems(PostUpdate, sync_terrain_colliders.after(AssetEventSystems))
@@ -344,6 +346,15 @@ mod tests {
     use bevy::ecs::system::SystemState;
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
+
+    #[test]
+    fn terrain_physics_plugin_initializes_editor_mesh_state() {
+        let mut app = App::new();
+        app.add_plugins(TerrainPhysicsPlugin);
+
+        assert!(app.world().contains_resource::<EditorState>());
+        assert!(app.world().contains_resource::<TerrainMeshTasks>());
+    }
 
     fn ray_distance(app: &mut App) -> Option<f32> {
         let mut state: SystemState<SpatialQuery> = SystemState::new(app.world_mut());
