@@ -690,6 +690,7 @@
         </radial_controls>
         <placement_model>3D/misc/mtt_generic_car_battery_with_terminals.glb</placement_model>
         <hold_mass_kg>18</hold_mass_kg>
+        <hold_collider_box size_x="0.22" size_y="0.22" size_z="0.35" offset_y="0.11"/>
         <battery_capacity_ah>100</battery_capacity_ah>
         <tags>
             <tag>tool</tag>

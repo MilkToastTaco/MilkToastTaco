@@ -8,7 +8,7 @@ use bevy_egui::EguiContexts;
 use crate::drone::DroneFlightState;
 use crate::editor::EditorState;
 use crate::electrical::{CarBattery, SolarPanel};
-use crate::inventory::{InventoryMenu, ItemCatalog, RadialMenu};
+use crate::inventory::{HoldColliderBox, InventoryMenu, ItemCatalog, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::player::{FollowCamera, Player};
 use crate::radio::WalkieTalkieState;
@@ -23,10 +23,9 @@ use crate::wires::{WireModeState, WireNetwork};
 const PLAYER_REACH_METERS: f32 = 3.0;
 const MIN_HOLD_DISTANCE_METERS: f32 = 0.5;
 const HOLD_DISTANCE_STEP_METERS: f32 = 0.25;
-const HOLD_SPRING_STIFFNESS: f32 = 70.0;
-const HOLD_SPRING_DAMPING: f32 = 12.0;
-const MAX_HOLD_FORCE_NEWTONS: f32 = 1_200.0;
 const HOLD_COLLISION_CLEARANCE_METERS: f32 = 0.02;
+const MAX_HOLD_RECOVERY_METERS: f32 = 1.0;
+const HOLD_RECOVERY_ITERATIONS: usize = 8;
 const DEFAULT_ANGULAR_DAMPING: f32 = 0.2;
 const HELD_ANGULAR_DAMPING: f32 = 2.5;
 const HELD_ROTATION_RADIANS_PER_PIXEL: f32 = 0.005;
@@ -42,6 +41,7 @@ const SETTLE_TIME_SECONDS: f32 = 0.5;
 pub struct HoldableObject {
     radius_m: f32,
     model_colliders: bool,
+    box_collider: Option<HoldColliderBox>,
     mass_kg: f32,
     break_force_n: f32,
     held: bool,
@@ -63,6 +63,7 @@ impl HoldableObject {
         Ok(Self {
             radius_m,
             model_colliders: false,
+            box_collider: None,
             mass_kg,
             break_force_n,
             held: false,
@@ -74,6 +75,25 @@ impl HoldableObject {
     pub fn from_model(mass_kg: f32, break_force_n: f32) -> Result<Self, String> {
         let mut holdable = Self::new(0.25, mass_kg, break_force_n)?;
         holdable.model_colliders = true;
+        Ok(holdable)
+    }
+
+    /// Uses a box proxy instead of per-mesh collisions for a model-backed item.
+    pub fn with_box_collider(
+        collider: HoldColliderBox,
+        mass_kg: f32,
+        break_force_n: f32,
+    ) -> Result<Self, String> {
+        if !collider.size_m.is_finite()
+            || collider.size_m.min_element() < 0.01
+            || collider.size_m.max_element() > 10.0
+            || !collider.offset_m.is_finite()
+            || collider.offset_m.abs().max_element() > 5.0
+        {
+            return Err("holdable box collider dimensions or offset are out of range".to_string());
+        }
+        let mut holdable = Self::new(0.25, mass_kg, break_force_n)?;
+        holdable.box_collider = Some(collider);
         Ok(holdable)
     }
 }
@@ -115,7 +135,15 @@ fn register_placed_holdables(
         if !item.holdable {
             continue;
         }
-        match HoldableObject::from_model(item.hold_mass_kg, item.hold_break_force_n) {
+        let holdable = match item.hold_collider_box {
+            Some(collider) => HoldableObject::with_box_collider(
+                collider,
+                item.hold_mass_kg,
+                item.hold_break_force_n,
+            ),
+            None => HoldableObject::from_model(item.hold_mass_kg, item.hold_break_force_n),
+        };
+        match holdable {
             Ok(holdable) => {
                 commands.entity(entity).insert(holdable);
             }
@@ -140,7 +168,17 @@ fn initialize_holdable_physics(
             AngularDamping(DEFAULT_ANGULAR_DAMPING),
             ConstantForce::default(),
         ));
-        if holdable.model_colliders {
+        if let Some(box_collider) = holdable.box_collider {
+            entity_commands.insert(Collider::compound(vec![(
+                box_collider.offset_m,
+                Quat::IDENTITY,
+                Collider::cuboid(
+                    box_collider.size_m.x,
+                    box_collider.size_m.y,
+                    box_collider.size_m.z,
+                ),
+            )]));
+        } else if holdable.model_colliders {
             entity_commands.insert(ColliderConstructorHierarchy::new(
                 ColliderConstructor::ConvexDecompositionFromMesh,
             ));
@@ -205,7 +243,7 @@ fn update_world_interaction(
             mut transform,
             mut holdable,
             force,
-            velocity,
+            _,
             angular_velocity,
             _,
             angular_damping,
@@ -261,6 +299,14 @@ fn update_world_interaction(
                 entity,
                 DEFAULT_ANGULAR_DAMPING,
             );
+            release_held_body(
+                &mut commands,
+                entity,
+                &mut transform,
+                colliders,
+                &blockers.collider_shapes,
+                &spatial,
+            );
             held.entity = None;
             crate::logging::note(
                 "world_interaction",
@@ -278,6 +324,14 @@ fn update_world_interaction(
                 entity,
                 DEFAULT_ANGULAR_DAMPING,
             );
+            release_held_body(
+                &mut commands,
+                entity,
+                &mut transform,
+                colliders,
+                &blockers.collider_shapes,
+                &spatial,
+            );
             held.entity = None;
         } else {
             let (Some((_, player_transform)), Some(camera)) = (player, camera) else {
@@ -292,11 +346,30 @@ fn update_world_interaction(
                     entity,
                     DEFAULT_ANGULAR_DAMPING,
                 );
+                release_held_body(
+                    &mut commands,
+                    entity,
+                    &mut transform,
+                    colliders,
+                    &blockers.collider_shapes,
+                    &spatial,
+                );
                 held.entity = None;
                 return;
             };
             if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+                let previous_transform = *transform;
                 rotate_held_object(&mut transform, camera, mouse_delta);
+                if !held_rotation_is_clear(
+                    &previous_transform,
+                    transform.rotation,
+                    colliders,
+                    &blockers.collider_shapes,
+                    &spatial,
+                    entity,
+                ) {
+                    transform.rotation = previous_transform.rotation;
+                }
                 if let Some(mut angular_velocity) = angular_velocity {
                     angular_velocity.0 = Vec3::ZERO;
                 }
@@ -310,14 +383,9 @@ fn update_world_interaction(
                 &spatial,
                 entity,
             );
-            let current_velocity = velocity.map_or(Vec3::ZERO, |velocity| velocity.0);
-            let spring_force = ((target - transform.translation) * HOLD_SPRING_STIFFNESS
-                - current_velocity * HOLD_SPRING_DAMPING)
-                .clamp_length_max(MAX_HOLD_FORCE_NEWTONS);
+            transform.translation = target;
             if let Some(mut force) = force {
-                force.0 = spring_force;
-            } else {
-                commands.entity(entity).insert(ConstantForce(spring_force));
+                force.0 = Vec3::ZERO;
             }
             set_angular_damping(angular_damping, &mut commands, entity, HELD_ANGULAR_DAMPING);
             holdable.settle_time = 0.0;
@@ -343,14 +411,14 @@ fn update_world_interaction(
                     .map_or(hit.entity, |collider| collider.body);
                 if let Ok((
                     target,
-                    target_transform,
+                    mut target_transform,
                     mut holdable,
                     _,
                     _,
                     _,
                     _,
                     _,
-                    _,
+                    colliders,
                     storage,
                     battery,
                     solar_panel,
@@ -362,21 +430,38 @@ fn update_world_interaction(
                         <= PLAYER_REACH_METERS
                         && holdable_is_available(storage, battery, solar_panel, wires.as_deref())
                     {
-                        let distance = player_transform
-                            .translation
-                            .distance(target_transform.translation)
-                            .clamp(MIN_HOLD_DISTANCE_METERS, PLAYER_REACH_METERS);
-                        holdable.held = true;
-                        holdable.settle_time = 0.0;
-                        held.entity = Some(target);
-                        held.distance_m = distance;
-                        commands.entity(target).insert((
-                            RigidBody::Dynamic,
-                            LinearVelocity::ZERO,
-                            AngularVelocity::ZERO,
-                            AngularDamping(HELD_ANGULAR_DAMPING),
-                            ConstantForce::default(),
-                        ));
+                        let colliders_ready = colliders
+                            .is_some_and(|body_colliders| body_colliders.iter().next().is_some());
+                        if !colliders_ready
+                            || !depenetrate_held_object(
+                                &mut target_transform,
+                                colliders,
+                                &blockers.collider_shapes,
+                                &spatial,
+                                target,
+                            )
+                        {
+                            crate::logging::warning(
+                                "world_interaction",
+                                "Cannot pick up this object until its collision shape is ready and clear",
+                            );
+                        } else {
+                            let distance = player_transform
+                                .translation
+                                .distance(target_transform.translation)
+                                .clamp(MIN_HOLD_DISTANCE_METERS, PLAYER_REACH_METERS);
+                            holdable.held = true;
+                            holdable.settle_time = 0.0;
+                            held.entity = Some(target);
+                            held.distance_m = distance;
+                            commands.entity(target).insert((
+                                RigidBody::Kinematic,
+                                LinearVelocity::ZERO,
+                                AngularVelocity::ZERO,
+                                AngularDamping(HELD_ANGULAR_DAMPING),
+                                ConstantForce::default(),
+                            ));
+                        }
                     }
                 }
             }
@@ -530,7 +615,6 @@ fn clamp_held_target(
             };
             let mut config = ShapeCastConfig::from_max_distance(safe_distance);
             config.target_distance = HOLD_COLLISION_CLEARANCE_METERS;
-            config.ignore_origin_penetration = true;
             if let Some(hit) = spatial.cast_shape(
                 collider,
                 transform.translation(),
@@ -557,6 +641,165 @@ fn rotate_held_object(transform: &mut Transform, camera: &Transform, mouse_delta
     transform.rotation = yaw * pitch * transform.rotation;
 }
 
+fn held_rotation_is_clear(
+    transform: &Transform,
+    candidate_rotation: Quat,
+    colliders: Option<&RigidBodyColliders>,
+    collider_shapes: &Query<(&Collider, &GlobalTransform)>,
+    spatial: &SpatialQuery,
+    body: Entity,
+) -> bool {
+    held_pose_is_clear(
+        transform,
+        transform.translation,
+        candidate_rotation,
+        colliders,
+        collider_shapes,
+        spatial,
+        body,
+    )
+}
+
+fn held_pose_is_clear(
+    transform: &Transform,
+    candidate_translation: Vec3,
+    candidate_rotation: Quat,
+    colliders: Option<&RigidBodyColliders>,
+    collider_shapes: &Query<(&Collider, &GlobalTransform)>,
+    spatial: &SpatialQuery,
+    body: Entity,
+) -> bool {
+    let Some(colliders) = colliders else {
+        return false;
+    };
+    let mut excluded_entities = vec![body];
+    excluded_entities.extend(colliders.iter());
+    let filter = SpatialQueryFilter::from_excluded_entities(excluded_entities);
+
+    let mut checked_any = false;
+    for collider_entity in colliders.iter() {
+        let Ok((collider, global_transform)) = collider_shapes.get(collider_entity) else {
+            continue;
+        };
+        checked_any = true;
+        let local_position = (transform.rotation.inverse()
+            * (global_transform.translation() - transform.translation))
+            / transform.scale;
+        let local_rotation = transform.rotation.inverse() * global_transform.rotation();
+        let candidate_position =
+            candidate_translation + candidate_rotation * (local_position * transform.scale);
+        let candidate_collider_rotation = candidate_rotation * local_rotation;
+        if !spatial
+            .shape_intersections(
+                collider,
+                candidate_position,
+                candidate_collider_rotation,
+                &filter,
+            )
+            .is_empty()
+        {
+            return false;
+        }
+    }
+    checked_any
+}
+
+fn depenetrate_held_object(
+    transform: &mut Transform,
+    colliders: Option<&RigidBodyColliders>,
+    collider_shapes: &Query<(&Collider, &GlobalTransform)>,
+    spatial: &SpatialQuery,
+    body: Entity,
+) -> bool {
+    if held_pose_is_clear(
+        transform,
+        transform.translation,
+        transform.rotation,
+        colliders,
+        collider_shapes,
+        spatial,
+        body,
+    ) {
+        return true;
+    }
+
+    let original_translation = transform.translation;
+    let is_clear_at_height = |height: f32| {
+        held_pose_is_clear(
+            transform,
+            original_translation + Vec3::Y * height,
+            transform.rotation,
+            colliders,
+            collider_shapes,
+            spatial,
+            body,
+        )
+    };
+    if !is_clear_at_height(MAX_HOLD_RECOVERY_METERS) {
+        return false;
+    }
+
+    let mut low = 0.0;
+    let mut high = MAX_HOLD_RECOVERY_METERS;
+    for _ in 0..HOLD_RECOVERY_ITERATIONS {
+        let midpoint = (low + high) * 0.5;
+        if is_clear_at_height(midpoint) {
+            high = midpoint;
+        } else {
+            low = midpoint;
+        }
+    }
+
+    let recovered_translation =
+        original_translation + Vec3::Y * (high + HOLD_COLLISION_CLEARANCE_METERS);
+    if held_pose_is_clear(
+        transform,
+        recovered_translation,
+        transform.rotation,
+        colliders,
+        collider_shapes,
+        spatial,
+        body,
+    ) {
+        transform.translation = recovered_translation;
+        true
+    } else {
+        false
+    }
+}
+
+fn release_held_body(
+    commands: &mut Commands,
+    entity: Entity,
+    transform: &mut Transform,
+    colliders: Option<&RigidBodyColliders>,
+    collider_shapes: &Query<(&Collider, &GlobalTransform)>,
+    spatial: &SpatialQuery,
+) {
+    depenetrate_held_object(transform, colliders, collider_shapes, spatial, entity);
+    commands
+        .entity(entity)
+        .insert(dynamic_release_components(transform));
+}
+
+fn dynamic_release_components(
+    transform: &Transform,
+) -> (
+    RigidBody,
+    Position,
+    Rotation,
+    LinearVelocity,
+    AngularVelocity,
+) {
+    (
+        RigidBody::Dynamic,
+        Position::new(transform.translation),
+        Rotation::from(transform.rotation),
+        LinearVelocity::ZERO,
+        AngularVelocity::ZERO,
+    )
+}
+
 fn set_angular_damping(
     damping: Option<Mut<'_, AngularDamping>>,
     commands: &mut Commands,
@@ -575,11 +818,7 @@ fn scroll_steps(event: &MouseWheel) -> f32 {
         MouseScrollUnit::Line => event.y,
         MouseScrollUnit::Pixel => event.y / 100.0,
     };
-    if steps.is_finite() {
-        steps
-    } else {
-        0.0
-    }
+    if steps.is_finite() { steps } else { 0.0 }
 }
 
 fn adjusted_hold_distance(current: f32, steps: f32) -> f32 {
@@ -610,6 +849,207 @@ mod tests {
     }
 
     #[test]
+    fn held_rotation_cannot_turn_model_colliders_into_the_ground() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(10.0, 1.0, 10.0),
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ));
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Collider::cuboid(2.0, 1.0, 0.5),
+                Transform::from_xyz(0.0, 1.0, 0.0),
+            ))
+            .id();
+        app.finish();
+        app.cleanup();
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let mut state: SystemState<(SpatialQuery, Query<(&Collider, &GlobalTransform)>)> =
+            SystemState::new(app.world_mut());
+        let (spatial, collider_shapes) = state.get(app.world()).unwrap();
+        let transform = app.world().get::<Transform>(body).unwrap();
+        let colliders = app.world().get::<RigidBodyColliders>(body);
+        let candidate_rotation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+
+        assert!(held_rotation_is_clear(
+            transform,
+            transform.rotation,
+            colliders,
+            &collider_shapes,
+            &spatial,
+            body,
+        ));
+        assert!(!held_rotation_is_clear(
+            transform,
+            candidate_rotation,
+            colliders,
+            &collider_shapes,
+            &spatial,
+            body,
+        ));
+    }
+
+    #[test]
+    fn pickup_recovers_a_model_collider_that_starts_inside_the_ground() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(10.0, 1.0, 10.0),
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ));
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.5, 1.0, 0.5),
+                Transform::from_xyz(0.0, 0.25, 0.0),
+            ))
+            .id();
+        app.finish();
+        app.cleanup();
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let mut state: SystemState<(SpatialQuery, Query<(&Collider, &GlobalTransform)>)> =
+            SystemState::new(app.world_mut());
+        let (spatial, collider_shapes) = state.get(app.world()).unwrap();
+        let mut transform = *app.world().get::<Transform>(body).unwrap();
+        let original_transform = transform;
+        let colliders = app.world().get::<RigidBodyColliders>(body);
+
+        assert!(!held_pose_is_clear(
+            &transform,
+            transform.translation,
+            transform.rotation,
+            colliders,
+            &collider_shapes,
+            &spatial,
+            body,
+        ));
+        assert!(depenetrate_held_object(
+            &mut transform,
+            colliders,
+            &collider_shapes,
+            &spatial,
+            body,
+        ));
+        assert!(transform.translation.y > 0.5);
+        assert!(
+            held_pose_is_clear(
+                &original_transform,
+                transform.translation,
+                transform.rotation,
+                colliders,
+                &collider_shapes,
+                &spatial,
+                body,
+            ),
+            "recovered pose still overlaps at y={}",
+            transform.translation.y
+        );
+    }
+
+    #[test]
+    fn released_battery_box_proxy_lands_on_the_ground() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(10.0, 1.0, 10.0),
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ));
+        let body = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Collider::compound(vec![(
+                    Vec3::Y * 0.11,
+                    Quat::IDENTITY,
+                    Collider::cuboid(0.22, 0.22, 0.35),
+                )]),
+                Mass(18.0),
+                Transform::from_xyz(0.0, -0.1, 0.0),
+            ))
+            .id();
+        app.finish();
+        app.cleanup();
+        for _ in 0..4 {
+            app.update();
+        }
+
+        let mut transform = *app.world().get::<Transform>(body).unwrap();
+        {
+            let mut state: SystemState<(SpatialQuery, Query<(&Collider, &GlobalTransform)>)> =
+                SystemState::new(app.world_mut());
+            let (spatial, collider_shapes) = state.get(app.world()).unwrap();
+            let colliders = app.world().get::<RigidBodyColliders>(body);
+            assert!(depenetrate_held_object(
+                &mut transform,
+                colliders,
+                &collider_shapes,
+                &spatial,
+                body,
+            ));
+        }
+        app.world_mut().entity_mut(body).insert((
+            RigidBody::Kinematic,
+            Position::new(transform.translation),
+            Rotation::from(transform.rotation),
+        ));
+        app.update();
+
+        let held_transform = *app.world().get::<Transform>(body).unwrap();
+        app.world_mut()
+            .entity_mut(body)
+            .insert(dynamic_release_components(&held_transform));
+        for _ in 0..120 {
+            app.update();
+        }
+
+        let final_height = app.world().get::<Transform>(body).unwrap().translation.y;
+        assert!(
+            (-0.02..0.08).contains(&final_height),
+            "released body did not settle on the floor: y={final_height}"
+        );
+    }
+
+    #[test]
     fn placed_models_use_static_mesh_based_physics_bodies() {
         let catalog = crate::inventory::parse_item_catalog(
             r#"<items>
@@ -620,6 +1060,10 @@ mod tests {
                 <item><item_name>Surveyor's Total Station</item_name><item_id>9003</item_id>
                     <weight>4</weight><placement_model>3D/misc/total_station.glb</placement_model>
                     <holdable>false</holdable>
+                </item>
+                <item><item_name>Car Battery</item_name><item_id>9015</item_id>
+                    <weight>18</weight><placement_model>3D/misc/car_battery.glb</placement_model>
+                    <hold_collider_box size_x="0.22" size_y="0.22" size_z="0.35" offset_y="0.11"/>
                 </item>
             </items>"#,
         );
@@ -653,6 +1097,18 @@ mod tests {
                 },
             ))
             .id();
+        let battery = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                PlacedToolProp {
+                    item_id: 9015,
+                    owner,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+            ))
+            .id();
         let custom = app
             .world_mut()
             .spawn((
@@ -667,13 +1123,25 @@ mod tests {
             app.world().get::<RigidBody>(entity),
             Some(&RigidBody::Static)
         );
-        assert!(app
-            .world()
-            .get::<ColliderConstructorHierarchy>(entity)
-            .is_some());
+        assert!(
+            app.world()
+                .get::<ColliderConstructorHierarchy>(entity)
+                .is_some()
+        );
         assert!(app.world().get::<HoldableObject>(entity).is_some());
         assert_eq!(app.world().get::<Mass>(entity).unwrap().0, 2.5);
         assert!(app.world().get::<Collider>(entity).is_none());
+        assert_eq!(
+            app.world().get::<RigidBody>(battery),
+            Some(&RigidBody::Static)
+        );
+        assert!(app.world().get::<Collider>(battery).is_some());
+        assert!(
+            app.world()
+                .get::<ColliderConstructorHierarchy>(battery)
+                .is_none()
+        );
+        assert_eq!(app.world().get::<Mass>(battery).unwrap().0, 18.0);
         assert!(app.world().get::<HoldableObject>(fixed).is_none());
         assert!(app.world().get::<RigidBody>(fixed).is_none());
         assert!(app.world().get::<Collider>(custom).is_some());
@@ -778,6 +1246,14 @@ mod tests {
     fn contact_impulse_is_converted_to_force_using_physics_step() {
         assert_eq!(collision_force_newtons(6.0, 0.01), 600.0);
         assert_eq!(collision_force_newtons(6.0, 0.0), 0.0);
+        assert!(
+            collision_force_newtons(12.0, 1.0 / 60.0)
+                < crate::inventory::DEFAULT_HOLD_BREAK_FORCE_NEWTONS
+        );
+        assert!(
+            collision_force_newtons(40.0, 1.0 / 60.0)
+                >= crate::inventory::DEFAULT_HOLD_BREAK_FORCE_NEWTONS
+        );
     }
 
     #[test]

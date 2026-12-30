@@ -7,26 +7,26 @@ use std::path::{Component, Path, PathBuf};
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
 use crate::fire_tools::{
-    ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
+    EQUIP_EXTINGUISHER_ACTION, ExtinguisherEquipment, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
 use crate::gamepad_input::{self, button_just_pressed};
 use crate::map_device::{
-    MapDeviceState, ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID,
+    ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID, MapDeviceState,
     UNEQUIP_MAP_DEVICE_ACTION,
 };
-use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
+use crate::ownership::{PAPER_RECEIPT_ITEM_ID, ReceiptViewer, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
-    PlacedToolAdjustment, PlacedToolProp, ToolPlacementState, PLACED_TOOL_PICKUP_RANGE,
+    PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
 };
-use crate::wires::{WireModeState, EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION};
+use crate::wires::{EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -36,6 +36,7 @@ const ACTIVATE_TOTAL_STATION_ACTION: &str = "mtt_activate_total_station";
 const TOTAL_STATION_ITEM_ID: i32 = 9003;
 pub(crate) const GENERIC_DRONE_ITEM_ID: i32 = 9013;
 const ACTIVATE_DRONE_ACTION: &str = "mtt_fly_drone";
+pub(crate) const DEFAULT_HOLD_BREAK_FORCE_NEWTONS: f32 = 2_000.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemDefinition {
@@ -62,6 +63,14 @@ pub struct ItemDefinition {
     pub holdable: bool,
     pub hold_mass_kg: f32,
     pub hold_break_force_n: f32,
+    pub hold_collider_box: Option<HoldColliderBox>,
+}
+
+/// Box collision proxy for a model-backed holdable item.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoldColliderBox {
+    pub size_m: Vec3,
+    pub offset_m: Vec3,
 }
 
 /// One item-defined action shown for the selected active item.
@@ -1234,12 +1243,13 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                 if child_text(&node, "hold_break_force_n").is_some() {
                     crate::logging::warning(
                         "inventory",
-                        &format!("Item {id} has an invalid hold break force; using 500 N"),
+                        &format!("Item {id} has an invalid hold break force; using 2,000 N"),
                     );
                 }
                 None
             })
-            .unwrap_or(500.0);
+            .unwrap_or(DEFAULT_HOLD_BREAK_FORCE_NEWTONS);
+        let hold_collider_box = parse_hold_collider_box(&node, id);
         let placement_adjustable_node =
             child_text(&node, "placement_adjustable_node").filter(|name| !name.is_empty());
         let placement_rotating_node =
@@ -1430,6 +1440,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     holdable,
                     hold_mass_kg,
                     hold_break_force_n,
+                    hold_collider_box,
                 },
             )
             .is_some()
@@ -1444,6 +1455,50 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
     ItemCatalog {
         entries: items.into_values().collect(),
         radial_options: radial_options_by_item,
+    }
+}
+
+fn parse_hold_collider_box(
+    item_node: &roxmltree::Node<'_, '_>,
+    item_id: i32,
+) -> Option<HoldColliderBox> {
+    let collider_node = item_node
+        .children()
+        .find(|child| child.is_element() && child.tag_name().name() == "hold_collider_box")?;
+    let parse_attribute = |name: &str, default: Option<f32>| match collider_node.attribute(name) {
+        Some(value) => value.parse::<f32>().ok(),
+        None => default,
+    };
+    let parsed_box = (
+        parse_attribute("size_x", None),
+        parse_attribute("size_y", None),
+        parse_attribute("size_z", None),
+        parse_attribute("offset_x", Some(0.0)),
+        parse_attribute("offset_y", Some(0.0)),
+        parse_attribute("offset_z", Some(0.0)),
+    );
+    let (Some(size_x), Some(size_y), Some(size_z), Some(offset_x), Some(offset_y), Some(offset_z)) =
+        parsed_box
+    else {
+        crate::logging::warning(
+            "inventory",
+            &format!("Item {item_id} has an incomplete or invalid hold collider box"),
+        );
+        return None;
+    };
+    let size_m = Vec3::new(size_x, size_y, size_z);
+    let offset_m = Vec3::new(offset_x, offset_y, offset_z);
+    let valid_size =
+        size_m.is_finite() && size_m.min_element() >= 0.01 && size_m.max_element() <= 10.0;
+    let valid_offset = offset_m.is_finite() && offset_m.abs().max_element() <= 5.0;
+    if valid_size && valid_offset {
+        Some(HoldColliderBox { size_m, offset_m })
+    } else {
+        crate::logging::warning(
+            "inventory",
+            &format!("Item {item_id} has an invalid hold collider box; using model colliders"),
+        );
+        None
     }
 }
 
@@ -2916,7 +2971,7 @@ mod tests {
         let fixed = catalog.get(2).unwrap();
         assert!(!fixed.holdable);
         assert_eq!(fixed.hold_mass_kg, 1.0);
-        assert_eq!(fixed.hold_break_force_n, 500.0);
+        assert_eq!(fixed.hold_break_force_n, 2_000.0);
     }
 
     #[test]
@@ -2927,6 +2982,7 @@ mod tests {
                     <weight>18</weight><category>tool</category>
                     <battery_capacity_ah>100</battery_capacity_ah>
                     <placement_model>3D/misc/car_battery.glb</placement_model>
+                    <hold_collider_box size_x="0.22" size_y="0.22" size_z="0.35" offset_y="0.11"/>
                     <radial_options><option id="place" label="Place Car Battery"/></radial_options>
                 </item>
             </items>"#,
@@ -2936,6 +2992,13 @@ mod tests {
         assert_eq!(
             battery.placement_model.as_deref(),
             Some("3D/misc/car_battery.glb")
+        );
+        assert_eq!(
+            battery.hold_collider_box,
+            Some(HoldColliderBox {
+                size_m: Vec3::new(0.22, 0.22, 0.35),
+                offset_m: Vec3::new(0.0, 0.11, 0.0),
+            })
         );
         assert_eq!(catalog.radial_options(battery.id)[0].id, "place");
     }
@@ -3270,6 +3333,10 @@ mod tests {
             total_station.placement_model.as_deref(),
             Some("3D/misc/mtt_total_station_improved2_with_seperate_head_parts.glb")
         );
+        let battery = catalog
+            .get(crate::electrical::CAR_BATTERY_ITEM_ID)
+            .expect("car battery item");
+        assert!(battery.hold_collider_box.is_some());
         assert_eq!(
             total_station.placement_adjustable_node.as_deref(),
             Some("total_station_sensor_and_optical_housing")
@@ -3357,9 +3424,11 @@ mod tests {
                 label: "Unequip Fire Extinguisher".to_string()
             })
         );
-        assert!(extinguisher_options
-            .iter()
-            .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION));
+        assert!(
+            extinguisher_options
+                .iter()
+                .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION)
+        );
 
         let lighter = catalog.get(9009).expect("lighter");
         assert_eq!(
@@ -3390,9 +3459,11 @@ mod tests {
                 label: "Unequip Wire Remover".to_string()
             })
         );
-        assert!(remover_options
-            .iter()
-            .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
+        assert!(
+            remover_options
+                .iter()
+                .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION)
+        );
         let drone = catalog
             .get(GENERIC_DRONE_ITEM_ID)
             .expect("generic drone item");
@@ -3661,11 +3732,13 @@ mod tests {
 
         let legacy_player_state = PlayerInventory::default().save_state();
         load_state(&mut restored_world, &legacy_player_state).unwrap();
-        assert!(restored_world
-            .get_resource::<NearbyInventory>()
-            .unwrap()
-            .items
-            .is_empty());
+        assert!(
+            restored_world
+                .get_resource::<NearbyInventory>()
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 
     #[test]
