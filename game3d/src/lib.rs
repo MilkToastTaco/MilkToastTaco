@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 use ambient_occlusion::AmbientOcclusionPlugin;
 use command_console::{CommandConsolePlugin, CommandConsoleState};
 use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
+use crosshair::CrosshairPlugin;
 use dirt_particles::DirtParticlePlugin;
 use drone::DronePlugin;
 use editor::{EditorPlugin, EditorState};
@@ -68,6 +69,7 @@ mod benchmark;
 pub mod command_console;
 pub mod companies;
 mod configuration;
+mod crosshair;
 mod dirt_particles;
 mod drone;
 pub mod editor;
@@ -528,6 +530,7 @@ pub fn run() {
             FireToolsPlugin,
             ElectricalPlugin,
             WirePlugin,
+            CrosshairPlugin,
         ))
         .add_plugins((EditorPlugin, NotificationPlugin, CommandConsolePlugin))
         .add_systems(Update, handle_escape);

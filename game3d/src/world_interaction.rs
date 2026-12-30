@@ -364,7 +364,7 @@ fn openable_target_distance(
         .filter(|distance| *distance <= max_distance)
 }
 
-fn openable_node_bounds(
+pub(crate) fn openable_node_bounds(
     root: Entity,
     nodes: &Query<(
         Option<&Name>,
@@ -435,7 +435,12 @@ fn world_aabb(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3) {
     (minimum, maximum)
 }
 
-fn ray_aabb_distance(origin: Vec3, direction: Vec3, minimum: Vec3, maximum: Vec3) -> Option<f32> {
+pub(crate) fn ray_aabb_distance(
+    origin: Vec3,
+    direction: Vec3,
+    minimum: Vec3,
+    maximum: Vec3,
+) -> Option<f32> {
     let mut near = 0.0_f32;
     let mut far = f32::INFINITY;
     for axis in 0..3 {
@@ -926,7 +931,7 @@ impl InteractionBlockers<'_, '_> {
     }
 }
 
-fn holdable_is_available(
+pub(crate) fn holdable_is_available(
     storage: Option<&StorageContainerInventory>,
     battery: Option<&CarBattery>,
     solar_panel: Option<&SolarPanel>,

@@ -135,6 +135,8 @@
   and reverses, the left stick steers, `Y` switches the camera view, and
   `B` rights the vehicle. Keyboard and mouse controls remain available.
   Typing in a UI field pauses on-foot movement and jumping.
+  The centered on-foot reticle is white normally, green over a holdable object,
+  orange over a movable hinge, and red over a placed item that cannot be held.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
