@@ -16,25 +16,25 @@
         <seat id="front_passenger" role="passenger" row="1" x_m="0.35" y_m="0.8" z_m="0.6" />
     </seats>
     <runtime type="wheeled">
-        <model asset="3D/vehicles/thunclejr_ford_f150_test.glb"
+        <model asset="3D/vehicles/thunclejr_ford_f150_improved_v2.glb"
                wheelbase_m="3.3969"
                track_m="1.5248"
                wheel_radius_m="0.3581"
                model_wheel_radius_m="0.3581"
-               wheel_center_y_m="0.16924"
-               front_axle_z_m="2.09541"
-               rear_axle_z_m="-1.30143"
+               wheel_center_y_m="0.25219"
+               front_axle_z_m="2.02639"
+               rear_axle_z_m="-1.37051"
                spawn_offset_x_m="4.0"
                rotation_y_degrees="180"
                wheel_spin_axis="x">
-            <wheel_nodes front_left="tire_front_left"
-                         front_right="tire_front_right"
-                         rear_left="tire_rear_left"
-                         rear_right="tire_rear_right" />
-            <rim_nodes front_left="rim_front_left"
-                       front_right="rim_front_right"
-                       rear_left="rim_rear_left"
-                       rear_right="rim_rear_right" />
+            <wheel_nodes front_left="front_left_tire"
+                         front_right="front_right_tire"
+                         rear_left="rear_left_tire"
+                         rear_right="rear_right_tire" />
+            <rim_nodes front_left="front_left_rim"
+                       front_right="front_right_rim"
+                       rear_left="rear_left_rim"
+                       rear_right="rear_right_rim" />
         </model>
         <handling acceleration_m_s2="7.0"
                   braking_m_s2="12.0"

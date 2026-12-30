@@ -9,14 +9,14 @@ use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{EguiContexts, egui};
 use serde_json::Value;
 
 use crate::editor::EditorState;
 use crate::gamepad_input::{button_just_pressed, left_stick, trigger_axis};
-use crate::maps::{find_maps_dir, TerrainHeights};
+use crate::maps::{TerrainHeights, find_maps_dir};
 use crate::player::{
-    LookAngles, Player, PlayerVelocity, UiKeyboardBlocked, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET,
+    BODY_LENGTH, BODY_RADIUS, LookAngles, Player, PlayerVelocity, STAND_OFFSET, UiKeyboardBlocked,
 };
 use crate::terrain::{HeightSource, TerrainChunk, TerrainConfig};
 use crate::vehicle_definitions::{VehicleCatalog, VehicleDefinition, VehicleModelDefinition};
@@ -749,6 +749,33 @@ fn defined_vehicle_model_transform(config: &VehicleConfig) -> Transform {
     .with_rotation(Quat::from_rotation_y(model.rotation_y_degrees.to_radians()))
 }
 
+/// Preserves nested GLTF placement and orientation when a wheel node is detached.
+fn compose_model_transform_chain(chain: impl IntoIterator<Item = Transform>) -> Transform {
+    chain
+        .into_iter()
+        .fold(Transform::IDENTITY, |parent, local| Transform {
+            translation: parent.translation + parent.rotation * (parent.scale * local.translation),
+            rotation: parent.rotation * local.rotation,
+            scale: parent.scale * local.scale,
+        })
+}
+
+fn model_local_transform(
+    entity: Entity,
+    model_root: Entity,
+    parents: &Query<&ChildOf>,
+    transforms: &Query<&Transform>,
+) -> Option<Transform> {
+    let mut chain = Vec::new();
+    let mut current = entity;
+    while current != model_root {
+        chain.push(*transforms.get(current).ok()?);
+        current = parents.get(current).ok()?.parent();
+    }
+    chain.reverse();
+    Some(compose_model_transform_chain(chain))
+}
+
 fn wheel_index_from_name(name: &str, model: Option<&VehicleModelDefinition>) -> Option<usize> {
     if let Some(model) = model {
         for index in 0..4 {
@@ -1160,11 +1187,11 @@ fn bind_vehicle_wheels(
     scene_ready: On<WorldInstanceReady>,
     mut commands: Commands,
     children: Query<&Children>,
-    names: Query<(&Name, &Transform)>,
+    names: Query<&Name>,
     parents: Query<&ChildOf>,
     vehicles: Query<(), With<Vehicle>>,
     vehicle_configs: Query<&VehicleConfigComponent>,
-    model_transforms: Query<&Transform>,
+    transforms: Query<&Transform>,
 ) {
     let Ok(parent) = parents.get(scene_ready.entity) else {
         warn!("Vehicle model instance has no parent vehicle");
@@ -1180,7 +1207,7 @@ fn bind_vehicle_wheels(
         return;
     };
     let config = &config.0;
-    let Ok(model_transform) = model_transforms.get(scene_ready.entity) else {
+    let Ok(model_transform) = transforms.get(scene_ready.entity) else {
         warn!("Vehicle model instance has no transform");
         return;
     };
@@ -1191,7 +1218,7 @@ fn bind_vehicle_wheels(
     let mut tire_positions = [None; 4];
     if let Some(model) = model {
         for descendant in children.iter_descendants(scene_ready.entity) {
-            let Ok((name, transform)) = names.get(descendant) else {
+            let Ok(name) = names.get(descendant) else {
                 continue;
             };
             if let Some(index) = model
@@ -1199,15 +1226,22 @@ fn bind_vehicle_wheels(
                 .iter()
                 .position(|wheel_name| wheel_name == name.as_str())
             {
-                tire_positions[index] = Some(transform.translation);
+                tire_positions[index] =
+                    model_local_transform(descendant, scene_ready.entity, &parents, &transforms)
+                        .map(|transform| transform.translation);
             }
         }
     }
     for descendant in children.iter_descendants(scene_ready.entity) {
-        let Ok((name, transform)) = names.get(descendant) else {
+        let Ok(name) = names.get(descendant) else {
             continue;
         };
         let Some(index) = wheel_index_from_name(name.as_str(), model) else {
+            continue;
+        };
+        let Some(node_transform) =
+            model_local_transform(descendant, scene_ready.entity, &parents, &transforms)
+        else {
             continue;
         };
         let is_wheel_node = model.map_or_else(
@@ -1221,7 +1255,7 @@ fn bind_vehicle_wheels(
             tire_positions[index]
                 .map(|tire| {
                     model_transform.rotation
-                        * (model_transform.scale * (transform.translation - tire))
+                        * (model_transform.scale * (node_transform.translation - tire))
                 })
                 .unwrap_or(Vec3::ZERO)
         } else {
@@ -1239,15 +1273,21 @@ fn bind_vehicle_wheels(
                     "z" => Vec3::Z,
                     _ => Vec3::Y,
                 }),
-                base_rotation: model_transform.rotation * transform.rotation,
-                base_scale: transform.scale * Vec3::splat(config.wheel_radius / model_wheel_radius),
+                base_rotation: model_transform.rotation * node_transform.rotation,
+                base_scale: model_transform.scale
+                    * node_transform.scale
+                    * Vec3::splat(config.wheel_radius / model_wheel_radius),
             },
             Transform::from_translation(
                 wheel_offset(config, index) + mount_offset
                     - Vec3::Y * (config.rest_height - config.wheel_radius),
             )
-            .with_rotation(model_transform.rotation * transform.rotation)
-            .with_scale(transform.scale * Vec3::splat(config.wheel_radius / model_wheel_radius)),
+            .with_rotation(model_transform.rotation * node_transform.rotation)
+            .with_scale(
+                model_transform.scale
+                    * node_transform.scale
+                    * Vec3::splat(config.wheel_radius / model_wheel_radius),
+            ),
         ));
     }
 
@@ -1787,10 +1827,11 @@ mod tests {
         app.add_systems(Startup, || {});
         app.world_mut().run_schedule(Startup);
 
-        assert!(!app
-            .world()
-            .iter_entities()
-            .any(|entity| entity.get::<Vehicle>().is_some()));
+        assert!(
+            !app.world()
+                .iter_entities()
+                .any(|entity| entity.get::<Vehicle>().is_some())
+        );
     }
 
     #[test]
@@ -1798,9 +1839,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(VehiclePlugin);
 
-        assert!(app
-            .world()
-            .contains_resource::<Messages<VehicleSpawnRequested>>());
+        assert!(
+            app.world()
+                .contains_resource::<Messages<VehicleSpawnRequested>>()
+        );
     }
 
     fn driving_app(height: f32, ground: bool) -> (App, Entity) {
@@ -2066,11 +2108,13 @@ mod tests {
             .press(KeyCode::KeyW);
         frames(&mut app, 60);
         let state = app.world().get::<VehicleState>(vehicle).unwrap();
-        assert!(state
-            .contacts
-            .iter()
-            .flatten()
-            .any(|contact| contact.load > 0.0 && contact.slip_speed.abs() > 0.5));
+        assert!(
+            state
+                .contacts
+                .iter()
+                .flatten()
+                .any(|contact| contact.load > 0.0 && contact.slip_speed.abs() > 0.5)
+        );
         assert!(state.wheel_spin.iter().any(|rotation| rotation.abs() > 1.0));
     }
 
@@ -2380,6 +2424,18 @@ mod tests {
             .expect("F-150 runtime definition");
         let config = VehicleConfig::from_definition(definition).unwrap();
         let model_config = config.model.as_ref().unwrap();
+        assert_eq!(
+            model_config.asset,
+            "3D/vehicles/thunclejr_ford_f150_improved_v2.glb"
+        );
+        assert_eq!(model_config.wheelbase_m, 3.3969);
+        assert_eq!(model_config.track_m, 1.5248);
+        assert_eq!(model_config.wheel_radius_m, 0.3581);
+        let dimensions = definition.dimensions.as_ref().unwrap();
+        assert_eq!(dimensions.length_m, Some(5.3));
+        assert_eq!(dimensions.width_m, Some(2.0));
+        assert_eq!(dimensions.height_m, Some(1.9));
+        assert_eq!(dimensions.wheelbase_m, Some(3.3969));
         let transform = defined_vehicle_model_transform(&config);
         assert!((transform.rotation * Vec3::Z + Vec3::Z).length() < 1e-5);
         assert_eq!(transform.scale, Vec3::ONE);
@@ -2429,36 +2485,49 @@ mod tests {
             .unwrap()
             .model;
         assert_eq!(
-            wheel_index_from_name("tire_front_left", Some(model)),
+            wheel_index_from_name("front_left_tire", Some(model)),
             Some(0)
         );
         assert_eq!(
-            wheel_index_from_name("rim_front_left", Some(model)),
+            wheel_index_from_name("front_left_rim", Some(model)),
             Some(0)
         );
         assert_eq!(
-            wheel_index_from_name("tire_front_right", Some(model)),
+            wheel_index_from_name("front_right_tire", Some(model)),
             Some(1)
         );
         assert_eq!(
-            wheel_index_from_name("rim_front_right", Some(model)),
+            wheel_index_from_name("front_right_rim", Some(model)),
             Some(1)
         );
         assert_eq!(
-            wheel_index_from_name("tire_rear_left", Some(model)),
+            wheel_index_from_name("rear_left_tire", Some(model)),
             Some(2)
         );
-        assert_eq!(wheel_index_from_name("rim_rear_left", Some(model)), Some(2));
+        assert_eq!(wheel_index_from_name("rear_left_rim", Some(model)), Some(2));
         assert_eq!(
-            wheel_index_from_name("tire_rear_right", Some(model)),
+            wheel_index_from_name("rear_right_tire", Some(model)),
             Some(3)
         );
         assert_eq!(
-            wheel_index_from_name("rim_rear_right", Some(model)),
+            wheel_index_from_name("rear_right_rim", Some(model)),
             Some(3)
         );
-        assert_eq!(wheel_index_from_name("cab", Some(model)), None);
-        assert_eq!(wheel_index_from_name("tray", Some(model)), None);
+        assert_eq!(wheel_index_from_name("front_left_door", Some(model)), None);
+        assert_eq!(wheel_index_from_name("tub", Some(model)), None);
+    }
+
+    #[test]
+    fn model_local_transform_preserves_nested_asset_scale_and_orientation() {
+        let parent = Transform::from_translation(Vec3::new(1.0, 2.0, 3.0))
+            .with_rotation(Quat::from_rotation_y(FRAC_PI_2))
+            .with_scale(Vec3::splat(2.0));
+        let child = Transform::from_translation(Vec3::Z);
+        let composed = compose_model_transform_chain([parent, child]);
+
+        assert!((composed.translation - Vec3::new(3.0, 2.0, 3.0)).length() < 1e-5);
+        assert_eq!(composed.scale, Vec3::splat(2.0));
+        assert!((composed.rotation * Vec3::Z - Vec3::X).length() < 1e-5);
     }
 
     #[test]
