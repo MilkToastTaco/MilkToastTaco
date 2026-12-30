@@ -11,6 +11,7 @@ Commands use a `system.command` name followed by zero or more values:
 vehicle.spawn_vehicle 'kei_truck'
 vehicle.spawn_vehicle 'ford_f150'
 vehicle.spawn_vehicle 'excavator'
+vehicle.spawn_vehicle 'another_catalog_vehicle_id'
 game3d.list_commands
 ```
 
@@ -46,7 +47,9 @@ The command registry is initialized by `CommandConsolePlugin` and is also
 available before Startup systems run. Commands should be registered during
 plugin setup or Startup, and command names must contain exactly two lowercase
 segments separated by a period. Duplicate names are rejected and logged by
-registering systems. The current vehicle command accepts `kei_truck` and
-`excavator`; normal vehicle spawning rules still apply.
+registering systems. The vehicle command accepts `kei_truck`, `excavator`, and
+IDs from catalog definitions that have a supported runtime. The current
+catalog runtime supports `ford_f150`; multiple catalog instances can be
+requested, and each is assigned to the local player.
 
 Mod-provided commands and `.mml` script execution are not connected yet.

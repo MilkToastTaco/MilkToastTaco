@@ -2,8 +2,10 @@
 
 New worlds start without vehicles. Press **V** to open the Vehicles menu and
 spawn the Kei Truck, Ford F-150, or excavator when you want one. The Kei Truck
-appears in the starter area, the F-150 spawns beside it, and the excavator
-spawns nearby. Saved Kei Truck state is still restored when loading a save.
+appears in the starter area, the F-150 spawns beside the player, and the
+excavator spawns nearby. You can spawn multiple F-150s; each one is saved with
+its position and motion and records the stable player ID of its owner. Saved
+Kei Truck state is still restored when loading a save.
 Walk close and press **E** to enter; the walker is hidden and the camera eases
 behind the car. **W/S** accelerate and
 brake/reverse, **A/D** steer, and the arrow keys also work. Stop before
@@ -31,11 +33,18 @@ to return to the fixed follow view.
 **F2** is the only World Editor shortcut. Exit the car before opening it;
 **E** is reserved for entering and exiting vehicles.
 
-`data/vehicles3d/starter.xml` controls the shared prototype wheelbase, track, wheel radius,
-acceleration, braking, speed limits, steering lock, suspension frequency
-and damping, mass and tyre grip. Invalid values warn and fall back individually; a missing or
-malformed file uses defaults. The 3D vehicle prototypes are session-only and
-are not yet connected to saves or the 2D vehicle catalogue.
+`data/vehicles3d/starter.xml` continues to tune the legacy Kei Truck and
+excavator physics defaults. The F-150 is configured by
+`data/vehicles3d/ford_f150/vehicledata.xml`: its model and named wheel/rim
+nodes, wheel geometry, handling, suspension, chassis collision box, and mass
+are data-driven. Its simulation mass is explicitly set there to retain the
+existing F-150 driving feel; the rated curb mass remains separate vehicle
+metadata. Invalid optional values warn and use defaults. The current
+`wheeled` runtime supports the F-150; other catalog definitions remain
+unspawnable until a matching runtime handler exists. The new F-150 world-save
+entry preserves multiple instances and player ownership. This does not yet
+connect the new runtime to the separate 2D vehicle catalogue or synchronize
+vehicles over LAN. The Kei Truck and excavator remain on their existing paths.
 
 Steering moves gradually toward the direction held. Releasing the controls
 leaves the wheels where they are when stopped; moving forward or backward
@@ -43,7 +52,10 @@ returns them toward centre faster as speed increases. `steering_rate` and
 `steering_center_rate` set the maximum turn and return rates in degrees per
 second; `steering_center_speed` sets the speed in metres per second at which
 the return reaches its maximum rate. Speeds at or below 0.1 m/s do not
-self-centre, avoiding drift from stationary physics jitter.
+self-centre, avoiding drift from stationary physics jitter. For a catalog
+vehicle, the `<handling>` section configures its acceleration, braking, speed
+limits, steering, and grip, while `<suspension>` configures rest height,
+travel, spring frequency, and damping.
 
 Driving leaves dirt-textured tyre tracks on soft natural terrain. Repeated
 passes darken them; roads and rocky ground do not collect tracks. The marks

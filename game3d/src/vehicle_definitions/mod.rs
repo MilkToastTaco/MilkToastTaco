@@ -15,8 +15,10 @@ pub use loader::{
 };
 pub use model::{
     EnginePartSpecifications, InstalledPartReference, InstalledPartResolution, MassProperties,
-    RegistrationRequirements, SeatDefinition, SeatLayout, VehicleDefinition, VehicleDimensions,
-    VehicleEconomy, VehicleExtension, VehiclePackagePaths, VehiclePartDefinition,
+    RegistrationRequirements, SeatDefinition, SeatLayout, VehicleChassisDefinition,
+    VehicleDefinition, VehicleDimensions, VehicleEconomy, VehicleExtension,
+    VehicleHandlingDefinition, VehicleModelDefinition, VehiclePackagePaths, VehiclePartDefinition,
+    VehicleRuntimeDefinition, VehicleSuspensionDefinition,
 };
 
 /// Loads built-in and installed folder-mod definitions into a startup resource.

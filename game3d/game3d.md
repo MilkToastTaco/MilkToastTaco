@@ -312,16 +312,20 @@
 - Data-driven vehicle definitions (`src/vehicle_definitions/`) load typed
   specs from `data/vehicles3d/<vehicle>/vehicledata.xml` and recognized
   folder mods' `vehicles/<vehicle>/vehicledata.xml`, including price, seats,
-  registration, and globally reusable parts. The catalog is loaded at startup
-  and built-in definitions take precedence over duplicate mod IDs. Engine
-  parts store physical specifications rather than computed power or torque.
-  This catalog is separate from the playable test vehicles below and is not
-  yet connected to gameplay. Optional asset, sound, and script folders are
-  recorded but not loaded or executed; see `docs/vehicle_definitions_3d.md`.
+  registration, globally reusable parts, and optional runtime tuning. The
+  catalog is loaded at startup and built-in definitions take precedence over
+  duplicate mod IDs. Engine parts store physical specifications rather than
+  computed power or torque. The Ford F-150 is the first catalog vehicle wired
+  to gameplay; model, wheel layout, handling, suspension, mass, and chassis
+  collision settings come from its XML package. Optional sound and script
+  folders are recorded but not loaded or executed; see
+  `docs/vehicle_definitions_3d.md`.
 - Vehicle (`src/vehicle.rs`): the low-poly Kei Truck and Ford F-150 are
   available from the `V` Vehicles menu in new worlds. The F-150's separate
   body, tire, and rim nodes are attached to the shared suspension and wheel
-  animation. Entering hides the
+  animation. Multiple F-150s can be spawned; each has a persistent instance
+  ID and owner player ID and is saved with its world. Vehicle driving is not
+  yet synchronized over LAN. Entering hides the
   walker and eases the camera behind the car;
   `C` switches between fixed and free follow; free orbit holds at rest and
   eases behind the car in forward or reverse. Leaving restores the previous

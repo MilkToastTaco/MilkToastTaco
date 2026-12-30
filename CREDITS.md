@@ -8,7 +8,7 @@
 # Credits for any external assets or code i used in Milk Toast Taco
 
 ### ThuncleJr
-- Ford F150 3D model
+- Ford F150 3D model(s)
 
 ### [ScreamingBrainStudios](https://screamingbrainstudios.itch.io/)
 - [Tiny Texture Pack 1](https://screamingbrainstudios.itch.io/tiny-texture-pack)

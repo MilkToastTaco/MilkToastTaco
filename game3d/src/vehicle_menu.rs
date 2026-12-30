@@ -6,21 +6,22 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use crate::command_console::{CommandRegistry, CommandValue};
 use crate::excavator::Excavator;
 use crate::player::UiKeyboardBlocked;
-use crate::vehicle::{FordF150, KeiTruck};
+use crate::vehicle::{KeiTruck, VehicleInstance};
+use crate::vehicle_definitions::{VehicleCatalog, VehicleDefinition};
 
 #[derive(Resource, Default)]
 pub(crate) struct VehicleMenu {
     pub(crate) open: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum VehicleKind {
     KeiTruck,
-    FordF150,
     Excavator,
+    Definition(String),
 }
 
-#[derive(Clone, Copy, Debug, Message, PartialEq, Eq)]
+#[derive(Clone, Debug, Message, PartialEq, Eq)]
 pub(crate) struct VehicleSpawnRequested(pub(crate) VehicleKind);
 
 pub(crate) struct VehicleMenuPlugin;
@@ -41,7 +42,7 @@ impl Plugin for VehicleMenuPlugin {
 fn register_vehicle_commands(mut registry: ResMut<CommandRegistry>) {
     if let Err(error) = registry.register(
         "vehicle.spawn_vehicle",
-        "Request a Kei Truck, Ford F-150, or excavator spawn.",
+        "Request a legacy vehicle or a catalog vehicle spawn.",
         spawn_vehicle_command,
     ) {
         crate::logging::error(
@@ -56,17 +57,37 @@ fn spawn_vehicle_command(world: &mut World, arguments: &[CommandValue]) -> Resul
         return Err("usage: vehicle.spawn_vehicle 'kei_truck'|'ford_f150'|'excavator'".to_string());
     };
     let (kind, label) = match vehicle.as_str() {
-        "kei_truck" => (VehicleKind::KeiTruck, "Kei Truck"),
-        "ford_f150" => (VehicleKind::FordF150, "Ford F-150"),
-        "excavator" => (VehicleKind::Excavator, "excavator"),
+        "kei_truck" => (VehicleKind::KeiTruck, "Kei Truck".to_string()),
+        "ford_f150" => (
+            VehicleKind::Definition("ford_f150".to_string()),
+            "Ford F-150".to_string(),
+        ),
+        "excavator" => (VehicleKind::Excavator, "excavator".to_string()),
+        id if world
+            .get_resource::<VehicleCatalog>()
+            .is_some_and(|catalog| {
+                catalog
+                    .vehicles
+                    .iter()
+                    .any(|definition| definition.id == id && supports_vehicle_spawning(definition))
+            }) =>
+        {
+            (VehicleKind::Definition(id.to_string()), id.to_string())
+        }
         _ => {
             return Err(format!(
-                "unknown vehicle '{vehicle}'; choose 'kei_truck', 'ford_f150', or 'excavator'"
+                "unknown or unsupported vehicle '{vehicle}'; choose a legacy vehicle or a catalog vehicle id"
             ));
         }
     };
     world.write_message(VehicleSpawnRequested(kind));
     Ok(format!("Requested a {label} spawn."))
+}
+
+pub(crate) fn supports_vehicle_spawning(definition: &VehicleDefinition) -> bool {
+    definition.runtime.as_ref().is_some_and(|runtime| {
+        runtime.vehicle_type == "wheeled" && !runtime.model.asset.trim().is_empty()
+    })
 }
 
 fn toggle_vehicle_menu(
@@ -94,8 +115,9 @@ fn vehicle_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<VehicleMenu>,
     mut requests: MessageWriter<VehicleSpawnRequested>,
+    catalog: Option<Res<VehicleCatalog>>,
     kei_trucks: Query<(), With<KeiTruck>>,
-    ford_f150s: Query<(), With<FordF150>>,
+    vehicle_instances: Query<&VehicleInstance>,
     excavators: Query<(), With<Excavator>>,
 ) {
     if !menu.open {
@@ -105,7 +127,6 @@ fn vehicle_menu(
         return;
     };
     let has_kei_truck = !kei_trucks.is_empty();
-    let has_ford_f150 = !ford_f150s.is_empty();
     let has_excavator = !excavators.is_empty();
     let mut open = menu.open;
     egui::Window::new("Vehicles (V)")
@@ -126,15 +147,6 @@ fn vehicle_menu(
                 ui.weak("The Kei Truck is already in the world.");
             }
             if ui
-                .add_enabled(!has_ford_f150, egui::Button::new("Spawn Ford F-150"))
-                .clicked()
-            {
-                requests.write(VehicleSpawnRequested(VehicleKind::FordF150));
-            }
-            if has_ford_f150 {
-                ui.weak("The Ford F-150 is already in the world.");
-            }
-            if ui
                 .add_enabled(!has_excavator, egui::Button::new("Spawn Excavator"))
                 .clicked()
             {
@@ -142,6 +154,30 @@ fn vehicle_menu(
             }
             if has_excavator {
                 ui.weak("The excavator is already in the world.");
+            }
+            if let Some(catalog) = catalog.as_deref() {
+                for definition in catalog
+                    .vehicles
+                    .iter()
+                    .filter(|definition| supports_vehicle_spawning(definition))
+                {
+                    let count = vehicle_instances
+                        .iter()
+                        .filter(|instance| instance.definition_id == definition.id)
+                        .count();
+                    if ui.button(format!("Spawn {}", definition.name)).clicked() {
+                        requests.write(VehicleSpawnRequested(VehicleKind::Definition(
+                            definition.id.clone(),
+                        )));
+                    }
+                    if count > 0 {
+                        ui.weak(format!(
+                            "{} {} in the world.",
+                            count,
+                            if count == 1 { "vehicle" } else { "vehicles" }
+                        ));
+                    }
+                }
             }
         });
     menu.open = open;
@@ -172,6 +208,36 @@ mod tests {
         )
         .is_err());
         assert!(spawn_vehicle_command(&mut world, &[CommandValue::Boolean(true)]).is_err());
+    }
+
+    #[test]
+    fn only_catalog_wheeled_vehicles_with_a_model_are_spawnable() {
+        let package = std::path::Path::new("vehicle");
+        let (wheeled, _) = crate::vehicle_definitions::parse_vehicle_data(
+            r#"<vehicle id="car" name="Car">
+                <runtime type="wheeled"><model asset="3D/car.glb" /></runtime>
+            </vehicle>"#,
+            package,
+        )
+        .unwrap();
+        let (unsupported, _) = crate::vehicle_definitions::parse_vehicle_data(
+            r#"<vehicle id="boat" name="Boat">
+                <runtime type="watercraft"><model asset="3D/boat.glb" /></runtime>
+            </vehicle>"#,
+            package,
+        )
+        .unwrap();
+        let (missing_model, _) = crate::vehicle_definitions::parse_vehicle_data(
+            r#"<vehicle id="incomplete" name="Incomplete">
+                <runtime type="wheeled" />
+            </vehicle>"#,
+            package,
+        )
+        .unwrap();
+
+        assert!(supports_vehicle_spawning(&wheeled));
+        assert!(!supports_vehicle_spawning(&unsupported));
+        assert!(!supports_vehicle_spawning(&missing_model));
     }
 
     #[test]

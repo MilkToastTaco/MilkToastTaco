@@ -1,10 +1,10 @@
 # Game3D vehicle definitions
 
-The new data-driven vehicle foundation lives in
-`game3d/src/vehicle_definitions/`. It is deliberately separate from the
-playable test vehicles in `game3d/src/vehicle.rs` and `game3d/src/excavator.rs`.
-It reads definitions into typed Rust data but does not spawn vehicles, affect
-physics, load assets, or execute scripts.
+Game3D's vehicle catalog is the source of truth for both vehicle package data
+and playable vehicle runtime configuration. Definitions live in
+`game3d/src/vehicle_definitions/`; the runtime consumes their model, handling,
+suspension, and chassis settings when spawning and simulating catalog vehicles.
+The existing Kei Truck and excavator remain on their separate legacy paths.
 
 ## Vehicle packages
 
@@ -14,6 +14,8 @@ directory. It needs a `vehicledata.xml` file to be considered:
 
 ```text
 data/vehicles3d/
+  ford_f150/
+    vehicledata.xml
   utility_pickup/
     vehicledata.xml
     parts/           (optional; XML part definitions)
@@ -38,8 +40,8 @@ The game scans the built-in directory and recognized installed folder mods at
 startup. A mod must have a valid `moddata.xml` manifest and be a folder mod;
 vehicle definitions inside ZIP mods are not read. Folders without
 `vehicledata.xml` and loose files at the root are ignored.
-The existing root-level `starter.xml` remains the configuration for the
-original Kei Truck and is not read by this catalog. Each descriptor is limited
+The root-level `starter.xml` remains the configuration for the original Kei
+Truck and excavator and is not read by this catalog. Each descriptor is limited
 to 1 MiB. Part XML files have the same size limit. A bad package or part is
 reported as a warning and skipped without blocking other valid entries.
 
@@ -66,7 +68,37 @@ Typed sections are independently optional:
   and model-local XYZ positions in metres.
 - `<registration>` captures road legality, registration, licence, inspection,
   insurance, and emissions requirements.
+- `<runtime>` opts a definition into gameplay. Its `type` selects a runtime
+  handler; `wheeled` is currently the only supported type. Unknown or absent
+  runtime data remains catalogued but cannot be spawned.
 - `<extensions>` holds namespaced key/value properties for future modules.
+
+### Wheeled runtime
+
+The `<runtime type="wheeled">` section groups data by responsibility:
+
+- `<model>` names the GLB asset, wheelbase, track, tyre radius, authored wheel
+  locations, spawn offset, model orientation, wheel nodes, optional rim nodes,
+  and wheel spin axis.
+- `<handling>` controls acceleration, braking, reverse and forward speed,
+  steering lock/rates, tyre grip, and wheel-spin response.
+- `<suspension>` controls ride height, travel, spring frequency, and damping.
+- `<chassis>` controls the collision box and rigid-body damping. Vehicle mass
+  comes from `<mass curb_kg="...">`, unless `<chassis mass_kg="...">` sets a
+  separate simulation mass.
+
+Invalid optional numeric values warn and use the field's default; other valid
+fields and the vehicle remain available. A package can therefore be tuned
+without changing the runtime code. The Ford F-150 package is the first
+definition using this runtime. Its separate body, tire, and rim nodes are
+specified in XML rather than in a per-model spawn branch.
+
+The Vehicles menu and `vehicle.spawn_vehicle` command can spawn multiple
+instances of each supported catalog vehicle. Every instance stores its own
+stable ID and the stable multiplayer player ID of its owner. Instance
+transforms, velocities, definition IDs, and ownership are saved with the world.
+This establishes saved ownership but does not yet replicate vehicle gameplay
+over LAN.
 
 ## Parts
 
@@ -108,7 +140,7 @@ other packages from loading. Use `VehicleCatalog::resolve_installed_parts()`
 to resolve a vehicle's installed references.
 
 The shipped `utility_pickup` and `utility_suv` examples demonstrate prices,
-engine/tire parts, and an engine shared between packages. Optional `assets/`,
+engine/tire parts, and an engine shared between packages; they remain
+catalog-only until they have a supported runtime section. Optional `assets/`,
 `sounds/`, and `scripts/` directories are recorded in package paths when
-present. Script discovery/execution and gameplay integration remain future
-work.
+present. Scripts are not executed.

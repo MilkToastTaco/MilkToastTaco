@@ -17,9 +17,141 @@ pub struct VehicleDefinition {
     pub economy: Option<VehicleEconomy>,
     pub seats: Option<SeatLayout>,
     pub registration: Option<RegistrationRequirements>,
+    pub runtime: Option<VehicleRuntimeDefinition>,
     pub installed_parts: Vec<InstalledPartReference>,
     pub extensions: Vec<VehicleExtension>,
     pub package: VehiclePackagePaths,
+}
+
+/// Optional gameplay configuration consumed by a registered runtime handler.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VehicleRuntimeDefinition {
+    pub vehicle_type: String,
+    pub model: VehicleModelDefinition,
+    pub handling: VehicleHandlingDefinition,
+    pub suspension: VehicleSuspensionDefinition,
+    pub chassis: VehicleChassisDefinition,
+}
+
+/// Rendered model and wheel-node layout for a runtime vehicle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleModelDefinition {
+    pub asset: String,
+    pub wheelbase_m: f32,
+    pub track_m: f32,
+    pub wheel_radius_m: f32,
+    pub model_wheel_radius_m: f32,
+    pub wheel_center_y_m: f32,
+    pub front_axle_z_m: f32,
+    pub rear_axle_z_m: f32,
+    pub spawn_offset_x_m: f32,
+    pub rotation_y_degrees: f32,
+    pub wheel_spin_axis: String,
+    pub wheel_nodes: [String; 4],
+    pub rim_nodes: [Option<String>; 4],
+}
+
+impl Default for VehicleModelDefinition {
+    fn default() -> Self {
+        Self {
+            asset: String::new(),
+            wheelbase_m: 2.7,
+            track_m: 1.6,
+            wheel_radius_m: 0.38,
+            model_wheel_radius_m: 0.38,
+            wheel_center_y_m: 0.0,
+            front_axle_z_m: 1.35,
+            rear_axle_z_m: -1.35,
+            spawn_offset_x_m: 4.0,
+            rotation_y_degrees: 180.0,
+            wheel_spin_axis: "y".to_string(),
+            wheel_nodes: [
+                "wheel_fl".to_string(),
+                "wheel_fr".to_string(),
+                "wheel_rl".to_string(),
+                "wheel_rr".to_string(),
+            ],
+            rim_nodes: [None, None, None, None],
+        }
+    }
+}
+
+/// Engine-independent controls and grip tuning for a wheeled vehicle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleHandlingDefinition {
+    pub acceleration_m_s2: f32,
+    pub braking_m_s2: f32,
+    pub reverse_speed_m_s: f32,
+    pub top_speed_m_s: f32,
+    pub steering_angle_degrees: f32,
+    pub steering_rate_degrees_s: f32,
+    pub steering_center_rate_degrees_s: f32,
+    pub steering_center_speed_m_s: f32,
+    pub tyre_grip: f32,
+    pub wheel_spin_mass_fraction: f32,
+    pub wheel_spin_decay_s: f32,
+}
+
+impl Default for VehicleHandlingDefinition {
+    fn default() -> Self {
+        Self {
+            acceleration_m_s2: 7.0,
+            braking_m_s2: 12.0,
+            reverse_speed_m_s: 7.0,
+            top_speed_m_s: 25.0,
+            steering_angle_degrees: 32.0,
+            steering_rate_degrees_s: 90.0,
+            steering_center_rate_degrees_s: 90.0,
+            steering_center_speed_m_s: 10.0,
+            tyre_grip: 1.2,
+            wheel_spin_mass_fraction: 0.1,
+            wheel_spin_decay_s: 6.0,
+        }
+    }
+}
+
+/// Raycast-suspension tuning for a wheeled vehicle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleSuspensionDefinition {
+    pub rest_height_m: f32,
+    pub travel_m: f32,
+    pub spring_frequency_hz: f32,
+    pub damping_ratio: f32,
+}
+
+impl Default for VehicleSuspensionDefinition {
+    fn default() -> Self {
+        Self {
+            rest_height_m: 0.85,
+            travel_m: 0.35,
+            spring_frequency_hz: 3.0,
+            damping_ratio: 0.8,
+        }
+    }
+}
+
+/// Chassis collision shape and damping, separate from its rendered model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleChassisDefinition {
+    pub mass_kg: Option<f32>,
+    pub collider_width_m: f32,
+    pub collider_height_m: f32,
+    pub collider_length_m: f32,
+    pub angular_damping: f32,
+    pub linear_damping: f32,
+}
+
+impl Default for VehicleChassisDefinition {
+    fn default() -> Self {
+        Self {
+            mass_kg: None,
+            collider_width_m: 1.85,
+            collider_height_m: 0.65,
+            collider_length_m: 3.7,
+            angular_damping: 0.8,
+            linear_damping: 0.03,
+        }
+    }
 }
 
 /// Vehicle measurements use metres.

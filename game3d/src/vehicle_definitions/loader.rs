@@ -431,6 +431,7 @@ pub fn parse_vehicle_data(
         "economy",
         "seats",
         "registration",
+        "runtime",
         "installed_parts",
         "extensions",
     ];
@@ -447,6 +448,7 @@ pub fn parse_vehicle_data(
     let seats = child(root, "seats").map(|node| parse_seats(node, &mut warnings));
     let registration =
         child(root, "registration").map(|node| parse_registration(node, &mut warnings));
+    let runtime = child(root, "runtime").map(|node| parse_runtime(node, &mut warnings));
     let installed_parts = child(root, "installed_parts")
         .map(|node| parse_installed_parts(node, &mut warnings))
         .unwrap_or_default();
@@ -491,12 +493,368 @@ pub fn parse_vehicle_data(
             economy,
             seats,
             registration,
+            runtime,
             installed_parts,
             extensions,
             package,
         },
         warnings,
     ))
+}
+
+fn bounded_runtime_float(
+    node: Node<'_, '_>,
+    name: &str,
+    section: &str,
+    default: f32,
+    min: f32,
+    max: f32,
+    warnings: &mut Vec<String>,
+) -> f32 {
+    let Some(raw) = node.attribute(name) else {
+        return default;
+    };
+    match raw.trim().parse::<f32>() {
+        Ok(value) if value.is_finite() && (min..=max).contains(&value) => value,
+        _ => {
+            warnings.push(format!(
+                "<{section}> has invalid {name}='{raw}'; using {default}"
+            ));
+            default
+        }
+    }
+}
+
+fn runtime_float(
+    node: Node<'_, '_>,
+    name: &str,
+    section: &str,
+    default: f32,
+    warnings: &mut Vec<String>,
+) -> f32 {
+    let Some(raw) = node.attribute(name) else {
+        return default;
+    };
+    match raw.trim().parse::<f32>() {
+        Ok(value) if value.is_finite() => value,
+        _ => {
+            warnings.push(format!(
+                "<{section}> has invalid {name}='{raw}'; using {default}"
+            ));
+            default
+        }
+    }
+}
+
+fn parse_runtime(node: Node<'_, '_>, warnings: &mut Vec<String>) -> VehicleRuntimeDefinition {
+    let mut runtime = VehicleRuntimeDefinition {
+        vehicle_type: string_attribute(node, "type").unwrap_or_default(),
+        ..VehicleRuntimeDefinition::default()
+    };
+    for section in node.children().filter(Node::is_element) {
+        if !["model", "handling", "suspension", "chassis"].contains(&section.tag_name().name()) {
+            warnings.push(format!(
+                "unrecognized <{}> section in <runtime> was ignored",
+                section.tag_name().name()
+            ));
+        }
+    }
+    if let Some(model) = child(node, "model") {
+        runtime.model.asset = string_attribute(model, "asset").unwrap_or_default();
+        runtime.model.wheelbase_m = bounded_runtime_float(
+            model,
+            "wheelbase_m",
+            "runtime model",
+            runtime.model.wheelbase_m,
+            0.1,
+            20.0,
+            warnings,
+        );
+        runtime.model.track_m = bounded_runtime_float(
+            model,
+            "track_m",
+            "runtime model",
+            runtime.model.track_m,
+            0.1,
+            10.0,
+            warnings,
+        );
+        runtime.model.wheel_radius_m = bounded_runtime_float(
+            model,
+            "wheel_radius_m",
+            "runtime model",
+            runtime.model.wheel_radius_m,
+            0.05,
+            3.0,
+            warnings,
+        );
+        runtime.model.model_wheel_radius_m = bounded_runtime_float(
+            model,
+            "model_wheel_radius_m",
+            "runtime model",
+            runtime.model.model_wheel_radius_m,
+            0.05,
+            3.0,
+            warnings,
+        );
+        runtime.model.wheel_center_y_m = runtime_float(
+            model,
+            "wheel_center_y_m",
+            "runtime model",
+            runtime.model.wheel_center_y_m,
+            warnings,
+        );
+        runtime.model.front_axle_z_m = runtime_float(
+            model,
+            "front_axle_z_m",
+            "runtime model",
+            runtime.model.front_axle_z_m,
+            warnings,
+        );
+        runtime.model.rear_axle_z_m = runtime_float(
+            model,
+            "rear_axle_z_m",
+            "runtime model",
+            runtime.model.rear_axle_z_m,
+            warnings,
+        );
+        runtime.model.spawn_offset_x_m = runtime_float(
+            model,
+            "spawn_offset_x_m",
+            "runtime model",
+            runtime.model.spawn_offset_x_m,
+            warnings,
+        );
+        runtime.model.rotation_y_degrees = runtime_float(
+            model,
+            "rotation_y_degrees",
+            "runtime model",
+            runtime.model.rotation_y_degrees,
+            warnings,
+        );
+        if let Some(axis) = string_attribute(model, "wheel_spin_axis") {
+            if ["x", "y", "z"].contains(&axis.as_str()) {
+                runtime.model.wheel_spin_axis = axis;
+            } else {
+                warnings.push(format!(
+                    "<runtime model> has invalid wheel_spin_axis='{axis}'; using y"
+                ));
+            }
+        }
+        if let Some(nodes) = child(model, "wheel_nodes") {
+            for (index, key) in ["front_left", "front_right", "rear_left", "rear_right"]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(value) = string_attribute(nodes, key) {
+                    runtime.model.wheel_nodes[index] = value;
+                }
+            }
+        }
+        if let Some(nodes) = child(model, "rim_nodes") {
+            for (index, key) in ["front_left", "front_right", "rear_left", "rear_right"]
+                .into_iter()
+                .enumerate()
+            {
+                runtime.model.rim_nodes[index] = string_attribute(nodes, key);
+            }
+        }
+    }
+    if let Some(handling) = child(node, "handling") {
+        let fields = &mut runtime.handling;
+        fields.acceleration_m_s2 = bounded_runtime_float(
+            handling,
+            "acceleration_m_s2",
+            "handling",
+            fields.acceleration_m_s2,
+            0.1,
+            50.0,
+            warnings,
+        );
+        fields.braking_m_s2 = bounded_runtime_float(
+            handling,
+            "braking_m_s2",
+            "handling",
+            fields.braking_m_s2,
+            0.1,
+            80.0,
+            warnings,
+        );
+        fields.reverse_speed_m_s = bounded_runtime_float(
+            handling,
+            "reverse_speed_m_s",
+            "handling",
+            fields.reverse_speed_m_s,
+            0.1,
+            40.0,
+            warnings,
+        );
+        fields.top_speed_m_s = bounded_runtime_float(
+            handling,
+            "top_speed_m_s",
+            "handling",
+            fields.top_speed_m_s,
+            0.1,
+            100.0,
+            warnings,
+        );
+        fields.steering_angle_degrees = bounded_runtime_float(
+            handling,
+            "steering_angle_degrees",
+            "handling",
+            fields.steering_angle_degrees,
+            1.0,
+            60.0,
+            warnings,
+        );
+        fields.steering_rate_degrees_s = bounded_runtime_float(
+            handling,
+            "steering_rate_degrees_s",
+            "handling",
+            fields.steering_rate_degrees_s,
+            1.0,
+            720.0,
+            warnings,
+        );
+        fields.steering_center_rate_degrees_s = bounded_runtime_float(
+            handling,
+            "steering_center_rate_degrees_s",
+            "handling",
+            fields.steering_center_rate_degrees_s,
+            1.0,
+            720.0,
+            warnings,
+        );
+        fields.steering_center_speed_m_s = bounded_runtime_float(
+            handling,
+            "steering_center_speed_m_s",
+            "handling",
+            fields.steering_center_speed_m_s,
+            0.1,
+            100.0,
+            warnings,
+        );
+        fields.tyre_grip = bounded_runtime_float(
+            handling,
+            "tyre_grip",
+            "handling",
+            fields.tyre_grip,
+            0.1,
+            5.0,
+            warnings,
+        );
+        fields.wheel_spin_mass_fraction = bounded_runtime_float(
+            handling,
+            "wheel_spin_mass_fraction",
+            "handling",
+            fields.wheel_spin_mass_fraction,
+            0.01,
+            5.0,
+            warnings,
+        );
+        fields.wheel_spin_decay_s = bounded_runtime_float(
+            handling,
+            "wheel_spin_decay_s",
+            "handling",
+            fields.wheel_spin_decay_s,
+            0.1,
+            60.0,
+            warnings,
+        );
+    }
+    if let Some(suspension) = child(node, "suspension") {
+        let fields = &mut runtime.suspension;
+        fields.rest_height_m = bounded_runtime_float(
+            suspension,
+            "rest_height_m",
+            "suspension",
+            fields.rest_height_m,
+            0.1,
+            5.0,
+            warnings,
+        );
+        fields.travel_m = bounded_runtime_float(
+            suspension,
+            "travel_m",
+            "suspension",
+            fields.travel_m,
+            0.05,
+            2.0,
+            warnings,
+        );
+        fields.spring_frequency_hz = bounded_runtime_float(
+            suspension,
+            "spring_frequency_hz",
+            "suspension",
+            fields.spring_frequency_hz,
+            0.1,
+            20.0,
+            warnings,
+        );
+        fields.damping_ratio = bounded_runtime_float(
+            suspension,
+            "damping_ratio",
+            "suspension",
+            fields.damping_ratio,
+            0.01,
+            5.0,
+            warnings,
+        );
+    }
+    if let Some(chassis) = child(node, "chassis") {
+        let fields = &mut runtime.chassis;
+        if chassis.attribute("mass_kg").is_some() {
+            fields.mass_kg = Some(bounded_runtime_float(
+                chassis, "mass_kg", "chassis", 1200.0, 1.0, 100000.0, warnings,
+            ));
+        }
+        fields.collider_width_m = bounded_runtime_float(
+            chassis,
+            "collider_width_m",
+            "chassis",
+            fields.collider_width_m,
+            0.1,
+            20.0,
+            warnings,
+        );
+        fields.collider_height_m = bounded_runtime_float(
+            chassis,
+            "collider_height_m",
+            "chassis",
+            fields.collider_height_m,
+            0.1,
+            20.0,
+            warnings,
+        );
+        fields.collider_length_m = bounded_runtime_float(
+            chassis,
+            "collider_length_m",
+            "chassis",
+            fields.collider_length_m,
+            0.1,
+            50.0,
+            warnings,
+        );
+        fields.angular_damping = bounded_runtime_float(
+            chassis,
+            "angular_damping",
+            "chassis",
+            fields.angular_damping,
+            0.0,
+            20.0,
+            warnings,
+        );
+        fields.linear_damping = bounded_runtime_float(
+            chassis,
+            "linear_damping",
+            "chassis",
+            fields.linear_damping,
+            0.0,
+            20.0,
+            warnings,
+        );
+    }
+    runtime
 }
 
 fn required_attribute(node: Node<'_, '_>, name: &str) -> Result<String, String> {
@@ -1058,6 +1416,42 @@ mod tests {
         assert!(vehicle.package.assets_dir.is_some());
         assert!(vehicle.package.sounds_dir.is_some());
         assert!(vehicle.package.scripts_dir.is_some());
+    }
+
+    #[test]
+    fn parses_runtime_tuning_and_keeps_vehicle_when_an_optional_value_is_invalid() {
+        let xml = sample_vehicle("runtime_truck").replace(
+            "</vehicle>",
+            r#"<runtime type="wheeled">
+                <model asset="3D/vehicles/test.glb" wheelbase_m="3.2" track_m="1.7"
+                    wheel_radius_m="0.4" wheel_spin_axis="x">
+                    <wheel_nodes front_left="tfl" front_right="tfr"
+                        rear_left="trl" rear_right="trr" />
+                </model>
+                <handling acceleration_m_s2="8.5" tyre_grip="NaN" />
+                <suspension rest_height_m="1.1" travel_m="0.45"
+                    spring_frequency_hz="3.5" damping_ratio="0.9" />
+                <chassis collider_width_m="1.9" collider_height_m="0.7"
+                    collider_length_m="4.2" />
+            </runtime></vehicle>"#,
+        );
+
+        let (vehicle, warnings) =
+            parse_vehicle_data(&xml, Path::new("runtime_truck")).expect("valid vehicle");
+        let runtime = vehicle.runtime.expect("runtime definition");
+
+        assert_eq!(runtime.vehicle_type, "wheeled");
+        assert_eq!(runtime.model.asset, "3D/vehicles/test.glb");
+        assert_eq!(runtime.model.wheelbase_m, 3.2);
+        assert_eq!(runtime.model.wheel_nodes[0], "tfl");
+        assert_eq!(runtime.model.wheel_spin_axis, "x");
+        assert_eq!(runtime.handling.acceleration_m_s2, 8.5);
+        assert_eq!(runtime.handling.tyre_grip, 1.2);
+        assert_eq!(runtime.suspension.rest_height_m, 1.1);
+        assert_eq!(runtime.suspension.travel_m, 0.45);
+        assert_eq!(runtime.chassis.collider_length_m, 4.2);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("tyre_grip"));
     }
 
     #[test]
