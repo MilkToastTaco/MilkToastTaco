@@ -6,7 +6,7 @@ use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use crate::command_console::{CommandRegistry, CommandValue};
 use crate::excavator::Excavator;
 use crate::player::UiKeyboardBlocked;
-use crate::vehicle::Vehicle;
+use crate::vehicle::{FordF150, KeiTruck};
 
 #[derive(Resource, Default)]
 pub(crate) struct VehicleMenu {
@@ -16,6 +16,7 @@ pub(crate) struct VehicleMenu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum VehicleKind {
     KeiTruck,
+    FordF150,
     Excavator,
 }
 
@@ -40,7 +41,7 @@ impl Plugin for VehicleMenuPlugin {
 fn register_vehicle_commands(mut registry: ResMut<CommandRegistry>) {
     if let Err(error) = registry.register(
         "vehicle.spawn_vehicle",
-        "Request a Kei Truck or excavator spawn.",
+        "Request a Kei Truck, Ford F-150, or excavator spawn.",
         spawn_vehicle_command,
     ) {
         crate::logging::error(
@@ -52,14 +53,15 @@ fn register_vehicle_commands(mut registry: ResMut<CommandRegistry>) {
 
 fn spawn_vehicle_command(world: &mut World, arguments: &[CommandValue]) -> Result<String, String> {
     let [CommandValue::String(vehicle)] = arguments else {
-        return Err("usage: vehicle.spawn_vehicle 'kei_truck'|'excavator'".to_string());
+        return Err("usage: vehicle.spawn_vehicle 'kei_truck'|'ford_f150'|'excavator'".to_string());
     };
     let (kind, label) = match vehicle.as_str() {
         "kei_truck" => (VehicleKind::KeiTruck, "Kei Truck"),
+        "ford_f150" => (VehicleKind::FordF150, "Ford F-150"),
         "excavator" => (VehicleKind::Excavator, "excavator"),
         _ => {
             return Err(format!(
-                "unknown vehicle '{vehicle}'; choose 'kei_truck' or 'excavator'"
+                "unknown vehicle '{vehicle}'; choose 'kei_truck', 'ford_f150', or 'excavator'"
             ));
         }
     };
@@ -92,7 +94,8 @@ fn vehicle_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<VehicleMenu>,
     mut requests: MessageWriter<VehicleSpawnRequested>,
-    kei_trucks: Query<(), (With<Vehicle>, Without<Excavator>)>,
+    kei_trucks: Query<(), With<KeiTruck>>,
+    ford_f150s: Query<(), With<FordF150>>,
     excavators: Query<(), With<Excavator>>,
 ) {
     if !menu.open {
@@ -102,6 +105,7 @@ fn vehicle_menu(
         return;
     };
     let has_kei_truck = !kei_trucks.is_empty();
+    let has_ford_f150 = !ford_f150s.is_empty();
     let has_excavator = !excavators.is_empty();
     let mut open = menu.open;
     egui::Window::new("Vehicles (V)")
@@ -120,6 +124,15 @@ fn vehicle_menu(
             }
             if has_kei_truck {
                 ui.weak("The Kei Truck is already in the world.");
+            }
+            if ui
+                .add_enabled(!has_ford_f150, egui::Button::new("Spawn Ford F-150"))
+                .clicked()
+            {
+                requests.write(VehicleSpawnRequested(VehicleKind::FordF150));
+            }
+            if has_ford_f150 {
+                ui.weak("The Ford F-150 is already in the world.");
             }
             if ui
                 .add_enabled(!has_excavator, egui::Button::new("Spawn Excavator"))
@@ -147,6 +160,11 @@ mod tests {
             spawn_vehicle_command(&mut world, &[CommandValue::String("kei_truck".to_string())],)
                 .unwrap(),
             "Requested a Kei Truck spawn."
+        );
+        assert_eq!(
+            spawn_vehicle_command(&mut world, &[CommandValue::String("ford_f150".to_string())],)
+                .unwrap(),
+            "Requested a Ford F-150 spawn."
         );
         assert!(spawn_vehicle_command(
             &mut world,

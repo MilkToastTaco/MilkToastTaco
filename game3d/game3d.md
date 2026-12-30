@@ -123,7 +123,7 @@
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `V` opens
-  the Vehicles menu to spawn the Kei Truck or excavator, and `E` enters
+  the Vehicles menu to spawn the Kei Truck, Ford F-150, or excavator, and `E` enters
   a nearby vehicle; `F2` opens the World Editor on authored maps, `F3` opens Configuration,
   `B` opens Finances, `J` opens the Job Board, `P` opens the Shop,
   `I` opens Inventory, and `X` opens the on-foot Radial Menu.
@@ -140,7 +140,7 @@
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
-  New worlds start without the Kei Truck or test excavator; select them from
+  New worlds start without the Kei Truck, Ford F-150, or test excavator; select them from
   the Vehicles menu when you want them. While driving the excavator, `Q`/`E`
   swing the upper body, Numpad `8`/`2` raise and lower the boom, Numpad `6`/`4`
   move the stick, and Numpad `9`/`7` curl and uncurl the bucket. Stop and press
@@ -318,8 +318,10 @@
   This catalog is separate from the playable test vehicles below and is not
   yet connected to gameplay. Optional asset, sound, and script folders are
   recorded but not loaded or executed; see `docs/vehicle_definitions_3d.md`.
-- Vehicle (`src/vehicle.rs`): the low-poly kei truck is available from the
-  `V` Vehicles menu in new worlds. Entering hides the
+- Vehicle (`src/vehicle.rs`): the low-poly Kei Truck and Ford F-150 are
+  available from the `V` Vehicles menu in new worlds. The F-150's separate
+  body, tire, and rim nodes are attached to the shared suspension and wheel
+  animation. Entering hides the
   walker and eases the camera behind the car;
   `C` switches between fixed and free follow; free orbit holds at rest and
   eases behind the car in forward or reverse. Leaving restores the previous

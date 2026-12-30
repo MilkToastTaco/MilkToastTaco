@@ -9,6 +9,7 @@ Commands use a `system.command` name followed by zero or more values:
 
 ```text
 vehicle.spawn_vehicle 'kei_truck'
+vehicle.spawn_vehicle 'ford_f150'
 vehicle.spawn_vehicle 'excavator'
 game3d.list_commands
 ```

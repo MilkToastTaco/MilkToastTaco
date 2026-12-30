@@ -1,10 +1,11 @@
 # Experimental 3D vehicle
 
 New worlds start without vehicles. Press **V** to open the Vehicles menu and
-spawn the Kei Truck or excavator when you want one. The Kei Truck appears in
-the starter area; the excavator spawns nearby. Saved Kei Truck state is still
-restored when loading a save. Walk close and press **E** to enter; the walker
-is hidden and the camera eases behind the car. **W/S** accelerate and
+spawn the Kei Truck, Ford F-150, or excavator when you want one. The Kei Truck
+appears in the starter area, the F-150 spawns beside it, and the excavator
+spawns nearby. Saved Kei Truck state is still restored when loading a save.
+Walk close and press **E** to enter; the walker is hidden and the camera eases
+behind the car. **W/S** accelerate and
 brake/reverse, **A/D** steer, and the arrow keys also work. Stop before
 pressing **E** to exit. When you leave, the car's physics pauses: it stays
 put and no longer presses or digs into soft ground. Enter again to reactivate
@@ -13,9 +14,9 @@ An exit needs enough clear space beside the vehicle.
 While driving, press **R** to lift the car upright and stop its motion. The
 vehicle HUD shows your horizontal speed in km/h. Press **Esc** first if the
 mouse is captured.
-The low-poly kei truck model uses its own body, cab, tray and four named
-wheels. Its wheels steer, spin and follow the suspension without becoming
-separate rigid bodies.
+The low-poly Kei Truck and Ford F-150 use separate models. The F-150's body,
+tires, and rims are separate named parts; its tire and rim pairs steer, spin,
+and follow the suspension together without becoming separate rigid bodies.
 The previous first/third-person walking camera mode is retained.
 Press **C** while driving to switch between the fixed follow camera and a
 free follow camera. Click to capture the mouse and look around the car;
@@ -26,11 +27,11 @@ to return to the fixed follow view.
 **F2** is the only World Editor shortcut. Exit the car before opening it;
 **E** is reserved for entering and exiting vehicles.
 
-`data/vehicles3d/starter.xml` controls wheelbase, track, wheel radius,
+`data/vehicles3d/starter.xml` controls the shared prototype wheelbase, track, wheel radius,
 acceleration, braking, speed limits, steering lock, suspension frequency
 and damping, mass and tyre grip. Invalid values warn and fall back individually; a missing or
-malformed file uses defaults. The prototype vehicle is session-only and is
-not yet connected to saves or the 2D vehicle catalogue.
+malformed file uses defaults. The 3D vehicle prototypes are session-only and
+are not yet connected to saves or the 2D vehicle catalogue.
 
 Steering moves gradually toward the direction held. Releasing the controls
 leaves the wheels where they are when stopped; moving forward or backward

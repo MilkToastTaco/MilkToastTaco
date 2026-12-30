@@ -1,6 +1,6 @@
 //! A drivable rigid-body vehicle with four raycast suspension contacts.
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::fs;
 
 use avian3d::prelude::*;
@@ -39,6 +39,12 @@ const MODEL_WHEELBASE: f32 = 5.315_353;
 const MODEL_TRACK: f32 = 4.0;
 // The authored wheel node's effective radius is approximately 0.9513 m.
 const WHEEL_MODEL_RADIUS: f32 = 0.9513;
+const FORD_F150_MODEL: &str = "3D/vehicles/thunclejr_ford_f150_test.glb";
+// Dimensions are measured between the named wheel nodes in the authored GLB.
+const FORD_F150_MODEL_WHEELBASE: f32 = 3.3969;
+const FORD_F150_MODEL_TRACK: f32 = 1.5248;
+const FORD_F150_WHEEL_MODEL_RADIUS: f32 = 0.3581;
+const FORD_F150_SPAWN_X: f32 = 4.0;
 
 fn throttle_input(keys: &ButtonInput<KeyCode>, trigger: f32) -> f32 {
     ((keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp)) as i8 as f32
@@ -190,7 +196,13 @@ impl VehicleConfig {
 pub struct Vehicle;
 
 #[derive(Component)]
-struct KeiTruck;
+pub(crate) struct KeiTruck;
+
+#[derive(Component)]
+pub(crate) struct FordF150;
+
+#[derive(Component)]
+struct FordF150Model;
 
 #[derive(Component)]
 pub struct VehicleState {
@@ -418,6 +430,8 @@ pub(crate) struct WheelContact {
 struct Wheel {
     vehicle: Entity,
     index: usize,
+    mount_offset: Vec3,
+    spin_axis: Vec3,
     base_rotation: Quat,
     base_scale: Vec3,
 }
@@ -437,7 +451,7 @@ impl Plugin for VehiclePlugin {
                     .after(PhysicsSystems::Prepare)
                     .before(PhysicsSystems::StepSimulation),
             )
-            .add_systems(Update, (spawn_vehicle, animate_wheels));
+            .add_systems(Update, (spawn_vehicle, spawn_ford_f150, animate_wheels));
     }
 }
 
@@ -466,12 +480,21 @@ fn vehicle_model_transform(config: &VehicleConfig) -> Transform {
     ))
 }
 
+fn ford_f150_model_transform(config: &VehicleConfig) -> Transform {
+    // The F-150 GLB has its wheelbase on Z and track on X, with its front on +Z.
+    Transform::from_rotation(Quat::from_rotation_y(PI)).with_scale(Vec3::new(
+        config.track / FORD_F150_MODEL_TRACK,
+        config.wheel_radius / FORD_F150_WHEEL_MODEL_RADIUS,
+        config.wheelbase / FORD_F150_MODEL_WHEELBASE,
+    ))
+}
+
 fn wheel_index_from_name(name: &str) -> Option<usize> {
     match name {
-        "wheel_fl" => Some(0),
-        "wheel_fr" => Some(1),
-        "wheel_rl" => Some(2),
-        "wheel_rr" => Some(3),
+        "wheel_fl" | "tire_front_left" | "rim_front_left" => Some(0),
+        "wheel_fr" | "tire_front_right" | "rim_front_right" => Some(1),
+        "wheel_rl" | "tire_rear_left" | "rim_rear_left" => Some(2),
+        "wheel_rr" | "tire_rear_right" | "rim_rear_right" => Some(3),
         _ => None,
     }
 }
@@ -621,6 +644,85 @@ fn spawn_vehicle(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
+fn spawn_ford_f150(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    config: Res<VehicleConfig>,
+    terrain: Res<TerrainConfig>,
+    heights: Res<TerrainHeights>,
+    world: Option<Res<WorldTerrainSettings>>,
+    chunks: Option<Res<WorldChunkNeighborhood>>,
+    mut requests: MessageReader<VehicleSpawnRequested>,
+    existing: Query<(), With<FordF150>>,
+) {
+    let requested = requests
+        .read()
+        .any(|request| request.0 == VehicleKind::FordF150);
+    if !requested || !existing.is_empty() {
+        return;
+    }
+
+    let world_mode = world.as_ref().is_some_and(|settings| settings.enabled);
+    let spawn_height = vehicle_spawn_height(&config, |relative_position| {
+        let position = relative_position + Vec3::X * FORD_F150_SPAWN_X;
+        let position = if world_mode {
+            position
+        } else {
+            Vec3::new(
+                position
+                    .x
+                    .clamp(-terrain.size.x * 0.5, terrain.size.x * 0.5),
+                position.y,
+                position
+                    .z
+                    .clamp(-terrain.size.y * 0.5, terrain.size.y * 0.5),
+            )
+        };
+        ground_at(position, &terrain, &heights, world_mode, chunks.as_deref())
+            .or_else(|| (!world_mode).then(|| heights.height(position.x, position.z)))
+    });
+    let Some(spawn_height) = spawn_height else {
+        crate::logging::warning(
+            "vehicle",
+            "No loaded terrain under the Ford F-150 spawn footprint",
+        );
+        return;
+    };
+
+    let state = VehicleState::new(&config);
+    let vehicle_scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(FORD_F150_MODEL));
+    let chassis = commands
+        .spawn((
+            FordF150,
+            Vehicle,
+            state,
+            RigidBody::Static,
+            Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
+            ColliderDensity(
+                config.mass / ((config.track + 0.25) * 0.65 * (config.wheelbase + 1.0)),
+            ),
+            AngularDamping(0.8),
+            LinearDamping(0.03),
+            LinearVelocity(Vec3::ZERO),
+            AngularVelocity(Vec3::ZERO),
+            Transform::from_xyz(FORD_F150_SPAWN_X, spawn_height, 0.0),
+            Visibility::default(),
+        ))
+        .id();
+    commands.entity(chassis).with_children(|parent| {
+        parent
+            .spawn((
+                FordF150Model,
+                WorldAssetRoot(vehicle_scene),
+                ford_f150_model_transform(&config),
+            ))
+            .observe(bind_vehicle_wheels);
+    });
+    crate::logging::note("vehicle", "Ford F-150 spawned from the Vehicles menu");
+}
+
+#[allow(clippy::too_many_arguments)]
 fn bind_vehicle_wheels(
     scene_ready: On<WorldInstanceReady>,
     mut commands: Commands,
@@ -628,6 +730,7 @@ fn bind_vehicle_wheels(
     names: Query<(&Name, &Transform)>,
     parents: Query<&ChildOf>,
     vehicles: Query<(), With<Vehicle>>,
+    ford_f150_models: Query<(), With<FordF150Model>>,
     model_transforms: Query<&Transform>,
     config: Res<VehicleConfig>,
 ) {
@@ -644,8 +747,27 @@ fn bind_vehicle_wheels(
         warn!("Vehicle model instance has no transform");
         return;
     };
+    let is_ford_f150 = ford_f150_models.get(scene_ready.entity).is_ok();
+    let model_wheel_radius = if is_ford_f150 {
+        FORD_F150_WHEEL_MODEL_RADIUS
+    } else {
+        WHEEL_MODEL_RADIUS
+    };
 
     let mut found = [false; 4];
+    let mut tire_positions = [None; 4];
+    if is_ford_f150 {
+        for descendant in children.iter_descendants(scene_ready.entity) {
+            let Ok((name, transform)) = names.get(descendant) else {
+                continue;
+            };
+            if name.as_str().starts_with("tire_") {
+                if let Some(index) = wheel_index_from_name(name.as_str()) {
+                    tire_positions[index] = Some(transform.translation);
+                }
+            }
+        }
+    }
     for descendant in children.iter_descendants(scene_ready.entity) {
         let Ok((name, transform)) = names.get(descendant) else {
             continue;
@@ -653,7 +775,19 @@ fn bind_vehicle_wheels(
         let Some(index) = wheel_index_from_name(name.as_str()) else {
             continue;
         };
-        found[index] = true;
+        let is_tire_or_legacy_wheel =
+            name.as_str().starts_with("tire_") || name.as_str().starts_with("wheel_");
+        found[index] |= is_tire_or_legacy_wheel;
+        let mount_offset = if is_ford_f150 && name.as_str().starts_with("rim_") {
+            tire_positions[index]
+                .map(|tire| {
+                    model_transform.rotation
+                        * (model_transform.scale * (transform.translation - tire))
+                })
+                .unwrap_or(Vec3::ZERO)
+        } else {
+            Vec3::ZERO
+        };
         // Move wheel meshes out from under the body's non-uniform scale so
         // their round tyre profiles stay round while steering and spinning.
         commands.entity(vehicle).add_child(descendant);
@@ -661,18 +795,31 @@ fn bind_vehicle_wheels(
             Wheel {
                 vehicle,
                 index,
+                mount_offset,
+                spin_axis: if is_ford_f150 { Vec3::X } else { Vec3::Y },
                 base_rotation: model_transform.rotation * transform.rotation,
-                base_scale: transform.scale * Vec3::splat(config.wheel_radius / WHEEL_MODEL_RADIUS),
+                base_scale: transform.scale * Vec3::splat(config.wheel_radius / model_wheel_radius),
             },
             Transform::from_translation(
-                wheel_offset(&config, index) - Vec3::Y * (REST_HEIGHT - config.wheel_radius),
+                wheel_offset(&config, index) + mount_offset
+                    - Vec3::Y * (REST_HEIGHT - config.wheel_radius),
             )
             .with_rotation(model_transform.rotation * transform.rotation)
-            .with_scale(transform.scale * Vec3::splat(config.wheel_radius / WHEEL_MODEL_RADIUS)),
+            .with_scale(transform.scale * Vec3::splat(config.wheel_radius / model_wheel_radius)),
         ));
     }
 
-    let missing = ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
+    let expected_names = if is_ford_f150 {
+        [
+            "tire_front_left",
+            "tire_front_right",
+            "tire_rear_left",
+            "tire_rear_right",
+        ]
+    } else {
+        ["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"]
+    };
+    let missing = expected_names
         .into_iter()
         .zip(found)
         .filter_map(|(name, found)| (!found).then_some(name))
@@ -864,12 +1011,14 @@ fn animate_wheels(
         let Ok(state) = vehicles.get(wheel.vehicle) else {
             continue;
         };
-        transform.translation =
-            wheel_offset(&config, wheel.index) - Vec3::Y * state.wheel_lengths[wheel.index];
         let steer = if wheel.index < 2 { state.steering } else { 0.0 };
-        transform.rotation = Quat::from_rotation_y(steer)
+        let steer_rotation = Quat::from_rotation_y(steer);
+        transform.translation = wheel_offset(&config, wheel.index)
+            + steer_rotation * wheel.mount_offset
+            - Vec3::Y * state.wheel_lengths[wheel.index];
+        transform.rotation = steer_rotation
             * wheel.base_rotation
-            * Quat::from_rotation_y(-state.wheel_spin[wheel.index]);
+            * Quat::from_axis_angle(wheel.spin_axis, -state.wheel_spin[wheel.index]);
         transform.scale = wheel.base_scale;
     }
 }
@@ -1202,10 +1351,9 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(VehiclePlugin);
 
-        assert!(
-            app.world()
-                .contains_resource::<Messages<VehicleSpawnRequested>>()
-        );
+        assert!(app
+            .world()
+            .contains_resource::<Messages<VehicleSpawnRequested>>());
     }
 
     fn driving_app(height: f32, ground: bool) -> (App, Entity) {
@@ -1723,11 +1871,41 @@ mod tests {
     }
 
     #[test]
+    fn ford_f150_model_orientation_and_dimensions_match_physics() {
+        let config = VehicleConfig::default();
+        let transform = ford_f150_model_transform(&config);
+        assert!((transform.rotation * Vec3::Z + Vec3::Z).length() < 1e-5);
+        assert!((transform.scale.x * FORD_F150_MODEL_TRACK - config.track).abs() < 1e-5);
+        assert!(
+            (transform.scale.y * FORD_F150_WHEEL_MODEL_RADIUS - config.wheel_radius).abs() < 1e-6
+        );
+        assert!((transform.scale.z * FORD_F150_MODEL_WHEELBASE - config.wheelbase).abs() < 1e-5);
+        let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("assets")
+            .join(FORD_F150_MODEL);
+        assert!(
+            model.is_file(),
+            "missing vehicle model: {}",
+            model.display()
+        );
+    }
+
+    #[test]
     fn vehicle_model_wheel_names_map_to_physics_corners() {
         assert_eq!(wheel_index_from_name("wheel_fl"), Some(0));
         assert_eq!(wheel_index_from_name("wheel_fr"), Some(1));
         assert_eq!(wheel_index_from_name("wheel_rl"), Some(2));
         assert_eq!(wheel_index_from_name("wheel_rr"), Some(3));
+        assert_eq!(wheel_index_from_name("tire_front_left"), Some(0));
+        assert_eq!(wheel_index_from_name("rim_front_left"), Some(0));
+        assert_eq!(wheel_index_from_name("tire_front_right"), Some(1));
+        assert_eq!(wheel_index_from_name("rim_front_right"), Some(1));
+        assert_eq!(wheel_index_from_name("tire_rear_left"), Some(2));
+        assert_eq!(wheel_index_from_name("rim_rear_left"), Some(2));
+        assert_eq!(wheel_index_from_name("tire_rear_right"), Some(3));
+        assert_eq!(wheel_index_from_name("rim_rear_right"), Some(3));
         assert_eq!(wheel_index_from_name("cab"), None);
         assert_eq!(wheel_index_from_name("tray"), None);
     }
