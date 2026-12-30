@@ -396,6 +396,9 @@ fn damp_factor(rate: f32, dt: f32) -> f32 {
 /// (move before camera so every view rides the fresh position).
 pub struct PlayerPlugin;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct PlayerInputSet;
+
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CameraMode>()
@@ -407,7 +410,12 @@ impl Plugin for PlayerPlugin {
             .init_resource::<PlacedToolAdjustment>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
-            .add_systems(Update, (look_player, move_player, follow_camera).chain())
+            .add_systems(
+                Update,
+                (look_player, move_player, follow_camera)
+                    .chain()
+                    .in_set(PlayerInputSet),
+            )
             .add_systems(Update, send_multiplayer_input.after(move_player))
             .add_systems(Update, update_world_camera_clip);
         app.add_systems(
@@ -727,9 +735,13 @@ fn look_player(
         .is_some_and(|held| held.entity.is_some())
         && (hold_control.keys.pressed(KeyCode::ControlLeft)
             || hold_control.keys.pressed(KeyCode::ControlRight));
+    let dragging_openable = hold_control
+        .openable_drag
+        .as_deref()
+        .is_some_and(|interaction| interaction.suppress_mouse_look);
     let mut moved = false;
     for event in motion.read() {
-        if !locked || rotating_held_object {
+        if !locked || rotating_held_object || dragging_openable {
             continue;
         }
         if driving.vehicle.is_some() {
@@ -780,6 +792,7 @@ fn look_player(
 struct LookHoldControl<'w> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     held_object: Option<Res<'w, crate::world_interaction::HeldObject>>,
+    openable_drag: Option<Res<'w, crate::world_interaction::OpenableInteractionState>>,
 }
 
 // Sweep the walker's capsule against props, vehicles, and boundary walls.

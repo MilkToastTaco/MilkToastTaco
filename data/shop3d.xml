@@ -53,5 +53,9 @@
                  type="item"
                  item_id="9016"
                  price="350"/>
+        <product id="wooden_door"
+                 type="item"
+                 item_id="9017"
+                 price="800"/>
     </category>
 </shop>

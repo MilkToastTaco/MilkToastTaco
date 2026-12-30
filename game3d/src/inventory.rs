@@ -7,26 +7,26 @@ use std::path::{Component, Path, PathBuf};
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
 use crate::fire_tools::{
-    EQUIP_EXTINGUISHER_ACTION, ExtinguisherEquipment, FIRE_EXTINGUISHER_ITEM_ID,
+    ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
 use crate::gamepad_input::{self, button_just_pressed};
 use crate::map_device::{
-    ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID, MapDeviceState,
+    MapDeviceState, ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID,
     UNEQUIP_MAP_DEVICE_ACTION,
 };
-use crate::ownership::{PAPER_RECEIPT_ITEM_ID, ReceiptViewer, VIEW_RECEIPT_ACTION};
+use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
-    PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
+    PlacedToolAdjustment, PlacedToolProp, ToolPlacementState, PLACED_TOOL_PICKUP_RANGE,
 };
-use crate::wires::{EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState};
+use crate::wires::{WireModeState, EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -54,6 +54,11 @@ pub struct ItemDefinition {
     pub placement_height_max_meters: Option<f32>,
     pub placement_height_step_meters: Option<f32>,
     pub placement_height_action_label: Option<String>,
+    pub openable_node: Option<String>,
+    pub openable_rotation_axis: Option<String>,
+    pub openable_min_angle_degrees: Option<f32>,
+    pub openable_max_angle_degrees: Option<f32>,
+    pub openable_drag_degrees_per_pixel: Option<f32>,
     pub placement_autolevel: bool,
     pub placement_allow_movement: bool,
     pub placement_repeat: bool,
@@ -1254,6 +1259,55 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
             child_text(&node, "placement_adjustable_node").filter(|name| !name.is_empty());
         let placement_rotating_node =
             child_text(&node, "placement_rotating_node").filter(|name| !name.is_empty());
+        let openable_node = child_text(&node, "openable_node");
+        let openable_rotation_axis = child_text(&node, "openable_rotation_axis")
+            .filter(|axis| matches!(axis.as_str(), "x" | "y" | "z"));
+        let openable_min_angle_degrees = child_text(&node, "openable_min_angle_degrees")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|degrees| degrees.is_finite() && (-360.0..=360.0).contains(degrees));
+        let openable_max_angle_degrees = child_text(&node, "openable_max_angle_degrees")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|degrees| degrees.is_finite() && (-360.0..=360.0).contains(degrees));
+        let openable_drag_degrees_per_pixel = child_text(&node, "openable_drag_degrees_per_pixel")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|degrees| degrees.is_finite() && *degrees > 0.0 && *degrees <= 10.0);
+        if openable_node.is_some()
+            && (openable_rotation_axis.is_none()
+                || openable_min_angle_degrees.is_none()
+                || openable_max_angle_degrees.is_none()
+                || openable_drag_degrees_per_pixel.is_none()
+                || openable_min_angle_degrees >= openable_max_angle_degrees)
+        {
+            crate::logging::warning(
+                "inventory",
+                &format!(
+                    "Item {id} has incomplete or invalid openable settings; ignoring openable interaction"
+                ),
+            );
+        }
+        let openable_settings_are_valid = openable_node.is_some()
+            && openable_rotation_axis.is_some()
+            && openable_min_angle_degrees.is_some()
+            && openable_max_angle_degrees.is_some()
+            && openable_min_angle_degrees < openable_max_angle_degrees
+            && openable_drag_degrees_per_pixel.is_some();
+        let (
+            openable_node,
+            openable_rotation_axis,
+            openable_min_angle_degrees,
+            openable_max_angle_degrees,
+            openable_drag_degrees_per_pixel,
+        ) = if openable_settings_are_valid {
+            (
+                openable_node,
+                openable_rotation_axis,
+                openable_min_angle_degrees,
+                openable_max_angle_degrees,
+                openable_drag_degrees_per_pixel,
+            )
+        } else {
+            (None, None, None, None, None)
+        };
         let placement_max_tilt_degrees = child_text(&node, "placement_max_tilt_degrees")
             .and_then(|value| value.parse::<f32>().ok())
             .filter(|degrees| degrees.is_finite() && *degrees > 0.0 && *degrees <= 90.0);
@@ -1431,6 +1485,11 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_height_max_meters,
                     placement_height_step_meters,
                     placement_height_action_label,
+                    openable_node,
+                    openable_rotation_axis,
+                    openable_min_angle_degrees,
+                    openable_max_angle_degrees,
+                    openable_drag_degrees_per_pixel,
                     placement_autolevel,
                     placement_allow_movement,
                     placement_repeat,
@@ -2975,6 +3034,53 @@ mod tests {
     }
 
     #[test]
+    fn openable_items_configure_a_hinge_without_becoming_holdable() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Door</item_name><item_id>9017</item_id><weight>25</weight>
+                    <placement_model>3D/misc/door.glb</placement_model><holdable>false</holdable>
+                    <openable_node>door</openable_node><openable_rotation_axis>y</openable_rotation_axis>
+                    <openable_min_angle_degrees>-90</openable_min_angle_degrees>
+                    <openable_max_angle_degrees>90</openable_max_angle_degrees>
+                    <openable_drag_degrees_per_pixel>0.5</openable_drag_degrees_per_pixel>
+                    <radial_options><option id="place" label="Place Door"/></radial_options>
+                </item>
+            </items>"#,
+        );
+        let door = catalog.get(9017).unwrap();
+        assert!(!door.holdable);
+        assert_eq!(door.openable_node.as_deref(), Some("door"));
+        assert_eq!(door.openable_rotation_axis.as_deref(), Some("y"));
+        assert_eq!(door.openable_min_angle_degrees, Some(-90.0));
+        assert_eq!(door.openable_max_angle_degrees, Some(90.0));
+        assert_eq!(door.openable_drag_degrees_per_pixel, Some(0.5));
+        assert_eq!(
+            catalog.radial_options(9017),
+            &[ItemRadialOption {
+                id: "place".to_string(),
+                label: "Place Door".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn openable_items_reject_zero_drag_sensitivity() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Door</item_name><item_id>9017</item_id><weight>25</weight>
+                    <openable_node>door</openable_node><openable_rotation_axis>y</openable_rotation_axis>
+                    <openable_min_angle_degrees>-90</openable_min_angle_degrees>
+                    <openable_max_angle_degrees>90</openable_max_angle_degrees>
+                    <openable_drag_degrees_per_pixel>0</openable_drag_degrees_per_pixel>
+                </item>
+            </items>"#,
+        );
+        let door = catalog.get(9017).unwrap();
+        assert_eq!(door.openable_node, None);
+        assert_eq!(door.openable_drag_degrees_per_pixel, None);
+    }
+
+    #[test]
     fn car_battery_item_defines_capacity_and_placement_action() {
         let catalog = parse_item_catalog(
             r#"<items>
@@ -3424,11 +3530,9 @@ mod tests {
                 label: "Unequip Fire Extinguisher".to_string()
             })
         );
-        assert!(
-            extinguisher_options
-                .iter()
-                .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION)
-        );
+        assert!(extinguisher_options
+            .iter()
+            .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION));
 
         let lighter = catalog.get(9009).expect("lighter");
         assert_eq!(
@@ -3459,11 +3563,9 @@ mod tests {
                 label: "Unequip Wire Remover".to_string()
             })
         );
-        assert!(
-            remover_options
-                .iter()
-                .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION)
-        );
+        assert!(remover_options
+            .iter()
+            .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
         let drone = catalog
             .get(GENERIC_DRONE_ITEM_ID)
             .expect("generic drone item");
@@ -3732,13 +3834,11 @@ mod tests {
 
         let legacy_player_state = PlayerInventory::default().save_state();
         load_state(&mut restored_world, &legacy_player_state).unwrap();
-        assert!(
-            restored_world
-                .get_resource::<NearbyInventory>()
-                .unwrap()
-                .items
-                .is_empty()
-        );
+        assert!(restored_world
+            .get_resource::<NearbyInventory>()
+            .unwrap()
+            .items
+            .is_empty());
     }
 
     #[test]

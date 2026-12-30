@@ -725,4 +725,33 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>Wooden Door</item_name>
+        <item_id>9017</item_id>
+        <value>800</value>
+        <item_description>A wooden door and frame that can be placed and opened by hand.</item_description>
+        <weight>25</weight>
+        <category>building_material</category>
+        <radial_options>
+            <option id="place" label="Place Door"/>
+        </radial_options>
+        <radial_controls>
+            <control>Choose Place Door, aim the preview and right-click to place; press Esc to cancel</control>
+            <control>Look at the door panel, hold right-click and drag left or right to open it</control>
+            <control>Use the nearby Radial Menu to pick up the door</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_generic_door_and_frame_wood_1.glb</placement_model>
+        <holdable>false</holdable>
+        <openable_node>door</openable_node>
+        <openable_rotation_axis>y</openable_rotation_axis>
+        <openable_min_angle_degrees>-90</openable_min_angle_degrees>
+        <openable_max_angle_degrees>90</openable_max_angle_degrees>
+        <openable_drag_degrees_per_pixel>0.5</openable_drag_degrees_per_pixel>
+        <tags>
+            <tag>building</tag>
+            <tag>placeable</tag>
+            <tag>openable</tag>
+        </tags>
+    </item>
+
 </items>

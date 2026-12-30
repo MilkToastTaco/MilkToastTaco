@@ -19,6 +19,9 @@ model opt in by default. Other world entities can participate by adding
   world, then returns to a static body after it settles.
 - A collision whose measured contact force exceeds the item's configured
   limit releases it immediately.
+- For an openable item, aim at its configured model node, then hold **Right
+  Mouse Button** and drag left or right to rotate that part. The frame and
+  other model nodes stay fixed, and mouse look is suppressed until release.
 
 Right-click captures the mouse when the game is not over a menu, so looking
 around while holding an object works without a separate capture click.
@@ -70,6 +73,27 @@ collider starts embedded, then switches it to a kinematic body so swept
 movement controls its position without a spring pushing it through the ground.
 Held objects have extra angular damping to steady them in the air; damping
 returns to its normal level when released.
+
+## Openable items
+
+An item can opt into hinged interaction by naming the model node that should
+rotate and specifying its local axis, angle limits and drag sensitivity:
+
+```xml
+<openable_node>door</openable_node>
+<openable_rotation_axis>y</openable_rotation_axis>
+<openable_min_angle_degrees>-90</openable_min_angle_degrees>
+<openable_max_angle_degrees>90</openable_max_angle_degrees>
+<openable_drag_degrees_per_pixel>0.5</openable_drag_degrees_per_pixel>
+```
+
+Valid axes are `x`, `y` and `z`; angle limits are between -360 and 360 degrees,
+and drag sensitivity is greater than zero and at most 10 degrees per pixel.
+The named mesh's own bounds are used for aiming, so sibling nodes such as a
+doorframe are not treated as the openable target. The named node's local
+transform origin is its hinge pivot. Keep the item `<holdable>false</holdable>`
+when right-click should operate the hinge instead of picking up the whole
+object. Open angles persist with the placed object in world saves.
 
 ## Physics and saves
 

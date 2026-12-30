@@ -758,7 +758,7 @@ mod tests {
         let xml = std::fs::read_to_string(path).expect("read shop catalog");
         let (catalog, warnings) = ShopCatalog::from_xml(&xml).unwrap();
         assert!(warnings.is_empty());
-        assert_eq!(catalog.products.len(), 13);
+        assert_eq!(catalog.products.len(), 14);
         let total_station = catalog
             .products
             .iter()
@@ -837,6 +837,12 @@ mod tests {
             .find(|product| product.item_id == Some(9016))
             .expect("Medium Solar Panel product");
         assert_eq!(solar_panel.price, 350.0);
+        let door = catalog
+            .products
+            .iter()
+            .find(|product| product.item_id == Some(9017))
+            .expect("wooden door product");
+        assert_eq!(door.price, 800.0);
     }
 
     #[test]

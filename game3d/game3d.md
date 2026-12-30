@@ -233,6 +233,13 @@
   and hold the left mouse button to spray harmless white particles. Open the
   radial menu again and choose **Unequip Fire Extinguisher** to put it away.
   The lighter has no ignition effect yet. See `docs/game3d_fire_tools.md`.
+- Buy the **Wooden Door** for $800, move it to an active slot and choose
+  **Place Door** in the `X` Radial Menu. Aim the build preview and right-click
+  to place it. Look at the door panel (not its frame), hold **Right Mouse
+  Button** and drag left or right to open or close it; the camera stays still.
+  Open doors are saved with their world, and nearby doors can be picked up
+  through the Radial Menu. The hinge interaction can also be configured for
+  other model parts. See `docs/game3d_openable_objects.md`.
   Buy the **Generic Drone** from the Shop for $700, put it in an active slot,
   and choose **Use Drone** from the Radial Menu to place it. Walk within three
   metres, choose **Fly Drone**, and pilot with **W/A/S/D**; **A** strafes left

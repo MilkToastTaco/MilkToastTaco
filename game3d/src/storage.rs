@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::ItemCatalog;
 use crate::tool_placement::PlacedToolProp;
+use crate::world_interaction::OpenableHinge;
 
 /// Inventory attached to one placed storage container.
 #[derive(Component, Clone, Debug)]
@@ -149,6 +150,7 @@ pub(crate) struct SavedPlacedTool {
     transform: Transform,
     rotation_degrees: f32,
     head_angle_degrees: f32,
+    open_angle_degrees: Option<f32>,
 }
 
 pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_json::Value, String> {
@@ -198,6 +200,15 @@ pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_js
             "rotation_degrees": placed.rotation_degrees,
             "head_angle_degrees": placed.head_angle_degrees,
         });
+        if let Some(hinge) = entity.get::<OpenableHinge>() {
+            if !hinge.angle_degrees.is_finite() {
+                return Err(format!(
+                    "placed tool {} has an invalid openable angle",
+                    entity.id()
+                ));
+            }
+            saved_tool["open_angle_degrees"] = serde_json::Value::from(hinge.angle_degrees);
+        }
         if let Some(storage) = storage {
             saved_tool["storage"] = storage.save_state();
         }
@@ -314,6 +325,19 @@ fn parse_saved_placed_tool(
         .ok_or_else(|| "placed tool has an invalid scale".to_string())?;
     let rotation_degrees = saved_angle(state, "rotation_degrees")?;
     let head_angle_degrees = saved_angle(state, "head_angle_degrees")?;
+    let open_angle_degrees = if item.openable_node.is_some() {
+        let angle = saved_angle(state, "open_angle_degrees")?;
+        let min = item.openable_min_angle_degrees.unwrap_or(-90.0);
+        let max = item.openable_max_angle_degrees.unwrap_or(90.0);
+        if !(min..=max).contains(&angle) {
+            return Err("placed tool has an out-of-range openable angle".to_string());
+        }
+        Some(angle)
+    } else if state.get("open_angle_degrees").is_some() {
+        return Err("non-openable item contains openable angle data".to_string());
+    } else {
+        None
+    };
     let mut transform = Transform::from_xyz(translation[0], translation[1], translation[2]);
     transform.rotation = Quat::from_xyzw(rotation[0], rotation[1], rotation[2], rotation[3]);
     if !transform.rotation.is_finite() || transform.rotation.length_squared() <= f32::EPSILON {
@@ -332,6 +356,7 @@ fn parse_saved_placed_tool(
         transform,
         rotation_degrees,
         head_angle_degrees,
+        open_angle_degrees,
     })
 }
 
@@ -415,6 +440,11 @@ pub(crate) fn restore_placed_tools(
                 },
             ))
             .id();
+        if let Some(angle_degrees) = tool.open_angle_degrees {
+            world
+                .entity_mut(entity)
+                .insert(OpenableHinge::with_angle(angle_degrees));
+        }
         if let Some(battery) = tool.battery {
             world.entity_mut(entity).insert(battery);
         }
@@ -615,6 +645,39 @@ mod tests {
                 .map(SolarPanel::output_ah_per_game_hour),
             Some(2.0)
         );
+    }
+
+    #[test]
+    fn placed_openable_angle_survives_save_and_load_parsing() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Door</item_name><item_id>9017</item_id><weight>25</weight>
+                    <placement_model>3D/misc/door.glb</placement_model>
+                    <openable_node>door</openable_node><openable_rotation_axis>y</openable_rotation_axis>
+                    <openable_min_angle_degrees>-90</openable_min_angle_degrees>
+                    <openable_max_angle_degrees>90</openable_max_angle_degrees>
+                    <openable_drag_degrees_per_pixel>0.5</openable_drag_degrees_per_pixel>
+                </item>
+            </items>"#,
+        );
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        world.spawn((
+            Transform::default(),
+            PlacedToolProp {
+                item_id: 9017,
+                owner,
+                rotation_degrees: 0.0,
+                head_angle_degrees: 0.0,
+            },
+            OpenableHinge::with_angle(42.5),
+        ));
+
+        let saved = save_placed_tools(&world, owner).unwrap();
+        assert_eq!(saved[0]["open_angle_degrees"], 42.5);
+        let restored = parse_saved_placed_tools(&catalog, &saved);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].open_angle_degrees, Some(42.5));
     }
 
     #[test]

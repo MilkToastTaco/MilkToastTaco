@@ -1,6 +1,7 @@
 //! Reusable physics-backed interaction for objects in the Game3D world.
 
 use avian3d::prelude::*;
+use bevy::camera::primitives::Aabb;
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
@@ -104,20 +105,375 @@ pub(crate) struct HeldObject {
     distance_m: f32,
 }
 
+/// Stores the angle of an XML-configured hinged node on a placed world item.
+#[derive(Component, Clone, Debug, Default)]
+pub(crate) struct OpenableHinge {
+    pub(crate) angle_degrees: f32,
+    node: Option<Entity>,
+    base_transform: Option<Transform>,
+}
+
+impl OpenableHinge {
+    pub(crate) fn with_angle(angle_degrees: f32) -> Self {
+        Self {
+            angle_degrees,
+            ..default()
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct OpenableInteractionState {
+    pub(crate) dragging: Option<Entity>,
+    pub(crate) suppress_mouse_look: bool,
+}
+
+type OpenableNodeTransforms<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Transform,
+    (
+        Without<PlacedToolProp>,
+        Without<Player>,
+        Without<FollowCamera>,
+    ),
+>;
+
 pub(crate) struct WorldInteractionPlugin;
 
 impl Plugin for WorldInteractionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<HeldObject>().add_systems(
-            Update,
-            (
-                register_placed_holdables,
-                initialize_holdable_physics,
-                update_world_interaction,
+        app.init_resource::<HeldObject>()
+            .init_resource::<OpenableInteractionState>()
+            .add_systems(
+                Update,
+                (
+                    register_placed_holdables,
+                    register_placed_openables,
+                    initialize_holdable_physics,
+                )
+                    .chain(),
             )
-                .chain(),
-        );
+            .add_systems(
+                Update,
+                prepare_openable_drag
+                    .after(register_placed_openables)
+                    .before(crate::player::PlayerInputSet),
+            )
+            .add_systems(
+                Update,
+                (update_openable_hinges, update_world_interaction)
+                    .chain()
+                    .after(prepare_openable_drag)
+                    .after(crate::player::PlayerInputSet),
+            );
     }
+}
+
+fn register_placed_openables(
+    mut commands: Commands,
+    catalog: Option<Res<ItemCatalog>>,
+    placed: Query<(Entity, &PlacedToolProp), Without<OpenableHinge>>,
+) {
+    let Some(catalog) = catalog.as_deref() else {
+        return;
+    };
+    for (entity, prop) in &placed {
+        if catalog
+            .get(prop.item_id)
+            .is_some_and(|item| item.openable_node.is_some())
+        {
+            commands.entity(entity).insert(OpenableHinge::default());
+        }
+    }
+}
+
+/// Captures right-drag input before camera look and only when the door mesh is aimed at.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn prepare_openable_drag(
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut blockers: InteractionBlockers,
+    held: Res<HeldObject>,
+    players: Query<&Transform, With<Player>>,
+    cameras: Query<&Transform, With<FollowCamera>>,
+    mut placed: Query<
+        (Entity, &Transform, &PlacedToolProp, &mut OpenableHinge),
+        With<PlacedToolProp>,
+    >,
+    children: Query<&Children>,
+    nodes: Query<(
+        Option<&Name>,
+        Option<&Children>,
+        Option<&Aabb>,
+        Option<&GlobalTransform>,
+    )>,
+    named_nodes: Query<(Option<&Name>, Option<&Children>)>,
+    local_transforms: OpenableNodeTransforms<'_, '_>,
+    catalog: Option<Res<ItemCatalog>>,
+) {
+    if blockers.openable.dragging.is_some() {
+        blockers.openable.suppress_mouse_look = true;
+        if !mouse.pressed(MouseButton::Right) || blockers.is_blocked() {
+            blockers.openable.dragging = None;
+        }
+        return;
+    }
+    blockers.openable.suppress_mouse_look = false;
+    if !mouse.just_pressed(MouseButton::Right) || blockers.is_blocked() || held.entity.is_some() {
+        return;
+    }
+    let (Ok(player_transform), Ok(camera)) = (players.single(), cameras.single()) else {
+        return;
+    };
+    let Some(catalog) = catalog.as_deref() else {
+        return;
+    };
+    let ray_direction = camera.forward().as_vec3();
+    let mut nearest_target = None;
+    let mut nearest_distance =
+        PLAYER_REACH_METERS + camera.translation.distance(player_transform.translation);
+    for (entity, _, prop, mut hinge) in &mut placed {
+        let Some(node_name) = catalog
+            .get(prop.item_id)
+            .and_then(|item| item.openable_node.as_deref())
+        else {
+            continue;
+        };
+        if hinge.node.is_none() {
+            if let Some((node, base_transform)) = find_openable_node(
+                entity,
+                node_name,
+                &children,
+                &named_nodes,
+                &local_transforms,
+            ) {
+                hinge.node = Some(node);
+                hinge.base_transform = Some(base_transform);
+            } else {
+                continue;
+            }
+        }
+        let Some(node) = hinge.node else {
+            continue;
+        };
+        let Ok((name, _, _, _)) = nodes.get(node) else {
+            continue;
+        };
+        if !name.is_some_and(|name| name.as_str() == node_name) {
+            continue;
+        }
+        let Some((bounds_min, bounds_max)) = openable_node_bounds(node, &nodes) else {
+            continue;
+        };
+        if let Some(distance) = openable_target_distance(
+            camera.translation,
+            ray_direction,
+            bounds_min,
+            bounds_max,
+            nearest_distance,
+        ) {
+            nearest_target = Some(entity);
+            nearest_distance = distance;
+        }
+    }
+    if nearest_target.is_some() {
+        blockers.openable.dragging = nearest_target;
+        blockers.openable.suppress_mouse_look = true;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_openable_hinges(
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut motion: MessageReader<MouseMotion>,
+    catalog: Option<Res<ItemCatalog>>,
+    interaction: Res<OpenableInteractionState>,
+    mut placed: Query<(Entity, &PlacedToolProp, &mut OpenableHinge)>,
+    children: Query<&Children>,
+    nodes: Query<(Option<&Name>, Option<&Children>)>,
+    mut transforms: OpenableNodeTransforms<'_, '_>,
+) {
+    let delta_x = if interaction.dragging.is_some() && mouse.pressed(MouseButton::Right) {
+        motion.read().map(|event| event.delta.x).sum::<f32>()
+    } else {
+        for _ in motion.read() {}
+        0.0
+    };
+    let Some(catalog) = catalog.as_deref() else {
+        return;
+    };
+    for (entity, prop, mut hinge) in &mut placed {
+        let Some(item) = catalog.get(prop.item_id) else {
+            continue;
+        };
+        let (
+            Some(node_name),
+            Some(axis),
+            Some(min_angle),
+            Some(max_angle),
+            Some(degrees_per_pixel),
+        ) = (
+            item.openable_node.as_deref(),
+            item.openable_rotation_axis.as_deref(),
+            item.openable_min_angle_degrees,
+            item.openable_max_angle_degrees,
+            item.openable_drag_degrees_per_pixel,
+        )
+        else {
+            continue;
+        };
+        if hinge.node.is_none() {
+            if let Some((node, base_transform)) =
+                find_openable_node(entity, node_name, &children, &nodes, &transforms)
+            {
+                hinge.node = Some(node);
+                hinge.base_transform = Some(base_transform);
+            } else {
+                continue;
+            }
+        }
+        if interaction.dragging == Some(entity) {
+            hinge.angle_degrees = next_openable_angle(
+                hinge.angle_degrees,
+                delta_x * degrees_per_pixel,
+                min_angle,
+                max_angle,
+            );
+        }
+        let (Some(node), Some(base_transform)) = (hinge.node, hinge.base_transform) else {
+            continue;
+        };
+        let Ok(mut transform) = transforms.get_mut(node) else {
+            hinge.node = None;
+            hinge.base_transform = None;
+            continue;
+        };
+        *transform = base_transform;
+        transform.rotation = base_transform.rotation * hinge_rotation(axis, hinge.angle_degrees);
+    }
+}
+
+fn openable_target_distance(
+    ray_origin: Vec3,
+    ray_direction: Vec3,
+    bounds_min: Vec3,
+    bounds_max: Vec3,
+    max_distance: f32,
+) -> Option<f32> {
+    ray_aabb_distance(ray_origin, ray_direction, bounds_min, bounds_max)
+        .filter(|distance| *distance <= max_distance)
+}
+
+fn openable_node_bounds(
+    root: Entity,
+    nodes: &Query<(
+        Option<&Name>,
+        Option<&Children>,
+        Option<&Aabb>,
+        Option<&GlobalTransform>,
+    )>,
+) -> Option<(Vec3, Vec3)> {
+    let mut pending = vec![root];
+    let mut bounds: Option<(Vec3, Vec3)> = None;
+    while let Some(entity) = pending.pop() {
+        let Ok((_, children, aabb, global_transform)) = nodes.get(entity) else {
+            continue;
+        };
+        if let (Some(aabb), Some(global_transform)) = (aabb, global_transform) {
+            let (minimum, maximum) = world_aabb(aabb, global_transform);
+            bounds = Some(match bounds {
+                Some((bounds_min, bounds_max)) => {
+                    (bounds_min.min(minimum), bounds_max.max(maximum))
+                }
+                None => (minimum, maximum),
+            });
+        }
+        if let Some(children) = children {
+            pending.extend(children.iter());
+        }
+    }
+    bounds
+}
+
+fn find_openable_node(
+    root: Entity,
+    node_name: &str,
+    children: &Query<&Children>,
+    nodes: &Query<(Option<&Name>, Option<&Children>)>,
+    transforms: &OpenableNodeTransforms<'_, '_>,
+) -> Option<(Entity, Transform)> {
+    let mut pending = children.get(root).ok()?.iter().collect::<Vec<_>>();
+    while let Some(entity) = pending.pop() {
+        let Ok((name, descendants)) = nodes.get(entity) else {
+            continue;
+        };
+        if name.is_some_and(|name| name.as_str() == node_name) {
+            return Some((entity, *transforms.get(entity).ok()?));
+        }
+        if let Some(descendants) = descendants {
+            pending.extend(descendants.iter());
+        }
+    }
+    None
+}
+
+fn world_aabb(aabb: &Aabb, transform: &GlobalTransform) -> (Vec3, Vec3) {
+    let center = Vec3::from(aabb.center);
+    let half_extents = Vec3::from(aabb.half_extents);
+    let mut minimum = Vec3::splat(f32::INFINITY);
+    let mut maximum = Vec3::splat(f32::NEG_INFINITY);
+    for x in [-1.0, 1.0] {
+        for y in [-1.0, 1.0] {
+            for z in [-1.0, 1.0] {
+                let corner = center + half_extents * Vec3::new(x, y, z);
+                let world_corner = transform.transform_point(corner);
+                minimum = minimum.min(world_corner);
+                maximum = maximum.max(world_corner);
+            }
+        }
+    }
+    (minimum, maximum)
+}
+
+fn ray_aabb_distance(origin: Vec3, direction: Vec3, minimum: Vec3, maximum: Vec3) -> Option<f32> {
+    let mut near = 0.0_f32;
+    let mut far = f32::INFINITY;
+    for axis in 0..3 {
+        let origin = origin[axis];
+        let direction = direction[axis];
+        let minimum = minimum[axis];
+        let maximum = maximum[axis];
+        if direction.abs() <= f32::EPSILON {
+            if !(minimum..=maximum).contains(&origin) {
+                return None;
+            }
+            continue;
+        }
+        let mut first = (minimum - origin) / direction;
+        let mut second = (maximum - origin) / direction;
+        if first > second {
+            std::mem::swap(&mut first, &mut second);
+        }
+        near = near.max(first);
+        far = far.min(second);
+        if near > far {
+            return None;
+        }
+    }
+    far.is_finite().then_some(near)
+}
+
+fn next_openable_angle(current: f32, delta: f32, min: f32, max: f32) -> f32 {
+    (current + delta).clamp(min, max)
+}
+
+fn hinge_rotation(axis: &str, angle_degrees: f32) -> Quat {
+    let axis = match axis {
+        "x" => Vec3::X,
+        "z" => Vec3::Z,
+        _ => Vec3::Y,
+    };
+    Quat::from_axis_angle(axis, angle_degrees.to_radians())
 }
 
 fn register_placed_holdables(
@@ -392,7 +748,11 @@ fn update_world_interaction(
         }
     }
 
-    if held.entity.is_none() && !blocked && mouse.just_pressed(MouseButton::Right) {
+    if held.entity.is_none()
+        && blockers.openable.dragging.is_none()
+        && !blocked
+        && mouse.just_pressed(MouseButton::Right)
+    {
         if let (Some((player_entity, player_transform)), Some(camera)) = (player, camera) {
             let ray_direction = camera.forward();
             let camera_offset = camera.translation - player_transform.translation;
@@ -543,6 +903,7 @@ struct InteractionBlockers<'w, 's> {
     drone_flight: Res<'w, DroneFlightState>,
     walkie_talkie: Res<'w, WalkieTalkieState>,
     surveying: Res<'w, SurveyingController>,
+    openable: ResMut<'w, OpenableInteractionState>,
     collider_bodies: Query<'w, 's, &'static ColliderOf>,
     collider_shapes: Query<'w, 's, (&'static Collider, &'static GlobalTransform)>,
 }
@@ -818,7 +1179,11 @@ fn scroll_steps(event: &MouseWheel) -> f32 {
         MouseScrollUnit::Line => event.y,
         MouseScrollUnit::Pixel => event.y / 100.0,
     };
-    if steps.is_finite() { steps } else { 0.0 }
+    if steps.is_finite() {
+        steps
+    } else {
+        0.0
+    }
 }
 
 fn adjusted_hold_distance(current: f32, steps: f32) -> f32 {
@@ -839,6 +1204,155 @@ mod tests {
     use super::*;
     use bevy::ecs::system::SystemState;
     use bevy::time::TimeUpdateStrategy;
+
+    #[test]
+    fn ray_hits_only_the_openable_mesh_bounds() {
+        let bounds_min = Vec3::new(-0.5, -1.0, -0.1);
+        let bounds_max = Vec3::new(0.5, 1.0, 0.1);
+        assert_eq!(
+            ray_aabb_distance(
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::NEG_Z,
+                bounds_min,
+                bounds_max
+            ),
+            Some(1.9)
+        );
+        assert_eq!(
+            ray_aabb_distance(
+                Vec3::new(0.6, 0.0, 2.0),
+                Vec3::NEG_Z,
+                bounds_min,
+                bounds_max
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn openable_target_uses_surface_reach_not_ground_level_model_origin() {
+        let player_position = Vec3::ZERO;
+        let camera_position = Vec3::new(0.0, 1.0, 0.0);
+        let model_origin = Vec3::new(0.0, 0.0, -3.5);
+        let bounds_min = Vec3::new(-0.5, 0.5, -4.0);
+        let bounds_max = Vec3::new(0.5, 1.5, -3.0);
+        let distance = openable_target_distance(
+            camera_position,
+            Vec3::NEG_Z,
+            bounds_min,
+            bounds_max,
+            PLAYER_REACH_METERS + camera_position.distance(player_position),
+        );
+
+        assert!(model_origin.distance(player_position) > PLAYER_REACH_METERS);
+        assert!(distance.is_some());
+    }
+
+    #[test]
+    fn openable_target_bounds_include_mesh_primitive_children() {
+        let mut world = World::new();
+        let root = world
+            .spawn((Name::new("door"), GlobalTransform::default()))
+            .id();
+        for x in [-1.0, 2.0] {
+            let primitive = world
+                .spawn((
+                    Aabb {
+                        center: Vec3A::ZERO,
+                        half_extents: Vec3A::splat(0.5),
+                    },
+                    GlobalTransform::from(Transform::from_xyz(x, 0.0, 0.0)),
+                ))
+                .id();
+            world.entity_mut(root).add_child(primitive);
+        }
+
+        let mut node_query = world.query::<(
+            Option<&Name>,
+            Option<&Children>,
+            Option<&Aabb>,
+            Option<&GlobalTransform>,
+        )>();
+        let bounds = openable_node_bounds(root, &node_query.query(&world));
+        assert_eq!(
+            bounds,
+            Some((Vec3::new(-1.5, -0.5, -0.5), Vec3::new(2.5, 0.5, 0.5)))
+        );
+    }
+
+    #[test]
+    fn openable_rotation_stays_within_configured_limits() {
+        assert_eq!(next_openable_angle(80.0, 25.0, -90.0, 90.0), 90.0);
+        assert_eq!(next_openable_angle(-80.0, -25.0, -90.0, 90.0), -90.0);
+        assert!((hinge_rotation("y", 90.0) * Vec3::X).distance(Vec3::NEG_Z) < 0.0001);
+    }
+
+    #[test]
+    fn dragging_an_openable_rotates_only_its_configured_mesh_node() {
+        let catalog = crate::inventory::parse_item_catalog(
+            r#"<items>
+                <item><item_name>Door</item_name><item_id>9017</item_id><weight>25</weight>
+                    <openable_node>door</openable_node><openable_rotation_axis>y</openable_rotation_axis>
+                    <openable_min_angle_degrees>-90</openable_min_angle_degrees>
+                    <openable_max_angle_degrees>90</openable_max_angle_degrees>
+                    <openable_drag_degrees_per_pixel>0.5</openable_drag_degrees_per_pixel>
+                </item>
+            </items>"#,
+        );
+        let mut app = App::new();
+        app.insert_resource(catalog)
+            .init_resource::<OpenableInteractionState>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .add_message::<MouseMotion>()
+            .add_systems(Update, update_openable_hinges);
+        let owner = app.world_mut().spawn_empty().id();
+        let prop = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                PlacedToolProp {
+                    item_id: 9017,
+                    owner,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+                OpenableHinge::default(),
+            ))
+            .id();
+        let door = app
+            .world_mut()
+            .spawn((Name::new("door"), Transform::default()))
+            .id();
+        let frame = app
+            .world_mut()
+            .spawn((Name::new("doorframe"), Transform::default()))
+            .id();
+        app.world_mut().entity_mut(prop).add_child(door);
+        app.world_mut().entity_mut(prop).add_child(frame);
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<OpenableInteractionState>()
+            .dragging = Some(prop);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(100.0, 0.0),
+        });
+        app.update();
+
+        let angle = app
+            .world()
+            .get::<OpenableHinge>(prop)
+            .unwrap()
+            .angle_degrees;
+        assert_eq!(angle, 50.0);
+        let door_rotation = app.world().get::<Transform>(door).unwrap().rotation;
+        let frame_rotation = app.world().get::<Transform>(frame).unwrap().rotation;
+        assert!(door_rotation.abs_diff_eq(Quat::from_rotation_y(50.0_f32.to_radians()), 0.0001));
+        assert!(frame_rotation.abs_diff_eq(Quat::IDENTITY, 0.0001));
+    }
 
     #[test]
     fn holdable_rejects_invalid_physics_configuration() {
@@ -1123,11 +1637,10 @@ mod tests {
             app.world().get::<RigidBody>(entity),
             Some(&RigidBody::Static)
         );
-        assert!(
-            app.world()
-                .get::<ColliderConstructorHierarchy>(entity)
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get::<ColliderConstructorHierarchy>(entity)
+            .is_some());
         assert!(app.world().get::<HoldableObject>(entity).is_some());
         assert_eq!(app.world().get::<Mass>(entity).unwrap().0, 2.5);
         assert!(app.world().get::<Collider>(entity).is_none());
@@ -1136,11 +1649,10 @@ mod tests {
             Some(&RigidBody::Static)
         );
         assert!(app.world().get::<Collider>(battery).is_some());
-        assert!(
-            app.world()
-                .get::<ColliderConstructorHierarchy>(battery)
-                .is_none()
-        );
+        assert!(app
+            .world()
+            .get::<ColliderConstructorHierarchy>(battery)
+            .is_none());
         assert_eq!(app.world().get::<Mass>(battery).unwrap().0, 18.0);
         assert!(app.world().get::<HoldableObject>(fixed).is_none());
         assert!(app.world().get::<RigidBody>(fixed).is_none());
