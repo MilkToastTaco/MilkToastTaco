@@ -12,7 +12,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use crate::maps::TerrainHeights;
 use crate::terrain::{HeightSource, TerrainConfig};
 use crate::vehicle::{
-    ground_at, vehicle_spawn_height, Driving, Vehicle, VehicleConfig, VehicleState, REST_HEIGHT,
+    ground_at, vehicle_spawn_height, Driving, Vehicle, VehicleConfig, VehicleConfigComponent,
+    VehicleState, REST_HEIGHT,
 };
 use crate::vehicle_menu::{VehicleKind, VehicleMenu, VehicleSpawnRequested};
 use crate::world_chunks::WorldChunkNeighborhood;
@@ -153,6 +154,7 @@ fn spawn_excavator(
         .spawn((
             Excavator,
             Vehicle,
+            VehicleConfigComponent(config.as_ref().clone()),
             VehicleState::new(&config),
             RigidBody::Static,
             Collider::cuboid(width, collider_height, length),

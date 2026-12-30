@@ -13,7 +13,7 @@ use crate::terrain::{TerrainChunk, TerrainConfig};
 use crate::tire_tracks::{
     road_covers, road_overlaps_disc, terrain_softness, SurfaceCache, TrackState,
 };
-use crate::vehicle::{drive_vehicles, Vehicle, VehicleConfig, VehicleState};
+use crate::vehicle::{drive_vehicles, Vehicle, VehicleConfigComponent, VehicleState};
 use crate::world_terrain::WorldTerrainSettings;
 
 const QUEUE_CELL: f32 = 0.20;
@@ -161,12 +161,11 @@ fn collect_wheel_deformation(
     world: Res<WorldTerrainSettings>,
     terrain_config: Res<TerrainConfig>,
     game_config: Res<GameConfiguration>,
-    vehicle_config: Res<VehicleConfig>,
     config: Res<DeformationConfig>,
     mut deformation: ResMut<DeformationState>,
     mut surfaces: ResMut<SurfaceCache>,
     tracks: Res<TrackState>,
-    mut vehicles: Query<&mut VehicleState, With<Vehicle>>,
+    mut vehicles: Query<(&mut VehicleState, &VehicleConfigComponent), With<Vehicle>>,
     terrain: Query<(&Mesh3d, &Transform), With<TerrainChunk>>,
     meshes: Res<Assets<Mesh>>,
 ) {
@@ -177,13 +176,13 @@ fn collect_wheel_deformation(
     }
     if !game_config.terrain_deformation_enabled || editor.open || world.enabled {
         deformation.clear_pending();
-        for mut state in &mut vehicles {
+        for (mut state, _) in &mut vehicles {
             state.grip = [1.0; 4];
         }
         return;
     }
-    let nominal_load = vehicle_config.mass * gravity.0.length() * 0.25;
-    for mut state in &mut vehicles {
+    for (mut state, vehicle_config) in &mut vehicles {
+        let nominal_load = vehicle_config.0.mass * gravity.0.length() * 0.25;
         for index in 0..4 {
             state.grip[index] = 1.0;
             let Some(contact) = state.contacts[index] else {

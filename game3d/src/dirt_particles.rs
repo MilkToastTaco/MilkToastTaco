@@ -14,7 +14,7 @@ use crate::editor::EditorState;
 use crate::maps::find_maps_dir;
 use crate::terrain::TerrainChunk;
 use crate::tire_tracks::{terrain_softness, SurfaceCache, TireTrackSet};
-use crate::vehicle::{Vehicle, VehicleConfig, VehicleState};
+use crate::vehicle::{Vehicle, VehicleConfigComponent, VehicleState};
 use crate::world_terrain::WorldTerrainChunk;
 
 const GRAVITY_LIFT: f32 = 1.1;
@@ -246,11 +246,10 @@ fn advance_particles(
     time: Res<Time<Fixed>>,
     game_config: Res<GameConfiguration>,
     particle_config: Res<DirtParticleConfig>,
-    vehicle_config: Res<VehicleConfig>,
     editor: Res<EditorState>,
     mut state: ResMut<DirtParticleState>,
     mut surfaces: ResMut<SurfaceCache>,
-    vehicles: Query<(Entity, &VehicleState, &Transform), With<Vehicle>>,
+    vehicles: Query<(Entity, &VehicleState, &Transform, &VehicleConfigComponent), With<Vehicle>>,
     terrain: Query<(&Mesh3d, &Transform), Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
     meshes: Res<Assets<Mesh>>,
 ) {
@@ -276,7 +275,7 @@ fn advance_particles(
     }
 
     let mut live_wheels = Vec::new();
-    for (entity, vehicle_state, transform) in &vehicles {
+    for (entity, vehicle_state, transform, vehicle_config) in &vehicles {
         let forward = transform.rotation * Vec3::NEG_Z;
         let right = transform.rotation * Vec3::X;
         for (index, contact) in vehicle_state.contacts.iter().enumerate() {
@@ -317,7 +316,7 @@ fn advance_particles(
                 continue;
             }
 
-            let normal_load = (vehicle_config.mass * 9.81 * NORMAL_WHEEL_LOAD_FRACTION).max(1.0);
+            let normal_load = (vehicle_config.0.mass * 9.81 * NORMAL_WHEEL_LOAD_FRACTION).max(1.0);
             let load_factor = (contact.load / normal_load).clamp(0.0, 1.0);
             let rate = emission_rate(
                 &particle_config,

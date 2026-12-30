@@ -17,6 +17,10 @@ mouse is captured.
 The low-poly Kei Truck and Ford F-150 use separate models. The F-150's body,
 tires, and rims are separate named parts; its tire and rim pairs steer, spin,
 and follow the suspension together without becoming separate rigid bodies.
+The F-150 keeps the proportions and wheel placement authored in its model;
+its wheelbase, track, and tyre radius are matched to that geometry, with the
+suspension moving around the model's wheel height. Its body is also aligned to
+the midpoint between the model's axles so the tyres sit beneath their arches.
 The previous first/third-person walking camera mode is retained.
 Press **C** while driving to switch between the fixed follow camera and a
 free follow camera. Click to capture the mouse and look around the car;

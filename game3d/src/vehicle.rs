@@ -44,6 +44,11 @@ const FORD_F150_MODEL: &str = "3D/vehicles/thunclejr_ford_f150_test.glb";
 const FORD_F150_MODEL_WHEELBASE: f32 = 3.3969;
 const FORD_F150_MODEL_TRACK: f32 = 1.5248;
 const FORD_F150_WHEEL_MODEL_RADIUS: f32 = 0.3581;
+const FORD_F150_MODEL_WHEEL_CENTER_Y: f32 = 0.16924;
+const FORD_F150_MODEL_FRONT_AXLE_Z: f32 = 2.09541;
+const FORD_F150_MODEL_REAR_AXLE_Z: f32 = -1.30143;
+const FORD_F150_MODEL_AXLE_CENTER_Z: f32 =
+    -(FORD_F150_MODEL_FRONT_AXLE_Z + FORD_F150_MODEL_REAR_AXLE_Z) * 0.5;
 const FORD_F150_SPAWN_X: f32 = 4.0;
 
 fn throttle_input(keys: &ButtonInput<KeyCode>, trigger: f32) -> f32 {
@@ -102,6 +107,9 @@ pub(crate) struct VehicleConfig {
     wheel_spin_decay: f32,
 }
 
+#[derive(Component, Clone)]
+pub(crate) struct VehicleConfigComponent(pub(crate) VehicleConfig);
+
 impl Default for VehicleConfig {
     fn default() -> Self {
         Self {
@@ -127,6 +135,14 @@ impl Default for VehicleConfig {
 }
 
 impl VehicleConfig {
+    fn for_ford_f150(&self) -> Self {
+        let mut config = self.clone();
+        config.wheelbase = FORD_F150_MODEL_WHEELBASE;
+        config.track = FORD_F150_MODEL_TRACK;
+        config.wheel_radius = FORD_F150_WHEEL_MODEL_RADIUS;
+        config
+    }
+
     fn load() -> Self {
         let path = find_maps_dir()
             .parent()
@@ -481,12 +497,13 @@ fn vehicle_model_transform(config: &VehicleConfig) -> Transform {
 }
 
 fn ford_f150_model_transform(config: &VehicleConfig) -> Transform {
-    // The F-150 GLB has its wheelbase on Z and track on X, with its front on +Z.
-    Transform::from_rotation(Quat::from_rotation_y(PI)).with_scale(Vec3::new(
-        config.track / FORD_F150_MODEL_TRACK,
-        config.wheel_radius / FORD_F150_WHEEL_MODEL_RADIUS,
-        config.wheelbase / FORD_F150_MODEL_WHEELBASE,
+    // Keep the authored scale and align its wheel centers with the suspension rest position.
+    Transform::from_translation(Vec3::new(
+        0.0,
+        -(REST_HEIGHT - config.wheel_radius) - FORD_F150_MODEL_WHEEL_CENTER_Y,
+        -FORD_F150_MODEL_AXLE_CENTER_Z,
     ))
+    .with_rotation(Quat::from_rotation_y(PI))
 }
 
 fn wheel_index_from_name(name: &str) -> Option<usize> {
@@ -592,6 +609,7 @@ fn spawn_vehicle(
         .spawn((
             KeiTruck,
             Vehicle,
+            VehicleConfigComponent(config.as_ref().clone()),
             state,
             if is_driving {
                 RigidBody::Dynamic
@@ -663,8 +681,9 @@ fn spawn_ford_f150(
         return;
     }
 
+    let vehicle_config = VehicleConfig::for_ford_f150(&config);
     let world_mode = world.as_ref().is_some_and(|settings| settings.enabled);
-    let spawn_height = vehicle_spawn_height(&config, |relative_position| {
+    let spawn_height = vehicle_spawn_height(&vehicle_config, |relative_position| {
         let position = relative_position + Vec3::X * FORD_F150_SPAWN_X;
         let position = if world_mode {
             position
@@ -690,17 +709,23 @@ fn spawn_ford_f150(
         return;
     };
 
-    let state = VehicleState::new(&config);
+    let state = VehicleState::new(&vehicle_config);
     let vehicle_scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(FORD_F150_MODEL));
     let chassis = commands
         .spawn((
             FordF150,
             Vehicle,
+            VehicleConfigComponent(vehicle_config.clone()),
             state,
             RigidBody::Static,
-            Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
+            Collider::cuboid(
+                vehicle_config.track + 0.25,
+                0.65,
+                vehicle_config.wheelbase + 1.0,
+            ),
             ColliderDensity(
-                config.mass / ((config.track + 0.25) * 0.65 * (config.wheelbase + 1.0)),
+                vehicle_config.mass
+                    / ((vehicle_config.track + 0.25) * 0.65 * (vehicle_config.wheelbase + 1.0)),
             ),
             AngularDamping(0.8),
             LinearDamping(0.03),
@@ -715,7 +740,7 @@ fn spawn_ford_f150(
             .spawn((
                 FordF150Model,
                 WorldAssetRoot(vehicle_scene),
-                ford_f150_model_transform(&config),
+                ford_f150_model_transform(&vehicle_config),
             ))
             .observe(bind_vehicle_wheels);
     });
@@ -730,9 +755,9 @@ fn bind_vehicle_wheels(
     names: Query<(&Name, &Transform)>,
     parents: Query<&ChildOf>,
     vehicles: Query<(), With<Vehicle>>,
+    vehicle_configs: Query<&VehicleConfigComponent>,
     ford_f150_models: Query<(), With<FordF150Model>>,
     model_transforms: Query<&Transform>,
-    config: Res<VehicleConfig>,
 ) {
     let Ok(parent) = parents.get(scene_ready.entity) else {
         warn!("Vehicle model instance has no parent vehicle");
@@ -743,6 +768,11 @@ fn bind_vehicle_wheels(
         warn!("Vehicle model instance is not attached to a vehicle");
         return;
     }
+    let Ok(config) = vehicle_configs.get(vehicle) else {
+        warn!("Vehicle model instance has no vehicle configuration");
+        return;
+    };
+    let config = &config.0;
     let Ok(model_transform) = model_transforms.get(scene_ready.entity) else {
         warn!("Vehicle model instance has no transform");
         return;
@@ -788,8 +818,7 @@ fn bind_vehicle_wheels(
         } else {
             Vec3::ZERO
         };
-        // Move wheel meshes out from under the body's non-uniform scale so
-        // their round tyre profiles stay round while steering and spinning.
+        // Detach wheel meshes so suspension animation stays independent of the body transform.
         commands.entity(vehicle).add_child(descendant);
         commands.entity(descendant).insert((
             Wheel {
@@ -801,7 +830,7 @@ fn bind_vehicle_wheels(
                 base_scale: transform.scale * Vec3::splat(config.wheel_radius / model_wheel_radius),
             },
             Transform::from_translation(
-                wheel_offset(&config, index) + mount_offset
+                wheel_offset(config, index) + mount_offset
                     - Vec3::Y * (REST_HEIGHT - config.wheel_radius),
             )
             .with_rotation(model_transform.rotation * transform.rotation)
@@ -879,15 +908,18 @@ pub(crate) fn drive_vehicles(
     editor: Res<EditorState>,
     driving: Res<Driving>,
     vehicle_menu: Res<VehicleMenu>,
-    config: Res<VehicleConfig>,
     spatial: SpatialQuery,
-    mut vehicles: Query<(Entity, &mut VehicleState, Forces), With<Vehicle>>,
+    mut vehicles: Query<
+        (Entity, &VehicleConfigComponent, &mut VehicleState, Forces),
+        With<Vehicle>,
+    >,
 ) {
     if editor.open {
         return;
     }
     let dt = time.delta_secs().max(0.001);
-    for (entity, mut state, mut forces) in &mut vehicles {
+    for (entity, vehicle_config, mut state, mut forces) in &mut vehicles {
+        let config = &vehicle_config.0;
         let occupied = driving.vehicle == Some(entity);
         if !occupied {
             state.contacts = [None; 4];
@@ -911,7 +943,7 @@ pub(crate) fn drive_vehicles(
         let forward = rotation * Vec3::NEG_Z;
         state.yaw = rotation.to_euler(EulerRot::YXZ).0;
         state.speed = forces.linear_velocity().dot(forward);
-        state.steering = steering_step(state.steering, steer, state.speed, dt, &config);
+        state.steering = steering_step(state.steering, steer, state.speed, dt, config);
         let rest = (REST_HEIGHT - config.wheel_radius).max(0.05);
         let max_length = rest + SUSPENSION_TRAVEL;
         let filter = SpatialQueryFilter::from_excluded_entities([entity]);
@@ -920,7 +952,7 @@ pub(crate) fn drive_vehicles(
             continue;
         };
         for index in 0..4 {
-            let origin = position + rotation * wheel_offset(&config, index);
+            let origin = position + rotation * wheel_offset(config, index);
             let Some(hit) = spatial.cast_ray(
                 origin,
                 down,
@@ -943,7 +975,7 @@ pub(crate) fn drive_vehicles(
             state.wheel_lengths[index] = length;
             let point = origin - up * hit.distance;
             let velocity = forces.velocity_at_point(point);
-            let load = spring_force(rest - length, velocity.dot(up), &config);
+            let load = spring_force(rest - length, velocity.dot(up), config);
             if load <= 0.0 {
                 continue;
             }
@@ -1003,17 +1035,17 @@ pub(crate) fn drive_vehicles(
 }
 
 fn animate_wheels(
-    config: Res<VehicleConfig>,
-    vehicles: Query<&VehicleState, With<Vehicle>>,
+    vehicles: Query<(&VehicleState, &VehicleConfigComponent), With<Vehicle>>,
     mut wheels: Query<(&Wheel, &mut Transform), Without<Vehicle>>,
 ) {
     for (wheel, mut transform) in &mut wheels {
-        let Ok(state) = vehicles.get(wheel.vehicle) else {
+        let Ok((state, vehicle_config)) = vehicles.get(wheel.vehicle) else {
             continue;
         };
+        let config = &vehicle_config.0;
         let steer = if wheel.index < 2 { state.steering } else { 0.0 };
         let steer_rotation = Quat::from_rotation_y(steer);
-        transform.translation = wheel_offset(&config, wheel.index)
+        transform.translation = wheel_offset(config, wheel.index)
             + steer_rotation * wheel.mount_offset
             - Vec3::Y * state.wheel_lengths[wheel.index];
         transform.rotation = steer_rotation
@@ -1069,7 +1101,6 @@ pub(crate) fn interact_vehicle(
     keys: Res<ButtonInput<KeyCode>>,
     input: VehicleInteractionInput,
     mut driving: ResMut<Driving>,
-    config: Res<VehicleConfig>,
     terrain: Res<TerrainConfig>,
     heights: Res<TerrainHeights>,
     world: Option<Res<WorldTerrainSettings>>,
@@ -1079,7 +1110,13 @@ pub(crate) fn interact_vehicle(
     terrain_colliders: Query<Entity, Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
     excavators: Query<(), With<crate::excavator::Excavator>>,
     vehicles: Query<
-        (Entity, &Transform, &VehicleState, &LinearVelocity),
+        (
+            Entity,
+            &Transform,
+            &VehicleState,
+            &LinearVelocity,
+            &VehicleConfigComponent,
+        ),
         (With<Vehicle>, Without<Player>),
     >,
     mut players: Query<
@@ -1103,14 +1140,14 @@ pub(crate) fn interact_vehicle(
     };
     if let Some(entity) = driving.vehicle {
         driving.interaction_handled = true;
-        let Ok((_, vehicle, state, body_velocity)) = vehicles.get(entity) else {
+        let Ok((_, vehicle, state, body_velocity, config)) = vehicles.get(entity) else {
             driving.vehicle = None;
             return;
         };
         if body_velocity.0.length() > 1.0 {
             return;
         }
-        let side = Quat::from_rotation_y(state.yaw) * Vec3::X * (config.track * 0.5 + 1.0);
+        let side = Quat::from_rotation_y(state.yaw) * Vec3::X * (config.0.track * 0.5 + 1.0);
         let world_mode = world.as_ref().is_some_and(|w| w.enabled);
         let exit = [vehicle.translation + side, vehicle.translation - side]
             .into_iter()
@@ -1141,9 +1178,9 @@ pub(crate) fn interact_vehicle(
             driving.vehicle = None;
             crate::logging::note("vehicle", "Player exited vehicle");
         }
-    } else if let Some((entity, _, _, _)) = vehicles
+    } else if let Some((entity, _, _, _, _)) = vehicles
         .iter()
-        .filter(|(_, transform, _, _)| {
+        .filter(|(_, transform, _, _, _)| {
             transform.translation.distance(player.translation) <= ENTRY_DISTANCE
         })
         .min_by(|a, b| {
@@ -1246,10 +1283,10 @@ pub(crate) fn reset_vehicle(
     mut commands: Commands,
     mut request: ResMut<VehicleResetRequest>,
     driving: Res<Driving>,
-    config: Res<VehicleConfig>,
     spatial: SpatialQuery,
     mut vehicles: Query<
         (
+            &VehicleConfigComponent,
             &mut Transform,
             &mut LinearVelocity,
             &mut AngularVelocity,
@@ -1264,7 +1301,7 @@ pub(crate) fn reset_vehicle(
     let Some(entity) = driving.vehicle else {
         return;
     };
-    let Ok((mut transform, mut velocity, mut angular_velocity, mut state)) =
+    let Ok((config, mut transform, mut velocity, mut angular_velocity, mut state)) =
         vehicles.get_mut(entity)
     else {
         crate::logging::warning(
@@ -1284,7 +1321,8 @@ pub(crate) fn reset_vehicle(
     let mut height = transform.translation.y + 0.5;
     let filter = SpatialQueryFilter::from_excluded_entities([entity]);
     for index in 0..4 {
-        let origin = transform.translation + upright * wheel_offset(&config, index) + Vec3::Y * 0.5;
+        let origin =
+            transform.translation + upright * wheel_offset(&config.0, index) + Vec3::Y * 0.5;
         if let Some(hit) = spatial.cast_ray(origin, Dir3::NEG_Y, 5.0, true, &filter) {
             if hit.normal.y > 0.2 {
                 height = height.max(origin.y - hit.distance + REST_HEIGHT + SPAWN_EXTRA_CLEARANCE);
@@ -1300,7 +1338,7 @@ pub(crate) fn reset_vehicle(
     state.steering = 0.0;
     state.wheel_slip = [0.0; 4];
     state.grip = [1.0; 4];
-    state.wheel_lengths = [(REST_HEIGHT - config.wheel_radius) + SUSPENSION_TRAVEL; 4];
+    state.wheel_lengths = [(REST_HEIGHT - config.0.wheel_radius) + SUSPENSION_TRAVEL; 4];
     commands.entity(entity).remove::<Sleeping>();
     crate::logging::note("vehicle", "Righted the occupied vehicle");
 }
@@ -1395,6 +1433,7 @@ mod tests {
             .world_mut()
             .spawn((
                 Vehicle,
+                VehicleConfigComponent(config.clone()),
                 Transform::from_xyz(0.0, height, 0.0),
                 RigidBody::Dynamic,
                 Collider::cuboid(config.track + 0.25, 0.65, config.wheelbase + 1.0),
@@ -1872,14 +1911,25 @@ mod tests {
 
     #[test]
     fn ford_f150_model_orientation_and_dimensions_match_physics() {
-        let config = VehicleConfig::default();
+        let config = VehicleConfig::default().for_ford_f150();
         let transform = ford_f150_model_transform(&config);
         assert!((transform.rotation * Vec3::Z + Vec3::Z).length() < 1e-5);
-        assert!((transform.scale.x * FORD_F150_MODEL_TRACK - config.track).abs() < 1e-5);
+        assert_eq!(transform.scale, Vec3::ONE);
+        let front_axle_z = transform.translation.z
+            + (transform.rotation * Vec3::Z * FORD_F150_MODEL_FRONT_AXLE_Z).z;
+        let rear_axle_z = transform.translation.z
+            + (transform.rotation * Vec3::Z * FORD_F150_MODEL_REAR_AXLE_Z).z;
+        assert!((front_axle_z + config.wheelbase * 0.5).abs() < 1e-3);
+        assert!((rear_axle_z - config.wheelbase * 0.5).abs() < 1e-3);
+        assert!((config.track - FORD_F150_MODEL_TRACK).abs() < 1e-5);
+        assert!((config.wheel_radius - FORD_F150_WHEEL_MODEL_RADIUS).abs() < 1e-6);
+        assert!((config.wheelbase - FORD_F150_MODEL_WHEELBASE).abs() < 1e-5);
         assert!(
-            (transform.scale.y * FORD_F150_WHEEL_MODEL_RADIUS - config.wheel_radius).abs() < 1e-6
+            (transform.translation.y + FORD_F150_MODEL_WHEEL_CENTER_Y + REST_HEIGHT
+                - config.wheel_radius)
+                .abs()
+                < 1e-5
         );
-        assert!((transform.scale.z * FORD_F150_MODEL_WHEELBASE - config.wheelbase).abs() < 1e-5);
         let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
