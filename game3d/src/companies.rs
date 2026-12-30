@@ -958,9 +958,11 @@ mod tests {
         let (mut wallet, account_id) = funded_wallet(owner, 600.0);
         let mut companies = CompanySystem::default();
 
-        assert!(companies
-            .create_company(&mut wallet, owner, &account_id, "Short Funds", 200.0)
-            .is_err());
+        assert!(
+            companies
+                .create_company(&mut wallet, owner, &account_id, "Short Funds", 200.0)
+                .is_err()
+        );
         assert_eq!(
             wallet
                 .system()
@@ -1114,9 +1116,11 @@ mod tests {
         assert_eq!(history[1].category, "Investment");
         assert_eq!(history[1].amount, 300.0);
         assert_eq!(history[2].category, "Opening investment");
-        assert!(history
-            .iter()
-            .all(|transaction| transaction.timestamp == Some(timestamp)));
+        assert!(
+            history
+                .iter()
+                .all(|transaction| transaction.timestamp == Some(timestamp))
+        );
 
         let saved_history: Vec<CompanyTransaction> = history.into_iter().cloned().collect();
         let saved = companies.save_state();
@@ -1148,16 +1152,18 @@ mod tests {
             .unwrap()
             .balance;
 
-        assert!(companies
-            .take_loan_at(
-                &mut wallet,
-                owner,
-                &company.id,
-                "Westbank",
-                5_000.0,
-                timestamp,
-            )
-            .is_err());
+        assert!(
+            companies
+                .take_loan_at(
+                    &mut wallet,
+                    owner,
+                    &company.id,
+                    "Westbank",
+                    5_000.0,
+                    timestamp,
+                )
+                .is_err()
+        );
         wallet
             .open_account(&company_wallet, "Westbank", CardKind::Debit)
             .unwrap();
@@ -1179,16 +1185,18 @@ mod tests {
         );
         assert!(wallet.system().owner_loans(owner).is_empty());
         assert_eq!(wallet.system().owner_loans(&company_wallet).len(), 1);
-        assert!(companies
-            .repay_company_loan_at(
-                &mut wallet,
-                "game3d:player_2",
-                &company.id,
-                &loan.loan_id,
-                500.0,
-                timestamp,
-            )
-            .is_err());
+        assert!(
+            companies
+                .repay_company_loan_at(
+                    &mut wallet,
+                    "game3d:player_2",
+                    &company.id,
+                    &loan.loan_id,
+                    500.0,
+                    timestamp,
+                )
+                .is_err()
+        );
         assert_eq!(
             wallet.balance(&company_wallet),
             company_cash_before_loan + 5_000.0
@@ -1293,18 +1301,22 @@ mod tests {
             .create_company(&mut wallet, owner, &account_id, "Acme", 500.0)
             .unwrap();
 
-        assert!(companies
-            .invest(
-                &mut wallet,
-                "game3d:player_2",
-                &company.id,
-                &account_id,
-                100.0
-            )
-            .is_err());
-        assert!(companies
-            .withdraw(&mut wallet, "game3d:player_2", &company.id, 100.0)
-            .is_err());
+        assert!(
+            companies
+                .invest(
+                    &mut wallet,
+                    "game3d:player_2",
+                    &company.id,
+                    &account_id,
+                    100.0
+                )
+                .is_err()
+        );
+        assert!(
+            companies
+                .withdraw(&mut wallet, "game3d:player_2", &company.id, 100.0)
+                .is_err()
+        );
         assert_eq!(
             companies
                 .invest(&mut wallet, owner, &company.id, &account_id, 300.0)

@@ -39,7 +39,7 @@ use crate::gamepad_input;
 use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
-use crate::multiplayer::{predict_avatar_step, MultiplayerSession};
+use crate::multiplayer::{MultiplayerSession, predict_avatar_step};
 use crate::player_stats::PlayerStats;
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;

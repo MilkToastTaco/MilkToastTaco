@@ -1,10 +1,10 @@
 //! Player and company finance screens, connected to the shared Game3D clock.
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::companies::{Company, CompanyMonthlyCashflow, CompanyOverview, CompanySystem};
-use crate::game_time::{clock_label, GameDateTime, GameTime};
+use crate::game_time::{GameDateTime, GameTime, clock_label};
 use crate::wallet::{Account, BankDef, CardKind, PaySource, Wallet};
 
 const PLAYER_OWNER: &str = "game3d:player_1";
@@ -1009,11 +1009,7 @@ fn chart_scale(maximum: f64) -> f64 {
         10.0
     };
     let scale = magnitude * step;
-    if scale.is_finite() {
-        scale
-    } else {
-        maximum
-    }
+    if scale.is_finite() { scale } else { maximum }
 }
 
 fn compact_currency(amount: f64) -> String {

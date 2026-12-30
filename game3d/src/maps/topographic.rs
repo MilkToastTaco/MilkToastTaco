@@ -226,9 +226,11 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert!(!visible_colors.is_empty());
-        assert!(visible_colors
-            .iter()
-            .all(|color| *color == visible_colors[0]));
+        assert!(
+            visible_colors
+                .iter()
+                .all(|color| *color == visible_colors[0])
+        );
     }
 
     #[test]

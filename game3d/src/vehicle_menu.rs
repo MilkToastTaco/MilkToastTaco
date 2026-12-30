@@ -1,7 +1,7 @@
 //! In-game garage menu for spawning the available Game3D vehicles.
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::command_console::{CommandRegistry, CommandValue};
 use crate::excavator::Excavator;
@@ -202,11 +202,13 @@ mod tests {
                 .unwrap(),
             "Requested a Ford F-150 spawn."
         );
-        assert!(spawn_vehicle_command(
-            &mut world,
-            &[CommandValue::String("pickup_truck".to_string())],
-        )
-        .is_err());
+        assert!(
+            spawn_vehicle_command(
+                &mut world,
+                &[CommandValue::String("pickup_truck".to_string())],
+            )
+            .is_err()
+        );
         assert!(spawn_vehicle_command(&mut world, &[CommandValue::Boolean(true)]).is_err());
     }
 

@@ -6,14 +6,14 @@ use avian3d::prelude::{Gravity, PhysicsSystems};
 use bevy::prelude::*;
 
 use crate::configuration::GameConfiguration;
-use crate::editor::{dirty_chunks, EditorState, TerrainMeshTasks};
-use crate::maps::{find_maps_dir, HeightGrid, HeightsKind, TerrainHeights};
+use crate::editor::{EditorState, TerrainMeshTasks, dirty_chunks};
+use crate::maps::{HeightGrid, HeightsKind, TerrainHeights, find_maps_dir};
 use crate::physics::TerrainColliderTasks;
 use crate::terrain::{TerrainChunk, TerrainConfig};
 use crate::tire_tracks::{
-    road_covers, road_overlaps_disc, terrain_softness, SurfaceCache, TrackState,
+    SurfaceCache, TrackState, road_covers, road_overlaps_disc, terrain_softness,
 };
-use crate::vehicle::{drive_vehicles, Vehicle, VehicleConfigComponent, VehicleState};
+use crate::vehicle::{Vehicle, VehicleConfigComponent, VehicleState, drive_vehicles};
 use crate::world_terrain::WorldTerrainSettings;
 
 const QUEUE_CELL: f32 = 0.20;

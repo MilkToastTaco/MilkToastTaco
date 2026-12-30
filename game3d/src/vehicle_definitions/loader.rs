@@ -1577,14 +1577,18 @@ mod tests {
             .find(|vehicle| vehicle.id == "shared_vehicle")
             .expect("built-in vehicle retained");
         assert_eq!(built_in_vehicle.name, "Built-in Vehicle");
-        assert!(catalog
-            .warnings
-            .iter()
-            .any(|warning| { warning.contains("Duplicate vehicle id 'shared_vehicle'") }));
-        assert!(!catalog
-            .vehicles
-            .iter()
-            .any(|vehicle| vehicle.id == "ignored_vehicle"));
+        assert!(
+            catalog
+                .warnings
+                .iter()
+                .any(|warning| { warning.contains("Duplicate vehicle id 'shared_vehicle'") })
+        );
+        assert!(
+            !catalog
+                .vehicles
+                .iter()
+                .any(|vehicle| vehicle.id == "ignored_vehicle")
+        );
 
         let (installed_mods, warnings) = mtt_modding::scan_mods(&mods_root.0);
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -1738,10 +1742,12 @@ mod tests {
         let part = catalog.parts.get("shared.accessory").expect("shared part");
         assert_eq!(part.source_vehicle_id, "first_owner");
         assert_eq!(part.name, "First Definition");
-        assert!(catalog
-            .warnings
-            .iter()
-            .any(|warning| { warning.contains("Duplicate part id 'shared.accessory'") }));
+        assert!(
+            catalog
+                .warnings
+                .iter()
+                .any(|warning| { warning.contains("Duplicate part id 'shared.accessory'") })
+        );
     }
 
     #[test]

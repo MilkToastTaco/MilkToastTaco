@@ -4,9 +4,9 @@ use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
-use super::{TerrainConfig, MAX_RESOLUTION, MIN_RESOLUTION};
+use super::{MAX_RESOLUTION, MIN_RESOLUTION, TerrainConfig};
 use crate::generated_world::GeneratedWorld;
-use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk};
 
 pub(crate) const MAX_WORLD_MESH_RESOLUTION: u32 = 128;
 

@@ -9,7 +9,7 @@ pub use mtt_game::gameplay::bank_wallet_system::bank_wallet_defs::{
 };
 pub use mtt_game::gameplay::bank_wallet_system::bank_wallet_loans::{Loan, LoanStatus};
 pub use mtt_game::gameplay::bank_wallet_system::bank_wallet_system::{
-    BankWalletSystem, PaySource, TimeReport, BANK_SAVE_KEY,
+    BANK_SAVE_KEY, BankWalletSystem, PaySource, TimeReport,
 };
 pub use mtt_game::gameplay::bank_wallet_system::{
     bank_wallet_cards, bank_wallet_defs, bank_wallet_loans,

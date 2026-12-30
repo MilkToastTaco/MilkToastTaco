@@ -138,11 +138,13 @@ mod tests {
             Some("Pine Forest".into())
         );
         assert!(world_id_from_args(&["game".into(), "--world-id=../outside".into()]).is_err());
-        assert!(world_id_from_args(&[
-            "game".into(),
-            "--world-id=world_0001".into(),
-            "--world-id=world_0002".into()
-        ])
-        .is_err());
+        assert!(
+            world_id_from_args(&[
+                "game".into(),
+                "--world-id=world_0001".into(),
+                "--world-id=world_0002".into()
+            ])
+            .is_err()
+        );
     }
 }

@@ -4,7 +4,7 @@
 //! easting/northing metres from GDA2020 / Australian Albers (EPSG:9473).
 //! The CRS axis origin is permanent: no map, save, or session may translate it.
 
-use crate::world_chunks::{ChunkCoord, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord};
 
 /// EPSG identifier for GDA2020 / Australian Albers.
 pub const WORLD_CRS_EPSG: u16 = 9_473;

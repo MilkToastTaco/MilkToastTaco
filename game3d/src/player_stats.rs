@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -349,9 +349,11 @@ mod tests {
         stats.adjust("comfort", 20.0).expect("adjust custom stat");
 
         assert_eq!(stats.value("comfort"), Some(10.0));
-        assert!(stats
-            .register("comfort", "Duplicate", 0.0, 1.0, 0.5)
-            .is_err());
+        assert!(
+            stats
+                .register("comfort", "Duplicate", 0.0, 1.0, 0.5)
+                .is_err()
+        );
         assert!(stats.set_value("comfort", f32::NAN).is_err());
     }
 

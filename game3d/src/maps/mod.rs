@@ -32,9 +32,9 @@ pub mod objects;
 pub mod roads;
 pub mod topographic;
 
-pub use heightmap::{bake_grid, parse_heights_csv, BrushOp, GridHeightSource, HeightGrid};
-pub use objects::{kind_color, parse_objects_xml, serialize_objects, MapObject};
-pub use roads::{parse_roads_xml, serialize_roads, Road};
+pub use heightmap::{BrushOp, GridHeightSource, HeightGrid, bake_grid, parse_heights_csv};
+pub use objects::{MapObject, kind_color, parse_objects_xml, serialize_objects};
+pub use roads::{Road, parse_roads_xml, serialize_roads};
 
 /// Active map when nothing (or nothing valid) is requested.
 pub const DEFAULT_MAP_ID: &str = "default_hills";

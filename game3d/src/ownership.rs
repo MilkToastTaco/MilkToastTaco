@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -829,9 +829,11 @@ mod tests {
         let mut invalid = lines();
         invalid[0].unit_price = f64::NAN;
 
-        assert!(registry
-            .register_purchase(&buyer(), GameDateTime::default(), &invalid)
-            .is_err());
+        assert!(
+            registry
+                .register_purchase(&buyer(), GameDateTime::default(), &invalid)
+                .is_err()
+        );
         assert!(registry.assets.is_empty());
         assert!(registry.receipts.is_empty());
     }

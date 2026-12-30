@@ -8,14 +8,14 @@ use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamp
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::mesh::{PrimitiveTopology, VertexAttributeValues};
-use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 
 use crate::configuration::GameConfiguration;
 use crate::editor::EditorState;
-use crate::maps::{find_maps_dir, MapDef};
-use crate::roads::{clip_triangle, road_track_exclusions, SurfaceVertex};
+use crate::maps::{MapDef, find_maps_dir};
+use crate::roads::{SurfaceVertex, clip_triangle, road_track_exclusions};
 use crate::terrain::TerrainChunk;
-use crate::vehicle::{drive_vehicles, Vehicle, VehicleState};
+use crate::vehicle::{Vehicle, VehicleState, drive_vehicles};
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
 const CELL: f32 = 0.25;
@@ -1198,9 +1198,11 @@ mod tests {
         advance_track(&mut tracks, &config, key, Vec3::new(0.1, 0.0, 0.1));
         assert!(track_strength(&tracks, IVec2::ZERO) > before);
         advance_track(&mut tracks, &config, key, Vec3::new(10.0, 0.0, 0.1));
-        assert!(!tracks.pages[&IVec2::ZERO]
-            .cells
-            .contains_key(&IVec2::new(20, 0)));
+        assert!(
+            !tracks.pages[&IVec2::ZERO]
+                .cells
+                .contains_key(&IVec2::new(20, 0))
+        );
     }
 
     #[test]
@@ -1355,7 +1357,7 @@ mod tests {
     #[test]
     fn dense_terrain_indexes_only_nearby_triangles() {
         use crate::terrain::{
-            height_source::FlatHeightSource, mesh::build_chunk_mesh, TerrainConfig,
+            TerrainConfig, height_source::FlatHeightSource, mesh::build_chunk_mesh,
         };
         let config = TerrainConfig::default();
         let mesh = build_chunk_mesh(&config, &FlatHeightSource { height: 1.0 }, IVec2::new(2, 2));

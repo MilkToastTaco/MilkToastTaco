@@ -14,7 +14,7 @@ use bevy::render::mesh::PrimitiveTopology;
 use serde::Deserialize;
 
 use crate::generated_world::GeneratedWorld;
-use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk};
 
 const DEFAULT_ROAD_TYPES: &str = include_str!("../../data/roads3d.xml");
 const MAX_ROAD_TYPES: usize = 32;
@@ -823,9 +823,11 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(path
-            .iter()
-            .all(|index| !(3..=5).contains(&(index % side)) || !(2..=6).contains(&(index / side))));
+        assert!(
+            path.iter()
+                .all(|index| !(3..=5).contains(&(index % side))
+                    || !(2..=6).contains(&(index / side)))
+        );
     }
 
     #[test]

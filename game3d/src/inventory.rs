@@ -7,26 +7,26 @@ use std::path::{Component, Path, PathBuf};
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde_json::Value;
 
 use crate::fire_tools::{
-    ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
+    EQUIP_EXTINGUISHER_ACTION, ExtinguisherEquipment, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
 use crate::gamepad_input::{self, button_just_pressed};
 use crate::map_device::{
-    MapDeviceState, ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID,
+    ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID, MapDeviceState,
     UNEQUIP_MAP_DEVICE_ACTION,
 };
-use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
+use crate::ownership::{PAPER_RECEIPT_ITEM_ID, ReceiptViewer, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
-    PlacedToolAdjustment, PlacedToolProp, ToolPlacementState, PLACED_TOOL_PICKUP_RANGE,
+    PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
 };
-use crate::wires::{WireModeState, EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION};
+use crate::wires::{EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -3530,9 +3530,11 @@ mod tests {
                 label: "Unequip Fire Extinguisher".to_string()
             })
         );
-        assert!(extinguisher_options
-            .iter()
-            .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION));
+        assert!(
+            extinguisher_options
+                .iter()
+                .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION)
+        );
 
         let lighter = catalog.get(9009).expect("lighter");
         assert_eq!(
@@ -3563,9 +3565,11 @@ mod tests {
                 label: "Unequip Wire Remover".to_string()
             })
         );
-        assert!(remover_options
-            .iter()
-            .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
+        assert!(
+            remover_options
+                .iter()
+                .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION)
+        );
         let drone = catalog
             .get(GENERIC_DRONE_ITEM_ID)
             .expect("generic drone item");
@@ -3834,11 +3838,13 @@ mod tests {
 
         let legacy_player_state = PlayerInventory::default().save_state();
         load_state(&mut restored_world, &legacy_player_state).unwrap();
-        assert!(restored_world
-            .get_resource::<NearbyInventory>()
-            .unwrap()
-            .items
-            .is_empty());
+        assert!(
+            restored_world
+                .get_resource::<NearbyInventory>()
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 
     #[test]

@@ -5,13 +5,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use avian3d::prelude::*;
 use bevy::asset::{AssetEvent, AssetEventSystems, AssetId};
 use bevy::prelude::*;
-use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 
 use crate::editor::{EditorState, TerrainMeshTasks};
 use crate::player::Player;
 use crate::terrain::{TerrainChunk, TerrainConfig};
 use crate::vehicle::Driving;
-use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunkNeighborhood};
 use crate::world_terrain::{WorldTerrainChunk, WorldTerrainSettings};
 
 const MAX_COLLIDER_TASKS: usize = 2;
@@ -641,11 +641,12 @@ mod tests {
             app.world().resource::<TerrainColliderTasks>().pending.len(),
             1
         );
-        assert!(app
-            .world()
-            .resource::<TerrainColliderTasks>()
-            .active
-            .is_empty());
+        assert!(
+            app.world()
+                .resource::<TerrainColliderTasks>()
+                .active
+                .is_empty()
+        );
         {
             let mut editor = app.world_mut().resource_mut::<EditorState>();
             editor.open = false;
@@ -667,11 +668,12 @@ mod tests {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(app
-            .world()
-            .resource::<TerrainColliderTasks>()
-            .active
-            .is_empty());
+        assert!(
+            app.world()
+                .resource::<TerrainColliderTasks>()
+                .active
+                .is_empty()
+        );
     }
 
     #[test]
@@ -758,8 +760,10 @@ mod tests {
             .map(|transform| transform.translation)
             .collect();
         assert_eq!(positions.len(), 6);
-        assert!(!positions
-            .iter()
-            .any(|position| position.x == 500.0 && position.z == 0.0));
+        assert!(
+            !positions
+                .iter()
+                .any(|position| position.x == 500.0 && position.z == 0.0)
+        );
     }
 }

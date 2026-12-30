@@ -13,7 +13,7 @@ use crate::configuration::GameConfiguration;
 use crate::editor::EditorState;
 use crate::maps::find_maps_dir;
 use crate::terrain::TerrainChunk;
-use crate::tire_tracks::{terrain_softness, SurfaceCache, TireTrackSet};
+use crate::tire_tracks::{SurfaceCache, TireTrackSet, terrain_softness};
 use crate::vehicle::{Vehicle, VehicleConfigComponent, VehicleState};
 use crate::world_terrain::WorldTerrainChunk;
 

@@ -1,7 +1,7 @@
 //! egui 0.36 adapter and startup loader for the shared MTT theme format.
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{EguiContexts, egui};
 use mtt_theme::{Theme, ThemeCatalog, ThemeColor};
 
 /// The theme loaded once at startup and applied to all Game3D egui widgets.

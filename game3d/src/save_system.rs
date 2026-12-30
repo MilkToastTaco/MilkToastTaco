@@ -915,12 +915,16 @@ mod tests {
     #[test]
     fn provider_keys_are_unique_and_unknown_save_sections_are_skipped() {
         let mut registry = counter_registry();
-        assert!(registry
-            .register("counter", |_| Ok(Value::Null), |_, _| Ok(()))
-            .is_err());
-        assert!(registry
-            .register("bad/key", |_| Ok(Value::Null), |_, _| Ok(()))
-            .is_err());
+        assert!(
+            registry
+                .register("counter", |_| Ok(Value::Null), |_, _| Ok(()))
+                .is_err()
+        );
+        assert!(
+            registry
+                .register("bad/key", |_| Ok(Value::Null), |_, _| Ok(()))
+                .is_err()
+        );
 
         let mut world = World::new();
         world.insert_resource(Counter(0));
@@ -959,9 +963,11 @@ mod tests {
 
         assert_eq!(world.resource::<Counter>().0, 42);
         assert_eq!(report.restored_systems, 1);
-        assert!(manager
-            .save_game("First Save", false, &registry, &world)
-            .is_err());
+        assert!(
+            manager
+                .save_game("First Save", false, &registry, &world)
+                .is_err()
+        );
         manager
             .save_game("First Save", true, &registry, &world)
             .unwrap();
@@ -1025,9 +1031,11 @@ mod tests {
         let saves = manager.list_saves().unwrap();
         assert_eq!(saves.len(), 1);
         assert_eq!(saves[0].file_name, "Broken");
-        assert!(manager
-            .load_game("Broken", &Game3dSaveRegistry::default(), &mut World::new())
-            .is_err());
+        assert!(
+            manager
+                .load_game("Broken", &Game3dSaveRegistry::default(), &mut World::new())
+                .is_err()
+        );
 
         fs::remove_dir_all(root).unwrap();
     }

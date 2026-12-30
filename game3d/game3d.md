@@ -151,8 +151,9 @@
   procedural land (editor closed). Window is titled
   "Milk Toast Taco — Experimental 3D".
 - Configuration (`F3`) has Terrain, World, Multiplayer, HUD, Notifications,
-  Police, and Save Games categories.
-  categories. Notifications appear in the top-right corner, newest first,
+  Police, Developer, and Save Games categories.
+  The Developer category can render collision shapes for all colliders or
+  only spawned vehicles. Notifications appear in the top-right corner, newest first,
   fade out automatically, and can be given a custom lifetime by gameplay
   systems. The Notifications category sets their default display time from
   1 to 15 seconds and can enable or disable the successful auto-save notice

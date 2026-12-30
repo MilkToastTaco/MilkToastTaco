@@ -6,7 +6,7 @@ use bevy::asset::{AssetEvent, AssetEventSystems, AssetId, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::mesh::PrimitiveTopology;
-use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 
 use crate::maps::{MapDef, Road};
 use crate::terrain::TerrainChunk;
@@ -523,9 +523,11 @@ mod tests {
         assert_eq!(samples.first().unwrap().point, road.points[0]);
         assert_eq!(samples.last().unwrap().point, road.points[2]);
         assert!(samples.iter().any(|sample| sample.point == Vec2::ZERO));
-        assert!(samples
-            .iter()
-            .any(|sample| sample.point.x < 0.0 && sample.point.y < 0.0));
+        assert!(
+            samples
+                .iter()
+                .any(|sample| sample.point.x < 0.0 && sample.point.y < 0.0)
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::generated_world::ActiveGeneratedWorld;
 use crate::inventory::{ItemRadialActionSelected, PlayerInventory};
@@ -423,7 +423,7 @@ fn map_device_ui(
 mod tests {
     use super::*;
 
-    use crate::inventory::{parse_item_catalog, ItemCatalog};
+    use crate::inventory::{ItemCatalog, parse_item_catalog};
 
     #[test]
     fn radial_actions_only_equip_a_device_in_its_active_slot() {
@@ -444,10 +444,11 @@ mod tests {
             action_id: EQUIP_MAP_DEVICE_ACTION.to_string(),
         });
         app.update();
-        assert!(!app
-            .world()
-            .resource::<MapDeviceState>()
-            .is_equipped_for(player, 2));
+        assert!(
+            !app.world()
+                .resource::<MapDeviceState>()
+                .is_equipped_for(player, 2)
+        );
 
         app.world_mut().write_message(ItemRadialActionSelected {
             player,
@@ -456,10 +457,11 @@ mod tests {
             action_id: EQUIP_MAP_DEVICE_ACTION.to_string(),
         });
         app.update();
-        assert!(app
-            .world()
-            .resource::<MapDeviceState>()
-            .is_equipped_for(player, 2));
+        assert!(
+            app.world()
+                .resource::<MapDeviceState>()
+                .is_equipped_for(player, 2)
+        );
 
         app.world_mut().write_message(ItemRadialActionSelected {
             player,

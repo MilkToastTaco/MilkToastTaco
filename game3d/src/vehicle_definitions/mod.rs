@@ -10,8 +10,8 @@ mod loader;
 mod model;
 
 pub use loader::{
-    discover_vehicle_catalog, find_vehicles3d_dir, load_vehicle_catalog, parse_vehicle_data,
-    parse_vehicle_part_data, VehicleCatalog, MAX_VEHICLE_DATA_BYTES,
+    MAX_VEHICLE_DATA_BYTES, VehicleCatalog, discover_vehicle_catalog, find_vehicles3d_dir,
+    load_vehicle_catalog, parse_vehicle_data, parse_vehicle_part_data,
 };
 pub use model::{
     EnginePartSpecifications, InstalledPartReference, InstalledPartResolution, MassProperties,

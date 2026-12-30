@@ -10,19 +10,19 @@ use std::time::Instant;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 
 use crate::configuration::GameConfiguration;
 use crate::generated_world::{ActiveGeneratedWorld, GeneratedWorld};
 use crate::player::Player;
 use crate::terrain::{
-    mesh::build_world_chunk_mesh_with_climate, terrain_material, world_terrain_material,
-    TerrainPbrMaterial,
+    TerrainPbrMaterial, mesh::build_world_chunk_mesh_with_climate, terrain_material,
+    world_terrain_material,
 };
 use crate::vehicle::Driving;
 use crate::world_chunks::{
-    reconcile_shared_vertices, ChunkCoord, WorldChunk, WorldChunkNeighborhood, WorldChunkStore,
-    CHUNK_SIZE_METRES, MAX_NEIGHBORHOOD_RADIUS,
+    CHUNK_SIZE_METRES, ChunkCoord, MAX_NEIGHBORHOOD_RADIUS, WorldChunk, WorldChunkNeighborhood,
+    WorldChunkStore, reconcile_shared_vertices,
 };
 use crate::world_coords::GeographicCoordinate;
 
@@ -900,14 +900,15 @@ mod tests {
         let entities: Vec<_> = query.iter(app.world()).collect();
         assert_eq!(entities.len(), 2);
         for (chunk, mesh, transform) in entities {
-            assert!(!app
-                .world()
-                .resource::<Assets<Mesh>>()
-                .get(&mesh.0)
-                .unwrap()
-                .indices()
-                .unwrap()
-                .is_empty());
+            assert!(
+                !app.world()
+                    .resource::<Assets<Mesh>>()
+                    .get(&mesh.0)
+                    .unwrap()
+                    .indices()
+                    .unwrap()
+                    .is_empty()
+            );
             assert_eq!(transform.translation.x, chunk.coord.x as f32 * 1000.0);
         }
     }
@@ -947,12 +948,14 @@ mod tests {
 
     #[test]
     fn world_mode_rejects_ambiguous_and_invalid_settings() {
-        assert!(WorldTerrainSettings::from_args(&args(&[
-            "game",
-            "--world-chunk=1,2",
-            "--world-latlon=-31,115",
-        ]))
-        .is_err());
+        assert!(
+            WorldTerrainSettings::from_args(&args(&[
+                "game",
+                "--world-chunk=1,2",
+                "--world-latlon=-31,115",
+            ]))
+            .is_err()
+        );
         assert!(WorldTerrainSettings::from_args(&args(&["game", "--world-chunk=1"])).is_err());
         assert!(WorldTerrainSettings::from_args(&args(&["game", "--world-radius=99",])).is_err());
     }
@@ -963,12 +966,14 @@ mod tests {
         assert!(world.enabled && world.procedural);
         let map = WorldTerrainSettings::from_args(&args(&["game", "--map=default_hills"])).unwrap();
         assert!(!map.enabled);
-        assert!(WorldTerrainSettings::from_args(&args(&[
-            "game",
-            "--map=default_hills",
-            "--world-chunk=0,0"
-        ]))
-        .is_err());
+        assert!(
+            WorldTerrainSettings::from_args(&args(&[
+                "game",
+                "--map=default_hills",
+                "--world-chunk=0,0"
+            ]))
+            .is_err()
+        );
     }
 
     #[test]
@@ -1006,10 +1011,11 @@ mod tests {
                 .len(),
             9
         );
-        assert!(app
-            .world()
-            .resource::<crate::notifications::NotificationCenter>()
-            .contains_message("World loaded successfully."));
+        assert!(
+            app.world()
+                .resource::<crate::notifications::NotificationCenter>()
+                .contains_message("World loaded successfully.")
+        );
         assert!(root.join("roads.xml").is_file());
         let mut roads = app
             .world_mut()
@@ -1037,9 +1043,11 @@ mod tests {
         let mut road_chunks = app
             .world_mut()
             .query::<&crate::world_roads::WorldRoadChunk>();
-        assert!(road_chunks
-            .iter(app.world())
-            .all(|road| loaded_coords.contains(&road.coord)));
+        assert!(
+            road_chunks
+                .iter(app.world())
+                .all(|road| loaded_coords.contains(&road.coord))
+        );
 
         app.world_mut()
             .resource_mut::<GameConfiguration>()
@@ -1088,10 +1096,11 @@ mod tests {
             app.world().resource::<WorldChunkNeighborhood>().chunks[&center].heights,
             old_heights
         );
-        assert!(app
-            .world()
-            .resource::<crate::notifications::NotificationCenter>()
-            .contains_message("Your world has been regenerated with a new seed."));
+        assert!(
+            app.world()
+                .resource::<crate::notifications::NotificationCenter>()
+                .contains_message("Your world has been regenerated with a new seed.")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 

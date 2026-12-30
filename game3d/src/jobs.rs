@@ -6,12 +6,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -1145,10 +1145,11 @@ mod tests {
         assert_eq!(payments.paid_contract_ids, vec![second]);
         assert_eq!(wallet.balance("player:two"), 300.0);
         assert_eq!(wallet.balance("player:one"), 0.0);
-        assert!(jobs
-            .settle_completed_payments(&mut wallet)
-            .paid_contract_ids
-            .is_empty());
+        assert!(
+            jobs.settle_completed_payments(&mut wallet)
+                .paid_contract_ids
+                .is_empty()
+        );
         assert_eq!(wallet.balance("player:two"), 300.0);
     }
 
@@ -1209,9 +1210,10 @@ mod tests {
         let (jobs, warnings) = JobSystem::from_xml(&xml).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         for job_type in ["survey", "delivery", "construction", "farming"] {
-            assert!(jobs
-                .definitions()
-                .any(|definition| definition.job_type == job_type));
+            assert!(
+                jobs.definitions()
+                    .any(|definition| definition.job_type == job_type)
+            );
         }
     }
 }

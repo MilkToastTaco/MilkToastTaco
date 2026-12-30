@@ -14,24 +14,24 @@ use std::collections::{HashMap, HashSet};
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseWheel};
 use bevy::prelude::*;
-use bevy::tasks::{futures_lite::future, AsyncComputeTaskPool, Task};
+use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use bevy::window::PrimaryWindow;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::maps::{
-    bake_grid, find_maps_dir, sanitise_id, serialize_objects, BrushOp, HeightsKind, MapDef,
-    TerrainHeights,
+    BrushOp, HeightsKind, MapDef, TerrainHeights, bake_grid, find_maps_dir, sanitise_id,
+    serialize_objects,
 };
 use crate::player::{FollowCamera, Player};
 use crate::terrain::{
-    build_chunk_mesh, chunk_count, chunk_size, HeightSource, TerrainChunk, TerrainConfig,
+    HeightSource, TerrainChunk, TerrainConfig, build_chunk_mesh, chunk_count, chunk_size,
 };
 use crate::world_terrain::WorldTerrainSettings;
 
 // Brush defaults.
 const DEFAULT_RADIUS: f32 = 4.0;
 const DEFAULT_STRENGTH: f32 = 2.0; // height units per second at the centre
-                                   // Orbit camera defaults/limits.
+// Orbit camera defaults/limits.
 const ORBIT_DIST: f32 = 25.0;
 const ORBIT_MIN_DIST: f32 = 4.0;
 const ORBIT_MAX_DIST: f32 = 80.0;
@@ -1240,14 +1240,15 @@ mod tests {
             app.world().resource::<MapDef>().roads[0].points,
             vec![Vec2::new(1.0, 3.0)]
         );
-        assert!(app
-            .world_mut()
-            .resource_mut::<UndoStack>()
-            .pop()
-            .unwrap()
-            .roads
-            .unwrap()
-            .is_empty());
+        assert!(
+            app.world_mut()
+                .resource_mut::<UndoStack>()
+                .pop()
+                .unwrap()
+                .roads
+                .unwrap()
+                .is_empty()
+        );
 
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()

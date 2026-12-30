@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::Resource;
 
-use crate::world_chunks::{ChunkCoord, WorldChunk, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunk};
 
 const DEFAULT_DEFINITION: &str = include_str!("../../data/world3d.xml");
 static TEMP_FILE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -678,24 +678,30 @@ mod tests {
 
     #[test]
     fn rejects_unknown_generation_versions_and_invalid_values() {
-        assert!(GeneratedWorld::parse(
-            &INITIAL_DEFINITION.replace("version=\"4\"", "version=\"5\"")
-        )
-        .is_err());
-        assert!(GeneratedWorld::parse(
-            &INITIAL_DEFINITION.replace("resolution=\"64\"", "resolution=\"0\"")
-        )
-        .is_err());
-        assert!(GeneratedWorld::parse(
-            &INITIAL_DEFINITION
-                .replace("mountain_wavelength=\"10000\"", "mountain_wavelength=\"1\"")
-        )
-        .is_err());
-        assert!(GeneratedWorld::parse(&INITIAL_DEFINITION.replace(
-            "surface_detail_amplitude=\"36\"",
-            "surface_detail_amplitude=\"101\""
-        ))
-        .is_err());
+        assert!(
+            GeneratedWorld::parse(&INITIAL_DEFINITION.replace("version=\"4\"", "version=\"5\""))
+                .is_err()
+        );
+        assert!(
+            GeneratedWorld::parse(
+                &INITIAL_DEFINITION.replace("resolution=\"64\"", "resolution=\"0\"")
+            )
+            .is_err()
+        );
+        assert!(
+            GeneratedWorld::parse(
+                &INITIAL_DEFINITION
+                    .replace("mountain_wavelength=\"10000\"", "mountain_wavelength=\"1\"")
+            )
+            .is_err()
+        );
+        assert!(
+            GeneratedWorld::parse(&INITIAL_DEFINITION.replace(
+                "surface_detail_amplitude=\"36\"",
+                "surface_detail_amplitude=\"101\""
+            ))
+            .is_err()
+        );
     }
 
     #[test]

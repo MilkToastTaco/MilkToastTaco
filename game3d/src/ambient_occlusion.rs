@@ -93,10 +93,11 @@ mod tests {
             .resource_mut::<GameConfiguration>()
             .ambient_occlusion_enabled = false;
         app.update();
-        assert!(app
-            .world()
-            .get::<ScreenSpaceAmbientOcclusion>(camera)
-            .is_none());
+        assert!(
+            app.world()
+                .get::<ScreenSpaceAmbientOcclusion>(camera)
+                .is_none()
+        );
         assert_eq!(*app.world().get::<Msaa>(camera).unwrap(), Msaa::default());
     }
 

@@ -1,12 +1,12 @@
 //! Placeable and pilotable FPV drone support.
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::inventory::{PlacedToolActivationSelected, GENERIC_DRONE_ITEM_ID};
+use crate::inventory::{GENERIC_DRONE_ITEM_ID, PlacedToolActivationSelected};
 use crate::notifications::{NotificationCenter, NotificationLevel};
 use crate::player::{FollowCamera, LookAngles, Player};
-use crate::tool_placement::{PlacedToolProp, PLACED_TOOL_PICKUP_RANGE};
+use crate::tool_placement::{PLACED_TOOL_PICKUP_RANGE, PlacedToolProp};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 

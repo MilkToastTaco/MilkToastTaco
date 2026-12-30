@@ -3,12 +3,12 @@
 use bevy::ecs::message::MessageWriter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use mtt_multiplayer::{
     ClientEvent, HostEvent, HostSettings, LanClient, LanHost, PlayerInput, PlayerSnapshot,
 };
 pub use mtt_multiplayer::{MAX_PLAYERS, MIN_PLAYERS};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -1657,9 +1657,11 @@ mod tests {
         assert_eq!(session.local_player_id(), 1);
         assert!(session.send_to_host("test.request", &1_u32).is_err());
         assert!(session.broadcast_gameplay("test.update", &1_u32).is_err());
-        assert!(session
-            .send_gameplay_to_player(2, "test.update", &1_u32)
-            .is_err());
+        assert!(
+            session
+                .send_gameplay_to_player(2, "test.update", &1_u32)
+                .is_err()
+        );
     }
 
     #[test]

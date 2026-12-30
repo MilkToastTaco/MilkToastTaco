@@ -13,10 +13,10 @@ use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use super::height_source::HeightSource;
-use super::{chunk_count, TerrainConfig};
+use super::{TerrainConfig, chunk_count};
 #[cfg(test)]
 use crate::world_chunks::ChunkCoord;
-use crate::world_chunks::{WorldChunk, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, WorldChunk, WorldChunkNeighborhood};
 
 pub const MAX_DENSITY_SAMPLES: usize = 16_000_000;
 const TERRAIN_TEXTURE_SCALE: f32 = 0.35;
@@ -877,7 +877,10 @@ impl<'a> WorldDensityFields<'a> {
         if conflicts > 0 {
             crate::logging::warning(
                 "world",
-                &format!("Averaged {conflicts} differing shared density samples for rendering chunk ({}, {}); saved fields are unchanged", coord.x, coord.z),
+                &format!(
+                    "Averaged {conflicts} differing shared density samples for rendering chunk ({}, {}); saved fields are unchanged",
+                    coord.x, coord.z
+                ),
             );
         }
         DensityVolume::new(
@@ -1240,9 +1243,11 @@ mod tests {
             .as_float3()
             .unwrap();
         assert!(!positions.is_empty());
-        assert!(positions
-            .iter()
-            .all(|position| (position[1] - 2.0).abs() < 1e-5));
+        assert!(
+            positions
+                .iter()
+                .all(|position| (position[1] - 2.0).abs() < 1e-5)
+        );
         let indices = mesh.indices().unwrap();
         assert!(!indices.is_empty());
         let triangle_indices = indices.iter().collect::<Vec<_>>();
@@ -1486,9 +1491,11 @@ mod tests {
             .unwrap()
             .as_float3()
             .unwrap();
-        assert!(positions
-            .iter()
-            .all(|position| (position[1] - 10.0).abs() < 1e-4));
+        assert!(
+            positions
+                .iter()
+                .all(|position| (position[1] - 10.0).abs() < 1e-4)
+        );
     }
 
     #[test]

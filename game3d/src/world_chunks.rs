@@ -937,9 +937,11 @@ mod tests {
         assert!(!neighborhood.warnings.is_empty());
         let loaded_center = &neighborhood.chunks[&center_coord];
         let loaded_east = &neighborhood.chunks[&east_coord];
-        assert!(loaded_center
-            .validate_shared_edge(loaded_east, ChunkEdge::East)
-            .is_ok());
+        assert!(
+            loaded_center
+                .validate_shared_edge(loaded_east, ChunkEdge::East)
+                .is_ok()
+        );
         assert_eq!(neighborhood.sample_render_height(0.0, 0.0), Some(1.0));
         assert!(neighborhood.sample_render_height(501.0, 0.0).is_some());
         assert!(neighborhood.sample_render_height(-501.0, 0.0).is_none());

@@ -4,7 +4,7 @@ use avian3d::prelude::RigidBodyColliders;
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::ItemCatalog;
@@ -13,7 +13,7 @@ use crate::storage::StorageContainerInventory;
 use crate::tool_placement::PlacedToolProp;
 use crate::wires::WireNetwork;
 use crate::world_interaction::{
-    holdable_is_available, openable_node_bounds, ray_aabb_distance, HoldableObject, OpenableHinge,
+    HoldableObject, OpenableHinge, holdable_is_available, openable_node_bounds, ray_aabb_distance,
 };
 
 const INTERACTION_REACH_METERS: f32 = 3.0;

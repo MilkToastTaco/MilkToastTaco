@@ -10,11 +10,11 @@ use bevy::light::light_consts::lux;
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, GlobalAmbientLight};
 use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde::{Deserialize, Serialize};
 
-use crate::configuration::{GameConfiguration, FOG_STRENGTH_MAX_PERCENT, MAX_WILDLIFE_COUNT};
-use crate::game_time::{clock_label, GameTime};
+use crate::configuration::{FOG_STRENGTH_MAX_PERCENT, GameConfiguration, MAX_WILDLIFE_COUNT};
+use crate::game_time::{GameTime, clock_label};
 use crate::multiplayer::{MultiplayerMessage, MultiplayerSession, SessionMode};
 use crate::player::FollowCamera;
 

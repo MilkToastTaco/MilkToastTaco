@@ -14,12 +14,13 @@
 //! [`sky`] (atmosphere and sunlight), and [`maps`] (authored worlds).
 //! [`editor`] opens an in-game sculpt panel over the top of it all.
 
+use avian3d::debug_render::PhysicsDebugPlugin;
 use avian3d::prelude::PhysicsPlugins;
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{egui, EguiContexts, EguiPlugin, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use std::path::{Path, PathBuf};
 
 use ambient_occlusion::AmbientOcclusionPlugin;
@@ -468,6 +469,7 @@ pub fn run() {
     app.add_plugins(EguiPlugin::default())
         .add_systems(EguiPrimaryContextPass, theme::apply_active_theme)
         .add_plugins(PhysicsPlugins::default())
+        .add_plugins(PhysicsDebugPlugin)
         .add_plugins(VehicleDefinitionsPlugin)
         // Maps first: it inserts MapDef + TerrainConfig + TerrainHeights in
         // build(), before terrain/player startup systems run.

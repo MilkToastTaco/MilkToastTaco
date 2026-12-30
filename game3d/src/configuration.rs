@@ -4,8 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use avian3d::debug_render::{DebugRender, PhysicsGizmos};
+use avian3d::prelude::Collider;
+use bevy::gizmos::config::GizmoConfigStore;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::world_chunks::MAX_NEIGHBORHOOD_RADIUS;
 
@@ -26,6 +29,8 @@ pub(crate) struct GameConfiguration {
     pub(crate) terrain_deformation_enabled: bool,
     pub(crate) tire_tracks_enabled: bool,
     pub(crate) dirt_particles_enabled: bool,
+    pub(crate) collision_debug_rendering_enabled: bool,
+    pub(crate) collision_debug_rendering_vehicles_enabled: bool,
     pub(crate) ambient_occlusion_enabled: bool,
     pub(crate) ambient_occlusion_quality: AmbientOcclusionQuality,
     pub(crate) ambient_occlusion_thickness: f32,
@@ -145,6 +150,8 @@ impl Default for GameConfiguration {
             terrain_deformation_enabled: true,
             tire_tracks_enabled: true,
             dirt_particles_enabled: true,
+            collision_debug_rendering_enabled: false,
+            collision_debug_rendering_vehicles_enabled: false,
             ambient_occlusion_enabled: true,
             ambient_occlusion_quality: AmbientOcclusionQuality::default(),
             ambient_occlusion_thickness: 0.25,
@@ -225,6 +232,7 @@ enum ConfigurationCategory {
     Hud,
     Notifications,
     Police,
+    Developer,
 }
 
 pub(crate) struct ConfigurationPlugin;
@@ -240,7 +248,70 @@ impl Plugin for ConfigurationPlugin {
                 EguiPrimaryContextPass,
                 (toggle_configuration_menu, configuration_menu).chain(),
             )
+            .add_systems(Update, apply_collision_debug_rendering)
             .add_systems(Last, (apply_frame_limit, persist_configuration).chain());
+    }
+}
+
+fn collision_debug_modes(configuration: &GameConfiguration) -> (bool, bool) {
+    let all_collisions = configuration.collision_debug_rendering_enabled;
+    let vehicles_only = configuration.collision_debug_rendering_vehicles_enabled && !all_collisions;
+    (all_collisions, vehicles_only)
+}
+
+/// Marks a vehicle whose collider debug component was added by this setting.
+#[derive(Component)]
+struct VehicleCollisionDebug;
+
+type VehicleColliderFilter = (
+    With<Collider>,
+    Or<(
+        With<crate::vehicle::Vehicle>,
+        With<crate::excavator::Excavator>,
+    )>,
+);
+type VehicleColliderQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        Option<&'static DebugRender>,
+        Has<VehicleCollisionDebug>,
+    ),
+    VehicleColliderFilter,
+>;
+
+/// Uses global collider gizmos or vehicle-only overrides without including terrain.
+fn apply_collision_debug_rendering(
+    configuration: Res<GameConfiguration>,
+    mut gizmos: ResMut<GizmoConfigStore>,
+    mut commands: Commands,
+    vehicle_colliders: VehicleColliderQuery,
+    mut last_modes: Local<Option<(bool, bool)>>,
+) {
+    let (all_collisions, vehicles_only) = collision_debug_modes(&configuration);
+    if *last_modes != Some((all_collisions, vehicles_only)) {
+        let (gizmo_config, physics_gizmos) = gizmos.config_mut::<PhysicsGizmos>();
+        gizmo_config.enabled = all_collisions || vehicles_only;
+        *physics_gizmos = PhysicsGizmos::none();
+        if all_collisions {
+            physics_gizmos.collider_color = Some(Color::srgb(1.0, 0.5, 0.0));
+        }
+        *last_modes = Some((all_collisions, vehicles_only));
+    }
+
+    for (entity, render, has_vehicle_debug) in &vehicle_colliders {
+        if vehicles_only && render.is_none() && !has_vehicle_debug {
+            commands.entity(entity).insert((
+                VehicleCollisionDebug,
+                DebugRender::collider(Color::srgb(1.0, 0.5, 0.0)),
+            ));
+        } else if !vehicles_only && has_vehicle_debug {
+            commands
+                .entity(entity)
+                .remove::<VehicleCollisionDebug>()
+                .remove::<DebugRender>();
+        }
     }
 }
 
@@ -360,6 +431,15 @@ fn configuration_menu(
                         .clicked()
                     {
                         category = ConfigurationCategory::Police;
+                    }
+                    if ui
+                        .selectable_label(
+                            category == ConfigurationCategory::Developer,
+                            "Developer",
+                        )
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Developer;
                     }
                 });
                 ui.separator();
@@ -698,6 +778,20 @@ fn configuration_menu(
                         );
                         ui.weak(
                             "Higher wanted levels bring more officers. Nearby officers can arrest you.",
+                        );
+                    }
+                    ConfigurationCategory::Developer => {
+                        ui.heading("Developer");
+                        ui.checkbox(
+                            &mut config.collision_debug_rendering_enabled,
+                            "Enable collision debug rendering",
+                        );
+                        ui.checkbox(
+                            &mut config.collision_debug_rendering_vehicles_enabled,
+                            "Enable collision debug rendering for vehicles",
+                        );
+                        ui.weak(
+                            "Vehicle-only rendering excludes terrain and other objects. The all-collisions option takes precedence when both are enabled.",
                         );
                     }
                 });
@@ -1080,6 +1174,16 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "dirt_particles_enabled",
             defaults.dirt_particles_enabled,
         ),
+        collision_debug_rendering_enabled: bool_attribute(
+            root.attribute("collision_debug_rendering_enabled"),
+            "collision_debug_rendering_enabled",
+            defaults.collision_debug_rendering_enabled,
+        ),
+        collision_debug_rendering_vehicles_enabled: bool_attribute(
+            root.attribute("collision_debug_rendering_vehicles_enabled"),
+            "collision_debug_rendering_vehicles_enabled",
+            defaults.collision_debug_rendering_vehicles_enabled,
+        ),
         ambient_occlusion_enabled: bool_attribute(
             root.attribute("ambient_occlusion_enabled"),
             "ambient_occlusion_enabled",
@@ -1202,6 +1306,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <game3d_settings version=\"1\" terrain_deformation_enabled=\"{}\" \
          tire_tracks_enabled=\"{}\" dirt_particles_enabled=\"{}\" \
+         collision_debug_rendering_enabled=\"{}\" \
+         collision_debug_rendering_vehicles_enabled=\"{}\" \
          ambient_occlusion_enabled=\"{}\" ambient_occlusion_quality=\"{}\" \
          ambient_occlusion_thickness=\"{}\" fps_limit=\"{}\" \
          show_time=\"{}\" show_date=\"{}\" show_fps=\"{}\" \
@@ -1224,6 +1330,8 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.terrain_deformation_enabled,
         configuration.tire_tracks_enabled,
         configuration.dirt_particles_enabled,
+        configuration.collision_debug_rendering_enabled,
+        configuration.collision_debug_rendering_vehicles_enabled,
         configuration.ambient_occlusion_enabled,
         configuration.ambient_occlusion_quality.xml_value(),
         configuration.ambient_occlusion_thickness,
@@ -1279,11 +1387,7 @@ fn apply_frame_limit(config: Res<GameConfiguration>, mut clock: Local<FrameLimit
 
 fn next_frame_deadline(deadline: Instant, frame_period: Duration, now: Instant) -> Instant {
     let next = deadline + frame_period;
-    if next > now {
-        next
-    } else {
-        now + frame_period
-    }
+    if next > now { next } else { now + frame_period }
 }
 
 #[cfg(test)]
@@ -1326,6 +1430,8 @@ mod tests {
             terrain_deformation_enabled: false,
             tire_tracks_enabled: false,
             dirt_particles_enabled: false,
+            collision_debug_rendering_enabled: true,
+            collision_debug_rendering_vehicles_enabled: true,
             ambient_occlusion_enabled: false,
             ambient_occlusion_quality: AmbientOcclusionQuality::Ultra,
             ambient_occlusion_thickness: 1.75,
@@ -1363,12 +1469,14 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" map_device_show_other_players="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" map_device_show_other_players="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" collision_debug_rendering_enabled="unknown" collision_debug_rendering_vehicles_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
         assert!(parsed.tire_tracks_enabled);
         assert!(parsed.dirt_particles_enabled);
+        assert!(!parsed.collision_debug_rendering_enabled);
+        assert!(!parsed.collision_debug_rendering_vehicles_enabled);
         assert!(parsed.ambient_occlusion_enabled);
         assert_eq!(
             parsed.ambient_occlusion_quality,
@@ -1426,6 +1534,8 @@ mod tests {
         assert!(legacy.dirt_particles_enabled);
         assert_eq!(legacy.notification_duration_seconds, 5);
         assert_eq!(legacy.radio_message_duration_seconds, 3);
+        assert!(!legacy.collision_debug_rendering_enabled);
+        assert!(!legacy.collision_debug_rendering_vehicles_enabled);
         assert_eq!(legacy.wanted_level, 0);
         assert_eq!(legacy.render_distance, 1);
         assert_eq!(legacy.tree_view_distance_m, 300);
@@ -1454,5 +1564,64 @@ mod tests {
             .tree_model_distance_m,
             100
         );
+    }
+
+    #[test]
+    fn collision_debug_modes_keep_vehicle_only_separate_from_global_rendering() {
+        let mut configuration = GameConfiguration::default();
+        assert_eq!(collision_debug_modes(&configuration), (false, false));
+
+        configuration.collision_debug_rendering_vehicles_enabled = true;
+        assert_eq!(collision_debug_modes(&configuration), (false, true));
+
+        configuration.collision_debug_rendering_enabled = true;
+        assert_eq!(collision_debug_modes(&configuration), (true, false));
+    }
+
+    #[test]
+    fn vehicle_only_collision_debug_excludes_terrain_and_tracks_setting_changes() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_gizmo_group::<PhysicsGizmos>()
+            .insert_resource(GameConfiguration {
+                collision_debug_rendering_vehicles_enabled: true,
+                ..default()
+            })
+            .add_systems(Update, apply_collision_debug_rendering);
+        let vehicle = app
+            .world_mut()
+            .spawn((crate::vehicle::Vehicle, Collider::cuboid(1.0, 1.0, 1.0)))
+            .id();
+        let excavator = app
+            .world_mut()
+            .spawn((crate::excavator::Excavator, Collider::cuboid(1.0, 1.0, 1.0)))
+            .id();
+        let terrain = app.world_mut().spawn(Collider::cuboid(1.0, 1.0, 1.0)).id();
+
+        app.world_mut().run_schedule(Update);
+
+        assert!(app.world().get::<DebugRender>(vehicle).is_some());
+        assert!(app.world().get::<DebugRender>(excavator).is_some());
+        assert!(app.world().get::<DebugRender>(terrain).is_none());
+        let (gizmo_config, physics_gizmos) = app
+            .world()
+            .resource::<GizmoConfigStore>()
+            .config::<PhysicsGizmos>();
+        assert!(gizmo_config.enabled);
+        assert!(physics_gizmos.collider_color.is_none());
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .collision_debug_rendering_enabled = true;
+        app.world_mut().run_schedule(Update);
+
+        assert!(app.world().get::<DebugRender>(vehicle).is_none());
+        assert!(app.world().get::<DebugRender>(excavator).is_none());
+        let (gizmo_config, physics_gizmos) = app
+            .world()
+            .resource::<GizmoConfigStore>()
+            .config::<PhysicsGizmos>();
+        assert!(gizmo_config.enabled);
+        assert!(physics_gizmos.collider_color.is_some());
     }
 }

@@ -8,7 +8,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::maps::{bake_grid, HeightsKind, MapDef, TerrainHeights};
+use crate::maps::{HeightsKind, MapDef, TerrainHeights, bake_grid};
 use crate::world_terrain::WorldTerrainSettings;
 use std::time::Instant;
 
@@ -16,7 +16,7 @@ pub mod density;
 pub mod height_source;
 pub mod mesh;
 
-pub use density::{build_density_chunk_mesh, build_surface_nets_mesh, DensityVolume};
+pub use density::{DensityVolume, build_density_chunk_mesh, build_surface_nets_mesh};
 pub use height_source::{FlatHeightSource, HeightSource, NoiseHeightSource};
 pub use mesh::{
     build_chunk_mesh, build_terrain_mesh, chunk_count, chunk_origin, chunk_size, sample_normal,

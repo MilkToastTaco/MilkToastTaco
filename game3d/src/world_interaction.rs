@@ -1184,11 +1184,7 @@ fn scroll_steps(event: &MouseWheel) -> f32 {
         MouseScrollUnit::Line => event.y,
         MouseScrollUnit::Pixel => event.y / 100.0,
     };
-    if steps.is_finite() {
-        steps
-    } else {
-        0.0
-    }
+    if steps.is_finite() { steps } else { 0.0 }
 }
 
 fn adjusted_hold_distance(current: f32, steps: f32) -> f32 {
@@ -1642,10 +1638,11 @@ mod tests {
             app.world().get::<RigidBody>(entity),
             Some(&RigidBody::Static)
         );
-        assert!(app
-            .world()
-            .get::<ColliderConstructorHierarchy>(entity)
-            .is_some());
+        assert!(
+            app.world()
+                .get::<ColliderConstructorHierarchy>(entity)
+                .is_some()
+        );
         assert!(app.world().get::<HoldableObject>(entity).is_some());
         assert_eq!(app.world().get::<Mass>(entity).unwrap().0, 2.5);
         assert!(app.world().get::<Collider>(entity).is_none());
@@ -1654,10 +1651,11 @@ mod tests {
             Some(&RigidBody::Static)
         );
         assert!(app.world().get::<Collider>(battery).is_some());
-        assert!(app
-            .world()
-            .get::<ColliderConstructorHierarchy>(battery)
-            .is_none());
+        assert!(
+            app.world()
+                .get::<ColliderConstructorHierarchy>(battery)
+                .is_none()
+        );
         assert_eq!(app.world().get::<Mass>(battery).unwrap().0, 18.0);
         assert!(app.world().get::<HoldableObject>(fixed).is_none());
         assert!(app.world().get::<RigidBody>(fixed).is_none());
