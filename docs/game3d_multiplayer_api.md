@@ -41,10 +41,27 @@ listings without IDs, `players_with_ids()` includes IDs, and `player(id)` looks
 up one listing. Player 1 is the host. A joined client is not authoritative for
 shared world state; offline play and hosting are authoritative locally.
 
-Use `is_authoritative()` to keep host-owned gameplay from being independently
-simulated or saved by clients. `is_host()` is stricter and is appropriate when
-handling a network request or sending a host response. A client can submit an
-intent with `send_to_host`; it must not decide the result of that intent.
+Use `is_authoritative()` for durable shared-world state: offline play and the host
+may commit it locally, while joined clients submit intents for the host to
+validate and commit. This does not prevent a client from simulating entities it
+owns, such as its own player or the vehicle it is driving. `is_host()` is
+stricter and is appropriate when handling a network request or sending a host
+response.
+
+## Owner-simulated player and vehicle state
+
+The local player simulates its own movement and sends `player.state` to the host
+at 20 updates per second. The host associates the state with the actual sender
+ID, checks that the values are valid, saves the latest position, and includes
+it in the snapshots relayed to clients. Clients smooth remote players from
+those snapshots; their own movement is never rewound to a host position.
+
+The driver simulates a catalog vehicle locally and sends `vehicle.state` to the
+host. The host accepts it only when that sender is the vehicle's current,
+host-approved driver and the vehicle identity matches. Other peers receive the
+relayed state and interpolate the vehicle. Vehicle entry and exit remain host
+validated; persistent interactions with other shared objects should use the
+host-commit request/result pattern below.
 
 ## Gameplay messages
 
@@ -120,10 +137,9 @@ fn request_transfer(
 ```
 
 The catalog wheeled-vehicle system uses the same channel: clients send
-`vehicle.interact.request` when asking to enter or exit and `vehicle.control`
-while driving. The host validates those requests and broadcasts individual
-`vehicle.state` snapshots for parked and moving catalog vehicles. Vehicle
-physics and collisions remain host-authoritative.
+`vehicle.interact.request` when asking to enter or exit, then send
+`vehicle.state` while driving. The host validates occupancy and vehicle
+identity, but does not simulate client-driven vehicle physics.
 
 After validating and applying a request, the host should send the resulting
 authoritative state, not echo an untrusted client state:
@@ -149,24 +165,26 @@ dot-separated names and include the owning system and purpose, for example
 `vehicle.spawn.request` and `vehicle.spawned`. A complete encoded message is
 limited to 16 KiB. Messages are delivered over the connected TCP session; they
 are not an application-level acknowledgement that the receiver accepted or
-applied the payload. Movement inputs carry increasing sequence numbers, and
-authoritative snapshots acknowledge the latest input applied and include the
-vertical movement speed needed for client prediction replay. This transport
-change uses protocol version 3, so hosts and clients need mutually compatible
-builds.
+applied the payload. Owner state remains client-authored; the host checks
+sender ownership before relaying it. The transport sends player snapshots every
+50 ms, while Game3D renders remote movement slightly behind arrival time to
+smooth packet timing. This transport change uses protocol version 4, so hosts
+and clients need mutually compatible builds.
 
 ## Rules for new synchronized systems
 
-1. Decide who owns the truth. Shared state should be changed by the host; a
-   client sends an intent and waits for the host's result.
+1. Decide who owns the truth. Durable shared-world state is host-committed.
+   Player movement and the physics of a vehicle's current driver are owner
+   simulated, then relayed by the host after sender/ownership checks.
 2. Give the system its own topic namespace and small, versionable payload
    structs. Do not send ECS entities, `Transform`s, or whole save documents.
 3. Read `MultiplayerMessage` in a dedicated system. Check the topic, session
    role, sender identity, payload shape, permissions, and current world state
    before applying anything.
-4. Broadcast only after the authoritative change succeeds. Use a targeted
-   response for private results and report send/decode errors through the
-   game's normal logging path.
+4. For durable shared changes, broadcast only after the host commit succeeds
+   and use a targeted response for private results. For owner-simulated state,
+   relay only after validating the sender's ownership. Report send/decode
+   errors through the game's normal logging path.
 5. Add persistence through the existing save system when the data belongs in a
    world save. Network delivery does not save gameplay state automatically.
 6. Add tests for invalid requests, role restrictions, successful state changes,

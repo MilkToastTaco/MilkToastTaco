@@ -1,10 +1,12 @@
 # Game3D LAN Multiplayer
 
 Game3D supports local-network sessions for up to four players, including the
-host. The host runs the game and is authoritative for connected players'
-on-foot movement, catalog wheeled vehicles, vehicle collisions, the world
-clock, fog settings, and server-wide name-tag rules. Multiplayer is a staged
-feature, and most gameplay systems are not synchronized yet.
+host. Each player simulates their own movement, and the player driving a catalog
+vehicle simulates that vehicle locally. The host relays those states and owns
+the world save and durable shared-world decisions. It also approves vehicle
+entry and exit, and controls shared clock, fog, and server-wide name-tag rules.
+Multiplayer is still being built out, so most gameplay systems are not
+synchronized yet.
 
 ## Host a world
 
@@ -53,14 +55,16 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
 
 ## Current limits
 
-- The host simulates connected players' walking, sprinting, and jumping and
-  sends authoritative movement snapshots to every client. Joined players
-  predict their own movement immediately and reconcile it against acknowledged
-  host inputs; other players are smoothed by blending buffered snapshots.
+- Each player simulates their own walking, sprinting, and jumping immediately.
+  Their position is sent through the host to other players, whose views smooth
+  the received snapshots; the host does not replay or correct movement.
 - Catalog wheeled vehicles, including the Ford F-150 and Chevrolet pickup, are
-  shared with clients. Joined players can enter and drive unoccupied cars with
-  **E** or the gamepad **West** button; vehicle movement and car-to-car
-  collisions are simulated by the host.
+  shared with clients. Joined players can request to enter and exit cars with
+  **E** or the gamepad **West** button. The host approves those requests, while
+  the driver simulates the car locally and the host relays its accepted state.
+- Each player simulates collisions in their own copy of the world. Because
+  players and vehicles are simulated independently, collisions and close
+  interactions can differ slightly between screens.
 - The host's day/night clock and fog settings are shared with clients. The
   lighting and weather controls are read-only for joined players.
 - Floating player name tags follow the host's visibility and distance settings,
@@ -68,8 +72,10 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
 - Other players appear as coloured, facing-direction arrows on the GPS Map
   Device when they are within its mapped area; each player can hide those arrows
   locally in the device settings.
-- The legacy Kei Truck and excavator, inventory, shops, jobs, tools, placed
-  objects, chat, and other gameplay actions are not synchronized yet.
+- The legacy Kei Truck and excavator, inventory, shops, jobs, tools, doors and
+  other placed objects, chat, and most gameplay actions are not synchronized
+  yet. Persistent shared interactions will be validated and committed by the
+  host as those systems are connected.
 - Clients receive the host's generated-world definition, but do not download
   terrain-chunk edits or other modified world data. A client renders its own
   temporary terrain cache and removes that cache when it exits.

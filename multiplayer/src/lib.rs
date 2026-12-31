@@ -1,4 +1,4 @@
-//! Shared LAN discovery and authoritative player transport for MTT games.
+//! Shared LAN discovery and host-relayed player-state transport for MTT games.
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
@@ -12,7 +12,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 pub const DISCOVERY_PORT: u16 = 37_191;
 pub const MIN_PLAYERS: u8 = 2;
 pub const MAX_PLAYERS: u8 = 4;
@@ -48,27 +48,12 @@ pub struct HostSettings {
     pub world_definition_xml: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PlayerInput {
-    /// Monotonically increasing client input number, acknowledged by snapshots.
-    pub sequence: u64,
-    /// Camera-relative movement direction after normalization, in X/Z order.
-    pub direction: [f32; 2],
-    pub yaw: f32,
-    pub sprint: bool,
-    pub jump: bool,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerSnapshot {
     pub player_id: u64,
     pub name: String,
     pub position: [f32; 3],
     pub yaw: f32,
-    /// Vertical movement speed needed to resume client-side prediction.
-    pub vertical_velocity: f32,
-    /// Latest input sequence applied by the authoritative host for this player.
-    pub last_processed_input_sequence: u64,
 }
 
 /// A namespaced typed-as-JSON gameplay message carried over the LAN session.
@@ -103,10 +88,6 @@ pub enum HostEvent {
         player_id: u64,
         player_name: String,
     },
-    Input {
-        player_id: u64,
-        input: PlayerInput,
-    },
     Gameplay {
         player_id: u64,
         message: GameplayMessage,
@@ -137,7 +118,6 @@ enum ClientMessage {
         protocol_version: u32,
         player_name: String,
     },
-    Input(PlayerInput),
     Gameplay(GameplayMessage),
 }
 
@@ -166,8 +146,8 @@ struct HostShared {
     world_definition_xml: Arc<String>,
 }
 
-/// A LAN host. The game thread publishes authoritative snapshots; socket I/O
-/// and discovery run on bounded background threads.
+/// A LAN host. The game thread publishes peer snapshots; socket I/O and
+/// discovery run on bounded background threads.
 pub struct LanHost {
     address: SocketAddr,
     shared: Arc<HostShared>,
@@ -316,13 +296,12 @@ impl Drop for LanHost {
     }
 }
 
-/// A client connection. Use `send_input` and poll `try_recv_event` on the game
-/// thread; the background worker handles snapshots and socket timeouts.
+/// A client connection. Queue gameplay messages on the game thread; the background
+/// worker handles snapshots and socket timeouts.
 pub struct LanClient {
     pub player_id: u64,
     pub advertisement: ServerAdvertisement,
     pub world_definition_xml: String,
-    input: Sender<PlayerInput>,
     gameplay: Sender<GameplayMessage>,
     events: Receiver<ClientEvent>,
     stop: Arc<AtomicBool>,
@@ -380,33 +359,25 @@ impl LanClient {
         let shutdown_stream = stream
             .try_clone()
             .map_err(|error| format!("could not prepare the game connection: {error}"))?;
-        let (input_tx, input_rx) = mpsc::channel();
         let (gameplay_tx, gameplay_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
         let worker = thread::Builder::new()
             .name("mtt-lan-client".to_string())
-            .spawn(move || {
-                client_worker(stream, writer, input_rx, gameplay_rx, event_tx, worker_stop)
-            })
+            .spawn(move || client_worker(stream, writer, gameplay_rx, event_tx, worker_stop))
             .map_err(|error| format!("could not start the LAN connection: {error}"))?;
 
         Ok(Self {
             player_id,
             advertisement,
             world_definition_xml,
-            input: input_tx,
             gameplay: gameplay_tx,
             events: event_rx,
             stop,
             shutdown_stream,
             worker: Some(worker),
         })
-    }
-
-    pub fn send_input(&self, input: PlayerInput) {
-        let _ = self.input.send(sanitize_input(input));
     }
 
     /// Queue a typed gameplay message for the host.
@@ -544,7 +515,6 @@ fn valid_snapshot(snapshot: &PlayerSnapshot) -> bool {
         && validate_player_name(&snapshot.name).is_ok()
         && snapshot.position.into_iter().all(f32::is_finite)
         && snapshot.yaw.is_finite()
-        && snapshot.vertical_velocity.is_finite()
 }
 
 fn validate_gameplay_message(message: &GameplayMessage) -> Result<(), String> {
@@ -571,25 +541,6 @@ fn validate_gameplay_message(message: &GameplayMessage) -> Result<(), String> {
 
 fn invalid_data(error: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
-}
-
-fn sanitize_input(mut input: PlayerInput) -> PlayerInput {
-    if !input.yaw.is_finite() {
-        input.yaw = 0.0;
-    }
-    if !input.direction.iter().all(|value| value.is_finite()) {
-        input.direction = [0.0; 2];
-    }
-    let length = input.direction[0].hypot(input.direction[1]);
-    if length > 1.0 {
-        input.direction[0] /= length;
-        input.direction[1] /= length;
-    }
-    input.yaw = input.yaw.clamp(
-        -100.0 * std::f32::consts::TAU,
-        100.0 * std::f32::consts::TAU,
-    );
-    input
 }
 
 fn accept_clients(listener: TcpListener, shared: Arc<HostShared>) {
@@ -644,7 +595,7 @@ fn serve_client_inner(mut stream: TcpStream, shared: Arc<HostShared>) -> io::Res
             protocol_version,
             player_name,
         } => (protocol_version, player_name),
-        ClientMessage::Input(_) | ClientMessage::Gameplay(_) => {
+        ClientMessage::Gameplay(_) => {
             write_message(
                 &mut writer,
                 &ServerMessage::Rejected {
@@ -742,12 +693,6 @@ fn serve_client_inner(mut stream: TcpStream, shared: Arc<HostShared>) -> io::Res
                     let line = pending.drain(..=newline).collect::<Vec<_>>();
                     let message: ClientMessage = decode_line(&line)?;
                     match message {
-                        ClientMessage::Input(input) => {
-                            let _ = shared.events.send(HostEvent::Input {
-                                player_id,
-                                input: sanitize_input(input),
-                            });
-                        }
                         ClientMessage::Gameplay(message) => {
                             validate_gameplay_message(&message).map_err(invalid_data)?;
                             let _ = shared
@@ -849,32 +794,19 @@ fn respond_to_discovery(socket: UdpSocket, shared: Arc<HostShared>) {
 fn client_worker(
     mut reader: TcpStream,
     mut writer: TcpStream,
-    inputs: Receiver<PlayerInput>,
     gameplay: Receiver<GameplayMessage>,
     events: Sender<ClientEvent>,
     stop: Arc<AtomicBool>,
 ) {
-    let mut latest_input = PlayerInput::default();
-    let mut next_input = Instant::now();
     let mut pending = Vec::new();
     let mut scratch = [0_u8; 4096];
     let mut disconnect_reason = "the host closed the connection".to_string();
     'worker: while !stop.load(Ordering::Acquire) {
-        while let Ok(input) = inputs.try_recv() {
-            latest_input = sanitize_input(input);
-        }
         while let Ok(message) = gameplay.try_recv() {
             if let Err(error) = write_message(&mut writer, &ClientMessage::Gameplay(message)) {
                 disconnect_reason = format!("connection to host failed: {error}");
                 break 'worker;
             }
-        }
-        if Instant::now() >= next_input {
-            if let Err(error) = write_message(&mut writer, &ClientMessage::Input(latest_input)) {
-                disconnect_reason = format!("connection to host failed: {error}");
-                break;
-            }
-            next_input = Instant::now() + Duration::from_millis(33);
         }
         match reader.read(&mut scratch) {
             Ok(0) => break,
@@ -1022,29 +954,6 @@ mod tests {
     }
 
     #[test]
-    fn client_input_is_bounded_and_non_finite_values_are_neutralized() {
-        let bounded = sanitize_input(PlayerInput {
-            sequence: 1,
-            direction: [3.0, 4.0],
-            yaw: 2.0,
-            sprint: true,
-            jump: false,
-        });
-        assert!((bounded.direction[0] - 0.6).abs() < 0.0001);
-        assert!((bounded.direction[1] - 0.8).abs() < 0.0001);
-
-        let safe = sanitize_input(PlayerInput {
-            sequence: 2,
-            direction: [f32::NAN, 1.0],
-            yaw: f32::INFINITY,
-            sprint: false,
-            jump: true,
-        });
-        assert_eq!(safe.direction, [0.0, 0.0]);
-        assert_eq!(safe.yaw, 0.0);
-    }
-
-    #[test]
     fn host_settings_bound_player_count_and_world_definition_size() {
         let mut settings = HostSettings {
             game_name: "Weekend World".to_string(),
@@ -1063,17 +972,17 @@ mod tests {
 
     #[test]
     fn wire_messages_round_trip_with_line_delimiter() {
-        let input = ClientMessage::Input(PlayerInput {
-            sequence: 1,
-            direction: [0.25, -0.5],
-            yaw: 1.25,
-            sprint: true,
-            jump: false,
-        });
-        let mut bytes = serde_json::to_vec(&input).unwrap();
+        let message = ClientMessage::Gameplay(
+            GameplayMessage::new(
+                "player.state",
+                &serde_json::json!({"position": [1.0, 2.0, 3.0]}),
+            )
+            .unwrap(),
+        );
+        let mut bytes = serde_json::to_vec(&message).unwrap();
         bytes.push(b'\n');
         let decoded: ClientMessage = decode_line(&bytes).unwrap();
-        assert_eq!(decoded, input);
+        assert_eq!(decoded, message);
     }
 
     #[test]
@@ -1089,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    fn loopback_host_accepts_a_client_and_sends_authoritative_snapshots() {
+    fn loopback_client_reports_owned_state_and_receives_host_snapshots() {
         let host = LanHost::start(HostSettings {
             game_name: "Test LAN World".to_string(),
             host_name: "Host".to_string(),
@@ -1123,40 +1032,36 @@ mod tests {
         }
         assert!(connected, "host did not report the joined player");
 
-        client.send_input(PlayerInput {
-            sequence: 1,
-            direction: [0.5, -0.5],
-            yaw: 0.5,
-            sprint: true,
-            jump: true,
-        });
+        client
+            .send_gameplay(
+                "player.state",
+                &serde_json::json!({"position": [1.0, 2.0, 3.0], "yaw": 0.5}),
+            )
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut input_received = false;
+        let mut state_received = false;
         while Instant::now() < deadline {
             if matches!(
                 host.try_recv_event(),
-                Some(HostEvent::Input {
-                    player_id: 2,
-                    input
-                }) if input.sequence == 1
-                    && input.direction == [0.5, -0.5]
-                    && input.sprint
-                    && input.jump
+                Some(HostEvent::Gameplay { player_id: 2, message })
+                    if message.topic == "player.state"
+                        && message.payload["position"] == serde_json::json!([1.0, 2.0, 3.0])
             ) {
-                input_received = true;
+                state_received = true;
                 break;
             }
             thread::sleep(Duration::from_millis(10));
         }
-        assert!(input_received, "host did not receive player movement input");
+        assert!(
+            state_received,
+            "host did not receive the owned player state"
+        );
 
         host.set_snapshot(vec![PlayerSnapshot {
             player_id: 2,
             name: "Guest".to_string(),
             position: [1.0, 2.0, 3.0],
             yaw: 0.5,
-            vertical_velocity: 0.0,
-            last_processed_input_sequence: 1,
         }]);
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut snapshot_received = false;
@@ -1166,8 +1071,6 @@ mod tests {
                 Some(ClientEvent::Snapshot(players))
                     if players.len() == 1
                         && players[0].position == [1.0, 2.0, 3.0]
-                        && players[0].vertical_velocity == 0.0
-                        && players[0].last_processed_input_sequence == 1
             ) {
                 snapshot_received = true;
                 break;

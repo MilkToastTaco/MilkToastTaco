@@ -1,14 +1,12 @@
-//! LAN session controls and authoritative on-foot player synchronization.
+//! LAN session controls and owner-simulated player state replication.
 
 use bevy::ecs::message::MessageWriter;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
-use mtt_multiplayer::{
-    ClientEvent, HostEvent, HostSettings, LanClient, LanHost, PlayerInput, PlayerSnapshot,
-};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use mtt_multiplayer::{ClientEvent, HostEvent, HostSettings, LanClient, LanHost, PlayerSnapshot};
 pub use mtt_multiplayer::{MAX_PLAYERS, MIN_PLAYERS};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -21,20 +19,15 @@ use uuid::Uuid;
 use crate::configuration::{GameConfiguration, NAME_TAG_DISTANCE_MAX_M, NAME_TAG_DISTANCE_MIN_M};
 use crate::maps::TerrainHeights;
 use crate::notifications::{NotificationCenter, NotificationLevel};
-use crate::player::{FollowCamera, Player, PlayerVelocity, STAND_OFFSET};
+use crate::player::{FollowCamera, Player, STAND_OFFSET};
 use crate::terrain::HeightSource;
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 
-const WALK_SPEED: f32 = 6.0;
-const SPRINT_MULTIPLIER: f32 = 1.8;
-const GRAVITY: f32 = 22.0;
-const JUMP_SPEED: f32 = 8.5;
 const CLIENT_INTERPOLATION_DELAY: Duration = Duration::from_millis(100);
 const MAX_CLIENT_SNAPSHOTS: usize = 8;
-const MAX_PREDICTED_INPUTS: usize = 128;
-const PREDICTION_CORRECTION_THRESHOLD: f32 = 0.2;
-const GENTLE_CORRECTION_FACTOR: f32 = 0.35;
+pub(crate) const PLAYER_STATE_TOPIC: &str = "player.state";
+pub(crate) const PLAYER_STATE_SYNC_INTERVAL_SECONDS: f32 = 0.05;
 const NAME_TAG_SETTINGS_TOPIC: &str = "multiplayer.name_tags.settings";
 const NAME_TAG_SETTINGS_SYNC_INTERVAL_SECONDS: f32 = 0.1;
 
@@ -86,10 +79,6 @@ pub struct MultiplayerSession {
     client_disconnected: bool,
     stop_host_requested: bool,
     client_snapshots: VecDeque<TimedPlayerSnapshot>,
-    next_input_sequence: u64,
-    last_acknowledged_input_sequence: u64,
-    predicted_inputs: VecDeque<PredictedInput>,
-    oldest_dropped_input_sequence: Option<u64>,
     last_notified_host_error: Option<String>,
 }
 
@@ -100,11 +89,21 @@ struct TimedPlayerSnapshot {
     players: Vec<PlayerSnapshot>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct PredictedInput {
-    input: PlayerInput,
-    dt: f32,
-    state_after: Option<(Vec3, f32)>,
+/// State reported by the player who simulates this avatar locally.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub(crate) struct OwnedPlayerState {
+    pub(crate) position: [f32; 3],
+    pub(crate) yaw: f32,
+}
+
+impl OwnedPlayerState {
+    fn is_valid(self) -> bool {
+        self.position
+            .iter()
+            .all(|value| value.is_finite() && value.abs() <= 100_000_000.0)
+            && self.yaw.is_finite()
+            && self.yaw.abs() <= 100.0 * std::f32::consts::TAU
+    }
 }
 
 impl MultiplayerSession {
@@ -126,10 +125,6 @@ impl MultiplayerSession {
             client_disconnected: false,
             stop_host_requested: false,
             client_snapshots: VecDeque::new(),
-            next_input_sequence: 0,
-            last_acknowledged_input_sequence: 0,
-            predicted_inputs: VecDeque::new(),
-            oldest_dropped_input_sequence: None,
             last_notified_host_error: None,
         }
     }
@@ -161,7 +156,7 @@ impl MultiplayerSession {
             max_players: client.advertisement.max_players,
             world_name,
             status:
-                "Connected to the host. Player movement, catalog vehicles, lighting, and fog follow host authority."
+                "Connected to the host. Your movement and driven vehicles are simulated locally."
                     .to_string(),
             error: None,
             player_id,
@@ -172,10 +167,6 @@ impl MultiplayerSession {
             client_disconnected: false,
             stop_host_requested: false,
             client_snapshots: VecDeque::new(),
-            next_input_sequence: 0,
-            last_acknowledged_input_sequence: 0,
-            predicted_inputs: VecDeque::new(),
-            oldest_dropped_input_sequence: None,
             last_notified_host_error: None,
         }
     }
@@ -190,12 +181,12 @@ impl MultiplayerSession {
         self.mode == SessionMode::Joined
     }
 
-    /// True when this process is hosting the authoritative multiplayer world.
+    /// True when this process may commit durable shared-world state locally.
     pub fn is_host(&self) -> bool {
         self.mode == SessionMode::Hosting
     }
 
-    /// True when gameplay state should be simulated and committed locally.
+    /// True when shared world state is committed locally.
     pub fn is_authoritative(&self) -> bool {
         !self.is_client()
     }
@@ -232,44 +223,7 @@ impl MultiplayerSession {
             .map(|(player_id, entity)| (*player_id, *entity))
     }
 
-    pub(crate) fn send_input(&mut self, mut input: PlayerInput, dt: f32) -> PlayerInput {
-        self.next_input_sequence = self.next_input_sequence.wrapping_add(1).max(1);
-        input.sequence = self.next_input_sequence;
-        if self.predicted_inputs.len() == MAX_PREDICTED_INPUTS {
-            if let Some(dropped) = self.predicted_inputs.pop_front() {
-                self.oldest_dropped_input_sequence
-                    .get_or_insert(dropped.input.sequence);
-            }
-        }
-        self.predicted_inputs.push_back(PredictedInput {
-            input,
-            dt,
-            state_after: None,
-        });
-        if let Some(client) = &self.client {
-            if let Ok(client) = client.lock() {
-                client.send_input(input);
-            }
-        }
-        input
-    }
-
-    pub(crate) fn record_predicted_state(
-        &mut self,
-        sequence: u64,
-        position: Vec3,
-        vertical_velocity: f32,
-    ) {
-        if let Some(predicted) = self
-            .predicted_inputs
-            .iter_mut()
-            .find(|predicted| predicted.input.sequence == sequence)
-        {
-            predicted.state_after = Some((position, vertical_velocity));
-        }
-    }
-
-    /// Send a client request to the authoritative host.
+    /// Send a client gameplay message to the host.
     pub fn send_to_host<T: Serialize>(&self, topic: &str, payload: &T) -> Result<(), String> {
         if !self.is_client() {
             return Err("only a joined client can send gameplay messages to the host".to_string());
@@ -282,7 +236,7 @@ impl MultiplayerSession {
             .send_gameplay(topic, payload)
     }
 
-    /// Broadcast an authoritative update to all connected clients.
+    /// Broadcast a host-published update to all connected clients.
     pub fn broadcast_gameplay<T: Serialize>(
         &self,
         topic: &str,
@@ -299,7 +253,7 @@ impl MultiplayerSession {
             .broadcast_gameplay(topic, payload)
     }
 
-    /// Send an authoritative update to one connected client.
+    /// Send a host-published update to one connected client.
     pub fn send_gameplay_to_player<T: Serialize>(
         &self,
         player_id: u64,
@@ -466,9 +420,6 @@ pub(crate) fn create_world_cache(world_definition_xml: &str) -> Result<PathBuf, 
 pub(crate) struct NetworkAvatar {
     pub(crate) player_id: u64,
     name: String,
-    input: PlayerInput,
-    jump_pending: bool,
-    vertical_velocity: f32,
 }
 
 /// Server-owned visibility rules, replicated to clients for local rendering.
@@ -531,6 +482,7 @@ impl Plugin for MultiplayerPlugin {
                 Update,
                 (
                     update_host,
+                    apply_owned_player_states,
                     update_client,
                     synchronize_name_tag_settings,
                     crate::vehicle::handle_vehicle_network_messages,
@@ -620,17 +572,16 @@ fn accepts_name_tag_settings(mode: SessionMode, message: &MultiplayerMessage) ->
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_host(
-    time: Res<Time>,
     mut session: ResMut<MultiplayerSession>,
     mut records: ResMut<MultiplayerSaveRecords>,
     configuration: Res<GameConfiguration>,
     mut notifications: Option<ResMut<NotificationCenter>>,
-    players: Query<(&Transform, &PlayerVelocity), (With<Player>, Without<NetworkAvatar>)>,
+    players: Query<&Transform, (With<Player>, Without<NetworkAvatar>)>,
     mut avatars: Query<
         (
             Entity,
             &mut Transform,
-            &mut NetworkAvatar,
+            &NetworkAvatar,
             Option<&crate::vehicle::VehiclePlayerOccupancy>,
         ),
         (With<NetworkAvatar>, Without<Player>),
@@ -692,7 +643,7 @@ fn update_host(
                     .filter(|record| valid_saved_player(record))
                     .map(|record| record.position)
                     .or_else(|| {
-                        players.single().ok().map(|(host_transform, _)| {
+                        players.single().ok().map(|host_transform| {
                             let pos = host_transform.translation + Vec3::X * (player_id as f32);
                             sampled_position(pos.x, pos.z, &terrain).to_array()
                         })
@@ -715,20 +666,6 @@ fn update_host(
                     },
                 );
             }
-            HostEvent::Input { player_id, input } => {
-                if let Some(avatar_entity) = session.avatars.get(&player_id).copied() {
-                    if let Ok((_, _, mut avatar, _)) = avatars.get_mut(avatar_entity) {
-                        if input.sequence <= avatar.input.sequence {
-                            continue;
-                        }
-                        avatar.jump_pending |= input.jump;
-                        avatar.input = PlayerInput {
-                            jump: false,
-                            ..input
-                        };
-                    }
-                }
-            }
             HostEvent::Gameplay { player_id, message } => {
                 if session.player(player_id).is_some() {
                     messages.write(MultiplayerMessage {
@@ -749,7 +686,7 @@ fn update_host(
                             &mut records,
                             &avatar.name,
                             &transform,
-                            avatar.input.yaw,
+                            transform.rotation.to_euler(EulerRot::YXZ).0,
                         );
                     }
                     commands.entity(entity).despawn();
@@ -779,8 +716,7 @@ fn update_host(
         }
     }
 
-    let dt = time.delta_secs().clamp(0.0, 0.1);
-    for (entity, mut transform, mut avatar, occupancy) in &mut avatars {
+    for (entity, mut transform, avatar, occupancy) in &mut avatars {
         if !session.avatars.values().any(|known| *known == entity) {
             continue;
         }
@@ -790,18 +726,20 @@ fn update_host(
                 .find(|(instance, _)| instance.instance_id == occupancy.vehicle_id)
             {
                 transform.translation = vehicle_transform.translation;
-                avatar.input.yaw = vehicle_transform.rotation.to_euler(EulerRot::YXZ).0;
-                avatar.vertical_velocity = 0.0;
+                transform.rotation = vehicle_transform.rotation;
             }
-        } else {
-            move_authoritative_avatar(&mut transform, &mut avatar, dt, &terrain);
         }
-        save_player_record(&mut records, &avatar.name, &transform, avatar.input.yaw);
+        save_player_record(
+            &mut records,
+            &avatar.name,
+            &transform,
+            transform.rotation.to_euler(EulerRot::YXZ).0,
+        );
     }
 
     let local_player = players.single().ok();
     let mut snapshot = Vec::new();
-    if let Some((transform, velocity)) = local_player {
+    if let Some(transform) = local_player {
         let vehicle_transform = driving
             .vehicle
             .and_then(|entity| vehicles.get(entity).ok())
@@ -817,12 +755,6 @@ fn update_host(
             name: session.player_name.clone(),
             position: position.to_array(),
             yaw,
-            vertical_velocity: if vehicle_transform.is_some() {
-                0.0
-            } else {
-                velocity.0.y
-            },
-            last_processed_input_sequence: 0,
         };
         if valid_snapshot(&local) {
             snapshot.push(local.clone());
@@ -835,14 +767,13 @@ fn update_host(
             );
         }
     }
+
     for (_, transform, avatar, _) in &mut avatars {
         let player = PlayerSnapshot {
             player_id: avatar.player_id,
             name: avatar.name.clone(),
             position: transform.translation.to_array(),
-            yaw: avatar.input.yaw,
-            vertical_velocity: avatar.vertical_velocity,
-            last_processed_input_sequence: avatar.input.sequence,
+            yaw: transform.rotation.to_euler(EulerRot::YXZ).0,
         };
         if valid_snapshot(&player) {
             snapshot.push(player);
@@ -862,6 +793,52 @@ fn update_host(
             error,
         );
         session.error = Some(error.to_string());
+    }
+}
+
+/// Accept position and facing only from the client that owns that avatar.
+fn apply_owned_player_states(
+    mut incoming: MessageReader<MultiplayerMessage>,
+    session: Res<MultiplayerSession>,
+    mut avatars: Query<(&NetworkAvatar, &mut Transform)>,
+) {
+    if !session.is_host() {
+        for _ in incoming.read() {}
+        return;
+    }
+
+    for message in incoming.read() {
+        if message.topic != PLAYER_STATE_TOPIC
+            || message.is_from_host()
+            || session.player(message.from_player_id).is_none()
+        {
+            continue;
+        }
+        let state = match message.decode::<OwnedPlayerState>() {
+            Ok(state) if state.is_valid() => state,
+            Ok(_) => {
+                crate::logging::warning("multiplayer", "Ignoring invalid owned player state.");
+                continue;
+            }
+            Err(error) => {
+                crate::logging::warning(
+                    "multiplayer",
+                    &format!("Ignoring invalid owned player state: {error}"),
+                );
+                continue;
+            }
+        };
+        let Some(entity) = session.avatar_entity(message.from_player_id) else {
+            continue;
+        };
+        let Ok((avatar, mut transform)) = avatars.get_mut(entity) else {
+            continue;
+        };
+        if avatar.player_id != message.from_player_id {
+            continue;
+        }
+        transform.translation = Vec3::from_array(state.position);
+        transform.rotation = Quat::from_rotation_y(state.yaw);
     }
 }
 
@@ -904,16 +881,13 @@ fn update_client(
     mut session: ResMut<MultiplayerSession>,
     mut commands: Commands,
     mut assets: AvatarAssets,
-    mut local_players: Query<
-        (&mut Transform, &mut PlayerVelocity),
-        (With<Player>, Without<NetworkAvatar>),
-    >,
+    mut local_player: Query<&mut Transform, (With<Player>, Without<NetworkAvatar>)>,
+    driving: Res<crate::vehicle::Driving>,
     mut avatars: Query<
         (Entity, &mut Transform, &NetworkAvatar),
         (With<NetworkAvatar>, Without<Player>),
     >,
     mut messages: MessageWriter<MultiplayerMessage>,
-    terrain: TerrainSampling,
 ) {
     if session.mode != SessionMode::Joined || session.client_disconnected {
         return;
@@ -965,15 +939,12 @@ fn update_client(
         }
     }
 
-    if let Some(authoritative) = latest_local_snapshot {
-        if let Ok((mut transform, mut velocity)) = local_players.single_mut() {
-            reconcile_local_player(
-                &mut session,
-                &authoritative,
-                &mut transform,
-                &mut velocity,
-                |x, z| sampled_height(x, z, &terrain),
-            );
+    if driving.vehicle.is_some() {
+        if let Some(local_state) = latest_local_snapshot {
+            if let Ok(mut transform) = local_player.single_mut() {
+                transform.translation = Vec3::from_array(local_state.position);
+                transform.rotation = Quat::from_rotation_y(local_state.yaw);
+            }
         }
     }
 
@@ -1043,73 +1014,6 @@ fn update_client(
             session.avatars.insert(player_id, entity);
         }
     }
-}
-
-fn reconcile_local_player(
-    session: &mut MultiplayerSession,
-    authoritative: &PlayerSnapshot,
-    transform: &mut Transform,
-    velocity: &mut PlayerVelocity,
-    mut terrain_height: impl FnMut(f32, f32) -> f32,
-) {
-    let acknowledged = authoritative.last_processed_input_sequence;
-    if acknowledged > session.next_input_sequence
-        || acknowledged < session.last_acknowledged_input_sequence
-    {
-        return;
-    }
-
-    let acknowledged_prediction = session
-        .predicted_inputs
-        .iter()
-        .find(|predicted| predicted.input.sequence == acknowledged)
-        .and_then(|predicted| predicted.state_after);
-    let missing_unacknowledged_input = session
-        .oldest_dropped_input_sequence
-        .is_some_and(|sequence| acknowledged < sequence);
-    let close_enough = acknowledged_prediction.is_some_and(|(position, vertical_velocity)| {
-        position.distance(Vec3::from_array(authoritative.position))
-            <= PREDICTION_CORRECTION_THRESHOLD
-            && (vertical_velocity - authoritative.vertical_velocity).abs() <= 1.0
-    });
-
-    if missing_unacknowledged_input {
-        session.predicted_inputs.clear();
-    } else {
-        session
-            .predicted_inputs
-            .retain(|predicted| predicted.input.sequence > acknowledged);
-    }
-    session.oldest_dropped_input_sequence = None;
-    session.last_acknowledged_input_sequence = acknowledged;
-
-    let mut position = Vec3::from_array(authoritative.position);
-    let mut vertical_velocity = authoritative.vertical_velocity;
-    for predicted in &mut session.predicted_inputs {
-        predict_avatar_step(
-            &mut position,
-            &mut vertical_velocity,
-            predicted.input,
-            predicted.dt,
-            &mut terrain_height,
-        );
-        predicted.state_after = Some((position, vertical_velocity));
-    }
-
-    let replayed_yaw = session
-        .predicted_inputs
-        .back()
-        .map_or(authoritative.yaw, |predicted| predicted.input.yaw);
-    let reconciled_position = if close_enough && !missing_unacknowledged_input {
-        transform
-            .translation
-            .lerp(position, GENTLE_CORRECTION_FACTOR)
-    } else {
-        position
-    };
-    transform.translation = reconciled_position;
-    transform.rotation = Quat::from_rotation_y(replayed_yaw);
-    velocity.0.y = vertical_velocity;
 }
 
 /// Blend player transforms between the two snapshots surrounding render time.
@@ -1183,52 +1087,6 @@ fn blend_player_snapshots(
     blended.into_values().collect()
 }
 
-fn move_authoritative_avatar(
-    transform: &mut Transform,
-    avatar: &mut NetworkAvatar,
-    dt: f32,
-    terrain: &TerrainSampling,
-) {
-    let mut input = avatar.input;
-    input.jump = avatar.jump_pending;
-    predict_avatar_step(
-        &mut transform.translation,
-        &mut avatar.vertical_velocity,
-        input,
-        dt,
-        |x, z| sampled_height(x, z, terrain),
-    );
-    avatar.jump_pending = false;
-    transform.rotation = Quat::from_rotation_y(avatar.input.yaw);
-}
-
-/// Apply the host's kinematic movement step to both remote avatars and the
-/// joined client's locally predicted avatar.
-pub(crate) fn predict_avatar_step(
-    position: &mut Vec3,
-    vertical_velocity: &mut f32,
-    input: PlayerInput,
-    dt: f32,
-    mut terrain_height: impl FnMut(f32, f32) -> f32,
-) {
-    let dt = dt.clamp(0.0, 0.1);
-    let direction = Vec2::from_array(input.direction).clamp_length_max(1.0);
-    let speed = WALK_SPEED * if input.sprint { SPRINT_MULTIPLIER } else { 1.0 };
-    let mut next = *position;
-    next.x += direction.x * speed * dt;
-    next.z += direction.y * speed * dt;
-    let ground = terrain_height(next.x, next.z) + STAND_OFFSET;
-    if input.jump && position.y <= ground + 0.05 {
-        *vertical_velocity = JUMP_SPEED;
-    }
-    *vertical_velocity -= GRAVITY * dt;
-    next.y = (position.y + *vertical_velocity * dt).max(ground);
-    if next.y <= ground {
-        *vertical_velocity = 0.0;
-    }
-    *position = next;
-}
-
 fn spawn_avatar(
     commands: &mut Commands,
     assets: &mut AvatarAssets,
@@ -1242,9 +1100,6 @@ fn spawn_avatar(
             NetworkAvatar {
                 player_id,
                 name: name.to_string(),
-                input: PlayerInput::default(),
-                jump_pending: false,
-                vertical_velocity: 0.0,
             },
             Mesh3d(assets.meshes.add(Capsule3d::new(
                 crate::player::BODY_RADIUS,
@@ -1345,7 +1200,7 @@ pub(crate) fn save_state(world: &World) -> Result<Value, String> {
         let record = SavedPlayer {
             name: avatar.name.clone(),
             position: transform.translation.to_array(),
-            yaw: avatar.input.yaw,
+            yaw: transform.rotation.to_euler(EulerRot::YXZ).0,
         };
         if valid_saved_player(&record) {
             records.insert(player_key(&avatar.name), record);
@@ -1493,120 +1348,23 @@ fn should_show_name_tag(
 mod tests {
     use super::*;
 
-    fn two_forward_predictions() -> (VecDeque<PredictedInput>, Vec3) {
-        let inputs = [
-            PlayerInput {
-                sequence: 1,
-                direction: [1.0, 0.0],
-                yaw: 0.0,
-                sprint: false,
-                jump: false,
-            },
-            PlayerInput {
-                sequence: 2,
-                direction: [1.0, 0.0],
-                yaw: 0.0,
-                sprint: false,
-                jump: false,
-            },
-        ];
-        let mut position = Vec3::Y * STAND_OFFSET;
-        let mut vertical_velocity = 0.0;
-        let mut predictions = VecDeque::new();
-        for input in inputs {
-            predict_avatar_step(&mut position, &mut vertical_velocity, input, 0.1, |_, _| {
-                0.0
-            });
-            predictions.push_back(PredictedInput {
-                input,
-                dt: 0.1,
-                state_after: Some((position, vertical_velocity)),
-            });
+    #[test]
+    fn owned_player_state_rejects_non_finite_and_extreme_positions() {
+        assert!(OwnedPlayerState {
+            position: [1.0, 2.0, 3.0],
+            yaw: 0.5,
         }
-        (predictions, position)
-    }
-
-    #[test]
-    fn predicted_avatar_step_applies_sprint_and_jump() {
-        let mut position = Vec3::Y * STAND_OFFSET;
-        let mut vertical_velocity = 0.0;
-        predict_avatar_step(
-            &mut position,
-            &mut vertical_velocity,
-            PlayerInput {
-                sequence: 1,
-                direction: [1.0, 0.0],
-                yaw: 0.0,
-                sprint: true,
-                jump: true,
-            },
-            0.1,
-            |_, _| 0.0,
-        );
-
-        assert!((position.x - 1.08).abs() < 0.0001);
-        assert!((position.y - (STAND_OFFSET + 0.63)).abs() < 0.0001);
-        assert!((vertical_velocity - 6.3).abs() < 0.0001);
-    }
-
-    #[test]
-    fn local_reconciliation_gently_corrects_close_states_and_replays_new_inputs() {
-        let (predicted_inputs, predicted_position) = two_forward_predictions();
-        let mut session = MultiplayerSession::offline("Client".to_string());
-        session.next_input_sequence = 2;
-        session.predicted_inputs = predicted_inputs;
-        let mut transform = Transform::from_translation(predicted_position);
-        let mut velocity = PlayerVelocity::default();
-        let authoritative = PlayerSnapshot {
-            player_id: 2,
-            name: "Client".to_string(),
-            position: [0.55, STAND_OFFSET, 0.0],
-            yaw: 0.0,
-            vertical_velocity: 0.0,
-            last_processed_input_sequence: 1,
-        };
-
-        reconcile_local_player(
-            &mut session,
-            &authoritative,
-            &mut transform,
-            &mut velocity,
-            |_, _| 0.0,
-        );
-
-        assert!(transform.translation.x > 1.15 && transform.translation.x < 1.2);
-        assert_eq!(session.predicted_inputs.len(), 1);
-        assert_eq!(session.predicted_inputs[0].input.sequence, 2);
-    }
-
-    #[test]
-    fn local_reconciliation_rewinds_large_divergence_before_replay() {
-        let (predicted_inputs, predicted_position) = two_forward_predictions();
-        let mut session = MultiplayerSession::offline("Client".to_string());
-        session.next_input_sequence = 2;
-        session.predicted_inputs = predicted_inputs;
-        let mut transform = Transform::from_translation(predicted_position);
-        let mut velocity = PlayerVelocity::default();
-        let authoritative = PlayerSnapshot {
-            player_id: 2,
-            name: "Client".to_string(),
-            position: [10.0, STAND_OFFSET, 0.0],
-            yaw: 0.0,
-            vertical_velocity: 0.0,
-            last_processed_input_sequence: 1,
-        };
-
-        reconcile_local_player(
-            &mut session,
-            &authoritative,
-            &mut transform,
-            &mut velocity,
-            |_, _| 0.0,
-        );
-
-        assert!((transform.translation.x - 10.6).abs() < 0.0001);
-        assert_eq!(session.predicted_inputs.len(), 1);
-        assert_eq!(session.predicted_inputs[0].input.sequence, 2);
+        .is_valid());
+        assert!(!OwnedPlayerState {
+            position: [f32::NAN, 2.0, 3.0],
+            yaw: 0.5,
+        }
+        .is_valid());
+        assert!(!OwnedPlayerState {
+            position: [1.0, 2.0, 3.0],
+            yaw: f32::INFINITY,
+        }
+        .is_valid());
     }
 
     #[test]
@@ -1705,11 +1463,9 @@ mod tests {
         assert_eq!(session.local_player_id(), 1);
         assert!(session.send_to_host("test.request", &1_u32).is_err());
         assert!(session.broadcast_gameplay("test.update", &1_u32).is_err());
-        assert!(
-            session
-                .send_gameplay_to_player(2, "test.update", &1_u32)
-                .is_err()
-        );
+        assert!(session
+            .send_gameplay_to_player(2, "test.update", &1_u32)
+            .is_err());
     }
 
     #[test]
@@ -1735,8 +1491,6 @@ mod tests {
                     name: "Host".to_string(),
                     position: [0.0, 2.0, 0.0],
                     yaw: std::f32::consts::PI - 0.1,
-                    vertical_velocity: 0.0,
-                    last_processed_input_sequence: 0,
                 }],
             },
             TimedPlayerSnapshot {
@@ -1746,8 +1500,6 @@ mod tests {
                     name: "Host".to_string(),
                     position: [10.0, 4.0, 2.0],
                     yaw: -std::f32::consts::PI + 0.1,
-                    vertical_velocity: 0.0,
-                    last_processed_input_sequence: 0,
                 }],
             },
         ]);
@@ -1769,8 +1521,6 @@ mod tests {
                 name: "Host".to_string(),
                 position: [3.0, 2.0, 1.0],
                 yaw: 0.5,
-                vertical_velocity: 0.0,
-                last_processed_input_sequence: 0,
             }],
         }]);
 

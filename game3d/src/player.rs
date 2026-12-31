@@ -39,7 +39,7 @@ use crate::gamepad_input;
 use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
-use crate::multiplayer::{MultiplayerSession, predict_avatar_step};
+use crate::multiplayer::{MultiplayerSession, OwnedPlayerState};
 use crate::player_stats::PlayerStats;
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
@@ -423,7 +423,7 @@ impl Plugin for PlayerPlugin {
                     .chain()
                     .in_set(PlayerInputSet),
             )
-            .add_systems(Update, send_multiplayer_input.after(move_player))
+            .add_systems(Update, send_owned_player_state.after(move_player))
             .add_systems(Update, update_world_camera_clip);
         app.add_systems(
             EguiPrimaryContextPass,
@@ -874,14 +874,6 @@ struct PlayerMovementUi<'w> {
     editor: Res<'w, EditorState>,
     inventory: Res<'w, InventoryMenu>,
     radial: Res<'w, RadialMenu>,
-    multiplayer: Option<Res<'w, MultiplayerSession>>,
-}
-
-#[derive(SystemParam)]
-struct PredictionTerrain<'w> {
-    heights: Res<'w, TerrainHeights>,
-    world_settings: Option<Res<'w, WorldTerrainSettings>>,
-    world_chunks: Option<Res<'w, WorldChunkNeighborhood>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -909,13 +901,6 @@ fn move_player(
         With<Player>,
     >,
 ) {
-    if ui
-        .multiplayer
-        .as_ref()
-        .is_some_and(|session| !session.is_authoritative())
-    {
-        return;
-    }
     // Freeze gameplay input while a text field or another modal UI owns it.
     if ui.editor.open
         || ui.inventory.open
@@ -1053,72 +1038,44 @@ fn move_player(
     }
 }
 
-fn send_multiplayer_input(
+fn send_owned_player_state(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    input: PlayerInputState,
-    look: Res<LookAngles>,
-    terrain: PredictionTerrain,
-    mut players: Query<(&mut Transform, &mut PlayerVelocity), With<Player>>,
-    session: Option<ResMut<MultiplayerSession>>,
+    players: Query<&Transform, With<Player>>,
+    session: Option<Res<MultiplayerSession>>,
+    mut send_timer: Local<f32>,
+    mut last_error: Local<Option<String>>,
 ) {
-    let Some(mut session) = session else {
+    let Some(session) = session else {
         return;
     };
     if !session.is_client() {
+        *send_timer = 0.0;
+        *last_error = None;
         return;
     }
-    let blocked = input.keyboard_blocked.0;
-    let wish = if blocked {
-        Vec2::ZERO
-    } else {
-        wish_dir(&keys, gamepad_input::left_stick(&input.gamepads))
-    };
-    let direction = camera_relative_wish(wish, look.yaw);
-    let jump = !blocked
-        && jump_requested(
-            &keys,
-            gamepad_input::button_just_pressed(&input.gamepads, GamepadButton::South),
-        );
-    let sprint =
-        !blocked && (keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight));
-    let dt = time.delta_secs().clamp(0.0, 0.1);
-    let sent_input = session.send_input(
-        mtt_multiplayer::PlayerInput {
-            sequence: 0,
-            direction: [direction.x, direction.y],
-            yaw: look.yaw,
-            sprint,
-            jump,
-        },
-        dt,
-    );
+    *send_timer += time.delta_secs().max(0.0);
+    if *send_timer < crate::multiplayer::PLAYER_STATE_SYNC_INTERVAL_SECONDS {
+        return;
+    }
+    *send_timer = 0.0;
 
-    let world_mode = terrain
-        .world_settings
-        .as_ref()
-        .is_some_and(|settings| settings.enabled);
-    let height_source = terrain.heights.as_source();
-    if let Ok((mut transform, mut velocity)) = players.single_mut() {
-        predict_avatar_step(
-            &mut transform.translation,
-            &mut velocity.0.y,
-            sent_input,
-            dt,
-            |x, z| {
-                if world_mode {
-                    terrain
-                        .world_chunks
-                        .as_ref()
-                        .and_then(|chunks| chunks.sample_render_height(x, z))
-                        .unwrap_or_else(|| height_source.height(x, z))
-                } else {
-                    height_source.height(x, z)
-                }
-            },
-        );
-        transform.rotation = Quat::from_rotation_y(sent_input.yaw);
-        session.record_predicted_state(sent_input.sequence, transform.translation, velocity.0.y);
+    let Ok(transform) = players.single() else {
+        return;
+    };
+    let state = OwnedPlayerState {
+        position: transform.translation.to_array(),
+        yaw: transform.rotation.to_euler(EulerRot::YXZ).0,
+    };
+    match session.send_to_host(crate::multiplayer::PLAYER_STATE_TOPIC, &state) {
+        Ok(()) => *last_error = None,
+        Err(error) if last_error.as_deref() != Some(&error) => {
+            crate::logging::warning(
+                "multiplayer",
+                &format!("Could not send player state: {error}"),
+            );
+            *last_error = Some(error);
+        }
+        Err(_) => {}
     }
 }
 
