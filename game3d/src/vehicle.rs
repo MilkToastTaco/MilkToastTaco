@@ -2450,6 +2450,12 @@ mod tests {
         assert!((config.wheelbase - 3.3969).abs() < 1e-5);
         assert!((config.mass - 1200.0).abs() < f32::EPSILON);
         assert!((config.rest_height - 0.85).abs() < f32::EPSILON);
+        assert!((config.top_speed - 41.67).abs() < f32::EPSILON);
+        assert!((config.acceleration - 3.5).abs() < f32::EPSILON);
+        assert!((config.spring_frequency - 3.22).abs() < f32::EPSILON);
+        assert!((config.spring_damping - 0.9).abs() < f32::EPSILON);
+        assert!((config.tyre_grip - 0.85).abs() < f32::EPSILON);
+        assert!((config.steering_degrees - 28.0).abs() < f32::EPSILON);
         let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
