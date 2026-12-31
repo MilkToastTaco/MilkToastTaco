@@ -5,8 +5,8 @@
          manufacturer="Ford"
          model="F-150"
          category="pickup"
-         model_year="2018">
-    <description>A drivable 2018 pickup with XML-configured handling and suspension.</description>
+         model_year="1995">
+    <description>1995 Ford F-150 Pickup</description>
     <dimensions length_m="5.3" width_m="2.0" height_m="1.9"
                 wheelbase_m="3.3969" ground_clearance_m="0.22" />
     <mass curb_kg="2250" gross_vehicle_kg="3200" payload_kg="950" />
