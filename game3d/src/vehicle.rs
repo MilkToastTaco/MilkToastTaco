@@ -39,6 +39,7 @@ pub(crate) const REST_HEIGHT: f32 = 0.85;
 const SUSPENSION_TRAVEL: f32 = 0.35;
 const SPAWN_EXTRA_CLEARANCE: f32 = 0.25;
 const PARKING_HOLD_SPEED: f32 = 0.25;
+const RESTORE_EXTRA_CLEARANCE: f32 = 1.0;
 const HANDBRAKE_BRAKING_MULTIPLIER: f32 = 1.5;
 const HANDBRAKE_FORCE_LIMIT_MULTIPLIER: f32 = 1.5;
 const HANDBRAKE_REAR_LATERAL_GRIP: f32 = 0.25;
@@ -65,6 +66,15 @@ fn steering_input(keys: &ButtonInput<KeyCode>, stick_x: f32) -> f32 {
 /// Hold the handbrake with Space or the controller's south face button.
 fn handbrake_input(keys: &ButtonInput<KeyCode>, gamepad_pressed: bool) -> bool {
     keys.pressed(KeyCode::Space) || gamepad_pressed
+}
+
+/// Give a restored driven vehicle room to clear the ground before physics resumes.
+fn restored_vehicle_position(position: Vec3, is_driving: bool) -> Vec3 {
+    if is_driving {
+        position + Vec3::Y * RESTORE_EXTRA_CLEARANCE
+    } else {
+        position
+    }
 }
 
 #[derive(Resource, Default)]
@@ -698,7 +708,7 @@ fn apply_saved_vehicle_state(
     let Some(mut transform) = world.get_mut::<Transform>(vehicle) else {
         return Err("vehicle has no transform".to_string());
     };
-    transform.translation = saved.position;
+    transform.translation = restored_vehicle_position(saved.position, saved.is_driving);
     transform.rotation = saved.rotation;
     let Some(mut velocity) = world.get_mut::<LinearVelocity>(vehicle) else {
         return Err("vehicle has no linear velocity".to_string());
@@ -1744,7 +1754,7 @@ fn spawn_vehicle(
         return;
     };
     let position = restore
-        .map(|saved| saved.position)
+        .map(|saved| restored_vehicle_position(saved.position, saved.is_driving))
         .unwrap_or(Vec3::new(0.0, spawn_height, 0.0));
     let rotation = restore
         .map(|saved| saved.rotation)
@@ -1930,8 +1940,11 @@ fn spawn_defined_vehicles(
             );
             continue;
         }
+        let is_driving = saved
+            .as_ref()
+            .is_some_and(|saved| saved.is_driving && saved.owner_player_id == local_player_id);
         let position = if let Some(saved) = &saved {
-            saved.position
+            restored_vehicle_position(saved.position, is_driving)
         } else {
             let sampled_height = vehicle_spawn_height(&vehicle_config, |offset| {
                 let position = Vec3::new(spawn_x + offset.x, offset.y, spawn_z + offset.z);
@@ -1972,9 +1985,6 @@ fn spawn_defined_vehicles(
         let owner_player_id = saved
             .as_ref()
             .map_or(local_player_id, |saved| saved.owner_player_id);
-        let is_driving = saved
-            .as_ref()
-            .is_some_and(|saved| saved.is_driving && saved.owner_player_id == local_player_id);
         let instance_id = if let Some(saved) = &saved {
             next_id.0 = next_id.0.max(saved.instance_id);
             saved.instance_id
@@ -3204,7 +3214,7 @@ mod tests {
 
         assert_eq!(
             world.get::<Transform>(vehicle).unwrap().translation,
-            Vec3::new(2.0, 3.0, 4.0)
+            Vec3::new(2.0, 4.0, 4.0)
         );
         assert_eq!(
             world.get::<LinearVelocity>(vehicle).unwrap().0,
@@ -3214,6 +3224,19 @@ mod tests {
         assert_eq!(
             *world.get::<RigidBody>(vehicle).unwrap(),
             RigidBody::Dynamic
+        );
+    }
+
+    #[test]
+    fn restore_clearance_only_applies_to_driven_vehicles() {
+        let saved_position = Vec3::new(2.0, 3.0, 4.0);
+        assert_eq!(
+            restored_vehicle_position(saved_position, true),
+            Vec3::new(2.0, 4.0, 4.0)
+        );
+        assert_eq!(
+            restored_vehicle_position(saved_position, false),
+            saved_position
         );
     }
 

@@ -6,7 +6,8 @@ want one. The Kei Truck appears in the starter area, catalog vehicles spawn
 beside the player, and the excavator spawns nearby. You can spawn multiple
 catalog vehicles; each one is saved with its position and motion and records
 the stable player ID of its owner. Saved Kei Truck state is still restored
-when loading a save.
+when loading a save. Vehicles saved while driven now return about a metre
+above their saved position, giving physics room to settle them safely.
 Walk close and press **E** to enter; the walker is hidden and the camera eases
 behind the car. **W/S** accelerate and
 brake/reverse, **A/D** steer, and the arrow keys also work. Hold **Space** or
