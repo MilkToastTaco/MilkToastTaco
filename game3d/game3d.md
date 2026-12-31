@@ -140,6 +140,7 @@
   the right stick in a vehicle automatically selects Free Follow.
   The centered on-foot reticle is white normally, green over a holdable object,
   orange over a movable hinge, and red over a placed item that cannot be held.
+  The reticle is hidden while driving.
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.

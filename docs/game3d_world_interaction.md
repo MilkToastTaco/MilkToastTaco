@@ -9,7 +9,7 @@ model opt in by default. Other world entities can participate by adding
 
 - The centered reticle is white by default, green when a nearby object can be
   held, orange when aimed at a movable hinge, and red when the aimed placed item
-  cannot be held.
+  cannot be held. It is hidden while driving.
 - Aim at a holdable object within 3 m and hold **Right Mouse Button** to pick
   it up.
 - Keep holding **Right Mouse Button** to move the object with the camera aim.

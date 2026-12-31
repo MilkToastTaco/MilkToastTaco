@@ -11,6 +11,7 @@ use crate::inventory::ItemCatalog;
 use crate::player::{FollowCamera, Player};
 use crate::storage::StorageContainerInventory;
 use crate::tool_placement::PlacedToolProp;
+use crate::vehicle::Driving;
 use crate::wires::WireNetwork;
 use crate::world_interaction::{
     HoldableObject, OpenableHinge, holdable_is_available, openable_node_bounds, ray_aabb_distance,
@@ -56,6 +57,10 @@ fn classify_target(
     }
 }
 
+fn should_draw_crosshair(driving: Option<&Driving>) -> bool {
+    !driving.is_some_and(|driving| driving.vehicle.is_some())
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CrosshairPlugin;
 
@@ -91,7 +96,11 @@ fn draw_crosshair(
     )>,
     catalog: Option<Res<ItemCatalog>>,
     wires: Option<Res<WireNetwork>>,
+    driving: Option<Res<Driving>>,
 ) {
+    if !should_draw_crosshair(driving.as_deref()) {
+        return;
+    }
     let (Ok(window), Ok(player), Ok(camera)) =
         (windows.single(), players.single(), cameras.single())
     else {
@@ -241,5 +250,17 @@ mod tests {
             classify_target(true, false, false, false, false),
             ReticleTarget::Openable
         );
+    }
+
+    #[test]
+    fn reticle_is_hidden_only_while_driving() {
+        assert!(should_draw_crosshair(None));
+        assert!(should_draw_crosshair(Some(&Driving::default())));
+
+        let driving = Driving {
+            vehicle: Some(Entity::PLACEHOLDER),
+            ..default()
+        };
+        assert!(!should_draw_crosshair(Some(&driving)));
     }
 }
