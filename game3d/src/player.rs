@@ -342,6 +342,13 @@ fn apply_look(yaw: f32, pitch: f32, dx: f32, dy: f32) -> (f32, f32) {
     (yaw, pitch)
 }
 
+fn apply_gamepad_look(yaw: f32, pitch: f32, stick: Vec2, delta_secs: f32) -> (f32, f32) {
+    let yaw = (yaw - stick.x * gamepad_input::CAMERA_LOOK_SPEED * delta_secs).rem_euclid(TAU);
+    let pitch = (pitch + stick.y * gamepad_input::CAMERA_LOOK_SPEED * delta_secs)
+        .clamp(-PITCH_LIMIT, PITCH_LIMIT);
+    (yaw, pitch)
+}
+
 fn camera_toggle_requested(
     keys: &ButtonInput<KeyCode>,
     in_vehicle: bool,
@@ -767,8 +774,6 @@ fn look_player(
                 .is_some_and(|held| held.entity.is_some() && held.gamepad_controlled)
                 || dragging_openable);
     if right_stick != Vec2::ZERO && !keyboard_blocked.0 && !manipulating_with_stick {
-        let dx = right_stick.x * gamepad_input::CAMERA_LOOK_SPEED * time.delta_secs();
-        let dy = -right_stick.y * gamepad_input::CAMERA_LOOK_SPEED * time.delta_secs();
         if let Some(vehicle) = driving.vehicle {
             if vehicle_camera.mode == VehicleCameraMode::Fixed {
                 vehicle_camera.mode = VehicleCameraMode::Free;
@@ -777,11 +782,16 @@ fn look_player(
                     vehicle_camera.pitch = VEHICLE_ORBIT_PITCH;
                 }
             }
-            (vehicle_camera.yaw, vehicle_camera.pitch) =
-                apply_look(vehicle_camera.yaw, vehicle_camera.pitch, dx, dy);
+            (vehicle_camera.yaw, vehicle_camera.pitch) = apply_gamepad_look(
+                vehicle_camera.yaw,
+                vehicle_camera.pitch,
+                right_stick,
+                time.delta_secs(),
+            );
             moved = true;
         } else {
-            (look.yaw, look.pitch) = apply_look(look.yaw, look.pitch, dx, dy);
+            (look.yaw, look.pitch) =
+                apply_gamepad_look(look.yaw, look.pitch, right_stick, time.delta_secs());
             moved = true;
         }
     }
@@ -1935,6 +1945,13 @@ mod tests {
         assert!(pitch > 0.0);
         let (_, pitch) = apply_look(0.0, 0.0, 0.0, -100_000.0);
         assert!((pitch - PITCH_LIMIT).abs() < 1e-6);
+    }
+
+    #[test]
+    fn gamepad_look_applies_direct_radian_deltas() {
+        let (yaw, pitch) = apply_gamepad_look(0.0, 0.0, Vec2::ONE, 0.1);
+        assert!((yaw - (TAU - 0.28)).abs() < 1e-5);
+        assert!((pitch - 0.28).abs() < 1e-5);
     }
 
     // Look direction is unit length and level at pitch 0.
