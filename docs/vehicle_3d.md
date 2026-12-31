@@ -9,10 +9,12 @@ the stable player ID of its owner. Saved Kei Truck state is still restored
 when loading a save.
 Walk close and press **E** to enter; the walker is hidden and the camera eases
 behind the car. **W/S** accelerate and
-brake/reverse, **A/D** steer, and the arrow keys also work. Stop before
-pressing **E** to exit. When you leave, the car's physics pauses: it stays
-put and no longer presses or digs into soft ground. Enter again to reactivate
-its physics.
+brake/reverse, **A/D** steer, and the arrow keys also work. Hold **Space** or
+press **A** on a controller to use the handbrake. It brakes harder and locks
+the rear wheels, so it can bring the car to a stop faster but may make it
+slide. Stop before pressing **E** to exit. When you leave, the car's physics
+pauses: it stays put and no longer presses or digs into soft ground. Enter
+again to reactivate its physics.
 On a controller, use the left stick to drive and the right stick to look around.
 Moving the right stick switches to the free follow camera; press **C** or the
 controller's **North** button to return to the fixed view.

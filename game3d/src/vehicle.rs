@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::editor::EditorState;
-use crate::gamepad_input::{button_just_pressed, left_stick, trigger_axis};
+use crate::gamepad_input::{button_just_pressed, button_pressed, left_stick, trigger_axis};
 use crate::maps::{find_maps_dir, TerrainHeights};
 use crate::player::{
     LookAngles, Player, PlayerVelocity, UiKeyboardBlocked, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET,
@@ -39,6 +39,9 @@ pub(crate) const REST_HEIGHT: f32 = 0.85;
 const SUSPENSION_TRAVEL: f32 = 0.35;
 const SPAWN_EXTRA_CLEARANCE: f32 = 0.25;
 const PARKING_HOLD_SPEED: f32 = 0.25;
+const HANDBRAKE_BRAKING_MULTIPLIER: f32 = 1.5;
+const HANDBRAKE_FORCE_LIMIT_MULTIPLIER: f32 = 1.5;
+const HANDBRAKE_REAR_LATERAL_GRIP: f32 = 0.25;
 const VEHICLE_MODEL: &str = "3D/vehicles/kei_truck_generic1.glb";
 const MODEL_WHEELBASE: f32 = 5.315_353;
 const MODEL_TRACK: f32 = 4.0;
@@ -57,6 +60,11 @@ fn steering_input(keys: &ButtonInput<KeyCode>, stick_x: f32) -> f32 {
         - (keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight)) as i8 as f32
         - stick_x)
         .clamp(-1.0, 1.0)
+}
+
+/// Hold the handbrake with Space or the controller's south face button.
+fn handbrake_input(keys: &ButtonInput<KeyCode>, gamepad_pressed: bool) -> bool {
+    keys.pressed(KeyCode::Space) || gamepad_pressed
 }
 
 #[derive(Resource, Default)]
@@ -2289,6 +2297,8 @@ pub(crate) fn drive_vehicles(
         } else {
             0.0
         };
+        let handbrake =
+            active && handbrake_input(&keys, button_pressed(&gamepads, GamepadButton::South));
         let steer = if active {
             let stick = left_stick(&gamepads);
             steering_input(&keys, stick.x)
@@ -2351,9 +2361,16 @@ pub(crate) fn drive_vehicles(
             let forward_speed = velocity.dot(tangent_forward);
             let side_speed = velocity.dot(tangent_right);
             let corner_mass = config.mass * 0.25;
-            let braking = !active || throttle * state.speed < -0.1;
+            let rear_handbrake = handbrake && index >= 2;
+            let braking = !active || handbrake || throttle * state.speed < -0.1;
             let longitudinal = if braking || throttle == 0.0 {
-                let deceleration = if braking { config.braking } else { 1.2 };
+                let deceleration = if handbrake {
+                    config.braking * HANDBRAKE_BRAKING_MULTIPLIER
+                } else if braking {
+                    config.braking
+                } else {
+                    1.2
+                };
                 -forward_speed.signum()
                     * (deceleration * corner_mass).min(forward_speed.abs() * corner_mass / dt)
             } else if (throttle > 0.0 && state.speed >= config.top_speed)
@@ -2363,16 +2380,34 @@ pub(crate) fn drive_vehicles(
             } else {
                 throttle * config.acceleration * corner_mass
             };
-            let lateral = -side_speed * corner_mass * 6.0;
+            let lateral = -side_speed
+                * corner_mass
+                * 6.0
+                * if rear_handbrake {
+                    HANDBRAKE_REAR_LATERAL_GRIP
+                } else {
+                    1.0
+                };
+            // Extra brake capacity and reduced rear grip make a held handbrake skid.
             let tyre_force = (tangent_forward * longitudinal + tangent_right * lateral)
-                .clamp_length_max(load * config.tyre_grip * state.grip[index]);
+                .clamp_length_max(
+                    load * config.tyre_grip
+                        * state.grip[index]
+                        * if handbrake {
+                            HANDBRAKE_FORCE_LIMIT_MULTIPLIER
+                        } else {
+                            1.0
+                        },
+                );
             forces.apply_force_at_point(tyre_force, point);
             let excess = if !braking && throttle != 0.0 {
                 longitudinal - tyre_force.dot(tangent_forward)
             } else {
                 0.0
             };
-            if excess.abs() > 0.01 {
+            if rear_handbrake {
+                state.wheel_slip[index] = -forward_speed;
+            } else if excess.abs() > 0.01 {
                 state.wheel_slip[index] = (state.wheel_slip[index]
                     + excess * dt / (corner_mass * config.wheel_spin_mass_fraction))
                     .clamp(-config.top_speed, config.top_speed);
@@ -2622,13 +2657,13 @@ pub(crate) fn vehicle_hint(
             if excavators.get(entity).is_ok() {
                 "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  Q/E: body  |  Num 8/2: boom  |  Num 6/4: stick  |  Num 9/7: bucket  |  F/X: exit"
             } else if joined && velocity.0.length() > 1.0 {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  Stop to exit (E/X)"
+                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  Stop to exit (E/X)"
             } else if joined {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  E/X: exit"
+                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  E/X: exit"
             } else if velocity.0.length() > 1.0 {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  B: right vehicle  |  Stop to exit (E/X)"
+                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  B: right vehicle  |  Stop to exit (E/X)"
             } else {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  B: right vehicle  |  E/X: exit"
+                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  B: right vehicle  |  E/X: exit"
             }
         })
     } else {
@@ -3025,6 +3060,16 @@ mod tests {
     }
 
     #[test]
+    fn handbrake_accepts_space_and_controller_a() {
+        let mut keys = ButtonInput::default();
+        assert!(!handbrake_input(&keys, false));
+        assert!(handbrake_input(&keys, true));
+
+        keys.press(KeyCode::Space);
+        assert!(handbrake_input(&keys, false));
+    }
+
+    #[test]
     fn vehicles_are_not_spawned_during_startup() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -3254,6 +3299,44 @@ mod tests {
         for _ in 0..count {
             app.update();
         }
+    }
+
+    #[test]
+    fn handbrake_stops_faster_and_locks_rear_wheels() {
+        let brake_run = |handbrake: bool| {
+            let (mut app, vehicle) = driving_app(2.0, true);
+            frames(&mut app, 60);
+            app.world_mut()
+                .get_mut::<LinearVelocity>(vehicle)
+                .unwrap()
+                .0 = Vec3::new(0.0, 0.0, -10.0);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(if handbrake {
+                    KeyCode::Space
+                } else {
+                    KeyCode::KeyS
+                });
+            frames(&mut app, 1);
+            let rear_wheel_locked =
+                app.world().get::<VehicleState>(vehicle).unwrap().wheel_slip[2].abs() > 5.0;
+            frames(&mut app, 29);
+            let speed = app
+                .world()
+                .get::<LinearVelocity>(vehicle)
+                .unwrap()
+                .0
+                .length();
+            (speed, rear_wheel_locked)
+        };
+
+        let (normal_braking_speed, _) = brake_run(false);
+        let (handbrake_speed, rear_wheel_locked) = brake_run(true);
+        assert!(
+            handbrake_speed < normal_braking_speed,
+            "handbrake speed {handbrake_speed} should be below normal braking speed {normal_braking_speed}"
+        );
+        assert!(rear_wheel_locked);
     }
 
     #[test]
