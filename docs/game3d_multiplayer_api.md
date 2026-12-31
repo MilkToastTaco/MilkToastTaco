@@ -119,6 +119,12 @@ fn request_transfer(
 }
 ```
 
+The catalog wheeled-vehicle system uses the same channel: clients send
+`vehicle.interact.request` when asking to enter or exit and `vehicle.control`
+while driving. The host validates those requests and broadcasts individual
+`vehicle.state` snapshots for parked and moving catalog vehicles. Vehicle
+physics and collisions remain host-authoritative.
+
 After validating and applying a request, the host should send the resulting
 authoritative state, not echo an untrusted client state:
 

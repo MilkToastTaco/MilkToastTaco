@@ -2,9 +2,9 @@
 
 Game3D supports local-network sessions for up to four players, including the
 host. The host runs the game and is authoritative for connected players'
-on-foot movement, the world clock, fog settings, and server-wide name-tag
-rules. Multiplayer is a staged feature, and most gameplay systems are not
-synchronized yet.
+on-foot movement, catalog wheeled vehicles, vehicle collisions, the world
+clock, fog settings, and server-wide name-tag rules. Multiplayer is a staged
+feature, and most gameplay systems are not synchronized yet.
 
 ## Host a world
 
@@ -57,6 +57,10 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
   sends authoritative movement snapshots to every client. Joined players
   predict their own movement immediately and reconcile it against acknowledged
   host inputs; other players are smoothed by blending buffered snapshots.
+- Catalog wheeled vehicles, including the Ford F-150 and Chevrolet pickup, are
+  shared with clients. Joined players can enter and drive unoccupied cars with
+  **E** or the gamepad **West** button; vehicle movement and car-to-car
+  collisions are simulated by the host.
 - The host's day/night clock and fog settings are shared with clients. The
   lighting and weather controls are read-only for joined players.
 - Floating player name tags follow the host's visibility and distance settings,
@@ -64,8 +68,8 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
 - Other players appear as coloured, facing-direction arrows on the GPS Map
   Device when they are within its mapped area; each player can hide those arrows
   locally in the device settings.
-- Vehicles, inventory, shops, jobs, tools, placed objects, chat, and other
-  gameplay actions are not synchronized yet.
+- The legacy Kei Truck and excavator, inventory, shops, jobs, tools, placed
+  objects, chat, and other gameplay actions are not synchronized yet.
 - Clients receive the host's generated-world definition, but do not download
   terrain-chunk edits or other modified world data. A client renders its own
   temporary terrain cache and removes that cache when it exits.

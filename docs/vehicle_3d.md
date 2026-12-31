@@ -33,6 +33,12 @@ the free view stays where you leave it when stopped and slowly returns
 behind the car while travelling forwards or backwards. Press **C** again
 to return to the fixed follow view.
 
+In a LAN multiplayer world, catalog wheeled vehicles such as the Ford F-150
+and Chevrolet pickup are shared with everyone. The host can add them from the
+Vehicles menu; joined players can enter an unoccupied car with **E** or the
+gamepad **West** button. The host simulates driving and vehicle-to-vehicle
+collisions, so players see the same parked cars, movement and impacts.
+
 **F2** is the only World Editor shortcut. Exit the car before opening it;
 **E** is reserved for entering and exiting vehicles.
 
@@ -44,9 +50,10 @@ and mass. Their simulation mass is explicitly set to retain their driving
 feel; rated curb mass remains separate vehicle metadata. Invalid optional
 values warn and use defaults. The `wheeled` runtime supports both pickups and
 can be extended by adding another catalog package. The world-save entries
-preserve multiple instances and player ownership. This does not yet connect
-the new runtime to the separate 2D vehicle catalogue or synchronize vehicles
-over LAN. The Kei Truck and excavator remain on their existing paths.
+preserve multiple instances and player ownership. This does not connect the
+new runtime to the separate 2D vehicle catalogue. LAN replication is for
+catalog wheeled vehicles; the legacy Kei Truck and excavator remain on their
+existing, unsynchronized paths.
 
 Steering moves gradually toward the direction held. Releasing the controls
 leaves the wheels where they are when stopped; moving forward or backward

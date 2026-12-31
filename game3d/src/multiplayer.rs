@@ -160,8 +160,9 @@ impl MultiplayerSession {
             game_name,
             max_players: client.advertisement.max_players,
             world_name,
-            status: "Connected to the host. Movement, lighting, and fog follow host authority."
-                .to_string(),
+            status:
+                "Connected to the host. Player movement, catalog vehicles, lighting, and fog follow host authority."
+                    .to_string(),
             error: None,
             player_id,
             players,
@@ -218,6 +219,10 @@ impl MultiplayerSession {
         self.players
             .iter()
             .map(|(player_id, player)| (*player_id, player))
+    }
+
+    pub(crate) fn avatar_entity(&self, player_id: u64) -> Option<Entity> {
+        self.avatars.get(&player_id).copied()
     }
 
     /// Iterate remote player IDs and their avatar entities for local displays.
@@ -458,8 +463,8 @@ pub(crate) fn create_world_cache(world_definition_xml: &str) -> Result<PathBuf, 
 }
 
 #[derive(Component)]
-struct NetworkAvatar {
-    player_id: u64,
+pub(crate) struct NetworkAvatar {
+    pub(crate) player_id: u64,
     name: String,
     input: PlayerInput,
     jump_pending: bool,
@@ -524,7 +529,15 @@ impl Plugin for MultiplayerPlugin {
             .add_message::<MultiplayerMessage>()
             .add_systems(
                 Update,
-                (update_host, update_client, synchronize_name_tag_settings).chain(),
+                (
+                    update_host,
+                    update_client,
+                    synchronize_name_tag_settings,
+                    crate::vehicle::handle_vehicle_network_messages,
+                    crate::vehicle::publish_vehicle_network_states,
+                    crate::vehicle::apply_remote_vehicle_states,
+                )
+                    .chain(),
             )
             .add_systems(EguiPrimaryContextPass, multiplayer_overlay);
     }
@@ -614,9 +627,19 @@ fn update_host(
     mut notifications: Option<ResMut<NotificationCenter>>,
     players: Query<(&Transform, &PlayerVelocity), (With<Player>, Without<NetworkAvatar>)>,
     mut avatars: Query<
-        (Entity, &mut Transform, &mut NetworkAvatar),
+        (
+            Entity,
+            &mut Transform,
+            &mut NetworkAvatar,
+            Option<&crate::vehicle::VehiclePlayerOccupancy>,
+        ),
         (With<NetworkAvatar>, Without<Player>),
     >,
+    vehicles: Query<
+        (&crate::vehicle::VehicleInstance, &Transform),
+        (With<crate::vehicle::Vehicle>, Without<NetworkAvatar>),
+    >,
+    driving: Res<crate::vehicle::Driving>,
     mut commands: Commands,
     mut assets: AvatarAssets,
     terrain: TerrainSampling,
@@ -694,7 +717,7 @@ fn update_host(
             }
             HostEvent::Input { player_id, input } => {
                 if let Some(avatar_entity) = session.avatars.get(&player_id).copied() {
-                    if let Ok((_, _, mut avatar)) = avatars.get_mut(avatar_entity) {
+                    if let Ok((_, _, mut avatar, _)) = avatars.get_mut(avatar_entity) {
                         if input.sequence <= avatar.input.sequence {
                             continue;
                         }
@@ -721,7 +744,7 @@ fn update_host(
             } => {
                 session.last_notified_host_error = None;
                 if let Some(entity) = session.avatars.remove(&player_id) {
-                    if let Ok((_, transform, avatar)) = avatars.get_mut(entity) {
+                    if let Ok((_, transform, avatar, _)) = avatars.get_mut(entity) {
                         save_player_record(
                             &mut records,
                             &avatar.name,
@@ -757,24 +780,48 @@ fn update_host(
     }
 
     let dt = time.delta_secs().clamp(0.0, 0.1);
-    for (entity, mut transform, mut avatar) in &mut avatars {
+    for (entity, mut transform, mut avatar, occupancy) in &mut avatars {
         if !session.avatars.values().any(|known| *known == entity) {
             continue;
         }
-        move_authoritative_avatar(&mut transform, &mut avatar, dt, &terrain);
+        if let Some(occupancy) = occupancy {
+            if let Some((_, vehicle_transform)) = vehicles
+                .iter()
+                .find(|(instance, _)| instance.instance_id == occupancy.vehicle_id)
+            {
+                transform.translation = vehicle_transform.translation;
+                avatar.input.yaw = vehicle_transform.rotation.to_euler(EulerRot::YXZ).0;
+                avatar.vertical_velocity = 0.0;
+            }
+        } else {
+            move_authoritative_avatar(&mut transform, &mut avatar, dt, &terrain);
+        }
         save_player_record(&mut records, &avatar.name, &transform, avatar.input.yaw);
     }
 
     let local_player = players.single().ok();
     let mut snapshot = Vec::new();
     if let Some((transform, velocity)) = local_player {
-        let yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+        let vehicle_transform = driving
+            .vehicle
+            .and_then(|entity| vehicles.get(entity).ok())
+            .map(|(_, transform)| transform);
+        let position =
+            vehicle_transform.map_or(transform.translation, |transform| transform.translation);
+        let yaw = vehicle_transform.map_or_else(
+            || transform.rotation.to_euler(EulerRot::YXZ).0,
+            |transform| transform.rotation.to_euler(EulerRot::YXZ).0,
+        );
         let local = PlayerSnapshot {
             player_id: 1,
             name: session.player_name.clone(),
-            position: transform.translation.to_array(),
+            position: position.to_array(),
             yaw,
-            vertical_velocity: velocity.0.y,
+            vertical_velocity: if vehicle_transform.is_some() {
+                0.0
+            } else {
+                velocity.0.y
+            },
             last_processed_input_sequence: 0,
         };
         if valid_snapshot(&local) {
@@ -788,7 +835,7 @@ fn update_host(
             );
         }
     }
-    for (_, transform, avatar) in &mut avatars {
+    for (_, transform, avatar, _) in &mut avatars {
         let player = PlayerSnapshot {
             player_id: avatar.player_id,
             name: avatar.name.clone(),
@@ -1208,6 +1255,7 @@ fn spawn_avatar(
                 ..default()
             })),
             Transform::from_translation(position),
+            Visibility::Visible,
         ))
         .id()
 }

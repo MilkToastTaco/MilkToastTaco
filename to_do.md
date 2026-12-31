@@ -74,6 +74,7 @@
 
 ## 3D related:
 - [x] Add LAN multiplayer to Game3D for up to four players with the host authoritative and using the selected Launcher profile name. The first milestone adds LAN discovery/join and synchronized on-foot movement; other gameplay and terrain changes remain future work.
+- [x] Add LAN support for catalog-based Game3D wheeled vehicles, including shared parked cars, host-validated entry and driving, and host-simulated vehicle collisions.
 - [x] Connect the separate Game3D vehicle-definition catalogue to gameplay and physics. The F-150 is the first playable catalog vehicle with XML-driven model, wheel layout, handling, suspension, chassis, persistent instances and player ownership. Built-in and recognized folder-mod packages load at startup, with reusable parts and graceful warnings; new runtime types and MML hooks remain future work.
 - [x] Add Volumetric editing (Via the world editor) + Volumetric persistance (Save and load actual density fields instead of converting back into height grids.) — done: the map editor has 3D Add/Carve brushes and persists canonical density fields; legacy heightmaps remain loadable, with a projected CSV kept for compatibility.
 - [x] Chunk boundaries. Ensure modifications across neighbouring chunks produce seamless geometry.

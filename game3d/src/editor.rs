@@ -293,7 +293,6 @@ impl Plugin for EditorPlugin {
                 EguiPrimaryContextPass,
                 (
                     crate::vehicle::interact_vehicle,
-                    crate::vehicle::sync_vehicle_physics,
                     toggle_editor,
                     sculpt_system,
                     road_point_system,
@@ -301,7 +300,6 @@ impl Plugin for EditorPlugin {
                     draw_brush_marker,
                     undo_system,
                     editor_panel,
-                    crate::vehicle::vehicle_hint,
                     crate::vehicle::reset_vehicle,
                 )
                     .chain(),
