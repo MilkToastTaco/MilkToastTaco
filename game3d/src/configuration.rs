@@ -42,6 +42,7 @@ pub(crate) struct GameConfiguration {
     pub(crate) auto_save_enabled: bool,
     pub(crate) auto_save_interval_seconds: u32,
     pub(crate) auto_save_notifications_enabled: bool,
+    pub(crate) camera_change_notifications_enabled: bool,
     pub(crate) multiplayer_host_notifications_enabled: bool,
     pub(crate) multiplayer_name_tags_enabled: bool,
     pub(crate) multiplayer_name_tags_distance_enabled: bool,
@@ -163,6 +164,7 @@ impl Default for GameConfiguration {
             auto_save_enabled: true,
             auto_save_interval_seconds: 60,
             auto_save_notifications_enabled: true,
+            camera_change_notifications_enabled: true,
             multiplayer_host_notifications_enabled: true,
             multiplayer_name_tags_enabled: true,
             multiplayer_name_tags_distance_enabled: false,
@@ -756,6 +758,10 @@ fn configuration_menu(
                             &mut config.auto_save_notifications_enabled,
                             "Show auto-save notifications",
                         );
+                        ui.checkbox(
+                            &mut config.camera_change_notifications_enabled,
+                            "Show camera change notifications",
+                        );
                         ui.add(
                             egui::Slider::new(&mut config.notification_duration_seconds, 1..=15)
                                 .text("Display time (seconds)")
@@ -1214,6 +1220,11 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             "auto_save_notifications_enabled",
             defaults.auto_save_notifications_enabled,
         ),
+        camera_change_notifications_enabled: bool_attribute(
+            root.attribute("camera_change_notifications_enabled"),
+            "camera_change_notifications_enabled",
+            defaults.camera_change_notifications_enabled,
+        ),
         multiplayer_host_notifications_enabled: bool_attribute(
             root.attribute("multiplayer_host_notifications_enabled"),
             "multiplayer_host_notifications_enabled",
@@ -1314,6 +1325,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          show_altitude=\"{}\" \
          auto_save_enabled=\"{}\" auto_save_interval_seconds=\"{}\" \
          auto_save_notifications_enabled=\"{}\" \
+         camera_change_notifications_enabled=\"{}\" \
          multiplayer_host_notifications_enabled=\"{}\" \
          multiplayer_name_tags_enabled=\"{}\" \
          multiplayer_name_tags_distance_enabled=\"{}\" \
@@ -1343,6 +1355,7 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.auto_save_enabled,
         configuration.auto_save_interval_seconds,
         configuration.auto_save_notifications_enabled,
+        configuration.camera_change_notifications_enabled,
         configuration.multiplayer_host_notifications_enabled,
         configuration.multiplayer_name_tags_enabled,
         configuration.multiplayer_name_tags_distance_enabled,
@@ -1443,6 +1456,7 @@ mod tests {
             auto_save_enabled: false,
             auto_save_interval_seconds: 300,
             auto_save_notifications_enabled: false,
+            camera_change_notifications_enabled: false,
             multiplayer_host_notifications_enabled: false,
             multiplayer_name_tags_enabled: false,
             multiplayer_name_tags_distance_enabled: true,
@@ -1469,7 +1483,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" map_device_show_other_players="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" collision_debug_rendering_enabled="unknown" collision_debug_rendering_vehicles_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" camera_change_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" map_device_show_other_players="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" collision_debug_rendering_enabled="unknown" collision_debug_rendering_vehicles_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -1491,6 +1505,7 @@ mod tests {
         assert!(parsed.auto_save_enabled);
         assert_eq!(parsed.auto_save_interval_seconds, 60);
         assert!(parsed.auto_save_notifications_enabled);
+        assert!(parsed.camera_change_notifications_enabled);
         assert!(parsed.multiplayer_host_notifications_enabled);
         assert!(parsed.multiplayer_name_tags_enabled);
         assert!(!parsed.multiplayer_name_tags_distance_enabled);
@@ -1525,6 +1540,7 @@ mod tests {
         assert!(legacy.auto_save_enabled);
         assert_eq!(legacy.auto_save_interval_seconds, 60);
         assert!(legacy.auto_save_notifications_enabled);
+        assert!(legacy.camera_change_notifications_enabled);
         assert!(legacy.multiplayer_host_notifications_enabled);
         assert!(legacy.multiplayer_name_tags_enabled);
         assert!(!legacy.multiplayer_name_tags_distance_enabled);

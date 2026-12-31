@@ -33,13 +33,14 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
-use crate::configuration::ConfigurationMenu;
+use crate::configuration::{ConfigurationMenu, GameConfiguration};
 use crate::editor::EditorState;
 use crate::gamepad_input;
 use crate::inventory::{InventoryMenu, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::maps::TerrainHeights;
 use crate::multiplayer::{MultiplayerSession, OwnedPlayerState};
+use crate::notifications::NotificationCenter;
 use crate::player_stats::PlayerStats;
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
@@ -118,6 +119,15 @@ enum VehicleCameraMode {
     #[default]
     Fixed,
     Free,
+}
+
+/// Posts a short view label when camera-change notices are enabled.
+fn announce_camera_mode(enabled: bool, notifications: Option<&mut NotificationCenter>, mode: &str) {
+    if enabled {
+        if let Some(notifications) = notifications {
+            notifications.notify(format!("Camera: {mode}"));
+        }
+    }
 }
 
 #[derive(Resource, Default)]
@@ -535,6 +545,13 @@ struct PlayerInputState<'w, 's> {
     keyboard_blocked: Res<'w, UiKeyboardBlocked>,
 }
 
+#[derive(SystemParam)]
+struct CameraNotificationState<'w> {
+    keyboard_blocked: Res<'w, UiKeyboardBlocked>,
+    configuration: Option<Res<'w, GameConfiguration>>,
+    notifications: Option<ResMut<'w, NotificationCenter>>,
+}
+
 fn update_camera_keyboard(
     mut contexts: EguiContexts,
     mut blocked: ResMut<UiKeyboardBlocked>,
@@ -567,7 +584,7 @@ fn toggle_camera_mode(
     gamepads: Query<&Gamepad>,
     editor: Res<EditorState>,
     driving: Res<Driving>,
-    blocked: Res<UiKeyboardBlocked>,
+    mut camera_notifications: CameraNotificationState,
     vehicle_menu: Res<VehicleMenu>,
     radial: Res<RadialMenu>,
     job_board: Res<JobBoardMenu>,
@@ -589,7 +606,7 @@ fn toggle_camera_mode(
         || placement.active
         || wire_mode.as_ref().is_some_and(|state| state.active)
         || head_adjustment.active
-        || blocked.0
+        || camera_notifications.keyboard_blocked.0
         || !camera_toggle_requested(
             &keys,
             driving.vehicle.is_some(),
@@ -613,6 +630,17 @@ fn toggle_camera_mode(
             "player",
             &format!("Vehicle camera changed to {:?}", vehicle_camera.mode),
         );
+        announce_camera_mode(
+            camera_notifications
+                .configuration
+                .as_deref()
+                .is_none_or(|configuration| configuration.camera_change_notifications_enabled),
+            camera_notifications.notifications.as_deref_mut(),
+            match vehicle_camera.mode {
+                VehicleCameraMode::Fixed => "Fixed Follow",
+                VehicleCameraMode::Free => "Free Follow",
+            },
+        );
         return;
     }
     *mode = match *mode {
@@ -620,6 +648,17 @@ fn toggle_camera_mode(
         CameraMode::Third => CameraMode::First,
     };
     crate::logging::note("player", &format!("Camera mode changed to {:?}", *mode));
+    announce_camera_mode(
+        camera_notifications
+            .configuration
+            .as_deref()
+            .is_none_or(|configuration| configuration.camera_change_notifications_enabled),
+        camera_notifications.notifications.as_deref_mut(),
+        match *mode {
+            CameraMode::First => "First Person",
+            CameraMode::Third => "Third Person",
+        },
+    );
 }
 
 // Click captures the mouse for looking (hidden + locked); opening the
@@ -700,7 +739,7 @@ fn look_player(
     time: Res<Time>,
     gamepads: Query<&Gamepad>,
     hold_control: LookHoldControl,
-    keyboard_blocked: Res<UiKeyboardBlocked>,
+    mut camera_notifications: CameraNotificationState,
     mut motion: MessageReader<MouseMotion>,
     editor: Res<EditorState>,
     radial: Res<RadialMenu>,
@@ -773,7 +812,10 @@ fn look_player(
                 .as_ref()
                 .is_some_and(|held| held.entity.is_some() && held.gamepad_controlled)
                 || dragging_openable);
-    if right_stick != Vec2::ZERO && !keyboard_blocked.0 && !manipulating_with_stick {
+    if right_stick != Vec2::ZERO
+        && !camera_notifications.keyboard_blocked.0
+        && !manipulating_with_stick
+    {
         if let Some(vehicle) = driving.vehicle {
             if vehicle_camera.mode == VehicleCameraMode::Fixed {
                 vehicle_camera.mode = VehicleCameraMode::Free;
@@ -781,6 +823,16 @@ fn look_player(
                     vehicle_camera.yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
                     vehicle_camera.pitch = VEHICLE_ORBIT_PITCH;
                 }
+                announce_camera_mode(
+                    camera_notifications
+                        .configuration
+                        .as_deref()
+                        .is_none_or(|configuration| {
+                            configuration.camera_change_notifications_enabled
+                        }),
+                    camera_notifications.notifications.as_deref_mut(),
+                    "Free Follow",
+                );
             }
             (vehicle_camera.yaw, vehicle_camera.pitch) = apply_gamepad_look(
                 vehicle_camera.yaw,
@@ -1223,6 +1275,8 @@ mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<EditorState>()
             .init_resource::<Driving>()
+            .init_resource::<GameConfiguration>()
+            .init_resource::<NotificationCenter>()
             .init_resource::<CameraMode>()
             .init_resource::<VehicleCamera>()
             .init_resource::<UiKeyboardBlocked>()
@@ -1414,6 +1468,44 @@ mod tests {
         );
         app.world_mut().resource_mut::<Driving>().vehicle = None;
         assert_eq!(*app.world().resource::<CameraMode>(), CameraMode::Third);
+    }
+
+    #[test]
+    fn camera_mode_changes_post_configurable_view_notifications() {
+        let mut app = camera_input_app();
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert!(
+            app.world()
+                .resource::<NotificationCenter>()
+                .contains_message("Camera: Third Person")
+        );
+
+        let vehicle = app
+            .world_mut()
+            .spawn((
+                Vehicle,
+                Transform::from_rotation(Quat::from_rotation_y(1.0)),
+                LinearVelocity::default(),
+            ))
+            .id();
+        app.world_mut().resource_mut::<Driving>().vehicle = Some(vehicle);
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert!(
+            app.world()
+                .resource::<NotificationCenter>()
+                .contains_message("Camera: Free Follow")
+        );
+
+        app.world_mut()
+            .resource_mut::<GameConfiguration>()
+            .camera_change_notifications_enabled = false;
+        press_camera_key(&mut app, KeyCode::KeyC);
+        assert_eq!(
+            app.world()
+                .resource::<NotificationCenter>()
+                .message_count("Camera: Fixed Follow"),
+            0
+        );
     }
 
     #[test]

@@ -135,6 +135,9 @@
   and reverses, the left stick steers, `Y` switches the camera view, and
   `B` rights the vehicle. Keyboard and mouse controls remain available.
   Typing in a UI field pauses on-foot movement and jumping.
+  Camera notices name the selected view after switching on foot or in a
+  vehicle; enable or disable them under **F3 > Notifications**. Looking with
+  the right stick in a vehicle automatically selects Free Follow.
   The centered on-foot reticle is white normally, green over a holdable object,
   orange over a movable hinge, and red over a placed item that cannot be held.
   In a vehicle, `W`
@@ -157,7 +160,7 @@
   fade out automatically, and can be given a custom lifetime by gameplay
   systems. The Notifications category sets their default display time from
   1 to 15 seconds and can enable or disable the successful auto-save notice
-  (enabled by default). HUD
+  and camera-change notices (both enabled by default). HUD
   toggles show or hide the Time, Date, and FPS readouts independently. Terrain,
   HUD, notification, and frame-limit settings persist in the user's
   `game3d_settings.xml` file
