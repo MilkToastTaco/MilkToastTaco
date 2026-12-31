@@ -144,6 +144,8 @@
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
+  When the controls are neutral and the vehicle is nearly stopped, it holds
+  its position instead of creeping or sliding.
   New worlds start without the Kei Truck, Ford F-150, or test excavator; select them from
   the Vehicles menu when you want them. While driving the excavator, `Q`/`E`
   swing the upper body, Numpad `8`/`2` raise and lower the boom, Numpad `6`/`4`

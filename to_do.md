@@ -122,7 +122,7 @@
 - [ ] Improve the whole inventory system. Add a new indicator on the HUD to clearly tell the player if they have an Equipped item. Centralise equip/unequip into one small system, instead of diffrent items implementing their own versions of it.
 - [x] Add notifications when you change camera modes (to tell you what camera mode is currently selected) in vehicles and on foot. Options in F3 menu to enable/disable these notifications.
 - [x] Make crosshair hide when in a vehicle.
-- [ ] Stop vehicles from sliding when the player is sitting in them but not moving.
+- [x] Stop vehicles from sliding when the player is sitting in them but not moving.
 
 
 

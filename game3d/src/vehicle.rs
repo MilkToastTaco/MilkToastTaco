@@ -38,6 +38,7 @@ const ENTRY_DISTANCE: f32 = 3.2;
 pub(crate) const REST_HEIGHT: f32 = 0.85;
 const SUSPENSION_TRAVEL: f32 = 0.35;
 const SPAWN_EXTRA_CLEARANCE: f32 = 0.25;
+const PARKING_HOLD_SPEED: f32 = 0.25;
 const VEHICLE_MODEL: &str = "3D/vehicles/kei_truck_generic1.glb";
 const MODEL_WHEELBASE: f32 = 5.315_353;
 const MODEL_TRACK: f32 = 4.0;
@@ -785,6 +786,10 @@ impl Plugin for VehiclePlugin {
                 drive_vehicles
                     .after(PhysicsSystems::Prepare)
                     .before(PhysicsSystems::StepSimulation),
+            )
+            .add_systems(
+                FixedPostUpdate,
+                hold_stationary_vehicle.after(PhysicsSystems::StepSimulation),
             )
             .add_systems(
                 Update,
@@ -2387,6 +2392,31 @@ pub(crate) fn drive_vehicles(
     }
 }
 
+/// Holds an occupied, nearly stopped vehicle against small residual drift.
+fn hold_stationary_vehicle(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    driving: Res<Driving>,
+    mut vehicles: Query<(&mut LinearVelocity, &mut AngularVelocity, &VehicleState), With<Vehicle>>,
+) {
+    let Some(vehicle) = driving.vehicle else {
+        return;
+    };
+    if throttle_input(&keys, trigger_axis(&gamepads)) != 0.0 {
+        return;
+    }
+    let Ok((mut velocity, mut angular_velocity, state)) = vehicles.get_mut(vehicle) else {
+        return;
+    };
+    let horizontal_speed = Vec2::new(velocity.0.x, velocity.0.z).length();
+    if horizontal_speed > PARKING_HOLD_SPEED || !state.contacts.iter().any(Option::is_some) {
+        return;
+    }
+    velocity.0.x = 0.0;
+    velocity.0.z = 0.0;
+    angular_velocity.0 = Vec3::ZERO;
+}
+
 fn animate_wheels(
     vehicles: Query<(&VehicleState, &VehicleConfigComponent), With<Vehicle>>,
     mut wheels: Query<(&Wheel, &mut Transform), Without<Vehicle>>,
@@ -3044,6 +3074,10 @@ mod tests {
             drive_vehicles
                 .after(PhysicsSystems::Prepare)
                 .before(PhysicsSystems::StepSimulation),
+        )
+        .add_systems(
+            FixedPostUpdate,
+            hold_stationary_vehicle.after(PhysicsSystems::StepSimulation),
         );
         if ground {
             app.world_mut().spawn((
@@ -3524,6 +3558,41 @@ mod tests {
             Some(RigidBody::Dynamic)
         ));
         assert!(app.world().get::<Sleeping>(vehicle).is_none());
+    }
+
+    #[test]
+    fn occupied_vehicle_holds_against_small_idle_drift() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        frames(&mut app, 120);
+        assert!(
+            app.world()
+                .get::<VehicleState>(vehicle)
+                .unwrap()
+                .contacts
+                .iter()
+                .any(Option::is_some)
+        );
+        let start = app.world().get::<Transform>(vehicle).unwrap().translation;
+        app.world_mut()
+            .get_mut::<LinearVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::new(PARKING_HOLD_SPEED * 0.8, 0.0, 0.0);
+        app.world_mut()
+            .get_mut::<AngularVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::new(0.0, 0.2, 0.0);
+
+        frames(&mut app, 60);
+
+        let velocity = app.world().get::<LinearVelocity>(vehicle).unwrap().0;
+        let angular_velocity = app.world().get::<AngularVelocity>(vehicle).unwrap().0;
+        let end = app.world().get::<Transform>(vehicle).unwrap().translation;
+        assert!(
+            Vec2::new(velocity.x, velocity.z).length() < 1e-5,
+            "{velocity:?}"
+        );
+        assert_eq!(angular_velocity, Vec3::ZERO);
+        assert!(Vec2::new(end.x - start.x, end.z - start.z).length() < 0.05);
     }
 
     #[test]
