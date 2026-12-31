@@ -2,6 +2,7 @@
 
 use avian3d::prelude::*;
 use bevy::camera::primitives::Aabb;
+use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
@@ -9,6 +10,7 @@ use bevy_egui::EguiContexts;
 use crate::drone::DroneFlightState;
 use crate::editor::EditorState;
 use crate::electrical::{CarBattery, SolarPanel};
+use crate::gamepad_input;
 use crate::inventory::{HoldColliderBox, InventoryMenu, ItemCatalog, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::player::{FollowCamera, Player};
@@ -103,6 +105,7 @@ impl HoldableObject {
 pub(crate) struct HeldObject {
     pub(crate) entity: Option<Entity>,
     distance_m: f32,
+    pub(crate) gamepad_controlled: bool,
 }
 
 /// Stores the angle of an XML-configured hinged node on a placed world item.
@@ -126,6 +129,7 @@ impl OpenableHinge {
 pub(crate) struct OpenableInteractionState {
     pub(crate) dragging: Option<Entity>,
     pub(crate) suppress_mouse_look: bool,
+    gamepad_controlled: bool,
 }
 
 type OpenableNodeTransforms<'w, 's> = Query<
@@ -192,6 +196,7 @@ fn register_placed_openables(
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn prepare_openable_drag(
     mouse: Res<ButtonInput<MouseButton>>,
+    gamepads: Query<&Gamepad>,
     mut blockers: InteractionBlockers,
     held: Res<HeldObject>,
     players: Query<&Transform, With<Player>>,
@@ -213,13 +218,20 @@ fn prepare_openable_drag(
 ) {
     if blockers.openable.dragging.is_some() {
         blockers.openable.suppress_mouse_look = true;
-        if !mouse.pressed(MouseButton::Right) || blockers.is_blocked() {
+        let still_active = if blockers.openable.gamepad_controlled {
+            gamepad_input::button_pressed(&gamepads, GamepadButton::LeftTrigger2)
+        } else {
+            mouse.pressed(MouseButton::Right)
+        };
+        if !still_active || blockers.is_blocked() {
             blockers.openable.dragging = None;
         }
         return;
     }
     blockers.openable.suppress_mouse_look = false;
-    if !mouse.just_pressed(MouseButton::Right) || blockers.is_blocked() || held.entity.is_some() {
+    let gamepad_pressed = gamepad_input::button_pressed(&gamepads, GamepadButton::LeftTrigger2);
+    let mouse_pressed = mouse.just_pressed(MouseButton::Right);
+    if (!mouse_pressed && !gamepad_pressed) || blockers.is_blocked() || held.entity.is_some() {
         return;
     }
     let (Ok(player_transform), Ok(camera)) = (players.single(), cameras.single()) else {
@@ -279,12 +291,15 @@ fn prepare_openable_drag(
     if nearest_target.is_some() {
         blockers.openable.dragging = nearest_target;
         blockers.openable.suppress_mouse_look = true;
+        blockers.openable.gamepad_controlled = gamepad_pressed && !mouse_pressed;
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn update_openable_hinges(
     mouse: Res<ButtonInput<MouseButton>>,
+    gamepads: Query<&Gamepad>,
+    time: Res<Time>,
     mut motion: MessageReader<MouseMotion>,
     catalog: Option<Res<ItemCatalog>>,
     interaction: Res<OpenableInteractionState>,
@@ -293,7 +308,16 @@ fn update_openable_hinges(
     nodes: Query<(Option<&Name>, Option<&Children>)>,
     mut transforms: OpenableNodeTransforms<'_, '_>,
 ) {
-    let delta_x = if interaction.dragging.is_some() && mouse.pressed(MouseButton::Right) {
+    let delta_x = if interaction.dragging.is_some() && interaction.gamepad_controlled {
+        for _ in motion.read() {}
+        if gamepad_input::button_pressed(&gamepads, GamepadButton::LeftTrigger2) {
+            gamepad_input::right_stick(&gamepads).x
+                * gamepad_input::INTERACTION_STICK_SPEED
+                * time.delta_secs()
+        } else {
+            0.0
+        }
+    } else if interaction.dragging.is_some() && mouse.pressed(MouseButton::Right) {
         motion.read().map(|event| event.delta.x).sum::<f32>()
     } else {
         for _ in motion.read() {}
@@ -556,9 +580,9 @@ fn initialize_holdable_physics(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_world_interaction(
-    time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    controller: ControllerInteractionInput,
     mut motion: MessageReader<MouseMotion>,
     mut scroll: MessageReader<MouseWheel>,
     mut commands: Commands,
@@ -590,6 +614,13 @@ fn update_world_interaction(
     physics_time: Option<Res<Time<Physics>>>,
 ) {
     let mouse_delta = motion.read().map(|event| event.delta).sum::<Vec2>();
+    let gamepad_trigger_pressed =
+        gamepad_input::button_pressed(&controller.gamepads, GamepadButton::LeftTrigger2);
+    let gamepad_trigger_just_pressed =
+        gamepad_input::button_just_pressed(&controller.gamepads, GamepadButton::LeftTrigger2);
+    let gamepad_stick_delta = gamepad_input::right_stick(&controller.gamepads)
+        * gamepad_input::INTERACTION_STICK_SPEED
+        * controller.time.delta_secs();
     let pointer_busy = egui_contexts
         .ctx_mut()
         .map(|context| context.egui_wants_pointer_input())
@@ -615,6 +646,7 @@ fn update_world_interaction(
         )) = objects.get_mut(entity)
         else {
             held.entity = None;
+            held.gamepad_controlled = false;
             return;
         };
 
@@ -669,11 +701,15 @@ fn update_world_interaction(
                 &spatial,
             );
             held.entity = None;
+            held.gamepad_controlled = false;
             crate::logging::note(
                 "world_interaction",
                 "A hard collision released the held object",
             );
-        } else if !mouse.pressed(MouseButton::Right) || blocked {
+        } else if blocked
+            || (held.gamepad_controlled && !gamepad_trigger_pressed)
+            || (!held.gamepad_controlled && !mouse.pressed(MouseButton::Right))
+        {
             holdable.held = false;
             holdable.settle_time = 0.0;
             if let Some(mut force) = force {
@@ -694,6 +730,7 @@ fn update_world_interaction(
                 &spatial,
             );
             held.entity = None;
+            held.gamepad_controlled = false;
         } else {
             let (Some((_, player_transform)), Some(camera)) = (player, camera) else {
                 holdable.held = false;
@@ -716,11 +753,21 @@ fn update_world_interaction(
                     &spatial,
                 );
                 held.entity = None;
+                held.gamepad_controlled = false;
                 return;
             };
-            if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
+            let rotate_with_gamepad = held.gamepad_controlled && gamepad_trigger_pressed;
+            if keys.pressed(KeyCode::ControlLeft)
+                || keys.pressed(KeyCode::ControlRight)
+                || rotate_with_gamepad
+            {
                 let previous_transform = *transform;
-                rotate_held_object(&mut transform, camera, mouse_delta);
+                let delta = if rotate_with_gamepad {
+                    mouse_delta + gamepad_stick_delta
+                } else {
+                    mouse_delta
+                };
+                rotate_held_object(&mut transform, camera, delta);
                 if !held_rotation_is_clear(
                     &previous_transform,
                     transform.rotation,
@@ -756,7 +803,7 @@ fn update_world_interaction(
     if held.entity.is_none()
         && blockers.openable.dragging.is_none()
         && !blocked
-        && mouse.just_pressed(MouseButton::Right)
+        && (mouse.just_pressed(MouseButton::Right) || gamepad_trigger_just_pressed)
     {
         if let (Some((player_entity, player_transform)), Some(camera)) = (player, camera) {
             let ray_direction = camera.forward();
@@ -819,6 +866,8 @@ fn update_world_interaction(
                             holdable.settle_time = 0.0;
                             held.entity = Some(target);
                             held.distance_m = distance;
+                            held.gamepad_controlled = gamepad_trigger_just_pressed
+                                && !mouse.just_pressed(MouseButton::Right);
                             commands.entity(target).insert((
                                 RigidBody::Kinematic,
                                 LinearVelocity::ZERO,
@@ -879,7 +928,7 @@ fn update_world_interaction(
             && linear_speed <= SETTLE_SPEED_METERS_PER_SECOND
             && angular_speed <= SETTLE_SPEED_METERS_PER_SECOND
         {
-            holdable.settle_time += time.delta_secs();
+            holdable.settle_time += controller.time.delta_secs();
             if holdable.settle_time >= SETTLE_TIME_SECONDS {
                 holdable.settle_time = 0.0;
                 if let Some(mut force) = force {
@@ -891,6 +940,12 @@ fn update_world_interaction(
             holdable.settle_time = 0.0;
         }
     }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct ControllerInteractionInput<'w, 's> {
+    time: Res<'w, Time>,
+    gamepads: Query<'w, 's, &'static Gamepad>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1304,6 +1359,7 @@ mod tests {
         app.insert_resource(catalog)
             .init_resource::<OpenableInteractionState>()
             .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time>()
             .add_message::<MouseMotion>()
             .add_systems(Update, update_openable_hinges);
         let owner = app.world_mut().spawn_empty().id();

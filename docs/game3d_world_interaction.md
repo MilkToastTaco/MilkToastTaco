@@ -25,6 +25,13 @@ model opt in by default. Other world entities can participate by adding
 - For an openable item, aim at its configured model node, then hold **Right
   Mouse Button** and drag left or right to rotate that part. The frame and
   other model nodes stay fixed, and mouse look is suppressed until release.
+- With a controller, aim at a holdable item and hold **Left Trigger** to pick
+  it up; releasing the trigger drops it. While holding it, the right stick
+  rotates the item instead of moving the camera.
+- Aim at an openable hinge and hold **Left Trigger**, then move the right stick
+  left or right to open or close it without moving the camera.
+- The right stick looks around on foot and in a vehicle. In a vehicle, moving
+  the stick switches to the free follow camera automatically.
 
 Right-click captures the mouse when the game is not over a menu, so looking
 around while holding an object works without a separate capture click.

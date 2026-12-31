@@ -759,17 +759,30 @@ fn look_player(
         }
     }
     let right_stick = gamepad_input::right_stick(&gamepads);
-    if right_stick != Vec2::ZERO && !keyboard_blocked.0 {
+    let manipulating_with_stick =
+        gamepad_input::button_pressed(&gamepads, bevy::input::gamepad::GamepadButton::LeftTrigger2)
+            && (hold_control
+                .held_object
+                .as_ref()
+                .is_some_and(|held| held.entity.is_some() && held.gamepad_controlled)
+                || dragging_openable);
+    if right_stick != Vec2::ZERO && !keyboard_blocked.0 && !manipulating_with_stick {
         let dx = right_stick.x * gamepad_input::CAMERA_LOOK_SPEED * time.delta_secs();
         let dy = -right_stick.y * gamepad_input::CAMERA_LOOK_SPEED * time.delta_secs();
-        if driving.vehicle.is_some() {
-            if vehicle_camera.mode == VehicleCameraMode::Free {
-                (vehicle_camera.yaw, vehicle_camera.pitch) =
-                    apply_look(vehicle_camera.yaw, vehicle_camera.pitch, dx, dy);
-                moved = true;
+        if let Some(vehicle) = driving.vehicle {
+            if vehicle_camera.mode == VehicleCameraMode::Fixed {
+                vehicle_camera.mode = VehicleCameraMode::Free;
+                if let Ok((transform, _)) = vehicles.get(vehicle) {
+                    vehicle_camera.yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
+                    vehicle_camera.pitch = VEHICLE_ORBIT_PITCH;
+                }
             }
+            (vehicle_camera.yaw, vehicle_camera.pitch) =
+                apply_look(vehicle_camera.yaw, vehicle_camera.pitch, dx, dy);
+            moved = true;
         } else {
             (look.yaw, look.pitch) = apply_look(look.yaw, look.pitch, dx, dy);
+            moved = true;
         }
     }
     if let Some(vehicle) = driving.vehicle {

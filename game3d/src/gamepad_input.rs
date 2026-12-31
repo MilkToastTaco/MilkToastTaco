@@ -5,6 +5,8 @@ use bevy::prelude::*;
 
 pub(crate) const STICK_DEADZONE: f32 = 0.15;
 pub(crate) const CAMERA_LOOK_SPEED: f32 = 2.8;
+pub(crate) const INTERACTION_STICK_SPEED: f32 = 180.0;
+pub(crate) const TRIGGER_THRESHOLD: f32 = 0.5;
 
 pub(crate) fn first_gamepad<'a>(gamepads: &'a Query<'_, '_, &Gamepad>) -> Option<&'a Gamepad> {
     gamepads.iter().next()
@@ -30,6 +32,16 @@ fn stick(gamepads: &Query<&Gamepad>, x_axis: GamepadAxis, y_axis: GamepadAxis) -
 
 pub(crate) fn button_just_pressed(gamepads: &Query<&Gamepad>, button: GamepadButton) -> bool {
     first_gamepad(gamepads).is_some_and(|gamepad| gamepad.just_pressed(button))
+}
+
+pub(crate) fn button_pressed(gamepads: &Query<&Gamepad>, button: GamepadButton) -> bool {
+    first_gamepad(gamepads)
+        .and_then(|gamepad| gamepad.get(button))
+        .is_some_and(trigger_active)
+}
+
+fn trigger_active(value: f32) -> bool {
+    value.is_finite() && value >= TRIGGER_THRESHOLD
 }
 
 pub(crate) fn trigger_axis(gamepads: &Query<&Gamepad>) -> f32 {
@@ -77,5 +89,12 @@ mod tests {
             deadzone_stick(Vec2::new(f32::NAN, f32::INFINITY)),
             Vec2::ZERO
         );
+    }
+
+    #[test]
+    fn interaction_trigger_uses_a_clear_press_threshold() {
+        assert!(!trigger_active(TRIGGER_THRESHOLD - 0.01));
+        assert!(trigger_active(TRIGGER_THRESHOLD));
+        assert!(!trigger_active(f32::NAN));
     }
 }

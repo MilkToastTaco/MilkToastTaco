@@ -12,6 +12,9 @@ brake/reverse, **A/D** steer, and the arrow keys also work. Stop before
 pressing **E** to exit. When you leave, the car's physics pauses: it stays
 put and no longer presses or digs into soft ground. Enter again to reactivate
 its physics.
+On a controller, use the left stick to drive and the right stick to look around.
+Moving the right stick switches to the free follow camera; press **C** or the
+controller's **North** button to return to the fixed view.
 An exit needs enough clear space beside the vehicle.
 While driving, press **R** to lift the car upright and stop its motion. The
 vehicle HUD shows your horizontal speed in km/h. Press **Esc** first if the
