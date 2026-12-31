@@ -7,6 +7,7 @@ use std::fs;
 use avian3d::prelude::*;
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 use bevy_egui::{EguiContexts, egui};
@@ -794,6 +795,74 @@ fn wheel_index_from_name(name: &str, model: Option<&VehicleModelDefinition>) -> 
     }
 }
 
+fn mesh_position_bounds(mesh: &Mesh) -> Option<(Vec3, Vec3)> {
+    let VertexAttributeValues::Float32x3(positions) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)?
+    else {
+        return None;
+    };
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for position in positions {
+        let position = Vec3::from_array(*position);
+        min = min.min(position);
+        max = max.max(position);
+    }
+    (min.is_finite() && max.is_finite()).then_some((min, max))
+}
+
+fn transform_mesh_point(transform: &Transform, point: Vec3) -> Vec3 {
+    transform.translation + transform.rotation * (transform.scale * point)
+}
+
+fn named_mesh_center(
+    node: Entity,
+    children: &Query<&Children>,
+    mesh_handles: &Query<&Mesh3d>,
+    parents: &Query<&ChildOf>,
+    transforms: &Query<&Transform>,
+    meshes: &Assets<Mesh>,
+) -> Option<Vec3> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for entity in std::iter::once(node).chain(children.iter_descendants(node)) {
+        let Ok(handle) = mesh_handles.get(entity) else {
+            continue;
+        };
+        let Some(mesh) = meshes.get(&handle.0) else {
+            continue;
+        };
+        let Some((mesh_min, mesh_max)) = mesh_position_bounds(mesh) else {
+            continue;
+        };
+        let Some(transform) = model_local_transform(entity, node, parents, transforms) else {
+            continue;
+        };
+        for corner in 0..8 {
+            let point = Vec3::new(
+                if corner & 1 == 0 {
+                    mesh_min.x
+                } else {
+                    mesh_max.x
+                },
+                if corner & 2 == 0 {
+                    mesh_min.y
+                } else {
+                    mesh_max.y
+                },
+                if corner & 4 == 0 {
+                    mesh_min.z
+                } else {
+                    mesh_max.z
+                },
+            );
+            let point = transform_mesh_point(&transform, point);
+            min = min.min(point);
+            max = max.max(point);
+        }
+    }
+    (min.is_finite() && max.is_finite()).then_some((min + max) * 0.5)
+}
+
 // Sample the chassis footprint so the parked vehicle starts at suspension rest.
 pub(crate) fn vehicle_spawn_height(
     config: &VehicleConfig,
@@ -1188,10 +1257,12 @@ fn bind_vehicle_wheels(
     mut commands: Commands,
     children: Query<&Children>,
     names: Query<&Name>,
+    mesh_handles: Query<&Mesh3d>,
     parents: Query<&ChildOf>,
     vehicles: Query<(), With<Vehicle>>,
     vehicle_configs: Query<&VehicleConfigComponent>,
     transforms: Query<&Transform>,
+    meshes: Res<Assets<Mesh>>,
 ) {
     let Ok(parent) = parents.get(scene_ready.entity) else {
         warn!("Vehicle model instance has no parent vehicle");
@@ -1226,9 +1297,21 @@ fn bind_vehicle_wheels(
                 .iter()
                 .position(|wheel_name| wheel_name == name.as_str())
             {
-                tire_positions[index] =
+                let Some(transform) =
                     model_local_transform(descendant, scene_ready.entity, &parents, &transforms)
-                        .map(|transform| transform.translation);
+                else {
+                    continue;
+                };
+                let center = named_mesh_center(
+                    descendant,
+                    &children,
+                    &mesh_handles,
+                    &parents,
+                    &transforms,
+                    &meshes,
+                )
+                .unwrap_or(Vec3::ZERO);
+                tire_positions[index] = Some(transform_mesh_point(&transform, center));
             }
         }
     }
@@ -1251,44 +1334,68 @@ fn bind_vehicle_wheels(
         found[index] |= is_wheel_node;
         let is_rim_node =
             model.is_some_and(|model| model.rim_nodes[index].as_deref() == Some(name.as_str()));
+        let mesh_center = named_mesh_center(
+            descendant,
+            &children,
+            &mesh_handles,
+            &parents,
+            &transforms,
+            &meshes,
+        )
+        .unwrap_or_else(|| {
+            warn!(
+                "Vehicle wheel node '{}' has no readable position mesh; using its origin",
+                name.as_str()
+            );
+            Vec3::ZERO
+        });
+        let node_center = transform_mesh_point(&node_transform, mesh_center);
         let mount_offset = if is_rim_node {
             tire_positions[index]
                 .map(|tire| {
-                    model_transform.rotation
-                        * (model_transform.scale * (node_transform.translation - tire))
+                    model_transform.rotation * (model_transform.scale * (node_center - tire))
                 })
                 .unwrap_or(Vec3::ZERO)
         } else {
             Vec3::ZERO
         };
-        // Detach wheel meshes so suspension animation stays independent of the body transform.
-        commands.entity(vehicle).add_child(descendant);
-        commands.entity(descendant).insert((
-            Wheel {
-                vehicle,
-                index,
-                mount_offset,
-                spin_axis: model.map_or(Vec3::Y, |model| match model.wheel_spin_axis.as_str() {
-                    "x" => Vec3::X,
-                    "z" => Vec3::Z,
-                    _ => Vec3::Y,
-                }),
-                base_rotation: model_transform.rotation * node_transform.rotation,
-                base_scale: model_transform.scale
-                    * node_transform.scale
-                    * Vec3::splat(config.wheel_radius / model_wheel_radius),
-            },
-            Transform::from_translation(
-                wheel_offset(config, index) + mount_offset
-                    - Vec3::Y * (config.rest_height - config.wheel_radius),
-            )
-            .with_rotation(model_transform.rotation * node_transform.rotation)
-            .with_scale(
-                model_transform.scale
-                    * node_transform.scale
-                    * Vec3::splat(config.wheel_radius / model_wheel_radius),
-            ),
-        ));
+        // A pivot keeps baked mesh offsets centered while the wheel moves and spins.
+        let pivot = commands
+            .spawn((
+                Wheel {
+                    vehicle,
+                    index,
+                    mount_offset,
+                    spin_axis: model.map_or(Vec3::Y, |model| {
+                        match model.wheel_spin_axis.as_str() {
+                            "x" => Vec3::X,
+                            "z" => Vec3::Z,
+                            _ => Vec3::Y,
+                        }
+                    }),
+                    base_rotation: model_transform.rotation * node_transform.rotation,
+                    base_scale: model_transform.scale
+                        * node_transform.scale
+                        * Vec3::splat(config.wheel_radius / model_wheel_radius),
+                },
+                Transform::from_translation(
+                    wheel_offset(config, index) + mount_offset
+                        - Vec3::Y * (config.rest_height - config.wheel_radius),
+                )
+                .with_rotation(model_transform.rotation * node_transform.rotation)
+                .with_scale(
+                    model_transform.scale
+                        * node_transform.scale
+                        * Vec3::splat(config.wheel_radius / model_wheel_radius),
+                ),
+                Visibility::default(),
+            ))
+            .id();
+        commands.entity(vehicle).add_child(pivot);
+        commands.entity(pivot).add_child(descendant);
+        commands
+            .entity(descendant)
+            .insert(Transform::from_translation(-mesh_center));
     }
 
     let missing = (0..4)
@@ -1800,9 +1907,89 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
+    #[derive(Component)]
+    struct MeshCenterTestRoot;
+
+    #[derive(Resource, Default)]
+    struct MeshCenterTestResult(Option<Vec3>);
+
+    fn capture_mesh_center(
+        roots: Query<Entity, With<MeshCenterTestRoot>>,
+        children: Query<&Children>,
+        mesh_handles: Query<&Mesh3d>,
+        parents: Query<&ChildOf>,
+        transforms: Query<&Transform>,
+        meshes: Res<Assets<Mesh>>,
+        mut result: ResMut<MeshCenterTestResult>,
+    ) {
+        let Some(root) = roots.iter().next() else {
+            return;
+        };
+        result.0 = named_mesh_center(
+            root,
+            &children,
+            &mesh_handles,
+            &parents,
+            &transforms,
+            &meshes,
+        );
+    }
+
     #[test]
     fn vehicle_speed_readout_uses_horizontal_speed_in_kilometres_per_hour() {
         assert_eq!(vehicle_speed_kmh(Vec3::new(3.0, 40.0, 4.0)), 18.0);
+    }
+
+    #[test]
+    fn wheel_mesh_bounds_use_position_data() {
+        let mesh = Mesh::new(
+            bevy::render::mesh::PrimitiveTopology::TriangleList,
+            bevy::asset::RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[2.0, -3.0, 1.0], [4.0, -1.0, 5.0]],
+        );
+
+        assert_eq!(
+            mesh_position_bounds(&mesh),
+            Some((Vec3::new(2.0, -3.0, 1.0), Vec3::new(4.0, -1.0, 5.0)))
+        );
+    }
+
+    #[test]
+    fn named_wheel_center_includes_nested_mesh_transforms() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_resource::<MeshCenterTestResult>()
+            .add_systems(Update, capture_mesh_center);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(
+            Mesh::new(
+                bevy::render::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::default(),
+            )
+            .with_inserted_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                vec![[0.0, 0.0, 0.0], [2.0, 2.0, 2.0]],
+            ),
+        );
+        let root = app
+            .world_mut()
+            .spawn((MeshCenterTestRoot, Transform::default()))
+            .id();
+        let mesh_entity = app
+            .world_mut()
+            .spawn((Mesh3d(mesh), Transform::from_xyz(2.0, 1.0, 0.0)))
+            .id();
+        app.world_mut().entity_mut(root).add_child(mesh_entity);
+
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<MeshCenterTestResult>().0,
+            Some(Vec3::new(3.0, 2.0, 1.0))
+        );
     }
 
     #[test]
@@ -2461,6 +2648,56 @@ mod tests {
             .unwrap()
             .join("assets")
             .join(&model_config.asset);
+        assert!(
+            model.is_file(),
+            "missing vehicle model: {}",
+            model.display()
+        );
+    }
+
+    #[test]
+    fn chevy_1995_pickup_uses_ford_handling_and_three_seats() {
+        let data_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("data")
+            .join("vehicles3d");
+        let catalog = crate::vehicle_definitions::load_vehicle_catalog(&data_root);
+        assert!(catalog.warnings.is_empty(), "{:?}", catalog.warnings);
+        let definition = catalog
+            .vehicles
+            .iter()
+            .find(|vehicle| vehicle.id == "chevy_1995_pickup")
+            .expect("Chevrolet runtime definition");
+        let config = VehicleConfig::from_definition(definition).unwrap();
+        let runtime = definition.runtime.as_ref().unwrap();
+        let seats = definition.seats.as_ref().unwrap();
+
+        assert_eq!(seats.capacity, Some(3));
+        assert_eq!(seats.seats.len(), 3);
+        assert_eq!(
+            runtime.model.asset,
+            "3D/vehicles/thunclejr_chevy_1995_v1.glb"
+        );
+        assert_eq!(runtime.model.wheel_nodes[0], "front_left_tire");
+        assert_eq!(
+            runtime.model.rim_nodes[0].as_deref(),
+            Some("front_left_rim")
+        );
+        assert!((config.wheelbase - 3.4767).abs() < 1e-4);
+        assert!((config.track - 1.5987).abs() < 1e-4);
+        assert!((config.wheel_radius - 0.3477).abs() < 1e-4);
+        assert_eq!(config.rest_height, 0.85);
+        assert_eq!(config.suspension_travel, 0.35);
+        assert_eq!(config.top_speed, 41.67);
+        assert_eq!(config.acceleration, 3.5);
+        assert_eq!(config.spring_frequency, 3.22);
+
+        let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("assets")
+            .join(&runtime.model.asset);
         assert!(
             model.is_file(),
             "missing vehicle model: {}",

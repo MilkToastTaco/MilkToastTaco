@@ -54,7 +54,9 @@ fn register_vehicle_commands(mut registry: ResMut<CommandRegistry>) {
 
 fn spawn_vehicle_command(world: &mut World, arguments: &[CommandValue]) -> Result<String, String> {
     let [CommandValue::String(vehicle)] = arguments else {
-        return Err("usage: vehicle.spawn_vehicle 'kei_truck'|'ford_f150'|'excavator'".to_string());
+        return Err(
+            "usage: vehicle.spawn_vehicle 'kei_truck'|'excavator'|<catalog_vehicle_id>".to_string(),
+        );
     };
     let (kind, label) = match vehicle.as_str() {
         "kei_truck" => (VehicleKind::KeiTruck, "Kei Truck".to_string()),

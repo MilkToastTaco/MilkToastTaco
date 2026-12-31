@@ -16,6 +16,8 @@ directory. It needs a `vehicledata.xml` file to be considered:
 data/vehicles3d/
   ford_f150/
     vehicledata.xml
+  chevy_1995_pickup/
+    vehicledata.xml
   utility_pickup/
     vehicledata.xml
     parts/           (optional; XML part definitions)
@@ -89,10 +91,10 @@ The `<runtime type="wheeled">` section groups data by responsibility:
 
 Invalid optional numeric values warn and use the field's default; other valid
 fields and the vehicle remain available. A package can therefore be tuned
-without changing the runtime code. The Ford F-150 package is the first
-definition using this runtime. Its model exposes the doors, hood, tailgate,
-body panels, tires, and rims as separate named nodes; XML maps the wheel and
-rim nodes rather than relying on a per-model spawn branch.
+without changing the runtime code. The Ford F-150 and 1995 Chevrolet pickup packages use this runtime. Their
+models expose their tires and rims as separate named nodes; XML maps the wheel
+and rim nodes rather than relying on a per-model spawn branch. The Chevrolet
+definition also demonstrates a three-seat single cab.
 
 The Vehicles menu and `vehicle.spawn_vehicle` command can spawn multiple
 instances of each supported catalog vehicle. Every instance stores its own

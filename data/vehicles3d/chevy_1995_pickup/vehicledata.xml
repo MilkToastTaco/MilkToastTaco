@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vehicle schema_version="1"
+         id="chevy_1995_pickup"
+         name="1995 Chevrolet Pickup"
+         manufacturer="Chevrolet"
+         model="Single Cab Pickup"
+         category="pickup"
+         model_year="1995">
+    <description>A single-cab Chevrolet pickup with room for three.</description>
+    <dimensions length_m="5.7" width_m="2.3" height_m="1.8"
+                wheelbase_m="3.4767" ground_clearance_m="0.22" />
+    <mass curb_kg="2250" gross_vehicle_kg="3200" payload_kg="950" />
+    <seats capacity="3">
+        <seat id="driver" role="driver" row="1" x_m="-0.4" y_m="0.8" z_m="0.6" />
+        <seat id="front_middle" role="passenger" row="1" x_m="0.0" y_m="0.8" z_m="0.6" />
+        <seat id="front_passenger" role="passenger" row="1" x_m="0.4" y_m="0.8" z_m="0.6" />
+    </seats>
+    <runtime type="wheeled">
+        <model asset="3D/vehicles/thunclejr_chevy_1995_v1.glb"
+               wheelbase_m="3.4767"
+               track_m="1.5987"
+               wheel_radius_m="0.3477"
+               model_wheel_radius_m="0.3477"
+               wheel_center_y_m="-0.1162"
+               front_axle_z_m="0.6956"
+               rear_axle_z_m="-2.7811"
+               spawn_offset_x_m="4.0"
+               rotation_y_degrees="180"
+               wheel_spin_axis="x">
+            <wheel_nodes front_left="front_left_tire"
+                         front_right="front_right_tire"
+                         rear_left="rear_left_tire"
+                         rear_right="rear_right_tire" />
+            <rim_nodes front_left="front_left_rim"
+                       front_right="front_right_rim"
+                       rear_left="rear_left_rim"
+                       rear_right="rear_right_rim" />
+        </model>
+        <handling acceleration_m_s2="3.5"
+                  braking_m_s2="12.0"
+                  reverse_speed_m_s="7.0"
+                  top_speed_m_s="41.67"
+                  steering_angle_degrees="28.0"
+                  steering_rate_degrees_s="80.0"
+                  steering_center_rate_degrees_s="90.0"
+                  steering_center_speed_m_s="10.0"
+                  tyre_grip="0.85"
+                  wheel_spin_mass_fraction="0.1"
+                  wheel_spin_decay_s="6.0" />
+        <suspension rest_height_m="0.85"
+                    travel_m="0.35"
+                    spring_frequency_hz="3.22"
+                    damping_ratio="0.9" />
+        <chassis mass_kg="1200"
+                 collider_width_m="1.9"
+                 collider_height_m="0.65"
+                 collider_length_m="4.8"
+                 angular_damping="0.8"
+                 linear_damping="0.03" />
+    </runtime>
+</vehicle>

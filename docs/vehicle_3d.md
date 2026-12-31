@@ -1,11 +1,12 @@
 # Experimental 3D vehicle
 
 New worlds start without vehicles. Press **V** to open the Vehicles menu and
-spawn the Kei Truck, Ford F-150, or excavator when you want one. The Kei Truck
-appears in the starter area, the F-150 spawns beside the player, and the
-excavator spawns nearby. You can spawn multiple F-150s; each one is saved with
-its position and motion and records the stable player ID of its owner. Saved
-Kei Truck state is still restored when loading a save.
+spawn the Kei Truck, Ford F-150, 1995 Chevrolet pickup, or excavator when you
+want one. The Kei Truck appears in the starter area, catalog vehicles spawn
+beside the player, and the excavator spawns nearby. You can spawn multiple
+catalog vehicles; each one is saved with its position and motion and records
+the stable player ID of its owner. Saved Kei Truck state is still restored
+when loading a save.
 Walk close and press **E** to enter; the walker is hidden and the camera eases
 behind the car. **W/S** accelerate and
 brake/reverse, **A/D** steer, and the arrow keys also work. Stop before
@@ -19,17 +20,12 @@ An exit needs enough clear space beside the vehicle.
 While driving, press **R** to lift the car upright and stop its motion. The
 vehicle HUD shows your horizontal speed in km/h. Press **Esc** first if the
 mouse is captured.
-The low-poly Kei Truck and Ford F-150 use separate models. The updated F-150
-keeps the same size and wheelbase while exposing its doors, hood, tailgate,
-body panels, tires, and rims as separate named parts for future interactions.
-Its tire and rim pairs steer, spin, and follow the suspension together without
-becoming separate rigid bodies. The F-150 keeps the proportions and wheel
-placement authored in its model; its wheelbase, track, and tyre radius are
-matched to that geometry, with the suspension moving around the model's wheel
-height. Its body is also aligned to the midpoint between the model's axles so
-the tyres sit beneath their arches. The pickup can now reach about 150 km/h,
-with gentler acceleration, firmer suspension, and calmer cornering to help keep
-it planted at speed.
+The low-poly Kei Truck, Ford F-150, and single-cab 1995 Chevrolet pickup use
+separate models. Both catalog pickups expose their tires and rims as named
+parts; those pairs steer, spin, and follow the suspension together without
+becoming separate rigid bodies. Each model's wheelbase, track, tyre radius,
+and authored wheel height are tuned to its geometry. The Chevrolet seats three
+and uses the F-150's handling and suspension tuning.
 The previous first/third-person walking camera mode is retained.
 Press **C** while driving to switch between the fixed follow camera and a
 free follow camera. Click to capture the mouse and look around the car;
@@ -41,17 +37,16 @@ to return to the fixed follow view.
 **E** is reserved for entering and exiting vehicles.
 
 `data/vehicles3d/starter.xml` continues to tune the legacy Kei Truck and
-excavator physics defaults. The F-150 is configured by
-`data/vehicles3d/ford_f150/vehicledata.xml`: its model and named wheel/rim
-nodes, wheel geometry, handling, suspension, chassis collision box, and mass
-are data-driven. Its simulation mass is explicitly set there to retain the
-existing F-150 driving feel; the rated curb mass remains separate vehicle
-metadata. Invalid optional values warn and use defaults. The current
-`wheeled` runtime supports the F-150; other catalog definitions remain
-unspawnable until a matching runtime handler exists. The new F-150 world-save
-entry preserves multiple instances and player ownership. This does not yet
-connect the new runtime to the separate 2D vehicle catalogue or synchronize
-vehicles over LAN. The Kei Truck and excavator remain on their existing paths.
+excavator physics defaults. The F-150 and Chevrolet are configured by their
+packages under `data/vehicles3d/`; each definition maps its model, named
+wheel/rim nodes, wheel geometry, handling, suspension, chassis collision box,
+and mass. Their simulation mass is explicitly set to retain their driving
+feel; rated curb mass remains separate vehicle metadata. Invalid optional
+values warn and use defaults. The `wheeled` runtime supports both pickups and
+can be extended by adding another catalog package. The world-save entries
+preserve multiple instances and player ownership. This does not yet connect
+the new runtime to the separate 2D vehicle catalogue or synchronize vehicles
+over LAN. The Kei Truck and excavator remain on their existing paths.
 
 Steering moves gradually toward the direction held. Releasing the controls
 leaves the wheels where they are when stopped; moving forward or backward
