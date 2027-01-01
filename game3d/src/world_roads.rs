@@ -20,7 +20,7 @@ const DEFAULT_ROAD_TYPES: &str = include_str!("../../data/roads3d.xml");
 const MAX_ROAD_TYPES: usize = 32;
 const MAX_ROUTE_SAMPLES: usize = 20_000;
 const ROUTE_SAMPLE_SPACING: f64 = 20.0;
-const ROAD_SURFACE_OFFSET: f32 = 0.08;
+const ROAD_SURFACE_OFFSET: f32 = 0.001;
 
 /// A data-defined road class. Existing worlds keep their own copy of these
 /// parameters, so tuning one class does not rewrite another world's roads.
@@ -34,6 +34,7 @@ pub(crate) struct RoadType {
     pub(crate) roughness_weight: f64,
     pub(crate) texture_repeat: f32,
     pub(crate) texture: String,
+    pub(crate) region_weight: u32,
 }
 
 #[derive(Clone, Debug, Default, Resource)]
@@ -129,6 +130,12 @@ impl RoadTypes {
                 let roughness_weight = node.attribute("roughness_weight")?.parse::<f64>().ok()?;
                 let texture_repeat = node.attribute("texture_repeat")?.parse::<f32>().ok()?;
                 let texture = node.attribute("texture")?.trim();
+                let region_weight = node
+                    .attribute("region_weight")
+                    .map(str::parse::<u32>)
+                    .transpose()
+                    .ok()?
+                    .unwrap_or(if id == "country" { 3 } else { 1 });
                 let region_size = f64::from(region_chunks) * CHUNK_SIZE_METRES;
                 if !(2..=16).contains(&region_chunks)
                     || !(2.0..=30.0).contains(&width)
@@ -136,6 +143,7 @@ impl RoadTypes {
                     || !(0.03..=0.5).contains(&maximum_grade)
                     || !(0.0..=100.0).contains(&roughness_weight)
                     || !(0.5..=64.0).contains(&texture_repeat)
+                    || !(1..=100).contains(&region_weight)
                     || texture.is_empty()
                     || texture.len() > 256
                     || !region_size.is_finite()
@@ -152,6 +160,7 @@ impl RoadTypes {
                     roughness_weight,
                     texture: texture.to_string(),
                     texture_repeat,
+                    region_weight,
                 })
             })();
             match parsed {
@@ -172,6 +181,35 @@ impl RoadTypes {
                 Self::fallback().types.remove("country").unwrap(),
             );
         }
+        if !types.contains_key("paved_country") {
+            if types.len() < MAX_ROAD_TYPES {
+                let country = types.get("country").unwrap();
+                let mut paved_country = Self::fallback().types.remove("paved_country").unwrap();
+                paved_country.width = (country.width * 1.05).min(30.0);
+                paved_country.region_chunks = country.region_chunks;
+                paved_country.path_spacing = country.path_spacing;
+                paved_country.maximum_grade = country.maximum_grade;
+                paved_country.roughness_weight = country.roughness_weight;
+                types.insert("paved_country".to_string(), paved_country);
+            } else {
+                warnings.push("road type limit reached; paved_country was not added".into());
+            }
+        }
+        let country = types.get("country").unwrap();
+        let incompatible: Vec<_> = types
+            .values()
+            .filter(|road_type| {
+                road_type.region_chunks != country.region_chunks
+                    || (road_type.path_spacing - country.path_spacing).abs() > f64::EPSILON
+            })
+            .map(|road_type| road_type.id.clone())
+            .collect();
+        for id in incompatible {
+            warnings.push(format!(
+                "road type '{id}' uses a different connected-region grid and was skipped"
+            ));
+            types.remove(&id);
+        }
         (Self { types }, warnings)
     }
 
@@ -185,6 +223,31 @@ impl RoadTypes {
 
     pub(crate) fn values(&self) -> impl Iterator<Item = &RoadType> {
         self.types.values()
+    }
+
+    pub(crate) fn for_region(&self, seed: u32, region_x: i64, region_z: i64) -> &RoadType {
+        let total_weight: u64 = self
+            .types
+            .values()
+            .map(|road_type| u64::from(road_type.region_weight))
+            .sum();
+        let mut selected = region_mix64(
+            u64::from(seed)
+                ^ (region_x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ (region_z as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9),
+        ) % total_weight;
+        self.types
+            .values()
+            .find(|road_type| {
+                let weight = u64::from(road_type.region_weight);
+                if selected < weight {
+                    true
+                } else {
+                    selected -= weight;
+                    false
+                }
+            })
+            .expect("validated road types have positive region weights")
     }
 }
 
@@ -279,34 +342,43 @@ pub(crate) fn build_neighborhood_meshes(
     let mut cache = BTreeMap::<(String, RegionCoord), Vec<RoadSpline>>::new();
     let mut meshes = BTreeMap::new();
     let mut warnings = Vec::new();
+    let region_chunks = road_types.get("country").unwrap().region_chunks;
+    let region_size = f64::from(region_chunks) * CHUNK_SIZE_METRES;
+    let margin = road_types
+        .values()
+        .map(|road_type| f64::from(road_type.width) * 0.5)
+        .fold(0.0, f64::max);
     for (coord, chunk) in chunks {
-        for road_type in road_types.values() {
-            let region_size = f64::from(road_type.region_chunks) * CHUNK_SIZE_METRES;
-            let margin = f64::from(road_type.width) * 0.5;
-            let (origin_x, origin_z) = coord.world_origin_metres();
-            let min_region_x = ((origin_x - margin) / region_size).floor() as i64;
-            let max_region_x =
-                ((origin_x + CHUNK_SIZE_METRES + margin) / region_size).floor() as i64;
-            let min_region_z = ((origin_z - margin) / region_size).floor() as i64;
-            let max_region_z =
-                ((origin_z + CHUNK_SIZE_METRES + margin) / region_size).floor() as i64;
-            let mut splines = Vec::new();
-            for region_z in min_region_z..=max_region_z {
-                for region_x in min_region_x..=max_region_x {
-                    let region = RegionCoord {
-                        x: region_x,
-                        z: region_z,
-                    };
-                    let key = (road_type.id.clone(), region);
-                    let region_splines = cache
-                        .entry(key)
-                        .or_insert_with(|| generate_region_splines(world, region, road_type));
-                    splines.extend(region_splines.iter().cloned());
-                }
+        let (origin_x, origin_z) = coord.world_origin_metres();
+        let min_region_x = ((origin_x - margin) / region_size).floor() as i64;
+        let max_region_x = ((origin_x + CHUNK_SIZE_METRES + margin) / region_size).floor() as i64;
+        let min_region_z = ((origin_z - margin) / region_size).floor() as i64;
+        let max_region_z = ((origin_z + CHUNK_SIZE_METRES + margin) / region_size).floor() as i64;
+        let mut splines_by_type = BTreeMap::<String, Vec<RoadSpline>>::new();
+        for region_z in min_region_z..=max_region_z {
+            for region_x in min_region_x..=max_region_x {
+                let region = RegionCoord {
+                    x: region_x,
+                    z: region_z,
+                };
+                let road_type = road_types.for_region(world.seed(), region.x, region.z);
+                let key = (road_type.id.clone(), region);
+                let region_splines = cache
+                    .entry(key)
+                    .or_insert_with(|| generate_region_splines(world, region, road_type));
+                splines_by_type
+                    .entry(road_type.id.clone())
+                    .or_default()
+                    .extend(region_splines.iter().cloned());
             }
+        }
+        for (road_type_id, splines) in splines_by_type {
+            let Some(road_type) = road_types.get(&road_type_id) else {
+                continue;
+            };
             match build_chunk_mesh(chunk, &splines, road_type) {
                 Ok(Some(mesh)) => {
-                    meshes.insert((*coord, road_type.id.clone()), mesh);
+                    meshes.insert((*coord, road_type_id), mesh);
                 }
                 Ok(None) => {}
                 Err(error) => warnings.push(format!(
@@ -317,6 +389,12 @@ pub(crate) fn build_neighborhood_meshes(
         }
     }
     (meshes, warnings)
+}
+
+fn region_mix64(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
 }
 
 fn generate_region_splines(
@@ -736,18 +814,118 @@ fn clip_triangle_to_chunk(
     clip_polygon(polygon, 1, max.y, false)
 }
 
+fn clip_polygon_to_diagonal(
+    polygon: Vec<RibbonVertex>,
+    boundary: f64,
+    keep_greater: bool,
+) -> Vec<RibbonVertex> {
+    if polygon.is_empty() {
+        return polygon;
+    }
+    let signed_distance = |vertex: RibbonVertex| vertex.position.x + vertex.position.y - boundary;
+    let inside = |vertex: RibbonVertex| {
+        let distance = signed_distance(vertex);
+        if keep_greater {
+            distance >= 0.0
+        } else {
+            distance <= 0.0
+        }
+    };
+    let input = polygon;
+    let mut output = Vec::new();
+    let mut previous = *input.last().unwrap();
+    for current in input {
+        let previous_inside = inside(previous);
+        let current_inside = inside(current);
+        if previous_inside != current_inside {
+            let previous_distance = signed_distance(previous);
+            let current_distance = signed_distance(current);
+            let amount = previous_distance / (previous_distance - current_distance);
+            output.push(previous.interpolate(current, amount));
+        }
+        if current_inside {
+            output.push(current);
+        }
+        previous = current;
+    }
+    output
+}
+
+#[derive(Default)]
+struct RoadMeshBuffers {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+impl RoadMeshBuffers {
+    fn append_surface_polygon(
+        &mut self,
+        polygon: &[RibbonVertex],
+        chunk: &WorldChunk,
+        origin_x: f64,
+        origin_z: f64,
+        road_type: &RoadType,
+    ) -> Result<(), String> {
+        if polygon.len() < 3 {
+            return Ok(());
+        }
+        for fan_index in 1..polygon.len() - 1 {
+            for vertex in [polygon[0], polygon[fan_index], polygon[fan_index + 1]] {
+                let local_x = vertex.position.x - origin_x;
+                let local_z = vertex.position.y - origin_z;
+                let height = chunk.sample_render_surface(local_x, local_z)?;
+                let epsilon = 2.0;
+                let left = chunk.sample_render_surface(
+                    (local_x - epsilon).clamp(0.0, CHUNK_SIZE_METRES),
+                    local_z,
+                )?;
+                let right = chunk.sample_render_surface(
+                    (local_x + epsilon).clamp(0.0, CHUNK_SIZE_METRES),
+                    local_z,
+                )?;
+                let south = chunk.sample_render_surface(
+                    local_x,
+                    (local_z - epsilon).clamp(0.0, CHUNK_SIZE_METRES),
+                )?;
+                let north = chunk.sample_render_surface(
+                    local_x,
+                    (local_z + epsilon).clamp(0.0, CHUNK_SIZE_METRES),
+                )?;
+                let normal =
+                    Vec3::new(left - right, 2.0 * epsilon as f32, south - north).normalize();
+                self.positions.push([
+                    local_x as f32 - CHUNK_SIZE_METRES as f32 * 0.5,
+                    height + ROAD_SURFACE_OFFSET,
+                    local_z as f32 - CHUNK_SIZE_METRES as f32 * 0.5,
+                ]);
+                self.normals.push(normal.to_array());
+                self.uvs.push([
+                    vertex.across as f32,
+                    (vertex.distance / f64::from(road_type.texture_repeat)) as f32,
+                ]);
+                self.indices.push((self.positions.len() - 1) as u32);
+            }
+        }
+        Ok(())
+    }
+}
+
 fn build_chunk_mesh(
     chunk: &WorldChunk,
     splines: &[RoadSpline],
     road_type: &RoadType,
 ) -> Result<Option<Mesh>, String> {
+    chunk.validate()?;
     let (origin_x, origin_z) = chunk.coord.world_origin_metres();
     let min = DVec2::new(origin_x, origin_z);
     let max = min + DVec2::splat(CHUNK_SIZE_METRES);
-    let mut positions = Vec::<[f32; 3]>::new();
-    let mut normals = Vec::<[f32; 3]>::new();
-    let mut uvs = Vec::<[f32; 2]>::new();
-    let mut indices = Vec::<u32>::new();
+    let mut mesh_buffers = RoadMeshBuffers::default();
+    let surface_resolution = chunk
+        .resolution
+        .min(crate::terrain::mesh::MAX_WORLD_MESH_RESOLUTION);
+    let surface_spacing = CHUNK_SIZE_METRES / f64::from(surface_resolution);
     for spline in splines {
         let Some(samples) = sample_spline(spline) else {
             continue;
@@ -798,57 +976,75 @@ fn build_chunk_mesh(
                 if polygon.len() < 3 {
                     continue;
                 }
-                for fan_index in 1..polygon.len() - 1 {
-                    for vertex in [polygon[0], polygon[fan_index], polygon[fan_index + 1]] {
-                        let local_x = vertex.position.x - origin_x;
-                        let local_z = vertex.position.y - origin_z;
-                        let height = chunk.sample_render_surface(local_x, local_z)?;
-                        let epsilon = 2.0;
-                        let left = chunk.sample_render_surface(
-                            (local_x - epsilon).clamp(0.0, CHUNK_SIZE_METRES),
-                            local_z,
+                let min_x = polygon
+                    .iter()
+                    .map(|vertex| vertex.position.x)
+                    .fold(f64::INFINITY, f64::min);
+                let max_x = polygon
+                    .iter()
+                    .map(|vertex| vertex.position.x)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let min_z = polygon
+                    .iter()
+                    .map(|vertex| vertex.position.y)
+                    .fold(f64::INFINITY, f64::min);
+                let max_z = polygon
+                    .iter()
+                    .map(|vertex| vertex.position.y)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let min_cell_x = (((min_x - origin_x) / surface_spacing).floor() as usize)
+                    .min(surface_resolution as usize - 1);
+                let max_cell_x = (((max_x - origin_x) / surface_spacing).floor() as usize)
+                    .min(surface_resolution as usize - 1);
+                let min_cell_z = (((min_z - origin_z) / surface_spacing).floor() as usize)
+                    .min(surface_resolution as usize - 1);
+                let max_cell_z = (((max_z - origin_z) / surface_spacing).floor() as usize)
+                    .min(surface_resolution as usize - 1);
+                for cell_z in min_cell_z..=max_cell_z {
+                    for cell_x in min_cell_x..=max_cell_x {
+                        let cell_min_x = origin_x + cell_x as f64 * surface_spacing;
+                        let cell_min_z = origin_z + cell_z as f64 * surface_spacing;
+                        let cell_max_x = cell_min_x + surface_spacing;
+                        let cell_max_z = cell_min_z + surface_spacing;
+                        let cell_polygon = clip_polygon(polygon.clone(), 0, cell_min_x, true);
+                        let cell_polygon = clip_polygon(cell_polygon, 0, cell_max_x, false);
+                        let cell_polygon = clip_polygon(cell_polygon, 1, cell_min_z, true);
+                        let cell_polygon = clip_polygon(cell_polygon, 1, cell_max_z, false);
+                        let diagonal = cell_min_x + cell_min_z + surface_spacing;
+                        let first_triangle =
+                            clip_polygon_to_diagonal(cell_polygon.clone(), diagonal, false);
+                        mesh_buffers.append_surface_polygon(
+                            &first_triangle,
+                            chunk,
+                            origin_x,
+                            origin_z,
+                            road_type,
                         )?;
-                        let right = chunk.sample_render_surface(
-                            (local_x + epsilon).clamp(0.0, CHUNK_SIZE_METRES),
-                            local_z,
+                        let second_triangle =
+                            clip_polygon_to_diagonal(cell_polygon, diagonal, true);
+                        mesh_buffers.append_surface_polygon(
+                            &second_triangle,
+                            chunk,
+                            origin_x,
+                            origin_z,
+                            road_type,
                         )?;
-                        let south = chunk.sample_render_surface(
-                            local_x,
-                            (local_z - epsilon).clamp(0.0, CHUNK_SIZE_METRES),
-                        )?;
-                        let north = chunk.sample_render_surface(
-                            local_x,
-                            (local_z + epsilon).clamp(0.0, CHUNK_SIZE_METRES),
-                        )?;
-                        let normal = Vec3::new(left - right, 2.0 * epsilon as f32, south - north)
-                            .normalize();
-                        positions.push([
-                            local_x as f32 - CHUNK_SIZE_METRES as f32 * 0.5,
-                            height + ROAD_SURFACE_OFFSET,
-                            local_z as f32 - CHUNK_SIZE_METRES as f32 * 0.5,
-                        ]);
-                        normals.push(normal.to_array());
-                        uvs.push([
-                            vertex.across as f32,
-                            (vertex.distance / f64::from(road_type.texture_repeat)) as f32,
-                        ]);
-                        indices.push((positions.len() - 1) as u32);
                     }
                 }
             }
         }
     }
-    if indices.is_empty() {
+    if mesh_buffers.indices.is_empty() {
         return Ok(None);
     }
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, mesh_buffers.positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, mesh_buffers.normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, mesh_buffers.uvs);
+    mesh.insert_indices(bevy::mesh::Indices::U32(mesh_buffers.indices));
     Ok(Some(mesh))
 }
 
@@ -882,6 +1078,7 @@ mod tests {
         let (initial, warnings) = RoadTypes::open(&directory);
         assert!(warnings.is_empty());
         assert_eq!(initial.get("country").unwrap().width, 5.5);
+        assert_eq!(initial.get("paved_country").unwrap().width, 5.775);
         let path = directory.join("roads.xml");
         let local = fs::read_to_string(&path)
             .unwrap()
@@ -890,7 +1087,24 @@ mod tests {
         let (reopened, warnings) = RoadTypes::open(&directory);
         assert!(warnings.is_empty());
         assert_eq!(reopened.get("country").unwrap().width, 7.0);
+        assert_eq!(reopened.get("paved_country").unwrap().width, 5.775);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn legacy_country_profile_gets_a_matching_paved_profile() {
+        let xml = r#"<road_types version="1">
+            <road_type id="country" width="7" region_chunks="4" path_spacing="100"
+                maximum_grade="0.12" roughness_weight="8" texture_repeat="8"
+                texture="country.png" />
+        </road_types>"#;
+        let (road_types, warnings) = RoadTypes::parse(xml);
+        assert!(warnings.is_empty());
+        let country = road_types.get("country").unwrap();
+        let paved_country = road_types.get("paved_country").unwrap();
+        assert!((paved_country.width - 7.35).abs() < 1e-5);
+        assert_eq!(paved_country.region_chunks, country.region_chunks);
+        assert_eq!(paved_country.path_spacing, country.path_spacing);
     }
 
     #[test]
@@ -904,8 +1118,27 @@ mod tests {
         </road_types>"#;
         let (profiles, warnings) = RoadTypes::parse(xml);
         assert!(profiles.get("country").is_some());
+        assert!(profiles.get("paved_country").is_some());
         assert!(profiles.get("bad").is_none());
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn connected_regions_choose_a_stable_weighted_road_type() {
+        let road_types = RoadTypes::fallback();
+        let mut selected = 0;
+        for z in 0..256 {
+            for x in 0..256 {
+                if road_types.for_region(1337, x, z).id == "paved_country" {
+                    selected += 1;
+                }
+            }
+        }
+        assert!((15_000..=18_000).contains(&selected));
+        assert_eq!(
+            road_types.for_region(1337, -4, 7).id,
+            road_types.for_region(1337, -4, 7).id
+        );
     }
 
     #[test]
@@ -944,18 +1177,38 @@ mod tests {
     #[test]
     fn adjacent_road_regions_share_exact_boundary_anchor_points() {
         let world = test_world(1337);
-        let road_type = country_type();
-        let left = generate_region_splines(&world, RegionCoord { x: -1, z: 0 }, &road_type);
-        let right = generate_region_splines(&world, RegionCoord { x: 0, z: 0 }, &road_type);
-        let left_east = left
-            .iter()
-            .find(|spline| spline.points.first().is_some_and(|point| point.x == 0.0))
+        let road_types = RoadTypes::fallback();
+        let region_size = f64::from(country_type().region_chunks) * CHUNK_SIZE_METRES;
+        let (left_region, right_region) = (-20..20)
+            .find_map(|x| {
+                let left_region = RegionCoord { x, z: 3 };
+                let right_region = RegionCoord { x: x + 1, z: 3 };
+                (road_types
+                    .for_region(world.seed(), left_region.x, left_region.z)
+                    .id
+                    != road_types
+                        .for_region(world.seed(), right_region.x, right_region.z)
+                        .id)
+                    .then_some((left_region, right_region))
+            })
             .unwrap();
-        let right_west = right
+        let left_type = road_types.for_region(world.seed(), left_region.x, left_region.z);
+        let right_type = road_types.for_region(world.seed(), right_region.x, right_region.z);
+        let left = generate_region_splines(&world, left_region, left_type);
+        let right = generate_region_splines(&world, right_region, right_type);
+        let anchor = DVec2::new(
+            (left_region.x + 1) as f64 * region_size,
+            (left_region.z as f64 + 0.5) * region_size,
+        );
+        let left_edge = left
             .iter()
-            .find(|spline| spline.points.first().is_some_and(|point| point.x == 0.0))
+            .find(|spline| spline.points.first() == Some(&anchor))
             .unwrap();
-        assert_eq!(left_east.points.first(), right_west.points.first());
+        let right_edge = right
+            .iter()
+            .find(|spline| spline.points.first() == Some(&anchor))
+            .unwrap();
+        assert_eq!(left_edge.points.first(), right_edge.points.first());
     }
 
     #[test]
@@ -965,8 +1218,7 @@ mod tests {
         let mut site = None;
         for region_z in -4..=4 {
             for region_x in -4..=4 {
-                let candidates =
-                    roadside_depot_candidates(&world, &road_type, region_x, region_z);
+                let candidates = roadside_depot_candidates(&world, &road_type, region_x, region_z);
                 if !candidates.is_empty() {
                     site = Some((region_x, region_z, candidates));
                     break;
@@ -1009,6 +1261,40 @@ mod tests {
             assert!((-500.0..=500.0).contains(&position[0]));
             assert!((25.0..=25.0 + ROAD_SURFACE_OFFSET + 1e-5).contains(&position[1]));
             assert!((-500.0..=500.0).contains(&position[2]));
+        }
+    }
+
+    #[test]
+    fn road_mesh_triangles_match_the_rendered_terrain_surface() {
+        let road_type = country_type();
+        let spline = RoadSpline {
+            points: vec![DVec2::new(420.0, 420.0), DVec2::new(580.0, 580.0)],
+        };
+        let mut chunk = WorldChunk::blank(ChunkCoord::new(0, 0), 4).unwrap();
+        chunk.heights = vec![
+            0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        ];
+        let mesh = build_chunk_mesh(&chunk, &[spline], &road_type)
+            .unwrap()
+            .unwrap();
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        for triangle in positions.chunks_exact(3) {
+            let centroid_x = triangle.iter().map(|position| position[0]).sum::<f32>() / 3.0;
+            let centroid_z = triangle.iter().map(|position| position[2]).sum::<f32>() / 3.0;
+            let centroid_height = triangle.iter().map(|position| position[1]).sum::<f32>() / 3.0
+                - ROAD_SURFACE_OFFSET;
+            let terrain_height = chunk
+                .sample_render_surface(
+                    f64::from(centroid_x + CHUNK_SIZE_METRES as f32 * 0.5),
+                    f64::from(centroid_z + CHUNK_SIZE_METRES as f32 * 0.5),
+                )
+                .unwrap();
+            assert!((centroid_height - terrain_height).abs() < 1e-4);
         }
     }
 

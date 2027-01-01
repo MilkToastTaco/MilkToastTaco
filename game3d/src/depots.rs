@@ -240,6 +240,10 @@ fn update_procedural_depots(
                 if population.site_cache.contains_key(&key) {
                     continue;
                 }
+                if road_types.for_region(world.seed(), region_x, region_z).id != road_type.id {
+                    population.site_cache.insert(key, None);
+                    continue;
+                }
                 let candidates =
                     world_roads::roadside_depot_candidates(world, road_type, region_x, region_z);
                 let site = candidates.into_iter().find(|candidate| {

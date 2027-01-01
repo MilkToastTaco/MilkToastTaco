@@ -6,6 +6,16 @@
                path_spacing="100"
                maximum_grade="0.12"
                roughness_weight="8"
+               region_weight="3"
                texture_repeat="8"
                texture="3D/textures/Dirt/Dirt_05-512x512.png" />
+    <road_type id="paved_country"
+               width="5.775"
+               region_chunks="4"
+               path_spacing="100"
+               maximum_grade="0.12"
+               roughness_weight="8"
+               region_weight="1"
+               texture_repeat="8"
+               texture="3D/textures/Road/asphalt_generic_1.jpg" />
 </road_types>
