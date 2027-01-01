@@ -296,6 +296,7 @@ struct RegionCoord {
 
 #[derive(Clone, Debug)]
 struct RoadSpline {
+    side: usize,
     points: Vec<DVec2>,
 }
 
@@ -425,7 +426,8 @@ fn generate_region_splines(
     ];
     endpoints
         .into_iter()
-        .filter_map(|((edge_x, edge_z), (inside_x, inside_z))| {
+        .enumerate()
+        .filter_map(|(spoke_side, ((edge_x, edge_z), (inside_x, inside_z)))| {
             let mut path = find_route(
                 &heights,
                 side,
@@ -446,7 +448,10 @@ fn generate_region_splines(
                     DVec2::new(origin.x + x as f64 * spacing, origin.y + z as f64 * spacing)
                 })
                 .collect();
-            Some(RoadSpline { points })
+            Some(RoadSpline {
+                side: spoke_side,
+                points,
+            })
         })
         .collect()
 }
@@ -629,6 +634,54 @@ fn sample_spline(spline: &RoadSpline) -> Option<Vec<RoadSample>> {
         }
     }
     Some(samples)
+}
+
+/// A sampled regional road spoke for traffic routing. Points run from the
+/// region edge into its hub and use the same seed-derived spline as rendering.
+#[derive(Clone, Debug)]
+pub(crate) struct TrafficRoadSpoke {
+    pub(crate) region_x: i64,
+    pub(crate) region_z: i64,
+    pub(crate) side: usize,
+    pub(crate) width: f32,
+    pub(crate) points: Vec<DVec2>,
+}
+
+pub(crate) fn traffic_region_size(road_types: &RoadTypes) -> Option<f64> {
+    road_types
+        .get("country")
+        .map(|road_type| f64::from(road_type.region_chunks) * CHUNK_SIZE_METRES)
+}
+
+pub(crate) fn traffic_road_spokes(
+    world: &GeneratedWorld,
+    road_types: &RoadTypes,
+    region_x: i64,
+    region_z: i64,
+) -> Vec<TrafficRoadSpoke> {
+    let road_type = road_types.for_region(world.seed(), region_x, region_z);
+    generate_region_splines(
+        world,
+        RegionCoord {
+            x: region_x,
+            z: region_z,
+        },
+        road_type,
+    )
+    .into_iter()
+    .filter_map(|spline| {
+        Some(TrafficRoadSpoke {
+            region_x,
+            region_z,
+            side: spline.side,
+            width: road_type.width,
+            points: sample_spline(&spline)?
+                .into_iter()
+                .map(|sample| sample.position)
+                .collect(),
+        })
+    })
+    .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1212,6 +1265,27 @@ mod tests {
     }
 
     #[test]
+    fn traffic_spokes_reuse_stable_seeded_road_splines() {
+        let world = test_world(1337);
+        let road_types = RoadTypes::fallback();
+        let first = traffic_road_spokes(&world, &road_types, 0, 0);
+        let second = traffic_road_spokes(&world, &road_types, 0, 0);
+
+        assert_eq!(first.len(), 4);
+        assert_eq!(
+            first
+                .iter()
+                .map(|spoke| (spoke.side, spoke.points.clone()))
+                .collect::<Vec<_>>(),
+            second
+                .iter()
+                .map(|spoke| (spoke.side, spoke.points.clone()))
+                .collect::<Vec<_>>()
+        );
+        assert!(first.iter().all(|spoke| spoke.points.len() > 2));
+    }
+
+    #[test]
     fn roadside_depot_candidates_are_seeded_and_stay_near_road_edges() {
         let world = test_world(1337);
         let road_type = country_type();
@@ -1268,6 +1342,7 @@ mod tests {
     fn road_mesh_triangles_match_the_rendered_terrain_surface() {
         let road_type = country_type();
         let spline = RoadSpline {
+            side: 0,
             points: vec![DVec2::new(420.0, 420.0), DVec2::new(580.0, 580.0)],
         };
         let mut chunk = WorldChunk::blank(ChunkCoord::new(0, 0), 4).unwrap();
@@ -1302,6 +1377,7 @@ mod tests {
     fn road_ribbon_vertices_match_on_adjacent_chunk_edges() {
         let road_type = country_type();
         let spline = RoadSpline {
+            side: 0,
             points: vec![DVec2::new(-10.0, 500.0), DVec2::new(10.0, 500.0)],
         };
         let west = WorldChunk::blank(ChunkCoord::new(-1, 0), 4).unwrap();

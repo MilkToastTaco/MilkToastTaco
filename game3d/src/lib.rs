@@ -56,6 +56,7 @@ use surveying::{SurveyingController, SurveyingPlugin};
 use temperature::TemperaturePlugin;
 use terrain::TerrainPlugin;
 use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementState};
+use traffic::TrafficPlugin;
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
@@ -113,6 +114,7 @@ mod theme;
 pub mod time_of_day;
 mod tire_tracks;
 mod tool_placement;
+mod traffic;
 mod trees;
 pub mod vehicle;
 pub mod vehicle_definitions;
@@ -499,6 +501,7 @@ pub fn run() {
         .add_plugins((
             VehiclePlugin,
             MultiplayerPlugin,
+            TrafficPlugin,
             world_interaction::WorldInteractionPlugin,
             SaveSystemPlugin,
             GameTimePlugin,

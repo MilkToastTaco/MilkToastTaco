@@ -58,6 +58,14 @@ Each new world receives its own `roads.xml` profile catalog, copied from
 `data/roads3d.xml`; see [Game3D persistent-world roads](game3d_roads.md) for
 the profile fields and current limitations.
 
+AI traffic follows these same generated roads and uses left-hand lanes for
+two-way traffic. In **F3 > Traffic**, enable or disable it and select a target
+population of 1–15 vehicles. **F3 > Performance > AI Vehicle Render Distance**
+sets how far traffic is kept visible (100–2,000 m). In LAN sessions the host
+controls traffic and synchronizes its physics-driven vehicles; each client
+applies its own render distance. See
+[Game3D expandable-world traffic](game3d_traffic.md) for details.
+
 `F3 > Performance > Chunk view distance` chooses a radius of 1–15 chunks in
 each horizontal direction. Each chunk is 1 km wide, so the maximum setting
 loads up to a 31 × 31 chunk area. Larger distances use substantially more

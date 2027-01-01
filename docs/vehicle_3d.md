@@ -42,6 +42,13 @@ Vehicles menu; joined players can enter an unoccupied car with **E** or the
 gamepad **West** button. The host simulates driving and vehicle-to-vehicle
 collisions, so players see the same parked cars, movement and impacts.
 
+Expandable worlds can also have AI traffic on generated roads. The Ford F-150,
+1995 Chevrolet pickup, and Ford F-150 police variant use dynamic vehicle
+physics and can be pushed by collisions; the host synchronizes their movement
+and removal in LAN sessions. Traffic population and local render distance are
+configured in **F3 > Traffic** and **F3 > Performance**. See
+[Game3D expandable-world traffic](game3d_traffic.md).
+
 **F2** is the only World Editor shortcut. Exit the car before opening it;
 **E** is reserved for entering and exiting vehicles.
 

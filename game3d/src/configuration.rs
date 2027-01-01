@@ -17,6 +17,10 @@ pub(crate) const AUTO_SAVE_INTERVAL_MAX_SECONDS: u32 = 600;
 pub(crate) const TREE_VIEW_DISTANCE_MIN_M: u32 = 50;
 pub(crate) const TREE_VIEW_DISTANCE_MAX_M: u32 = 2_000;
 pub(crate) const TREE_MODEL_DISTANCE_MIN_M: u32 = 50;
+pub(crate) const AI_TRAFFIC_COUNT_MIN: u32 = 1;
+pub(crate) const AI_TRAFFIC_COUNT_MAX: u32 = 15;
+pub(crate) const AI_VEHICLE_RENDER_DISTANCE_MIN_M: u32 = 100;
+pub(crate) const AI_VEHICLE_RENDER_DISTANCE_MAX_M: u32 = 2_000;
 pub(crate) const AMBIENT_OCCLUSION_THICKNESS_MIN: f32 = 0.0625;
 pub(crate) const AMBIENT_OCCLUSION_THICKNESS_MAX: f32 = 4.0;
 pub(crate) const FOG_STRENGTH_MAX_PERCENT: u32 = 100;
@@ -53,6 +57,9 @@ pub(crate) struct GameConfiguration {
     pub(crate) radio_message_duration_seconds: u32,
     pub(crate) wanted_level: u32,
     pub(crate) render_distance: u32,
+    pub(crate) ai_traffic_enabled: bool,
+    pub(crate) ai_traffic_count: u32,
+    pub(crate) ai_vehicle_render_distance_m: u32,
     pub(crate) tree_view_distance_m: u32,
     pub(crate) tree_billboards_enabled: bool,
     pub(crate) tree_model_distance_m: u32,
@@ -175,6 +182,9 @@ impl Default for GameConfiguration {
             radio_message_duration_seconds: 3,
             wanted_level: 0,
             render_distance: 1,
+            ai_traffic_enabled: true,
+            ai_traffic_count: 5,
+            ai_vehicle_render_distance_m: 600,
             tree_view_distance_m: 300,
             tree_billboards_enabled: false,
             tree_model_distance_m: 150,
@@ -229,6 +239,7 @@ enum ConfigurationCategory {
     #[default]
     Terrain,
     Performance,
+    Traffic,
     World,
     Multiplayer,
     Hud,
@@ -393,6 +404,12 @@ fn configuration_menu(
                         category = ConfigurationCategory::Performance;
                     }
                     if ui
+                        .selectable_label(category == ConfigurationCategory::Traffic, "Traffic")
+                        .clicked()
+                    {
+                        category = ConfigurationCategory::Traffic;
+                    }
+                    if ui
                         .selectable_label(category == ConfigurationCategory::Terrain, "Terrain")
                         .clicked()
                     {
@@ -552,6 +569,19 @@ fn configuration_menu(
                                 ui.weak(
                                     "Trees and bushes disappear beyond this distance. Higher distances keep more vegetation models loaded and may affect performance.",
                                 );
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut config.ai_vehicle_render_distance_m,
+                                        AI_VEHICLE_RENDER_DISTANCE_MIN_M
+                                            ..=AI_VEHICLE_RENDER_DISTANCE_MAX_M,
+                                    )
+                                    .text("AI Vehicle render distance (m)")
+                                    .integer()
+                                    .step_by(50.0),
+                                );
+                                ui.weak(
+                                    "AI traffic is removed when it is farther from every player than this distance.",
+                                );
                                 ui.checkbox(
                                     &mut config.tree_billboards_enabled,
                                     "Enable Tree Billboards",
@@ -592,6 +622,27 @@ fn configuration_menu(
                                     );
                                 }
                             });
+                    }
+                    ConfigurationCategory::Traffic => {
+                        ui.heading("Traffic");
+                        if multiplayer.is_client() {
+                            ui.weak("Traffic population is controlled by the host.");
+                        } else {
+                            ui.checkbox(&mut config.ai_traffic_enabled, "Enable AI Traffic");
+                            ui.add_enabled_ui(config.ai_traffic_enabled, |ui| {
+                                ui.add(
+                                    egui::Slider::new(
+                                        &mut config.ai_traffic_count,
+                                        AI_TRAFFIC_COUNT_MIN..=AI_TRAFFIC_COUNT_MAX,
+                                    )
+                                    .text("AI traffic vehicles")
+                                    .integer(),
+                                );
+                            });
+                            ui.weak(
+                                "Vehicles use the generated roads and keep to the left-hand side of the road.",
+                            );
+                        }
                     }
                     ConfigurationCategory::World => {
                         ui.heading("Automatic saves");
@@ -1073,6 +1124,38 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
             }
         },
     };
+    let ai_traffic_count = match root.attribute("ai_traffic_count") {
+        None => defaults.ai_traffic_count,
+        Some(raw) => match raw
+            .parse::<u32>()
+            .ok()
+            .filter(|value| (AI_TRAFFIC_COUNT_MIN..=AI_TRAFFIC_COUNT_MAX).contains(value))
+        {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid ai_traffic_count={raw:?}; using the default."),
+                );
+                defaults.ai_traffic_count
+            }
+        },
+    };
+    let ai_vehicle_render_distance_m = match root.attribute("ai_vehicle_render_distance_m") {
+        None => defaults.ai_vehicle_render_distance_m,
+        Some(raw) => match raw.parse::<u32>().ok().filter(|value| {
+            (AI_VEHICLE_RENDER_DISTANCE_MIN_M..=AI_VEHICLE_RENDER_DISTANCE_MAX_M).contains(value)
+        }) {
+            Some(value) => value,
+            None => {
+                crate::logging::warning(
+                    "configuration",
+                    &format!("Invalid ai_vehicle_render_distance_m={raw:?}; using the default."),
+                );
+                defaults.ai_vehicle_render_distance_m
+            }
+        },
+    };
     let tree_view_distance_m =
         match root.attribute("tree_view_distance_m") {
             None => defaults.tree_view_distance_m,
@@ -1255,6 +1338,13 @@ fn configuration_from_xml(xml: &str) -> Result<GameConfiguration, String> {
         radio_message_duration_seconds,
         wanted_level,
         render_distance,
+        ai_traffic_enabled: bool_attribute(
+            root.attribute("ai_traffic_enabled"),
+            "ai_traffic_enabled",
+            defaults.ai_traffic_enabled,
+        ),
+        ai_traffic_count,
+        ai_vehicle_render_distance_m,
         tree_view_distance_m,
         tree_billboards_enabled: bool_attribute(
             root.attribute("tree_billboards_enabled"),
@@ -1333,7 +1423,9 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
          multiplayer_show_name_tags=\"{}\" \
          map_device_show_other_players=\"{}\" \
          notification_duration_seconds=\"{}\" radio_message_duration_seconds=\"{}\" \
-         wanted_level=\"{}\" render_distance=\"{}\" tree_view_distance_m=\"{}\" \
+         wanted_level=\"{}\" render_distance=\"{}\" ai_traffic_enabled=\"{}\" \
+         ai_traffic_count=\"{}\" ai_vehicle_render_distance_m=\"{}\" \
+         tree_view_distance_m=\"{}\" \
          tree_billboards_enabled=\"{}\" tree_model_distance_m=\"{}\" \
          bushes_enabled=\"{}\" fog_enabled=\"{}\" fog_strength_percent=\"{}\" \
          kangaroos_enabled=\"{}\" max_wildlife_count=\"{}\" \
@@ -1366,6 +1458,9 @@ fn configuration_to_xml(configuration: &GameConfiguration) -> String {
         configuration.radio_message_duration_seconds,
         configuration.wanted_level,
         configuration.render_distance,
+        configuration.ai_traffic_enabled,
+        configuration.ai_traffic_count,
+        configuration.ai_vehicle_render_distance_m,
         configuration.tree_view_distance_m,
         configuration.tree_billboards_enabled,
         configuration.tree_model_distance_m,
@@ -1467,6 +1562,9 @@ mod tests {
             radio_message_duration_seconds: 7,
             wanted_level: 6,
             render_distance: 15,
+            ai_traffic_enabled: false,
+            ai_traffic_count: 12,
+            ai_vehicle_render_distance_m: 1_250,
             tree_view_distance_m: 640,
             tree_billboards_enabled: true,
             tree_model_distance_m: 420,
@@ -1483,7 +1581,7 @@ mod tests {
         assert_eq!(configuration_from_xml(&xml).unwrap(), configuration);
 
         let parsed = configuration_from_xml(
-            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" camera_change_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" map_device_show_other_players="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" collision_debug_rendering_enabled="unknown" collision_debug_rendering_vehicles_enabled="unknown" tree_culling_enabled="unknown" />"#,
+            r#"<game3d_settings terrain_deformation_enabled="unknown" ambient_occlusion_enabled="unknown" ambient_occlusion_quality="cinematic" ambient_occlusion_thickness="NaN" fps_limit="120" show_time="unknown" show_date="false" show_fps="false" auto_save_enabled="unknown" auto_save_interval_seconds="0" auto_save_notifications_enabled="unknown" camera_change_notifications_enabled="unknown" multiplayer_host_notifications_enabled="unknown" multiplayer_name_tags_enabled="unknown" multiplayer_name_tags_distance_enabled="unknown" multiplayer_name_tags_distance_m="1" multiplayer_show_name_tags="unknown" map_device_show_other_players="unknown" notification_duration_seconds="0" radio_message_duration_seconds="0" wanted_level="11" render_distance="99" ai_traffic_enabled="unknown" ai_traffic_count="16" ai_vehicle_render_distance_m="99" tree_view_distance_m="2100" tree_billboards_enabled="unknown" tree_model_distance_m="2100" fog_enabled="unknown" fog_strength_percent="101" kangaroos_enabled="unknown" max_wildlife_count="51" tree_scale_variation="unknown" tree_collisions_enabled="unknown" collision_debug_rendering_enabled="unknown" collision_debug_rendering_vehicles_enabled="unknown" tree_culling_enabled="unknown" />"#,
         )
         .unwrap();
         assert!(parsed.terrain_deformation_enabled);
@@ -1516,6 +1614,9 @@ mod tests {
         assert_eq!(parsed.radio_message_duration_seconds, 3);
         assert_eq!(parsed.wanted_level, 0);
         assert_eq!(parsed.render_distance, 1);
+        assert!(parsed.ai_traffic_enabled);
+        assert_eq!(parsed.ai_traffic_count, 5);
+        assert_eq!(parsed.ai_vehicle_render_distance_m, 600);
         assert_eq!(parsed.tree_view_distance_m, 300);
         assert!(!parsed.tree_billboards_enabled);
         assert_eq!(parsed.tree_model_distance_m, 150);
@@ -1554,6 +1655,9 @@ mod tests {
         assert!(!legacy.collision_debug_rendering_vehicles_enabled);
         assert_eq!(legacy.wanted_level, 0);
         assert_eq!(legacy.render_distance, 1);
+        assert!(legacy.ai_traffic_enabled);
+        assert_eq!(legacy.ai_traffic_count, 5);
+        assert_eq!(legacy.ai_vehicle_render_distance_m, 600);
         assert_eq!(legacy.tree_view_distance_m, 300);
         assert!(!legacy.tree_billboards_enabled);
         assert_eq!(legacy.tree_model_distance_m, 150);

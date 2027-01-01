@@ -43,6 +43,12 @@ The catalog version also identifies the route-generation rules; changing
 those rules needs explicit version handling so existing worlds do not silently
 switch to a different road network.
 
+Expandable-world AI traffic follows the same sampled splines, so lane routes
+share the rendered roads' stable regional hubs and edge connections. Traffic
+uses two-way left-hand lanes and is available only on generated country roads;
+see [Game3D expandable-world traffic](game3d_traffic.md) for its controls and
+multiplayer behavior.
+
 Roads are visual surfaces only for now: they do not change tire grip, flatten
 terrain, or add separate vehicle collision. The existing authored-map road
 editor remains a separate system and is unchanged.

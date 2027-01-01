@@ -65,6 +65,10 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
   shared with clients. Joined players can request to enter and exit cars with
   **E** or the gamepad **West** button. The host approves those requests, while
   the driver simulates the car locally and the host relays its accepted state.
+- In expandable worlds, the host controls AI traffic and simulates its vehicle
+  physics. Joined players receive traffic movement and removal updates, and
+  hide distant traffic using their own **F3 > Performance > AI Vehicle Render
+  Distance** setting. Traffic population and enablement are host-controlled.
 - Each player simulates collisions in their own copy of the world. Because
   players and vehicles are simulated independently, collisions and close
   interactions can differ slightly between screens.
@@ -91,6 +95,9 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
 LAN discovery uses a local-network broadcast and gameplay uses a direct
 connection to the host. This feature does not provide Internet matchmaking or
 a relay service.
+
+See [Game3D expandable-world traffic](game3d_traffic.md) for traffic routes,
+vehicle choices, and settings.
 
 For the Game3D system-facing multiplayer API and synchronization guidance, see
 [Game3D Multiplayer API](game3d_multiplayer_api.md).

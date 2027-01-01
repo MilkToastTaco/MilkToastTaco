@@ -1487,8 +1487,17 @@ mod tests {
             .iter()
             .find(|vehicle| vehicle.id == "utility_pickup")
             .expect("shipped utility pickup");
+        let police_vehicle = catalog
+            .vehicles
+            .iter()
+            .find(|vehicle| vehicle.id == "ford_f150_police")
+            .expect("shipped police F-150");
 
         assert!(catalog.warnings.is_empty(), "{:?}", catalog.warnings);
+        assert_eq!(
+            police_vehicle.runtime.as_ref().unwrap().model.asset,
+            "3D/vehicles/mtt_thunclejr_ford_f150_police_variant.glb"
+        );
         assert_eq!(
             vehicle.economy.as_ref().unwrap().price_credits,
             Some(32000.0)

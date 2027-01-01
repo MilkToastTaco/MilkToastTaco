@@ -115,7 +115,7 @@ struct PendingVehicleRestore {
 }
 
 #[derive(Resource, Default)]
-struct NextVehicleInstanceId(u64);
+pub(crate) struct NextVehicleInstanceId(pub(crate) u64);
 
 #[derive(Resource, Clone)]
 pub(crate) struct VehicleConfig {
@@ -182,7 +182,7 @@ impl Default for VehicleConfig {
 }
 
 impl VehicleConfig {
-    fn from_definition(definition: &VehicleDefinition) -> Result<Self, String> {
+    pub(crate) fn from_definition(definition: &VehicleDefinition) -> Result<Self, String> {
         let runtime = definition
             .runtime
             .as_ref()
@@ -254,6 +254,10 @@ impl VehicleConfig {
         config.linear_damping = runtime.chassis.linear_damping;
         config.model = Some(runtime.model.clone());
         Ok(config)
+    }
+
+    pub(crate) fn steering_limit_radians(&self) -> f32 {
+        self.steering_degrees.to_radians()
     }
 
     fn load() -> Self {
@@ -366,6 +370,8 @@ struct VehicleNetworkState {
     definition_id: String,
     owner_player_id: u64,
     driver_player_id: Option<u64>,
+    #[serde(default)]
+    traffic: bool,
     position: [f32; 3],
     rotation: [f32; 4],
     linear_velocity: [f32; 3],
@@ -379,6 +385,11 @@ struct VehicleNetworkState {
 struct VehicleInteractionRequest {
     instance_id: u64,
     enter: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct VehicleDespawn {
+    instance_id: u64,
 }
 
 #[derive(Resource, Default)]
@@ -482,6 +493,9 @@ pub(crate) fn save_state(world: &World) -> Result<Value, String> {
         let Some(instance) = entity.get::<VehicleInstance>() else {
             continue;
         };
+        if entity.get::<crate::traffic::TrafficVehicle>().is_some() {
+            continue;
+        }
         let transform = entity
             .get::<Transform>()
             .ok_or_else(|| format!("vehicle instance {} has no transform", instance.instance_id))?;
@@ -862,6 +876,7 @@ fn send_client_vehicle_state(
         definition_id: instance.definition_id.clone(),
         owner_player_id: instance.owner_player_id,
         driver_player_id: Some(session.local_player_id()),
+        traffic: false,
         position: transform.translation.to_array(),
         rotation: transform.rotation.to_array(),
         linear_velocity: velocity.0.to_array(),
@@ -1001,8 +1016,32 @@ pub(crate) fn handle_vehicle_network_messages(
     chunks: Option<Res<WorldChunkNeighborhood>>,
     spatial: SpatialQuery,
     terrain_colliders: Query<Entity, Or<(With<TerrainChunk>, With<WorldTerrainChunk>)>>,
+    traffic_replicas: Query<(Entity, &VehicleInstance), With<crate::traffic::TrafficVehicle>>,
+    traffic_vehicles: Query<(), With<crate::traffic::TrafficVehicle>>,
 ) {
     for message in incoming.read() {
+        if session.is_client() && message.topic == "vehicle.despawn" && message.is_from_host() {
+            match message.decode::<VehicleDespawn>() {
+                Ok(despawn) if despawn.instance_id > 0 => {
+                    pending.states.remove(&despawn.instance_id);
+                    if let Some((entity, _)) = traffic_replicas
+                        .iter()
+                        .find(|(_, instance)| instance.instance_id == despawn.instance_id)
+                    {
+                        commands.entity(entity).despawn();
+                    }
+                }
+                Ok(_) => crate::logging::warning(
+                    "multiplayer",
+                    "Ignoring an invalid traffic vehicle removal.",
+                ),
+                Err(error) => crate::logging::warning(
+                    "multiplayer",
+                    &format!("Ignoring invalid traffic vehicle removal: {error}"),
+                ),
+            }
+            continue;
+        }
         if session.is_client() && message.topic == "vehicle.state" && message.is_from_host() {
             match message.decode::<VehicleNetworkState>() {
                 Ok(state) if valid_vehicle_network_state(&state) => {
@@ -1118,6 +1157,7 @@ pub(crate) fn handle_vehicle_network_messages(
                         continue;
                     };
                     if network_driver.is_some()
+                        || traffic_vehicles.get(vehicle_entity).is_ok()
                         || driving.vehicle == Some(vehicle_entity)
                         || vehicle_transform
                             .translation
@@ -1210,6 +1250,7 @@ type NetworkStateVehicleQueryData<'w> = (
     &'w VehicleInstance,
     &'w VehicleState,
     Option<&'w NetworkVehicleDriver>,
+    Option<&'w crate::traffic::TrafficVehicle>,
 );
 
 pub(crate) fn publish_vehicle_network_states(
@@ -1230,7 +1271,7 @@ pub(crate) fn publish_vehicle_network_states(
     }
     broadcast.elapsed_seconds = 0.0;
 
-    for (entity, transform, velocity, angular_velocity, instance, state, network_driver) in
+    for (entity, transform, velocity, angular_velocity, instance, state, network_driver, traffic) in
         &vehicles
     {
         let state = VehicleNetworkState {
@@ -1240,6 +1281,7 @@ pub(crate) fn publish_vehicle_network_states(
             driver_player_id: network_driver
                 .map(|driver| driver.player_id)
                 .or_else(|| (driving.vehicle == Some(entity)).then_some(1)),
+            traffic: traffic.is_some(),
             position: transform.translation.to_array(),
             rotation: transform.rotation.to_array(),
             linear_velocity: velocity.0.to_array(),
@@ -1406,6 +1448,11 @@ pub(crate) fn apply_remote_vehicle_states(
                     ))
                     .observe(bind_vehicle_wheels);
             });
+            if state.traffic {
+                commands
+                    .entity(entity)
+                    .insert(crate::traffic::TrafficVehicle);
+            }
         }
     }
 
@@ -1703,6 +1750,66 @@ pub(crate) fn vehicle_spawn_height(
         }
     }
     Some(highest + config.rest_height)
+}
+
+/// Spawn a physics-enabled vehicle reserved for the generated-world traffic AI.
+pub(crate) fn spawn_traffic_vehicle(
+    commands: &mut Commands,
+    asset_server: &AssetServer,
+    definition: &VehicleDefinition,
+    instance_id: u64,
+    ground_position: Vec3,
+    yaw: f32,
+) -> Result<Entity, String> {
+    let config = VehicleConfig::from_definition(definition)?;
+    let model = config
+        .model
+        .as_ref()
+        .ok_or_else(|| format!("vehicle '{}' has no model configuration", definition.id))?;
+    let position = ground_position + Vec3::Y * config.rest_height;
+    let rotation = Quat::from_rotation_y(yaw);
+    let mut state = VehicleState::new(&config);
+    state.yaw = yaw;
+    let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.asset.clone()));
+    let entity = commands
+        .spawn((
+            VehicleInstance {
+                instance_id,
+                definition_id: definition.id.clone(),
+                owner_player_id: 1,
+            },
+            crate::traffic::TrafficVehicle,
+            TrafficDriveInput::default(),
+            Vehicle,
+            VehicleConfigComponent(config.clone()),
+            state,
+            RigidBody::Dynamic,
+            Collider::cuboid(
+                config.collider_width,
+                config.collider_height,
+                config.collider_length,
+            ),
+            ColliderDensity(
+                config.mass
+                    / (config.collider_width * config.collider_height * config.collider_length),
+            ),
+            AngularDamping(config.angular_damping),
+            LinearDamping(config.linear_damping),
+            LinearVelocity::default(),
+            AngularVelocity::default(),
+            Transform::from_translation(position).with_rotation(rotation),
+            Visibility::default(),
+        ))
+        .id();
+    commands.entity(entity).with_children(|parent| {
+        parent
+            .spawn((
+                WorldAssetRoot(scene),
+                defined_vehicle_model_transform(&config),
+            ))
+            .observe(bind_vehicle_wheels);
+    });
+    Ok(entity)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2285,7 +2392,15 @@ type VehicleDrivingQueryData<'w> = (
     &'w VehicleConfigComponent,
     &'w mut VehicleState,
     Forces,
+    Option<&'w TrafficDriveInput>,
 );
+
+/// Controller input supplied by the traffic route follower.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct TrafficDriveInput {
+    pub(crate) throttle: f32,
+    pub(crate) steering: f32,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_vehicles(
@@ -2298,26 +2413,31 @@ pub(crate) fn drive_vehicles(
     spatial: SpatialQuery,
     mut vehicles: Query<VehicleDrivingQueryData<'_>, With<Vehicle>>,
 ) {
-    if editor.open {
-        return;
-    }
     let dt = time.delta_secs().max(0.001);
-    for (entity, vehicle_config, mut state, mut forces) in &mut vehicles {
+    for (entity, vehicle_config, mut state, mut forces, traffic_input) in &mut vehicles {
         let config = &vehicle_config.0;
         let locally_driven = driving.vehicle == Some(entity);
-        if !locally_driven {
+        if editor.open && traffic_input.is_none() {
+            continue;
+        }
+        if !locally_driven && traffic_input.is_none() {
             state.contacts = [None; 4];
             continue;
         }
-        let active = !vehicle_menu.open;
-        let throttle = if active {
+        let active = traffic_input.is_some() || !vehicle_menu.open;
+        let throttle = if let Some(input) = traffic_input {
+            input.throttle.clamp(-1.0, 1.0)
+        } else if active {
             throttle_input(&keys, trigger_axis(&gamepads))
         } else {
             0.0
         };
-        let handbrake =
-            active && handbrake_input(&keys, button_pressed(&gamepads, GamepadButton::South));
-        let steer = if active {
+        let handbrake = traffic_input.is_none()
+            && active
+            && handbrake_input(&keys, button_pressed(&gamepads, GamepadButton::South));
+        let steer = if let Some(input) = traffic_input {
+            input.steering.clamp(-1.0, 1.0)
+        } else if active {
             let stick = left_stick(&gamepads);
             steering_input(&keys, stick.x)
         } else {
@@ -2499,6 +2619,7 @@ type VehiclePhysicsQueryData<'w> = (
     &'w mut AngularVelocity,
     &'w mut VehicleState,
     Option<&'w NetworkVehicleDriver>,
+    Option<&'w crate::traffic::TrafficVehicle>,
 );
 
 pub(crate) fn sync_vehicle_physics(
@@ -2507,14 +2628,13 @@ pub(crate) fn sync_vehicle_physics(
     session: Option<Res<crate::multiplayer::MultiplayerSession>>,
     mut vehicles: Query<VehiclePhysicsQueryData<'_>, With<Vehicle>>,
 ) {
-    for (entity, body, mut velocity, mut angular_velocity, mut state, network_driver) in
+    for (entity, body, mut velocity, mut angular_velocity, mut state, network_driver, traffic) in
         &mut vehicles
     {
-        let desired_body = if driving.vehicle == Some(entity) {
+        let is_client = session.as_ref().is_some_and(|session| session.is_client());
+        let desired_body = if driving.vehicle == Some(entity) || (traffic.is_some() && !is_client) {
             RigidBody::Dynamic
-        } else if session.as_ref().is_some_and(|session| session.is_client())
-            || network_driver.is_some()
-        {
+        } else if is_client || network_driver.is_some() {
             RigidBody::Kinematic
         } else {
             RigidBody::Static
@@ -2560,6 +2680,7 @@ pub(crate) fn interact_vehicle(
             &VehicleConfigComponent,
             Option<&NetworkVehicleDriver>,
             &VehicleInstance,
+            Option<&crate::traffic::TrafficVehicle>,
         ),
         (With<Vehicle>, Without<Player>),
     >,
@@ -2595,7 +2716,7 @@ pub(crate) fn interact_vehicle(
     };
     if let Some(entity) = driving.vehicle {
         driving.interaction_handled = true;
-        let Ok((_, vehicle, state, body_velocity, config, _, _)) = vehicles.get(entity) else {
+        let Ok((_, vehicle, state, body_velocity, config, _, _, _)) = vehicles.get(entity) else {
             driving.vehicle = None;
             return;
         };
@@ -2633,10 +2754,11 @@ pub(crate) fn interact_vehicle(
             driving.vehicle = None;
             crate::logging::note("vehicle", "Player exited vehicle");
         }
-    } else if let Some((entity, _, _, _, _, _, _)) = vehicles
+    } else if let Some((entity, _, _, _, _, _, _, _)) = vehicles
         .iter()
-        .filter(|(_, transform, _, _, _, network_driver, _)| {
+        .filter(|(_, transform, _, _, _, network_driver, _, traffic)| {
             network_driver.is_none()
+                && traffic.is_none()
                 && transform.translation.distance(player.translation) <= ENTRY_DISTANCE
         })
         .min_by(|a, b| {
@@ -2664,7 +2786,15 @@ pub(crate) fn vehicle_hint(
     driving: Res<Driving>,
     session: Option<Res<crate::multiplayer::MultiplayerSession>>,
     mut reset: ResMut<VehicleResetRequest>,
-    vehicles: Query<(Entity, &Transform, &LinearVelocity), With<Vehicle>>,
+    vehicles: Query<
+        (
+            Entity,
+            &Transform,
+            &LinearVelocity,
+            Option<&crate::traffic::TrafficVehicle>,
+        ),
+        With<Vehicle>,
+    >,
     excavators: Query<(), With<crate::excavator::Excavator>>,
     players: Query<&Transform, (With<Player>, Without<Vehicle>)>,
 ) {
@@ -2676,10 +2806,10 @@ pub(crate) fn vehicle_hint(
         vehicles
             .get(entity)
             .ok()
-            .map(|(_, _, velocity)| vehicle_speed_kmh(velocity.0))
+            .map(|(_, _, velocity, _)| vehicle_speed_kmh(velocity.0))
     });
     let text = if let Some(entity) = driving.vehicle {
-        vehicles.get(entity).ok().map(|(_, _, velocity)| {
+        vehicles.get(entity).ok().map(|(_, _, velocity, _)| {
             if excavators.get(entity).is_ok() {
                 "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  Q/E: body  |  Num 8/2: boom  |  Num 6/4: stick  |  Num 9/7: bucket  |  F/X: exit"
             } else if joined && velocity.0.length() > 1.0 {
@@ -2696,8 +2826,9 @@ pub(crate) fn vehicle_hint(
         players.single().ok().and_then(|player| {
             vehicles
                 .iter()
-                .any(|(_, vehicle, _)| {
-                    vehicle.translation.distance(player.translation) <= ENTRY_DISTANCE
+                .any(|(_, vehicle, _, traffic)| {
+                    traffic.is_none()
+                        && vehicle.translation.distance(player.translation) <= ENTRY_DISTANCE
                 })
                 .then_some(
                     if joined
@@ -2857,6 +2988,7 @@ mod tests {
             definition_id: "ford_f150".to_string(),
             owner_player_id: 1,
             driver_player_id: None,
+            traffic: false,
             position: [1.0, 2.0, 3.0],
             rotation: Quat::IDENTITY.to_array(),
             linear_velocity: [0.0; 3],
@@ -2881,6 +3013,33 @@ mod tests {
     }
 
     #[test]
+    fn older_vehicle_network_snapshots_default_to_non_traffic() {
+        let mut state = serde_json::to_value(VehicleNetworkState {
+            instance_id: 1,
+            definition_id: "ford_f150".to_string(),
+            owner_player_id: 1,
+            driver_player_id: None,
+            traffic: false,
+            position: [1.0, 2.0, 3.0],
+            rotation: Quat::IDENTITY.to_array(),
+            linear_velocity: [0.0; 3],
+            angular_velocity: [0.0; 3],
+            steering: 0.0,
+            wheel_lengths: [0.5; 4],
+            wheel_spin: [0.0; 4],
+        })
+        .expect("vehicle state serializes");
+        state
+            .as_object_mut()
+            .expect("vehicle state is an object")
+            .remove("traffic");
+
+        let legacy: VehicleNetworkState =
+            serde_json::from_value(state).expect("legacy vehicle state remains compatible");
+        assert!(!legacy.traffic);
+    }
+
+    #[test]
     fn host_accepts_vehicle_state_only_from_its_current_driver() {
         let instance = VehicleInstance {
             instance_id: 7,
@@ -2892,6 +3051,7 @@ mod tests {
             definition_id: "ford_f150".to_string(),
             owner_player_id: 1,
             driver_player_id: Some(2),
+            traffic: false,
             position: [1.0, 2.0, 3.0],
             rotation: Quat::IDENTITY.to_array(),
             linear_velocity: [0.0; 3],
