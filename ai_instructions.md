@@ -12,6 +12,7 @@
 - Data should almost never be hard coded. Wherever possible, load from xml OR csv files from the `data/` directory.
 - After completion of work or a listed task on the to_do list, if your edits pass tests, commit them and write (or append to today's) player-facing patch note under `docs/patch_notes/` in `DD_MM_YYYY.md` format following `docs/patch_notes/patch_notes_instructions.md`. Never write technical dev details (no file paths, code names, test counts) — players read these in the Launcher. There are no release notes (MTT isn't released); never create anything under `docs/release_notes/`.
 - For major features, create new documentation for it under `docs/` (`.MD` files)
+- make sure when implementing any new gameplay systems or features, to add MULTIPLAYER SUPPORT, unless otherwise instructed. Any new features added to singleplayer should work in multiplayer.
 
 
 ## Design Considerations:
