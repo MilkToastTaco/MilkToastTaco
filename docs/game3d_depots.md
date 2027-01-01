@@ -13,6 +13,9 @@ between launches. Each depot uses the `mtt_pickup_depot1.glb` model. The
 `pickup_spawn_area` node is tagged for future delivery and cargo placement but
 does not spawn anything yet.
 
+Static collision is generated as a convex hull from the model's `foundation`
+mesh only. The terminal and sign meshes are excluded.
+
 On foot, aim at the small `depot_terminal` node from within reach and press
 **F** or controller **X**. The **Depot Terminal** menu displays the depot
 number and can be closed with **Escape**. The menu is a placeholder; accepting

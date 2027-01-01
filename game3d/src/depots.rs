@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use avian3d::prelude::{Collider, RigidBody};
+use avian3d::prelude::{ColliderConstructor, ColliderConstructorHierarchy, RigidBody};
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
@@ -328,11 +328,6 @@ fn update_procedural_depots(
                 ProceduralDepot { number },
                 Name::new(format!("Depot #{number}")),
                 RigidBody::Static,
-                Collider::compound(vec![(
-                    Vec3::Y * 2.0,
-                    Quat::IDENTITY,
-                    Collider::cuboid(7.5, 2.5, 8.0),
-                )]),
                 transform,
                 Visibility::Visible,
             ))
@@ -340,6 +335,7 @@ fn update_procedural_depots(
         commands.entity(entity).with_children(|parent| {
             parent.spawn((
                 WorldAssetRoot(assets.scene.clone()),
+                depot_collider_hierarchy(),
                 Transform::default(),
                 Visibility::Visible,
             ));
@@ -348,6 +344,11 @@ fn update_procedural_depots(
     }
     population.last_player_position = Some(player_position);
     population.last_loaded_chunks = loaded_chunks;
+}
+
+fn depot_collider_hierarchy() -> ColliderConstructorHierarchy {
+    ColliderConstructorHierarchy::new(None)
+        .with_constructor_for_name("foundation", ColliderConstructor::ConvexHullFromMesh)
 }
 
 /// Sample the full footprint, rejecting steep sites while allowing the
@@ -567,5 +568,20 @@ mod tests {
         assert!(gentle.is_some());
         let steep = depot_ground_profile(DVec2::ZERO, 0.0, |x, _| Some((x * 0.35) as f32));
         assert!(steep.is_none());
+    }
+
+    #[test]
+    fn depot_collider_uses_only_the_foundation_mesh_as_a_convex_hull() {
+        let hierarchy = depot_collider_hierarchy();
+        assert!(hierarchy.default_constructor.is_none());
+        assert_eq!(hierarchy.config.len(), 1);
+        assert!(matches!(
+            hierarchy
+                .config
+                .get("foundation")
+                .and_then(Option::as_ref)
+                .and_then(|config| config.constructor.as_ref()),
+            Some(ColliderConstructor::ConvexHullFromMesh)
+        ));
     }
 }
