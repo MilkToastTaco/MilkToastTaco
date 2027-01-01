@@ -29,6 +29,9 @@ const HOLD_DISTANCE_STEP_METERS: f32 = 0.25;
 const HOLD_COLLISION_CLEARANCE_METERS: f32 = 0.02;
 const MAX_HOLD_RECOVERY_METERS: f32 = 1.0;
 const HOLD_RECOVERY_ITERATIONS: usize = 8;
+const HOLD_FOLLOW_SPEED_METERS_PER_SECOND: f32 = 8.0;
+const HOLD_FOLLOW_RESPONSE_PER_SECOND: f32 = 12.0;
+const HOLD_FOLLOW_MAX_DELTA_SECONDS: f32 = 0.1;
 const DEFAULT_ANGULAR_DAMPING: f32 = 0.2;
 const HELD_ANGULAR_DAMPING: f32 = 2.5;
 const HELD_ROTATION_RADIANS_PER_PIXEL: f32 = 0.005;
@@ -791,7 +794,11 @@ fn update_world_interaction(
                 &spatial,
                 entity,
             );
-            transform.translation = target;
+            transform.translation = smooth_held_translation(
+                transform.translation,
+                target,
+                controller.time.delta_secs(),
+            );
             if let Some(mut force) = force {
                 force.0 = Vec3::ZERO;
             }
@@ -1051,6 +1058,23 @@ fn clamp_held_target(
     }
 
     current_position + *direction * safe_distance
+}
+
+/// Eases a held object toward its collision-safe target without frame-rate jumps.
+fn smooth_held_translation(current: Vec3, target: Vec3, delta_secs: f32) -> Vec3 {
+    let offset = target - current;
+    let distance = offset.length();
+    if !distance.is_finite() || !delta_secs.is_finite() || delta_secs <= 0.0 {
+        return current;
+    }
+    if distance <= 0.001 {
+        return target;
+    }
+
+    let delta_secs = delta_secs.min(HOLD_FOLLOW_MAX_DELTA_SECONDS);
+    let eased_step = distance * (1.0 - (-HOLD_FOLLOW_RESPONSE_PER_SECOND * delta_secs).exp());
+    let max_step = HOLD_FOLLOW_SPEED_METERS_PER_SECOND * delta_secs;
+    current + offset * (eased_step.min(max_step) / distance)
 }
 
 fn rotate_held_object(transform: &mut Transform, camera: &Transform, mouse_delta: Vec2) {
@@ -1765,6 +1789,40 @@ mod tests {
         assert!(
             (1.0..1.25).contains(&target.x),
             "held target did not stop at the blocker: {target:?}"
+        );
+    }
+
+    #[test]
+    fn held_object_eases_back_toward_aim_when_its_path_clears() {
+        let frame_delta = 1.0 / 60.0;
+        let held_position = Vec3::ZERO;
+        let target = Vec3::new(3.0, 0.0, 0.0);
+        let first_step = smooth_held_translation(held_position, target, frame_delta);
+
+        assert!(first_step.x > held_position.x);
+        assert!(
+            first_step.distance(held_position)
+                <= HOLD_FOLLOW_SPEED_METERS_PER_SECOND * frame_delta + f32::EPSILON
+        );
+        assert!(first_step.distance(target) > 2.0);
+
+        let near_target_position = target - Vec3::X * 0.1;
+        let near_target_step = smooth_held_translation(near_target_position, target, frame_delta);
+        assert!(
+            near_target_step.distance(near_target_position) < first_step.distance(held_position)
+        );
+
+        let mut position = held_position;
+        for _ in 0..120 {
+            position = smooth_held_translation(position, target, frame_delta);
+        }
+        assert!(position.distance(target) < 0.001);
+
+        let after_frame_hitch = smooth_held_translation(held_position, target, 5.0);
+        assert!(
+            after_frame_hitch.distance(held_position)
+                <= HOLD_FOLLOW_SPEED_METERS_PER_SECOND * HOLD_FOLLOW_MAX_DELTA_SECONDS
+                    + f32::EPSILON
         );
     }
 

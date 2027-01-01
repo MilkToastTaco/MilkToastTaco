@@ -16,8 +16,9 @@ model opt in by default. Other world entities can participate by adding
 - Scroll the mouse wheel to adjust its distance, from 0.5 m to 3 m.
 - Hold **Ctrl** and move the mouse to rotate the held object instead of looking
   around.
-- Held objects follow the aim using collision-swept movement, so they stop
-  before terrain and other solid objects.
+- Held objects ease toward the aim at a limited speed using collision-swept
+  movement, so they stop before terrain and other solid objects and move back
+  toward the aim smoothly when a blocked path clears.
 - Release **Right Mouse Button** to drop it. It falls and collides with the
   world, then returns to a static body after it settles.
 - A collision whose measured contact force exceeds the item's configured
@@ -109,9 +110,9 @@ object. Open angles persist with the placed object in world saves.
 
 Holdable objects start as static Avian rigid bodies, so resting props do not
 need dynamic simulation. Picking one up switches it to a kinematic body and
-collision-swept movement follows the aim point. Dropping switches it back to
-dynamic physics; it stays dynamic until contact and low motion persist long
-enough for the system to lock it again.
+collision-swept movement eases toward the aim point at a limited speed.
+Dropping switches it back to dynamic physics; it stays dynamic until contact
+and low motion persist long enough for the system to lock it again.
 
 World saves keep each placed object's transform. A save made while holding an
 object restores it as a static, unheld object at that position.
