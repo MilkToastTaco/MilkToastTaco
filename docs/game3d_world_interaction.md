@@ -49,6 +49,20 @@ Items can opt out with `<holdable>false</holdable>`; the Total Station, prism
 pole and surveyor pegs remain available through their existing placement and
 nearby tool menus rather than right-click holding.
 
+## Multiplayer
+
+In a LAN session, joined players receive the host's placed-object snapshot and
+subsequent host placements. Any player can pick up and rotate eligible objects
+or operate configured hinges using the controls above. Each client shows its
+own interaction immediately and sends the object pose to the host; the host
+arbitrates object ownership, checks interaction eligibility and reach, then
+relays accepted poses and hinge angles to everyone. This prevents two players
+from controlling the same object at once.
+
+Only physical holding, rotation, and configured hinge movement are shared by
+this system. Inventory changes, placing items, and other item-specific actions
+remain host-side or unsynchronized.
+
 ## Item authoring
 
 An item with a `<placement_model>` is holdable unless it explicitly opts out:

@@ -463,12 +463,6 @@ struct TerrainSampling<'w> {
     world_chunks: Option<Res<'w, WorldChunkNeighborhood>>,
 }
 
-#[derive(SystemParam)]
-struct AvatarAssets<'w> {
-    meshes: ResMut<'w, Assets<Mesh>>,
-    materials: ResMut<'w, Assets<StandardMaterial>>,
-}
-
 /// Installs the session, transport update systems, and gameplay-message channel.
 pub struct MultiplayerPlugin;
 
@@ -591,8 +585,8 @@ fn update_host(
         (With<crate::vehicle::Vehicle>, Without<NetworkAvatar>),
     >,
     driving: Res<crate::vehicle::Driving>,
+    asset_server: Res<AssetServer>,
     mut commands: Commands,
-    mut assets: AvatarAssets,
     terrain: TerrainSampling,
     mut messages: MessageWriter<MultiplayerMessage>,
 ) {
@@ -651,11 +645,10 @@ fn update_host(
                     .unwrap_or([0.0, STAND_OFFSET, 0.0]);
                 let entity = spawn_avatar(
                     &mut commands,
-                    &mut assets,
+                    &asset_server,
                     player_id,
                     &player_name,
                     Vec3::from_array(position),
-                    Color::srgb(0.9, 0.38, 0.24),
                 );
                 session.avatars.insert(player_id, entity);
                 session.players.insert(
@@ -880,7 +873,7 @@ fn notify_host_error(
 fn update_client(
     mut session: ResMut<MultiplayerSession>,
     mut commands: Commands,
-    mut assets: AvatarAssets,
+    asset_server: Res<AssetServer>,
     mut local_player: Query<&mut Transform, (With<Player>, Without<NetworkAvatar>)>,
     driving: Res<crate::vehicle::Driving>,
     mut avatars: Query<
@@ -1005,11 +998,10 @@ fn update_client(
         } else {
             let entity = spawn_avatar(
                 &mut commands,
-                &mut assets,
+                &asset_server,
                 player_id,
                 &player.name,
                 Vec3::from_array(player.position),
-                avatar_color(player_id),
             );
             session.avatars.insert(player_id, entity);
         }
@@ -1089,39 +1081,31 @@ fn blend_player_snapshots(
 
 fn spawn_avatar(
     commands: &mut Commands,
-    assets: &mut AvatarAssets,
+    asset_server: &AssetServer,
     player_id: u64,
     name: &str,
     position: Vec3,
-    color: Color,
 ) -> Entity {
+    let scene =
+        asset_server.load(GltfAssetLabel::Scene(0).from_asset(crate::player::PLAYER_MODEL_FILE));
     commands
         .spawn((
             NetworkAvatar {
                 player_id,
                 name: name.to_string(),
             },
-            Mesh3d(assets.meshes.add(Capsule3d::new(
-                crate::player::BODY_RADIUS,
-                crate::player::BODY_LENGTH,
-            ))),
-            MeshMaterial3d(assets.materials.add(StandardMaterial {
-                base_color: color,
-                ..default()
-            })),
+            crate::player::AnimatedCharacter,
+            crate::player::PlayerAnimationState::default(),
             Transform::from_translation(position),
             Visibility::Visible,
         ))
+        .with_children(|parent| {
+            parent.spawn((
+                WorldAssetRoot(scene),
+                Transform::from_xyz(0.0, -STAND_OFFSET, 0.0),
+            ));
+        })
         .id()
-}
-
-fn avatar_color(player_id: u64) -> Color {
-    match player_id % 4 {
-        0 => Color::srgb(0.95, 0.55, 0.15),
-        1 => Color::srgb(0.2, 0.5, 1.0),
-        2 => Color::srgb(0.9, 0.38, 0.24),
-        _ => Color::srgb(0.35, 0.8, 0.48),
-    }
 }
 
 fn sampled_position(x: f32, z: f32, terrain: &TerrainSampling) -> Vec3 {

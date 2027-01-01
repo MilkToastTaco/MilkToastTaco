@@ -4,6 +4,7 @@ use bevy::gltf::GltfAssetLabel;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use uuid::Uuid;
 
 use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::{
@@ -18,6 +19,7 @@ use crate::storage::StorageContainerInventory;
 use crate::terrain::HeightSource;
 use crate::wires::WireNetwork;
 use crate::world_chunks::WorldChunkNeighborhood;
+use crate::world_interaction::NetworkObjectId;
 use crate::world_terrain::WorldTerrainSettings;
 
 const FALLBACK_PLACEMENT_DISTANCE: f32 = 3.5;
@@ -514,6 +516,7 @@ fn confirm_placement(
             rotation_degrees,
             head_angle_degrees: 0.0,
         },
+        NetworkObjectId(Uuid::new_v4()),
         NewlyPlacedToolProp,
     ));
     if let Some(capacity_ah) = catalog

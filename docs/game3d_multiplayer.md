@@ -5,8 +5,9 @@ host. Each player simulates their own movement, and the player driving a catalog
 vehicle simulates that vehicle locally. The host relays those states and owns
 the world save and durable shared-world decisions. It also approves vehicle
 entry and exit, and controls shared clock, fog, and server-wide name-tag rules.
-Multiplayer is still being built out, so most gameplay systems are not
-synchronized yet.
+On-foot players use the animated character model, and placed holdable objects
+and configured hinges are shared with every player. Multiplayer is still being
+built out, so most gameplay systems are not synchronized yet.
 
 ## Host a world
 
@@ -57,7 +58,9 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
 
 - Each player simulates their own walking, sprinting, and jumping immediately.
   Their position is sent through the host to other players, whose views smooth
-  the received snapshots; the host does not replay or correct movement.
+  the received snapshots. Other players' characters switch between idle and
+  walk animations based on that movement; the host does not replay or correct
+  movement.
 - Catalog wheeled vehicles, including the Ford F-150 and Chevrolet pickup, are
   shared with clients. Joined players can request to enter and exit cars with
   **E** or the gamepad **West** button. The host approves those requests, while
@@ -69,13 +72,16 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
   lighting and weather controls are read-only for joined players.
 - Floating player name tags follow the host's visibility and distance settings,
   while each client can hide tags locally.
+- The host sends placed world objects to joined players. Everyone can pick up
+  and rotate holdable objects or open configured hinges; the host arbitrates
+  who is interacting and relays object poses to the other players.
 - Other players appear as coloured, facing-direction arrows on the GPS Map
   Device when they are within its mapped area; each player can hide those arrows
   locally in the device settings.
-- The legacy Kei Truck and excavator, inventory, shops, jobs, tools, doors and
-  other placed objects, chat, and most gameplay actions are not synchronized
-  yet. Persistent shared interactions will be validated and committed by the
-  host as those systems are connected.
+- The legacy Kei Truck and excavator, inventory, shops, jobs, most tool actions,
+  chat, and most gameplay actions are not synchronized yet. The shared-object
+  support covers physical holding and configured hinges, not every action
+  involving those items.
 - Clients receive the host's generated-world definition, but do not download
   terrain-chunk edits or other modified world data. A client renders its own
   temporary terrain cache and removes that cache when it exits.

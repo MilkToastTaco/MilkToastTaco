@@ -63,6 +63,36 @@ relayed state and interpolate the vehicle. Vehicle entry and exit remain host
 validated; persistent interactions with other shared objects should use the
 host-commit request/result pattern below.
 
+## Animated players and placed-object interactions
+
+Remote player visuals use the same character scene as the local player. Their
+idle or walk animation is selected from the interpolated player transform, so
+the animation does not need a separate network payload.
+
+Placed objects receive stable UUIDs that are saved with their world data and
+used to identify the same object in each peer's ECS world. Joined clients ask
+the host for a chunked snapshot when they connect. The host also sends
+incremental updates when it places another object. Clients restore those
+objects through the regular placed-item loader so their catalog model and
+saved item data are preserved.
+
+The world-interaction system owns four gameplay topics:
+
+| Topic | Direction | Purpose |
+|---|---|---|
+| `world.interaction.objects.request` | Client → Host | Request the initial placed-object snapshot |
+| `world.interaction.objects` | Host → One client | Deliver snapshot chunks or a newly placed object |
+| `world.interaction.update` | Client → Host | Submit a local hold, release, pose, or hinge-angle update |
+| `world.interaction.state` | Host → All clients | Relay the accepted object pose, hinge angle, and interaction owner |
+
+Clients predict their own object movement locally, then send updates to the
+host. The host checks the sender, object identity, interaction eligibility,
+reach, pose, and hinge limits; it arbitrates one interaction owner per object
+and relays accepted state. The host applies its own interactions directly and
+broadcasts them through the same state topic. This synchronizes physical
+holding, rotation, and configured hinges; it does not synchronize inventory,
+placement controls, or unrelated item actions.
+
 ## Gameplay messages
 
 Gameplay messages have a namespaced topic and a payload that implements

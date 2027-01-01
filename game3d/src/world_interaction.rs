@@ -1,11 +1,16 @@
 //! Reusable physics-backed interaction for objects in the Game3D world.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use avian3d::prelude::*;
 use bevy::camera::primitives::Aabb;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::input::mouse::{MouseButton, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
 
 use crate::drone::DroneFlightState;
 use crate::editor::EditorState;
@@ -37,6 +42,70 @@ const HELD_ANGULAR_DAMPING: f32 = 2.5;
 const HELD_ROTATION_RADIANS_PER_PIXEL: f32 = 0.005;
 const SETTLE_SPEED_METERS_PER_SECOND: f32 = 0.12;
 const SETTLE_TIME_SECONDS: f32 = 0.5;
+const MULTIPLAYER_INTERACTION_SYNC_INTERVAL_SECONDS: f32 = 0.05;
+const WORLD_OBJECT_SNAPSHOT_CHUNK_BYTES: usize = 12 * 1024;
+const MAX_WORLD_OBJECT_SNAPSHOT_CHUNKS: u32 = 4096;
+const WORLD_OBJECTS_REQUEST_TOPIC: &str = "world.interaction.objects.request";
+const WORLD_OBJECTS_CHUNK_TOPIC: &str = "world.interaction.objects";
+const WORLD_INTERACTION_UPDATE_TOPIC: &str = "world.interaction.update";
+const WORLD_INTERACTION_STATE_TOPIC: &str = "world.interaction.state";
+
+/// Stable identity for a placed object across host and client ECS worlds.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct NetworkObjectId(pub(crate) Uuid);
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+struct NetworkInteractionOwner(u64);
+
+#[derive(Serialize, Deserialize)]
+struct WorldObjectsRequest;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct WorldObjectSnapshotChunk {
+    transfer_id: String,
+    chunk_index: u32,
+    chunk_count: u32,
+    full_snapshot: bool,
+    objects: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct InteractionUpdate {
+    object_id: String,
+    position: [f32; 3],
+    rotation: [f32; 4],
+    open_angle_degrees: Option<f32>,
+    interacting: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct ReplicatedInteractionState {
+    object_id: String,
+    position: [f32; 3],
+    rotation: [f32; 4],
+    open_angle_degrees: Option<f32>,
+    owner_player_id: Option<u64>,
+}
+
+#[derive(Default)]
+struct PendingObjectSnapshot {
+    transfer_id: Option<Uuid>,
+    chunk_count: u32,
+    chunks: BTreeMap<u32, Vec<Value>>,
+}
+
+#[derive(Resource, Default)]
+struct WorldInteractionNetworkState {
+    inbox: Vec<crate::multiplayer::MultiplayerMessage>,
+    pending_snapshot: PendingObjectSnapshot,
+    snapshot_loaded: bool,
+    snapshot_request_elapsed: f32,
+    snapshot_receive_elapsed: f32,
+    outgoing_elapsed: f32,
+    last_local_interaction: Option<(Entity, Uuid)>,
+    new_object_ids: BTreeSet<Uuid>,
+    last_error: Option<String>,
+}
 
 /// Marks an entity as a physics-backed object the player can pick up.
 ///
@@ -165,9 +234,11 @@ impl Plugin for WorldInteractionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HeldObject>()
             .init_resource::<OpenableInteractionState>()
+            .init_resource::<WorldInteractionNetworkState>()
             .add_systems(
                 Update,
                 (
+                    assign_network_object_ids,
                     register_placed_holdables,
                     crate::liquids::register_placed_liquid_containers,
                     register_placed_openables,
@@ -189,7 +260,926 @@ impl Plugin for WorldInteractionPlugin {
                     .in_set(WorldInteractionSet)
                     .after(prepare_openable_drag)
                     .after(crate::player::PlayerInputSet),
+            )
+            .add_systems(Update, queue_multiplayer_interaction_messages)
+            .add_systems(
+                Update,
+                process_multiplayer_interaction_messages
+                    .after(queue_multiplayer_interaction_messages),
+            )
+            .add_systems(
+                Update,
+                queue_new_network_objects.after(assign_network_object_ids),
+            )
+            .add_systems(
+                Update,
+                send_local_interaction_updates.after(WorldInteractionSet),
             );
+    }
+}
+
+fn assign_network_object_ids(
+    mut commands: Commands,
+    placed: Query<Entity, (With<PlacedToolProp>, Without<NetworkObjectId>)>,
+) {
+    for entity in &placed {
+        commands
+            .entity(entity)
+            .insert(NetworkObjectId(Uuid::new_v4()));
+    }
+}
+
+fn queue_multiplayer_interaction_messages(
+    mut incoming: bevy::ecs::message::MessageReader<crate::multiplayer::MultiplayerMessage>,
+    mut network: ResMut<WorldInteractionNetworkState>,
+) {
+    for message in incoming.read() {
+        if matches!(
+            message.topic.as_str(),
+            WORLD_OBJECTS_REQUEST_TOPIC
+                | WORLD_OBJECTS_CHUNK_TOPIC
+                | WORLD_INTERACTION_UPDATE_TOPIC
+                | WORLD_INTERACTION_STATE_TOPIC
+        ) {
+            network.inbox.push(message.clone());
+        }
+    }
+}
+
+fn queue_new_network_objects(
+    session: Option<Res<crate::multiplayer::MultiplayerSession>>,
+    added: Query<&NetworkObjectId, Added<NetworkObjectId>>,
+    mut network: ResMut<WorldInteractionNetworkState>,
+) {
+    if !session.as_deref().is_some_and(|session| session.is_host()) {
+        return;
+    }
+    network.new_object_ids.extend(added.iter().map(|id| id.0));
+}
+
+fn send_local_interaction_updates(
+    time: Res<Time>,
+    session: Option<Res<crate::multiplayer::MultiplayerSession>>,
+    mut held: ResMut<HeldObject>,
+    mut openable: ResMut<OpenableInteractionState>,
+    objects: Query<(
+        Entity,
+        &NetworkObjectId,
+        &Transform,
+        Option<&OpenableHinge>,
+        Option<&NetworkInteractionOwner>,
+    )>,
+    mut commands: Commands,
+    mut network: ResMut<WorldInteractionNetworkState>,
+) {
+    let Some(session) = session else {
+        return;
+    };
+    if !session.is_host() && !session.is_client() {
+        return;
+    }
+
+    let delta = time.delta_secs().max(0.0);
+    if session.is_client() && !network.snapshot_loaded {
+        if network.pending_snapshot.transfer_id.is_some() {
+            network.snapshot_receive_elapsed += delta;
+            if network.snapshot_receive_elapsed >= 15.0 {
+                network.pending_snapshot = PendingObjectSnapshot::default();
+                network.snapshot_receive_elapsed = 0.0;
+            }
+        }
+        if network.pending_snapshot.transfer_id.is_none() {
+            network.snapshot_request_elapsed += delta;
+            if network.snapshot_request_elapsed >= 1.0 {
+                network.snapshot_request_elapsed = 0.0;
+                match session.send_to_host(WORLD_OBJECTS_REQUEST_TOPIC, &WorldObjectsRequest) {
+                    Ok(()) => network.last_error = None,
+                    Err(error) => log_interaction_network_error(&mut network, error),
+                }
+            }
+        }
+    }
+
+    let local_player_id = session.local_player_id();
+    let mut active_entity = held.entity.or(openable.dragging);
+    if let Some(entity) = active_entity {
+        let owner = objects
+            .get(entity)
+            .ok()
+            .and_then(|(_, _, _, _, owner)| owner.map(|owner| owner.0));
+        if owner.is_some_and(|owner| owner != local_player_id) {
+            if held.entity == Some(entity) {
+                held.entity = None;
+                held.gamepad_controlled = false;
+            }
+            if openable.dragging == Some(entity) {
+                openable.dragging = None;
+                openable.suppress_mouse_look = false;
+            }
+            active_entity = None;
+        }
+    }
+
+    let current = active_entity.and_then(|entity| {
+        objects
+            .get(entity)
+            .ok()
+            .map(|(_, id, transform, hinge, _)| (entity, id.0, *transform, hinge))
+    });
+    let previous = network.last_local_interaction;
+    let interaction_changed = current.map(|(entity, id, _, _)| (entity, id)) != previous;
+    network.outgoing_elapsed += delta;
+
+    if interaction_changed {
+        if let Some((previous_entity, previous_id)) = previous {
+            let previous_object = objects
+                .get(previous_entity)
+                .ok()
+                .map(|(_, _, transform, hinge, _)| (*transform, hinge));
+            let owner = objects
+                .get(previous_entity)
+                .ok()
+                .and_then(|(_, _, _, _, owner)| owner.map(|owner| owner.0));
+            if owner.is_none() || owner == Some(local_player_id) {
+                if let Some((transform, hinge)) = previous_object {
+                    let update = interaction_update(previous_id, transform, hinge, false);
+                    if let Err(error) = send_interaction_update(&session, &update) {
+                        log_interaction_network_error(&mut network, error);
+                    }
+                }
+                commands
+                    .entity(previous_entity)
+                    .remove::<NetworkInteractionOwner>();
+            }
+        }
+        network.last_local_interaction = None;
+        network.outgoing_elapsed = 0.0;
+    }
+
+    if let Some((entity, id, transform, hinge)) = current {
+        if interaction_changed
+            || network.outgoing_elapsed >= MULTIPLAYER_INTERACTION_SYNC_INTERVAL_SECONDS
+        {
+            let is_owner = objects
+                .get(entity)
+                .ok()
+                .and_then(|(_, _, _, _, owner)| owner.map(|owner| owner.0))
+                == Some(local_player_id);
+            if !is_owner {
+                commands
+                    .entity(entity)
+                    .insert(NetworkInteractionOwner(local_player_id));
+            }
+            let update = interaction_update(id, transform, hinge, true);
+            if let Err(error) = send_interaction_update(&session, &update) {
+                log_interaction_network_error(&mut network, error);
+            } else {
+                network.last_error = None;
+            }
+            network.last_local_interaction = Some((entity, id));
+            network.outgoing_elapsed = 0.0;
+        }
+    }
+}
+
+fn interaction_update(
+    object_id: Uuid,
+    transform: Transform,
+    hinge: Option<&OpenableHinge>,
+    interacting: bool,
+) -> InteractionUpdate {
+    InteractionUpdate {
+        object_id: object_id.to_string(),
+        position: transform.translation.to_array(),
+        rotation: transform.rotation.to_array(),
+        open_angle_degrees: hinge.map(|hinge| hinge.angle_degrees),
+        interacting,
+    }
+}
+
+fn send_interaction_update(
+    session: &crate::multiplayer::MultiplayerSession,
+    update: &InteractionUpdate,
+) -> Result<(), String> {
+    if session.is_client() {
+        session.send_to_host(WORLD_INTERACTION_UPDATE_TOPIC, update)
+    } else if session.is_host() {
+        let state = ReplicatedInteractionState {
+            object_id: update.object_id.clone(),
+            position: update.position,
+            rotation: update.rotation,
+            open_angle_degrees: update.open_angle_degrees,
+            owner_player_id: update.interacting.then_some(session.local_player_id()),
+        };
+        session
+            .broadcast_gameplay(WORLD_INTERACTION_STATE_TOPIC, &state)
+            .map(|_| ())
+    } else {
+        Ok(())
+    }
+}
+
+fn log_interaction_network_error(network: &mut WorldInteractionNetworkState, error: String) {
+    if network.last_error.as_deref() != Some(error.as_str()) {
+        crate::logging::warning(
+            "world_interaction",
+            &format!("Could not synchronize a multiplayer interaction: {error}"),
+        );
+        network.last_error = Some(error);
+    }
+}
+
+fn chunk_world_objects(
+    objects: Vec<Value>,
+    transfer_id: Uuid,
+    full_snapshot: bool,
+) -> Result<Vec<WorldObjectSnapshotChunk>, String> {
+    const MAX_OBJECTS: usize = 20_000;
+    if objects.len() > MAX_OBJECTS {
+        return Err("the placed-object snapshot contains too many objects".to_string());
+    }
+
+    let mut chunks = Vec::<Vec<Value>>::new();
+    let mut current = Vec::new();
+    for object in objects {
+        let mut candidate = current.clone();
+        candidate.push(object.clone());
+        let probe = WorldObjectSnapshotChunk {
+            transfer_id: transfer_id.to_string(),
+            chunk_index: u32::MAX,
+            chunk_count: u32::MAX,
+            full_snapshot,
+            objects: candidate.clone(),
+        };
+        let encoded_size = serde_json::to_vec(&probe)
+            .map_err(|error| format!("could not encode placed-object snapshot: {error}"))?
+            .len();
+        if encoded_size > WORLD_OBJECT_SNAPSHOT_CHUNK_BYTES {
+            if current.is_empty() {
+                return Err("one placed object exceeds the multiplayer message limit".to_string());
+            }
+            chunks.push(std::mem::take(&mut current));
+            current.push(object);
+            let single_probe = WorldObjectSnapshotChunk {
+                transfer_id: transfer_id.to_string(),
+                chunk_index: u32::MAX,
+                chunk_count: u32::MAX,
+                full_snapshot,
+                objects: current.clone(),
+            };
+            if serde_json::to_vec(&single_probe)
+                .map_err(|error| format!("could not encode placed-object snapshot: {error}"))?
+                .len()
+                > WORLD_OBJECT_SNAPSHOT_CHUNK_BYTES
+            {
+                return Err("one placed object exceeds the multiplayer message limit".to_string());
+            }
+        } else {
+            current = candidate;
+        }
+    }
+    if !current.is_empty() || chunks.is_empty() {
+        chunks.push(current);
+    }
+    let chunk_count = u32::try_from(chunks.len())
+        .map_err(|_| "the placed-object snapshot has too many chunks".to_string())?;
+    if chunk_count > MAX_WORLD_OBJECT_SNAPSHOT_CHUNKS {
+        return Err("the placed-object snapshot has too many chunks".to_string());
+    }
+    Ok(chunks
+        .into_iter()
+        .enumerate()
+        .map(|(chunk_index, objects)| WorldObjectSnapshotChunk {
+            transfer_id: transfer_id.to_string(),
+            chunk_index: chunk_index as u32,
+            chunk_count,
+            full_snapshot,
+            objects,
+        })
+        .collect())
+}
+
+fn process_multiplayer_interaction_messages(world: &mut World) {
+    let (messages, new_object_ids) = {
+        let mut network = world.resource_mut::<WorldInteractionNetworkState>();
+        (
+            std::mem::take(&mut network.inbox),
+            std::mem::take(&mut network.new_object_ids),
+        )
+    };
+
+    for message in messages {
+        match message.topic.as_str() {
+            WORLD_OBJECTS_REQUEST_TOPIC => handle_world_objects_request(world, &message),
+            WORLD_OBJECTS_CHUNK_TOPIC => handle_world_objects_chunk(world, &message),
+            WORLD_INTERACTION_UPDATE_TOPIC => handle_host_interaction_update(world, &message),
+            WORLD_INTERACTION_STATE_TOPIC => apply_replicated_interaction_state(world, &message),
+            _ => {}
+        }
+    }
+
+    publish_new_world_objects(world, new_object_ids);
+    release_interactions_from_disconnected_players(world);
+}
+
+fn handle_world_objects_request(world: &World, message: &crate::multiplayer::MultiplayerMessage) {
+    let Some(session) = world.get_resource::<crate::multiplayer::MultiplayerSession>() else {
+        return;
+    };
+    if !session.is_host()
+        || message.is_from_host()
+        || session.player(message.from_player_id).is_none()
+        || message.decode::<WorldObjectsRequest>().is_err()
+    {
+        return;
+    }
+
+    let objects = match save_current_world_objects(world) {
+        Ok(objects) => objects,
+        Err(error) => {
+            crate::logging::warning(
+                "world_interaction",
+                &format!("Could not prepare placed objects for a multiplayer client: {error}"),
+            );
+            return;
+        }
+    };
+    send_world_object_snapshot(world, message.from_player_id, objects, true);
+}
+
+fn save_current_world_objects(world: &World) -> Result<Vec<Value>, String> {
+    let owner = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<crate::player::Player>().map(|_| entity.id()))
+        .ok_or_else(|| "the host player is not available".to_string())?;
+    crate::storage::save_placed_tools(world, owner)?
+        .as_array()
+        .cloned()
+        .ok_or_else(|| "the placed-object snapshot is not a list".to_string())
+}
+
+fn send_world_object_snapshot(
+    world: &World,
+    player_id: u64,
+    objects: Vec<Value>,
+    full_snapshot: bool,
+) {
+    let chunks = match chunk_world_objects(objects, Uuid::new_v4(), full_snapshot) {
+        Ok(chunks) => chunks,
+        Err(error) => {
+            crate::logging::warning("world_interaction", &error);
+            return;
+        }
+    };
+    let Some(session) = world.get_resource::<crate::multiplayer::MultiplayerSession>() else {
+        return;
+    };
+    for chunk in chunks {
+        if let Err(error) =
+            session.send_gameplay_to_player(player_id, WORLD_OBJECTS_CHUNK_TOPIC, &chunk)
+        {
+            crate::logging::warning(
+                "world_interaction",
+                &format!("Could not send placed objects to player {player_id}: {error}"),
+            );
+            break;
+        }
+    }
+}
+
+fn handle_world_objects_chunk(world: &mut World, message: &crate::multiplayer::MultiplayerMessage) {
+    let is_client = world
+        .get_resource::<crate::multiplayer::MultiplayerSession>()
+        .is_some_and(|session| session.is_client());
+    if !is_client || !message.is_from_host() {
+        return;
+    }
+    let chunk = match message.decode::<WorldObjectSnapshotChunk>() {
+        Ok(chunk)
+            if Uuid::parse_str(&chunk.transfer_id).is_ok()
+                && chunk.chunk_count > 0
+                && chunk.chunk_count <= MAX_WORLD_OBJECT_SNAPSHOT_CHUNKS
+                && chunk.chunk_index < chunk.chunk_count =>
+        {
+            chunk
+        }
+        Ok(_) => {
+            crate::logging::warning(
+                "world_interaction",
+                "Ignoring an invalid placed-object snapshot chunk.",
+            );
+            return;
+        }
+        Err(error) => {
+            crate::logging::warning(
+                "world_interaction",
+                &format!("Ignoring an unreadable placed-object snapshot chunk: {error}"),
+            );
+            return;
+        }
+    };
+
+    if !chunk.full_snapshot {
+        if chunk.chunk_count != 1 || chunk.chunk_index != 0 {
+            crate::logging::warning(
+                "world_interaction",
+                "Ignoring an invalid incremental placed-object update.",
+            );
+            return;
+        }
+        apply_client_world_objects(world, chunk.objects, false);
+        return;
+    }
+
+    let transfer_id = Uuid::parse_str(&chunk.transfer_id).expect("validated UUID");
+    let complete_objects = {
+        let mut network = world.resource_mut::<WorldInteractionNetworkState>();
+        let WorldInteractionNetworkState {
+            pending_snapshot: pending,
+            snapshot_receive_elapsed,
+            ..
+        } = &mut *network;
+        if pending.transfer_id != Some(transfer_id) || pending.chunk_count != chunk.chunk_count {
+            *pending = PendingObjectSnapshot {
+                transfer_id: Some(transfer_id),
+                chunk_count: chunk.chunk_count,
+                chunks: BTreeMap::new(),
+            };
+        }
+        *snapshot_receive_elapsed = 0.0;
+        pending
+            .chunks
+            .entry(chunk.chunk_index)
+            .or_insert(chunk.objects);
+        let total_objects = pending.chunks.values().map(Vec::len).sum::<usize>();
+        if total_objects > 20_000 {
+            *pending = PendingObjectSnapshot::default();
+            *snapshot_receive_elapsed = 0.0;
+            crate::logging::warning(
+                "world_interaction",
+                "Discarding an oversized placed-object snapshot.",
+            );
+            return;
+        }
+        if pending.chunks.len() != pending.chunk_count as usize {
+            None
+        } else {
+            Some(
+                (0..pending.chunk_count)
+                    .flat_map(|index| pending.chunks.remove(&index).unwrap_or_default())
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    if let Some(objects) = complete_objects {
+        apply_client_world_objects(world, objects, true);
+    }
+}
+
+fn apply_client_world_objects(world: &mut World, objects: Vec<Value>, full_snapshot: bool) {
+    let Some(catalog) = world.get_resource::<ItemCatalog>().cloned() else {
+        crate::logging::warning(
+            "world_interaction",
+            "Cannot restore host objects because the item catalog is unavailable.",
+        );
+        return;
+    };
+    let Some(owner) = world
+        .iter_entities()
+        .find_map(|entity| entity.get::<crate::player::Player>().map(|_| entity.id()))
+    else {
+        crate::logging::warning(
+            "world_interaction",
+            "Cannot restore host objects because the local player is unavailable.",
+        );
+        return;
+    };
+    let tools = crate::storage::parse_saved_placed_tools(&catalog, &Value::Array(objects));
+    if full_snapshot {
+        match crate::storage::restore_placed_tools(world, owner, &catalog, tools) {
+            Ok(()) => {
+                world
+                    .resource_mut::<WorldInteractionNetworkState>()
+                    .snapshot_loaded = true;
+            }
+            Err(error) => crate::logging::warning(
+                "world_interaction",
+                &format!("Could not restore the host's placed objects: {error}"),
+            ),
+        }
+    } else {
+        for tool in tools {
+            let duplicate = world.iter_entities().any(|entity| {
+                entity
+                    .get::<NetworkObjectId>()
+                    .is_some_and(|id| id.0 == tool.network_id)
+            });
+            if duplicate {
+                continue;
+            }
+            if let Err(error) = crate::storage::restore_placed_tool(world, owner, &catalog, tool) {
+                crate::logging::warning(
+                    "world_interaction",
+                    &format!("Could not restore a newly placed host object: {error}"),
+                );
+            }
+        }
+    }
+}
+
+fn handle_host_interaction_update(
+    world: &mut World,
+    message: &crate::multiplayer::MultiplayerMessage,
+) {
+    let Some(session) = world.get_resource::<crate::multiplayer::MultiplayerSession>() else {
+        return;
+    };
+    if !session.is_host()
+        || message.is_from_host()
+        || session.player(message.from_player_id).is_none()
+    {
+        return;
+    }
+    let update = match message.decode::<InteractionUpdate>() {
+        Ok(update) => update,
+        Err(error) => {
+            crate::logging::warning(
+                "world_interaction",
+                &format!("Ignoring an invalid interaction update: {error}"),
+            );
+            return;
+        }
+    };
+    let Some(object_id) = Uuid::parse_str(&update.object_id).ok() else {
+        crate::logging::warning(
+            "world_interaction",
+            "Ignoring an invalid interaction object ID.",
+        );
+        return;
+    };
+    let Some((position, rotation)) =
+        validated_interaction_pose(update.position, update.rotation, update.open_angle_degrees)
+    else {
+        crate::logging::warning("world_interaction", "Ignoring an invalid interaction pose.");
+        return;
+    };
+    let Some(entity) = find_network_object(world, object_id) else {
+        return;
+    };
+    if !valid_open_angle(world, entity, update.open_angle_degrees) {
+        crate::logging::warning("world_interaction", "Ignoring an invalid openable angle.");
+        return;
+    }
+    if update.interacting
+        && !network_object_can_be_interacted(world, entity, update.open_angle_degrees)
+    {
+        publish_current_interaction_state(world, entity);
+        return;
+    }
+
+    let current_owner = world
+        .get::<NetworkInteractionOwner>(entity)
+        .map(|owner| owner.0);
+    if update.interacting {
+        if current_owner.is_some_and(|owner| owner != message.from_player_id) {
+            publish_current_interaction_state(world, entity);
+            return;
+        }
+        let player_entity = world
+            .get_resource::<crate::multiplayer::MultiplayerSession>()
+            .and_then(|session| session.avatar_entity(message.from_player_id));
+        let Some(player_transform) =
+            player_entity.and_then(|player| world.get::<Transform>(player))
+        else {
+            return;
+        };
+        let player_position = player_transform.translation;
+        let Some(object_transform) = world.get::<Transform>(entity) else {
+            return;
+        };
+        if player_position.distance(position) > PLAYER_REACH_METERS + 3.0
+            || (current_owner.is_none()
+                && player_position.distance(object_transform.translation)
+                    > PLAYER_REACH_METERS + 3.0)
+        {
+            publish_current_interaction_state(world, entity);
+            return;
+        }
+        world
+            .entity_mut(entity)
+            .insert(NetworkInteractionOwner(message.from_player_id));
+        set_network_hold_state(world, entity, true);
+    } else {
+        if current_owner != Some(message.from_player_id) {
+            return;
+        }
+        world.entity_mut(entity).remove::<NetworkInteractionOwner>();
+        set_network_hold_state(world, entity, false);
+    }
+
+    apply_interaction_pose(world, entity, position, rotation, update.open_angle_degrees);
+    publish_current_interaction_state(world, entity);
+}
+
+fn apply_replicated_interaction_state(
+    world: &mut World,
+    message: &crate::multiplayer::MultiplayerMessage,
+) {
+    let Some(session) = world.get_resource::<crate::multiplayer::MultiplayerSession>() else {
+        return;
+    };
+    if !session.is_client() || !message.is_from_host() {
+        return;
+    }
+    let state = match message.decode::<ReplicatedInteractionState>() {
+        Ok(state) => state,
+        Err(error) => {
+            crate::logging::warning(
+                "world_interaction",
+                &format!("Ignoring an invalid host interaction state: {error}"),
+            );
+            return;
+        }
+    };
+    let Some(object_id) = Uuid::parse_str(&state.object_id).ok() else {
+        crate::logging::warning("world_interaction", "Ignoring an invalid host object ID.");
+        return;
+    };
+    if state
+        .owner_player_id
+        .is_some_and(|player_id| player_id == 0)
+    {
+        crate::logging::warning(
+            "world_interaction",
+            "Ignoring an invalid interaction owner.",
+        );
+        return;
+    }
+    let Some((position, rotation)) =
+        validated_interaction_pose(state.position, state.rotation, state.open_angle_degrees)
+    else {
+        crate::logging::warning(
+            "world_interaction",
+            "Ignoring an invalid host interaction pose.",
+        );
+        return;
+    };
+    let Some(entity) = find_network_object(world, object_id) else {
+        return;
+    };
+    if !valid_open_angle(world, entity, state.open_angle_degrees) {
+        crate::logging::warning(
+            "world_interaction",
+            "Ignoring an invalid host openable angle.",
+        );
+        return;
+    }
+
+    let local_player_id = session.local_player_id();
+    let locally_interacting = world
+        .get_resource::<HeldObject>()
+        .is_some_and(|held| held.entity == Some(entity))
+        || world
+            .get_resource::<OpenableInteractionState>()
+            .is_some_and(|openable| openable.dragging == Some(entity));
+    if state.owner_player_id != Some(local_player_id) || !locally_interacting {
+        apply_interaction_pose(world, entity, position, rotation, state.open_angle_degrees);
+    }
+    if let Some(owner) = state.owner_player_id {
+        world
+            .entity_mut(entity)
+            .insert(NetworkInteractionOwner(owner));
+    } else {
+        world.entity_mut(entity).remove::<NetworkInteractionOwner>();
+    }
+    if state.owner_player_id != Some(local_player_id) && locally_interacting {
+        if let Some(mut held) = world.get_resource_mut::<HeldObject>() {
+            if held.entity == Some(entity) {
+                held.entity = None;
+                held.gamepad_controlled = false;
+            }
+        }
+        if let Some(mut openable) = world.get_resource_mut::<OpenableInteractionState>() {
+            if openable.dragging == Some(entity) {
+                openable.dragging = None;
+                openable.suppress_mouse_look = false;
+            }
+        }
+    }
+    set_network_hold_state(world, entity, state.owner_player_id.is_some());
+}
+
+fn validated_interaction_pose(
+    position: [f32; 3],
+    rotation: [f32; 4],
+    open_angle_degrees: Option<f32>,
+) -> Option<(Vec3, Quat)> {
+    let position = Vec3::from_array(position);
+    let rotation = Quat::from_array(rotation);
+    if !position.is_finite()
+        || position.abs().max_element() > 100_000_000.0
+        || !rotation.is_finite()
+        || !(0.25..=4.0).contains(&rotation.length_squared())
+        || open_angle_degrees.is_some_and(|angle| !angle.is_finite() || angle.abs() > 360.0)
+    {
+        return None;
+    }
+    Some((position, rotation.normalize()))
+}
+
+fn valid_open_angle(world: &World, entity: Entity, angle: Option<f32>) -> bool {
+    let Some(angle) = angle else {
+        return true;
+    };
+    let Some(hinge) = world.get::<OpenableHinge>(entity) else {
+        return false;
+    };
+    let Some(placed) = world.get::<PlacedToolProp>(entity) else {
+        return false;
+    };
+    let Some(item) = world
+        .get_resource::<ItemCatalog>()
+        .and_then(|catalog| catalog.get(placed.item_id))
+    else {
+        return false;
+    };
+    item.openable_node.is_some()
+        && (item.openable_min_angle_degrees.unwrap_or(-90.0)
+            ..=item.openable_max_angle_degrees.unwrap_or(90.0))
+            .contains(&angle)
+        && hinge.angle_degrees.is_finite()
+}
+
+fn network_object_can_be_interacted(
+    world: &World,
+    entity: Entity,
+    open_angle: Option<f32>,
+) -> bool {
+    if open_angle.is_some() && world.get::<OpenableHinge>(entity).is_some() {
+        return true;
+    }
+    world.get::<HoldableObject>(entity).is_some()
+        && holdable_is_available(
+            world.get::<StorageContainerInventory>(entity),
+            world.get::<CarBattery>(entity),
+            world.get::<SolarPanel>(entity),
+            world.get_resource::<WireNetwork>(),
+        )
+}
+
+fn find_network_object(world: &World, object_id: Uuid) -> Option<Entity> {
+    world.iter_entities().find_map(|entity| {
+        entity
+            .get::<NetworkObjectId>()
+            .is_some_and(|id| id.0 == object_id)
+            .then_some(entity.id())
+    })
+}
+
+fn apply_interaction_pose(
+    world: &mut World,
+    entity: Entity,
+    position: Vec3,
+    rotation: Quat,
+    open_angle_degrees: Option<f32>,
+) {
+    if let Some(mut transform) = world.get_mut::<Transform>(entity) {
+        transform.translation = position;
+        transform.rotation = rotation;
+    }
+    if let Some(angle) = open_angle_degrees {
+        if let Some(mut hinge) = world.get_mut::<OpenableHinge>(entity) {
+            hinge.angle_degrees = angle;
+        }
+    }
+}
+
+fn set_network_hold_state(world: &mut World, entity: Entity, interacting: bool) {
+    let has_holdable = if let Some(mut holdable) = world.get_mut::<HoldableObject>(entity) {
+        holdable.held = interacting;
+        holdable.settle_time = 0.0;
+        true
+    } else {
+        false
+    };
+    if has_holdable {
+        let mut entity = world.entity_mut(entity);
+        if interacting {
+            entity.insert((
+                RigidBody::Kinematic,
+                LinearVelocity::ZERO,
+                AngularVelocity::ZERO,
+                AngularDamping(HELD_ANGULAR_DAMPING),
+                ConstantForce::default(),
+            ));
+        } else {
+            entity.insert((
+                RigidBody::Dynamic,
+                LinearVelocity::ZERO,
+                AngularVelocity::ZERO,
+                AngularDamping(DEFAULT_ANGULAR_DAMPING),
+                ConstantForce::default(),
+            ));
+        }
+    }
+}
+
+fn publish_current_interaction_state(world: &World, entity: Entity) {
+    let (Some(object_id), Some(transform)) = (
+        world.get::<NetworkObjectId>(entity),
+        world.get::<Transform>(entity),
+    ) else {
+        return;
+    };
+    let owner_player_id = world
+        .get::<NetworkInteractionOwner>(entity)
+        .map(|owner| owner.0);
+    let state = ReplicatedInteractionState {
+        object_id: object_id.0.to_string(),
+        position: transform.translation.to_array(),
+        rotation: transform.rotation.to_array(),
+        open_angle_degrees: world
+            .get::<OpenableHinge>(entity)
+            .map(|hinge| hinge.angle_degrees),
+        owner_player_id,
+    };
+    if let Some(session) = world.get_resource::<crate::multiplayer::MultiplayerSession>() {
+        if let Err(error) = session.broadcast_gameplay(WORLD_INTERACTION_STATE_TOPIC, &state) {
+            crate::logging::warning(
+                "world_interaction",
+                &format!("Could not publish an authoritative object state: {error}"),
+            );
+        }
+    }
+}
+
+fn release_interactions_from_disconnected_players(world: &mut World) {
+    let Some(session) = world.get_resource::<crate::multiplayer::MultiplayerSession>() else {
+        return;
+    };
+    if !session.is_host() {
+        return;
+    }
+    let connected = session
+        .players_with_ids()
+        .map(|(player_id, _)| player_id)
+        .collect::<BTreeSet<_>>();
+    let abandoned = world
+        .iter_entities()
+        .filter_map(|entity| {
+            let owner = entity.get::<NetworkInteractionOwner>()?;
+            (!connected.contains(&owner.0)).then_some(entity.id())
+        })
+        .collect::<Vec<_>>();
+    for entity in abandoned {
+        world.entity_mut(entity).remove::<NetworkInteractionOwner>();
+        set_network_hold_state(world, entity, false);
+        publish_current_interaction_state(world, entity);
+    }
+}
+
+fn publish_new_world_objects(world: &World, new_ids: BTreeSet<Uuid>) {
+    if new_ids.is_empty() {
+        return;
+    }
+    let Some(session) = world.get_resource::<crate::multiplayer::MultiplayerSession>() else {
+        return;
+    };
+    if !session.is_host() {
+        return;
+    }
+    let clients = session
+        .players_with_ids()
+        .filter_map(|(player_id, _)| (player_id != session.local_player_id()).then_some(player_id))
+        .collect::<Vec<_>>();
+    if clients.is_empty() {
+        return;
+    }
+    let objects = match save_current_world_objects(world) {
+        Ok(objects) => objects,
+        Err(error) => {
+            crate::logging::warning(
+                "world_interaction",
+                &format!("Could not publish a newly placed object: {error}"),
+            );
+            return;
+        }
+    };
+    let object_by_id = objects
+        .into_iter()
+        .filter_map(|object| {
+            let id = object.get("network_id")?.as_str()?;
+            let id = Uuid::parse_str(id).ok()?;
+            new_ids.contains(&id).then_some((id, object))
+        })
+        .collect::<BTreeMap<_, _>>();
+    for id in new_ids {
+        let Some(object) = object_by_id.get(&id).cloned() else {
+            continue;
+        };
+        for player_id in &clients {
+            send_world_object_snapshot(world, *player_id, vec![object.clone()], false);
+        }
     }
 }
 
@@ -216,6 +1206,8 @@ fn register_placed_openables(
 fn prepare_openable_drag(
     mouse: Res<ButtonInput<MouseButton>>,
     gamepads: Query<&Gamepad>,
+    session: Option<Res<crate::multiplayer::MultiplayerSession>>,
+    network_owners: Query<&NetworkInteractionOwner>,
     mut blockers: InteractionBlockers,
     held: Res<HeldObject>,
     players: Query<&Transform, With<Player>>,
@@ -259,11 +1251,20 @@ fn prepare_openable_drag(
     let Some(catalog) = catalog.as_deref() else {
         return;
     };
+    let local_player_id = session
+        .as_deref()
+        .map_or(1, crate::multiplayer::MultiplayerSession::local_player_id);
     let ray_direction = camera.forward().as_vec3();
     let mut nearest_target = None;
     let mut nearest_distance =
         PLAYER_REACH_METERS + camera.translation.distance(player_transform.translation);
     for (entity, _, prop, mut hinge) in &mut placed {
+        if network_owners
+            .get(entity)
+            .is_ok_and(|owner| owner.0 != local_player_id)
+        {
+            continue;
+        }
         let Some(node_name) = catalog
             .get(prop.item_id)
             .and_then(|item| item.openable_node.as_deref())
@@ -645,6 +1646,10 @@ fn update_world_interaction(
         .map(|context| context.egui_wants_pointer_input())
         .unwrap_or(true);
     let blocked = blockers.is_blocked() || pointer_busy;
+    let local_player_id = controller
+        .session
+        .as_deref()
+        .map_or(1, crate::multiplayer::MultiplayerSession::local_player_id);
     let player = players.single().ok();
     let camera = cameras.single().ok();
 
@@ -844,60 +1849,72 @@ fn update_world_interaction(
                     .collider_bodies
                     .get(hit.entity)
                     .map_or(hit.entity, |collider| collider.body);
-                if let Ok((
-                    target,
-                    mut target_transform,
-                    mut holdable,
-                    _,
-                    _,
-                    _,
-                    _,
-                    _,
-                    colliders,
-                    storage,
-                    battery,
-                    solar_panel,
-                )) = objects.get_mut(target_entity)
-                {
-                    if player_transform
-                        .translation
-                        .distance(target_transform.translation)
-                        <= PLAYER_REACH_METERS
-                        && holdable_is_available(storage, battery, solar_panel, wires.as_deref())
+                let owned_by_other = controller
+                    .network_owners
+                    .get(target_entity)
+                    .is_ok_and(|owner| owner.0 != local_player_id);
+                if !owned_by_other {
+                    if let Ok((
+                        target,
+                        mut target_transform,
+                        mut holdable,
+                        _,
+                        _,
+                        _,
+                        _,
+                        _,
+                        colliders,
+                        storage,
+                        battery,
+                        solar_panel,
+                    )) = objects.get_mut(target_entity)
                     {
-                        let colliders_ready = colliders
-                            .is_some_and(|body_colliders| body_colliders.iter().next().is_some());
-                        if !colliders_ready
-                            || !depenetrate_held_object(
-                                &mut target_transform,
-                                colliders,
-                                &blockers.collider_shapes,
-                                &spatial,
-                                target,
+                        if player_transform
+                            .translation
+                            .distance(target_transform.translation)
+                            <= PLAYER_REACH_METERS
+                            && holdable_is_available(
+                                storage,
+                                battery,
+                                solar_panel,
+                                wires.as_deref(),
                             )
                         {
-                            crate::logging::warning(
-                                "world_interaction",
-                                "Cannot pick up this object until its collision shape is ready and clear",
-                            );
-                        } else {
-                            let distance = player_transform
-                                .translation
-                                .distance(target_transform.translation)
-                                .clamp(MIN_HOLD_DISTANCE_METERS, PLAYER_REACH_METERS);
-                            holdable.held = true;
-                            holdable.settle_time = 0.0;
-                            held.entity = Some(target);
-                            held.distance_m = distance;
-                            held.gamepad_controlled = gamepad_trigger_just_pressed
-                                && !mouse.just_pressed(MouseButton::Right);
-                            commands.entity(target).insert((
-                                RigidBody::Kinematic,
-                                LinearVelocity::ZERO,
-                                AngularVelocity::ZERO,
-                                AngularDamping(HELD_ANGULAR_DAMPING),
-                                ConstantForce::default(),
-                            ));
+                            let colliders_ready = colliders.is_some_and(|body_colliders| {
+                                body_colliders.iter().next().is_some()
+                            });
+                            if !colliders_ready
+                                || !depenetrate_held_object(
+                                    &mut target_transform,
+                                    colliders,
+                                    &blockers.collider_shapes,
+                                    &spatial,
+                                    target,
+                                )
+                            {
+                                crate::logging::warning(
+                                    "world_interaction",
+                                    "Cannot pick up this object until its collision shape is ready and clear",
+                                );
+                            } else {
+                                let distance = player_transform
+                                    .translation
+                                    .distance(target_transform.translation)
+                                    .clamp(MIN_HOLD_DISTANCE_METERS, PLAYER_REACH_METERS);
+                                holdable.held = true;
+                                holdable.settle_time = 0.0;
+                                held.entity = Some(target);
+                                held.distance_m = distance;
+                                held.gamepad_controlled = gamepad_trigger_just_pressed
+                                    && !mouse.just_pressed(MouseButton::Right);
+                                commands.entity(target).insert((
+                                    RigidBody::Kinematic,
+                                    LinearVelocity::ZERO,
+                                    AngularVelocity::ZERO,
+                                    AngularDamping(HELD_ANGULAR_DAMPING),
+                                    ConstantForce::default(),
+                                ));
+                            }
                         }
                     }
                 }
@@ -969,6 +1986,8 @@ fn update_world_interaction(
 struct ControllerInteractionInput<'w, 's> {
     time: Res<'w, Time>,
     gamepads: Query<'w, 's, &'static Gamepad>,
+    session: Option<Res<'w, crate::multiplayer::MultiplayerSession>>,
+    network_owners: Query<'w, 's, &'static NetworkInteractionOwner>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -982,10 +2001,10 @@ struct InteractionBlockers<'w, 's> {
     placement: Res<'w, ToolPlacementState>,
     adjustment: Res<'w, PlacedToolAdjustment>,
     driving: Res<'w, Driving>,
-    wire_mode: Res<'w, WireModeState>,
-    drone_flight: Res<'w, DroneFlightState>,
-    walkie_talkie: Res<'w, WalkieTalkieState>,
-    surveying: Res<'w, SurveyingController>,
+    wire_mode: Option<Res<'w, WireModeState>>,
+    drone_flight: Option<Res<'w, DroneFlightState>>,
+    walkie_talkie: Option<Res<'w, WalkieTalkieState>>,
+    surveying: Option<Res<'w, SurveyingController>>,
     openable: ResMut<'w, OpenableInteractionState>,
     collider_bodies: Query<'w, 's, &'static ColliderOf>,
     collider_shapes: Query<'w, 's, (&'static Collider, &'static GlobalTransform)>,
@@ -1002,10 +2021,10 @@ impl InteractionBlockers<'_, '_> {
             || self.placement.active
             || self.adjustment.active
             || self.driving.vehicle.is_some()
-            || self.wire_mode.active
-            || self.drone_flight.active
-            || self.walkie_talkie.open
-            || self.surveying.open
+            || self.wire_mode.as_ref().is_some_and(|state| state.active)
+            || self.drone_flight.as_ref().is_some_and(|state| state.active)
+            || self.walkie_talkie.as_ref().is_some_and(|state| state.open)
+            || self.surveying.as_ref().is_some_and(|state| state.open)
     }
 }
 
@@ -1279,7 +2298,11 @@ fn scroll_steps(event: &MouseWheel) -> f32 {
         MouseScrollUnit::Line => event.y,
         MouseScrollUnit::Pixel => event.y / 100.0,
     };
-    if steps.is_finite() { steps } else { 0.0 }
+    if steps.is_finite() {
+        steps
+    } else {
+        0.0
+    }
 }
 
 fn adjusted_hold_distance(current: f32, steps: f32) -> f32 {
@@ -1300,6 +2323,76 @@ mod tests {
     use super::*;
     use bevy::ecs::system::SystemState;
     use bevy::time::TimeUpdateStrategy;
+
+    #[test]
+    fn object_snapshots_split_under_the_message_limit_and_reassemble_in_order() {
+        let objects = (0..32)
+            .map(|index| {
+                serde_json::json!({
+                    "network_id": Uuid::new_v4().to_string(),
+                    "item_id": index,
+                    "padding": "x".repeat(1_024),
+                })
+            })
+            .collect::<Vec<_>>();
+        let transfer_id = Uuid::new_v4();
+
+        let chunks = chunk_world_objects(objects.clone(), transfer_id, true).unwrap();
+
+        assert!(chunks.len() > 1);
+        for (index, chunk) in chunks.iter().enumerate() {
+            assert_eq!(chunk.transfer_id, transfer_id.to_string());
+            assert_eq!(chunk.chunk_index, index as u32);
+            assert_eq!(chunk.chunk_count, chunks.len() as u32);
+            assert!(serde_json::to_vec(chunk).unwrap().len() <= WORLD_OBJECT_SNAPSHOT_CHUNK_BYTES);
+        }
+        assert_eq!(
+            chunks
+                .into_iter()
+                .flat_map(|chunk| chunk.objects)
+                .collect::<Vec<_>>(),
+            objects
+        );
+    }
+
+    #[test]
+    fn interaction_pose_rejects_invalid_values_and_normalizes_rotation() {
+        assert!(
+            validated_interaction_pose([f32::NAN, 0.0, 0.0], Quat::IDENTITY.to_array(), None)
+                .is_none()
+        );
+        assert!(validated_interaction_pose([0.0; 3], [0.0; 4], None).is_none());
+        assert!(
+            validated_interaction_pose([0.0; 3], Quat::IDENTITY.to_array(), Some(361.0)).is_none()
+        );
+
+        let (_, rotation) =
+            validated_interaction_pose([1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 2.0], None).unwrap();
+        assert!(rotation.abs_diff_eq(Quat::IDENTITY, 0.0001));
+    }
+
+    #[test]
+    fn multiplayer_interaction_only_accepts_holdables_or_hinges() {
+        let mut world = World::new();
+        let ordinary_prop = world.spawn_empty().id();
+        let holdable = world
+            .spawn(HoldableObject::new(0.25, 2.0, 500.0).unwrap())
+            .id();
+        let openable = world.spawn(OpenableHinge::default()).id();
+
+        assert!(!network_object_can_be_interacted(
+            &world,
+            ordinary_prop,
+            None
+        ));
+        assert!(network_object_can_be_interacted(&world, holdable, None));
+        assert!(network_object_can_be_interacted(
+            &world,
+            openable,
+            Some(0.0)
+        ));
+        assert!(!network_object_can_be_interacted(&world, openable, None));
+    }
 
     #[test]
     fn ray_hits_only_the_openable_mesh_bounds() {
@@ -1734,11 +2827,10 @@ mod tests {
             app.world().get::<RigidBody>(entity),
             Some(&RigidBody::Static)
         );
-        assert!(
-            app.world()
-                .get::<ColliderConstructorHierarchy>(entity)
-                .is_some()
-        );
+        assert!(app
+            .world()
+            .get::<ColliderConstructorHierarchy>(entity)
+            .is_some());
         assert!(app.world().get::<HoldableObject>(entity).is_some());
         assert_eq!(app.world().get::<Mass>(entity).unwrap().0, 2.5);
         assert!(app.world().get::<Collider>(entity).is_none());
@@ -1747,11 +2839,10 @@ mod tests {
             Some(&RigidBody::Static)
         );
         assert!(app.world().get::<Collider>(battery).is_some());
-        assert!(
-            app.world()
-                .get::<ColliderConstructorHierarchy>(battery)
-                .is_none()
-        );
+        assert!(app
+            .world()
+            .get::<ColliderConstructorHierarchy>(battery)
+            .is_none());
         assert_eq!(app.world().get::<Mass>(battery).unwrap().0, 18.0);
         assert!(app.world().get::<HoldableObject>(fixed).is_none());
         assert!(app.world().get::<RigidBody>(fixed).is_none());

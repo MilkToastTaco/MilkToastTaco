@@ -1118,7 +1118,7 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
     Ok(())
 }
 
-fn load_item_catalog(mut commands: Commands) {
+pub(crate) fn load_item_catalog(mut commands: Commands) {
     let catalog = match discover_items_xml() {
         Some(path) => match std::fs::read_to_string(&path) {
             Ok(xml) => parse_item_catalog(&xml),

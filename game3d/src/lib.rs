@@ -485,8 +485,11 @@ pub fn run() {
             PlayerPlugin,
             AmbientOcclusionPlugin,
             physics::TerrainPhysicsPlugin,
+        ))
+        .add_plugins((
             VehiclePlugin,
             MultiplayerPlugin,
+            world_interaction::WorldInteractionPlugin,
             SaveSystemPlugin,
             GameTimePlugin,
             SkyPlugin,
@@ -501,6 +504,7 @@ pub fn run() {
             .init_resource::<inventory::InventoryMenu>()
             .init_resource::<inventory::RadialMenu>()
             .init_resource::<VehicleMenu>()
+            .add_systems(Startup, inventory::load_item_catalog)
             .add_systems(Update, player::handle_client_escape);
     } else {
         app.add_plugins((
@@ -530,7 +534,6 @@ pub fn run() {
             ToolPlacementPlugin,
             StoragePlugin,
             LiquidsPlugin,
-            world_interaction::WorldInteractionPlugin,
             fuel_bowser::FuelBowserPlugin,
             SurveyingPlugin,
             RadioPlugin,

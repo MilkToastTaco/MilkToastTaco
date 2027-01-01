@@ -79,7 +79,7 @@ const THIRD_DIST: f32 = 7.5;
 const LOOK_SENS: f32 = 0.0025;
 const PITCH_LIMIT: f32 = 1.45;
 const VEHICLE_ORBIT_PITCH: f32 = -0.36;
-const PLAYER_MODEL_FILE: &str = "3D/characters/mtt_player_character1.glb";
+pub(crate) const PLAYER_MODEL_FILE: &str = "3D/characters/mtt_player_character1.glb";
 const PLAYER_MOVEMENT_THRESHOLD: f32 = 0.15;
 const WALK_ANIMATION_SPEED: f32 = 1.4;
 // Player body: capsule radius 0.4, mid-section 1.0 -> 1.8 tall.
@@ -102,10 +102,13 @@ struct PlayerCharacterAssets {
 }
 
 #[derive(Component, Default)]
-struct PlayerAnimationState {
+pub(crate) struct PlayerAnimationState {
     last_translation: Option<Vec3>,
     active_gait: Option<PlayerGait>,
 }
+
+#[derive(Component)]
+pub(crate) struct AnimatedCharacter;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PlayerGait {
@@ -515,6 +518,7 @@ fn spawn_player(
     let player = commands
         .spawn((
             Player,
+            AnimatedCharacter,
             PlayerStats::default(),
             crate::temperature::PlayerTemperature::default(),
             PlayerHeading(0.0),
@@ -550,7 +554,7 @@ fn update_player_animation(
     animations: Res<PlayerCharacterAssets>,
     mut commands: Commands,
     children: Query<&Children>,
-    mut players: Query<(Entity, &Transform, &mut PlayerAnimationState), With<Player>>,
+    mut players: Query<(Entity, &Transform, &mut PlayerAnimationState), With<AnimatedCharacter>>,
     mut animation_players: Query<(
         Entity,
         &mut AnimationPlayer,

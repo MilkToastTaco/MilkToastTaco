@@ -4,12 +4,13 @@ use std::collections::BTreeMap;
 
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
+use uuid::Uuid;
 
 use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::ItemCatalog;
 use crate::liquids::LiquidContainer;
 use crate::tool_placement::PlacedToolProp;
-use crate::world_interaction::OpenableHinge;
+use crate::world_interaction::{NetworkObjectId, OpenableHinge};
 
 /// Inventory attached to one placed storage container.
 #[derive(Component, Clone, Debug)]
@@ -145,6 +146,7 @@ impl StorageContainerInventory {
 
 pub(crate) struct SavedPlacedTool {
     pub(crate) item_id: i32,
+    pub(crate) network_id: Uuid,
     pub(crate) inventory: Option<StorageContainerInventory>,
     pub(crate) liquid_container: Option<LiquidContainer>,
     battery: Option<CarBattery>,
@@ -196,6 +198,10 @@ pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_js
         };
         let mut saved_tool = serde_json::json!({
             "item_id": placed.item_id,
+            "network_id": entity
+                .get::<NetworkObjectId>()
+                .map(|network_id| network_id.0.to_string())
+                .unwrap_or_else(|| Uuid::new_v4().to_string()),
             "translation": [saved_transform.translation.x, saved_transform.translation.y, saved_transform.translation.z],
             "rotation": [saved_transform.rotation.x, saved_transform.rotation.y, saved_transform.rotation.z, saved_transform.rotation.w],
             "scale": [saved_transform.scale.x, saved_transform.scale.y, saved_transform.scale.z],
@@ -280,6 +286,16 @@ fn parse_saved_placed_tool(
         .and_then(serde_json::Value::as_i64)
         .and_then(|item_id| i32::try_from(item_id).ok())
         .ok_or_else(|| "placed tool has an invalid item id".to_string())?;
+    let network_id = match state.get("network_id") {
+        None => Uuid::new_v4(),
+        Some(value) => value
+            .as_str()
+            .ok_or_else(|| "placed tool has an invalid network id".to_string())
+            .and_then(|value| {
+                Uuid::parse_str(value)
+                    .map_err(|_| "placed tool has an invalid network id".to_string())
+            })?,
+    };
     let item = catalog
         .get(item_id)
         .filter(|item| item.placement_model.is_some())
@@ -365,6 +381,7 @@ fn parse_saved_placed_tool(
     }
     Ok(SavedPlacedTool {
         item_id,
+        network_id,
         inventory,
         liquid_container,
         battery,
@@ -435,46 +452,59 @@ pub(crate) fn restore_placed_tools(
     if tools.is_empty() {
         return Ok(());
     }
-    let asset_server = world.resource::<AssetServer>().clone();
     for tool in tools {
-        let item_id = tool.item_id;
-        let model_path = catalog
-            .get(item_id)
-            .and_then(|item| item.placement_model.as_deref())
-            .ok_or_else(|| format!("placed item {item_id} has no placement model"))?;
-        let entity = world
-            .spawn((
-                WorldAssetRoot(
-                    asset_server.load(GltfAssetLabel::Scene(0).from_asset(model_path.to_string())),
-                ),
-                tool.transform,
-                PlacedToolProp {
-                    item_id,
-                    owner,
-                    rotation_degrees: tool.rotation_degrees,
-                    head_angle_degrees: tool.head_angle_degrees,
-                },
-            ))
-            .id();
-        if let Some(angle_degrees) = tool.open_angle_degrees {
-            world
-                .entity_mut(entity)
-                .insert(OpenableHinge::with_angle(angle_degrees));
-        }
-        if let Some(battery) = tool.battery {
-            world.entity_mut(entity).insert(battery);
-        }
-        if let Some(panel) = tool.solar_panel {
-            world.entity_mut(entity).insert(panel);
-        }
-        if let Some(inventory) = tool.inventory {
-            world.entity_mut(entity).insert(inventory);
-        }
-        if let Some(container) = tool.liquid_container {
-            world.entity_mut(entity).insert(container);
-        }
+        restore_placed_tool(world, owner, catalog, tool)?;
     }
     Ok(())
+}
+
+pub(crate) fn restore_placed_tool(
+    world: &mut World,
+    owner: Entity,
+    catalog: &ItemCatalog,
+    tool: SavedPlacedTool,
+) -> Result<Entity, String> {
+    let model_path = catalog
+        .get(tool.item_id)
+        .and_then(|item| item.placement_model.as_deref())
+        .ok_or_else(|| format!("placed item {} has no placement model", tool.item_id))?;
+    let asset_server = world
+        .get_resource::<AssetServer>()
+        .ok_or_else(|| "asset server is unavailable for restoring placed tools".to_string())?
+        .clone();
+    let entity = world
+        .spawn((
+            WorldAssetRoot(
+                asset_server.load(GltfAssetLabel::Scene(0).from_asset(model_path.to_string())),
+            ),
+            NetworkObjectId(tool.network_id),
+            tool.transform,
+            PlacedToolProp {
+                item_id: tool.item_id,
+                owner,
+                rotation_degrees: tool.rotation_degrees,
+                head_angle_degrees: tool.head_angle_degrees,
+            },
+        ))
+        .id();
+    if let Some(angle_degrees) = tool.open_angle_degrees {
+        world
+            .entity_mut(entity)
+            .insert(OpenableHinge::with_angle(angle_degrees));
+    }
+    if let Some(battery) = tool.battery {
+        world.entity_mut(entity).insert(battery);
+    }
+    if let Some(panel) = tool.solar_panel {
+        world.entity_mut(entity).insert(panel);
+    }
+    if let Some(inventory) = tool.inventory {
+        world.entity_mut(entity).insert(inventory);
+    }
+    if let Some(container) = tool.liquid_container {
+        world.entity_mut(entity).insert(container);
+    }
+    Ok(entity)
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -600,6 +630,31 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(1, 1)]
         );
+        assert!(!placed[0].network_id.is_nil());
+    }
+
+    #[test]
+    fn placed_tool_save_preserves_its_network_identity() {
+        let catalog = catalog();
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        let network_id = Uuid::new_v4();
+        world.spawn((
+            Transform::from_xyz(2.0, 0.0, 3.0),
+            NetworkObjectId(network_id),
+            PlacedToolProp {
+                item_id: 9007,
+                owner,
+                rotation_degrees: 30.0,
+                head_angle_degrees: 0.0,
+            },
+        ));
+
+        let saved = save_placed_tools(&world, owner).unwrap();
+        assert_eq!(saved[0]["network_id"], network_id.to_string());
+        let restored = parse_saved_placed_tools(&catalog, &saved);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].network_id, network_id);
     }
 
     #[test]
