@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use avian3d::prelude::{ColliderConstructor, ColliderConstructorHierarchy, RigidBody};
+use avian3d::prelude::{Collider, ColliderConstructor, RigidBody};
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::math::DVec2;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::editor::EditorState;
 use crate::gamepad_input;
@@ -20,7 +20,7 @@ use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::vehicle::Driving;
 use crate::vehicle_menu::VehicleMenu;
-use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood, CHUNK_SIZE_METRES};
+use crate::world_chunks::{CHUNK_SIZE_METRES, ChunkCoord, WorldChunkNeighborhood};
 use crate::world_roads::{self, RoadTypes};
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -62,6 +62,9 @@ pub(crate) struct DepotTerminal {
 /// Named GLB marker reserved for future delivery and cargo placement.
 #[derive(Component)]
 pub(crate) struct PickupSpawnArea;
+
+#[derive(Component)]
+struct DepotFoundationColliderRequested;
 
 #[derive(Resource, Default)]
 pub(crate) struct DepotTerminalMenu {
@@ -335,7 +338,6 @@ fn update_procedural_depots(
         commands.entity(entity).with_children(|parent| {
             parent.spawn((
                 WorldAssetRoot(assets.scene.clone()),
-                depot_collider_hierarchy(),
                 Transform::default(),
                 Visibility::Visible,
             ));
@@ -344,11 +346,6 @@ fn update_procedural_depots(
     }
     population.last_player_position = Some(player_position);
     population.last_loaded_chunks = loaded_chunks;
-}
-
-fn depot_collider_hierarchy() -> ColliderConstructorHierarchy {
-    ColliderConstructorHierarchy::new(None)
-        .with_constructor_for_name("foundation", ColliderConstructor::ConvexHullFromMesh)
 }
 
 /// Sample the full footprint, rejecting steep sites while allowing the
@@ -401,20 +398,39 @@ type DepotMarkerNode<'a> = (
     Option<&'a Children>,
     Option<&'a DepotTerminal>,
     Option<&'a PickupSpawnArea>,
+    Option<&'a Mesh3d>,
+    Option<&'a ColliderConstructor>,
+    Option<&'a Collider>,
+    Option<&'a DepotFoundationColliderRequested>,
 );
 
-/// Attach semantic tags to the named empty-area and terminal nodes in the GLB.
+/// Tag depot scene nodes and build convex colliders only from Foundation meshes.
 fn register_depot_scene_markers(
     mut commands: Commands,
     depots: Query<(&ProceduralDepot, &Children)>,
     nodes: Query<DepotMarkerNode<'_>>,
 ) {
     for (depot, children) in &depots {
-        let mut pending = children.iter().collect::<Vec<_>>();
-        while let Some(entity) = pending.pop() {
-            let Ok((name, children, terminal, spawn_area)) = nodes.get(entity) else {
+        let mut pending = children
+            .iter()
+            .map(|entity| (entity, false))
+            .collect::<Vec<_>>();
+        while let Some((entity, in_foundation)) = pending.pop() {
+            let Ok((
+                name,
+                children,
+                terminal,
+                spawn_area,
+                mesh,
+                constructor,
+                collider,
+                collider_requested,
+            )) = nodes.get(entity)
+            else {
                 continue;
             };
+            let in_foundation =
+                in_foundation || name.is_some_and(|name| name.as_str() == "foundation");
             if name.is_some_and(|name| name.as_str() == "depot_terminal") && terminal.is_none() {
                 commands.entity(entity).insert(DepotTerminal {
                     number: depot.number,
@@ -424,8 +440,19 @@ fn register_depot_scene_markers(
             {
                 commands.entity(entity).insert(PickupSpawnArea);
             }
+            if in_foundation
+                && mesh.is_some()
+                && constructor.is_none()
+                && collider.is_none()
+                && collider_requested.is_none()
+            {
+                commands.entity(entity).insert((
+                    DepotFoundationColliderRequested,
+                    ColliderConstructor::ConvexHullFromMesh,
+                ));
+            }
             if let Some(children) = children {
-                pending.extend(children.iter());
+                pending.extend(children.iter().map(|child| (child, in_foundation)));
             }
         }
     }
@@ -571,17 +598,80 @@ mod tests {
     }
 
     #[test]
-    fn depot_collider_uses_only_the_foundation_mesh_as_a_convex_hull() {
-        let hierarchy = depot_collider_hierarchy();
-        assert!(hierarchy.default_constructor.is_none());
-        assert_eq!(hierarchy.config.len(), 1);
-        assert!(matches!(
-            hierarchy
-                .config
-                .get("foundation")
-                .and_then(Option::as_ref)
-                .and_then(|config| config.constructor.as_ref()),
-            Some(ColliderConstructor::ConvexHullFromMesh)
-        ));
+    fn convex_colliders_are_added_only_to_meshes_under_foundation() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            avian3d::prelude::PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .add_systems(Update, register_depot_scene_markers);
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::new(2.0, 1.0, 2.0)));
+        let depot = app
+            .world_mut()
+            .spawn((ProceduralDepot { number: 1 }, RigidBody::Static))
+            .id();
+        let scene = app.world_mut().spawn(ChildOf(depot)).id();
+        let foundation = app
+            .world_mut()
+            .spawn((ChildOf(scene), Name::new("foundation")))
+            .id();
+        let foundation_mesh = app
+            .world_mut()
+            .spawn((
+                ChildOf(foundation),
+                Name::new("foundation primitive"),
+                Mesh3d(mesh.clone()),
+            ))
+            .id();
+        let second_foundation_mesh = app
+            .world_mut()
+            .spawn((
+                ChildOf(foundation),
+                Name::new("foundation second primitive"),
+                Mesh3d(mesh.clone()),
+            ))
+            .id();
+        let terminal = app
+            .world_mut()
+            .spawn((ChildOf(scene), Name::new("depot_terminal")))
+            .id();
+        let terminal_mesh = app
+            .world_mut()
+            .spawn((
+                ChildOf(terminal),
+                Name::new("terminal primitive"),
+                Mesh3d(mesh.clone()),
+            ))
+            .id();
+        let sign = app
+            .world_mut()
+            .spawn((ChildOf(scene), Name::new("pickup_sign")))
+            .id();
+        let sign_mesh = app
+            .world_mut()
+            .spawn((ChildOf(sign), Name::new("sign primitive"), Mesh3d(mesh)))
+            .id();
+
+        app.finish();
+        app.cleanup();
+        for _ in 0..6 {
+            app.update();
+        }
+
+        assert!(app.world().get::<Collider>(foundation_mesh).is_some());
+        assert!(
+            app.world()
+                .get::<Collider>(second_foundation_mesh)
+                .is_some()
+        );
+        assert!(app.world().get::<Collider>(terminal_mesh).is_none());
+        assert!(app.world().get::<Collider>(sign_mesh).is_none());
+        assert!(app.world().get::<DepotTerminal>(terminal).is_some());
     }
 }
