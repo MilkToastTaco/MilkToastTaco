@@ -6,6 +6,7 @@ use std::fs;
 
 use avian3d::prelude::*;
 use bevy::ecs::system::SystemParam;
+use bevy::gltf::GltfMaterialName;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
@@ -1441,12 +1442,17 @@ pub(crate) fn apply_remote_vehicle_states(
                 .id();
             let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.asset.clone()));
             commands.entity(entity).with_children(|parent| {
-                parent
-                    .spawn((
-                        WorldAssetRoot(scene),
-                        defined_vehicle_model_transform(&config),
-                    ))
-                    .observe(bind_vehicle_wheels);
+                let mut visual = parent.spawn((
+                    WorldAssetRoot(scene),
+                    defined_vehicle_model_transform(&config),
+                ));
+                visual.observe(bind_vehicle_wheels);
+                if state.traffic {
+                    visual.insert(TrafficBodyColor(crate::traffic::traffic_body_color(
+                        state.instance_id,
+                    )));
+                    visual.observe(color_traffic_body);
+                }
             });
             if state.traffic {
                 commands
@@ -1760,6 +1766,7 @@ pub(crate) fn spawn_traffic_vehicle(
     instance_id: u64,
     ground_position: Vec3,
     yaw: f32,
+    body_color: Color,
 ) -> Result<Entity, String> {
     let config = VehicleConfig::from_definition(definition)?;
     let model = config
@@ -1806,10 +1813,45 @@ pub(crate) fn spawn_traffic_vehicle(
             .spawn((
                 WorldAssetRoot(scene),
                 defined_vehicle_model_transform(&config),
+                TrafficBodyColor(body_color),
             ))
-            .observe(bind_vehicle_wheels);
+            .observe(bind_vehicle_wheels)
+            .observe(color_traffic_body);
     });
     Ok(entity)
+}
+
+#[derive(Component, Clone, Copy)]
+struct TrafficBodyColor(Color);
+
+/// Replaces only the named body paint material, leaving the rest of each GLB
+/// untouched and keeping the tint local to this traffic vehicle instance.
+fn color_traffic_body(
+    scene_ready: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    body_colors: Query<&TrafficBodyColor>,
+    mesh_materials: Query<(&MeshMaterial3d<StandardMaterial>, &GltfMaterialName)>,
+    mut asset_materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Ok(body_color) = body_colors.get(scene_ready.entity) else {
+        return;
+    };
+    for descendant in children.iter_descendants(scene_ready.entity) {
+        let Ok((material_handle, material_name)) = mesh_materials.get(descendant) else {
+            continue;
+        };
+        if material_name.0 != "body_color" {
+            continue;
+        }
+        let Some(mut material) = asset_materials.get(material_handle.id()).cloned() else {
+            continue;
+        };
+        material.base_color = body_color.0;
+        commands
+            .entity(descendant)
+            .insert(MeshMaterial3d(asset_materials.add(material)));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -21,10 +21,20 @@ use crate::world_terrain::WorldTerrainSettings;
 const TRAFFIC_VEHICLE_IDS: [&str; 3] = ["ford_f150", "chevy_1995_pickup", "ford_f150_police"];
 const MIN_TRAFFIC_SPAWN_DISTANCE_M: f32 = 45.0;
 const MAX_TRAFFIC_SPAWN_FRACTION: f32 = 0.85;
-const TRAFFIC_SEPARATION_M: f32 = 22.0;
-const TRAFFIC_TARGET_SPEED_MPS: f32 = 13.0;
+const TRAFFIC_SEPARATION_M: f32 = 45.0;
+const TRAFFIC_MIN_SPEED_MPS: f32 = 10.0;
+const TRAFFIC_MAX_SPEED_MPS: f32 = 16.0;
 const TRAFFIC_RECOVERY_SPEED_MPS: f32 = 5.0;
 const TRAFFIC_REFRESH_SECONDS: f32 = 0.35;
+const TRAFFIC_BODY_COLORS: [Color; 7] = [
+    Color::srgb(0.78, 0.12, 0.08),
+    Color::srgb(0.08, 0.27, 0.72),
+    Color::srgb(0.12, 0.45, 0.22),
+    Color::srgb(0.88, 0.62, 0.08),
+    Color::srgb(0.13, 0.15, 0.17),
+    Color::srgb(0.58, 0.62, 0.65),
+    Color::srgb(0.88, 0.88, 0.84),
+];
 
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TrafficVehicle;
@@ -37,6 +47,7 @@ struct TrafficRoute {
     toward_center: bool,
     points: Vec<Vec3>,
     point_index: usize,
+    target_speed_mps: f32,
     random_state: u64,
 }
 
@@ -417,6 +428,7 @@ fn manage_traffic(mut commands: Commands, params: TrafficManagerParams) {
             toward_center: candidate.toward_center,
             points: spawn_position,
             point_index,
+            target_speed_mps: traffic_target_speed(route_seed),
             random_state: route_seed,
         };
         let Some(definition) = definitions
@@ -443,6 +455,7 @@ fn manage_traffic(mut commands: Commands, params: TrafficManagerParams) {
             instance_id,
             Vec3::new(position.x, ground, position.z),
             yaw,
+            traffic_body_color(instance_id),
         ) {
             Ok(entity) => entity,
             Err(error) => {
@@ -504,17 +517,39 @@ fn pick_traffic_candidate(
         return None;
     }
     let start = (mix_seed(seed) as usize) % candidates.len();
+    let minimum_distance_squared = TRAFFIC_SEPARATION_M.powi(2);
+    let mut best: Option<(usize, f32)> = None;
     for offset in 0..candidates.len() {
         let index = (start + offset) % candidates.len();
-        let candidate = candidates[index].clone();
-        let distance_ok = active_positions.iter().all(|position| {
-            candidate.local_position.distance_squared(*position) >= TRAFFIC_SEPARATION_M.powi(2)
-        });
-        if distance_ok {
-            return Some((index, candidate));
+        let candidate = &candidates[index];
+        let nearest_active_distance_squared = active_positions
+            .iter()
+            .map(|position| candidate.local_position.distance_squared(*position))
+            .fold(f32::INFINITY, f32::min);
+        if nearest_active_distance_squared < minimum_distance_squared {
+            continue;
+        }
+        // Start farther from players, then greedily spread each new vehicle
+        // away from the traffic already on the roads.
+        let spacing_score = if active_positions.is_empty() {
+            candidate.distance_squared
+        } else {
+            nearest_active_distance_squared
+        };
+        if best.is_none_or(|(_, best_score)| spacing_score > best_score) {
+            best = Some((index, spacing_score));
         }
     }
-    None
+    best.map(|(index, _)| (index, candidates[index].clone()))
+}
+
+fn traffic_target_speed(seed: u64) -> f32 {
+    let fraction = (mix_seed(seed) % 10_001) as f32 / 10_000.0;
+    TRAFFIC_MIN_SPEED_MPS + (TRAFFIC_MAX_SPEED_MPS - TRAFFIC_MIN_SPEED_MPS) * fraction
+}
+
+pub(crate) fn traffic_body_color(seed: u64) -> Color {
+    TRAFFIC_BODY_COLORS[(seed as usize) % TRAFFIC_BODY_COLORS.len()]
 }
 
 /// AI follows the saved road lane; its physics body remains dynamic so impacts
@@ -583,7 +618,7 @@ fn update_traffic_routes(
         let speed_limit = if recovering {
             TRAFFIC_RECOVERY_SPEED_MPS
         } else {
-            TRAFFIC_TARGET_SPEED_MPS
+            route.target_speed_mps
         };
         let forward_speed = velocity.0.dot(transform.rotation * Vec3::NEG_Z);
         input.throttle = if forward_speed < speed_limit - 0.6 {
@@ -664,6 +699,7 @@ fn next_route_segment(
         toward_center,
         points,
         point_index: 0,
+        target_speed_mps: route.target_speed_mps,
         random_state: mix_seed(random_state.wrapping_add(1)),
     })
 }
@@ -829,5 +865,45 @@ mod tests {
             pick_traffic_candidate(&candidates, &active, 1).map(|(index, _)| index),
             Some(1)
         );
+    }
+
+    #[test]
+    fn first_traffic_candidate_prefers_a_spawn_farther_from_players() {
+        let spoke = TrafficRoadSpoke {
+            region_x: 0,
+            region_z: 0,
+            side: 1,
+            width: 8.0,
+            points: vec![DVec2::ZERO, DVec2::new(0.0, 20.0), DVec2::new(0.0, 40.0)],
+        };
+        let candidates = vec![
+            TrafficCandidate {
+                spoke: spoke.clone(),
+                point_index: 1,
+                toward_center: true,
+                distance_squared: 100.0,
+                local_position: Vec3::new(0.0, 0.0, 10.0),
+            },
+            TrafficCandidate {
+                spoke,
+                point_index: 2,
+                toward_center: true,
+                distance_squared: 400.0,
+                local_position: Vec3::new(0.0, 0.0, 20.0),
+            },
+        ];
+
+        assert_eq!(
+            pick_traffic_candidate(&candidates, &[], 1).map(|(index, _)| index),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn traffic_cruising_speeds_and_body_colors_vary_deterministically() {
+        assert_eq!(traffic_target_speed(42), traffic_target_speed(42));
+        assert_ne!(traffic_target_speed(1), traffic_target_speed(2));
+        assert_ne!(traffic_body_color(1), traffic_body_color(2));
+        assert!((TRAFFIC_MIN_SPEED_MPS..=TRAFFIC_MAX_SPEED_MPS).contains(&traffic_target_speed(42)));
     }
 }

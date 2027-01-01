@@ -16,6 +16,12 @@ Traffic can use the Ford F-150, 1995 Chevrolet pickup, and Ford F-150 police
 variant. Vehicles use the normal wheeled vehicle physics and collision bodies;
 impacts can push them away from their routes. The route follower steers back
 toward its lane when a vehicle is displaced, then continues along the road.
+New vehicles spawn at least 45 metres from other traffic, with later arrivals
+preferentially filling open space farther from the existing group. Each vehicle
+also has a seeded cruising speed between 10 and 16 metres per second, helping
+traffic spread out as it travels. F-150s and police variants with a `body_color`
+material receive a varied paint colour, and LAN players see the same colour;
+other vehicle materials are unchanged.
 Traffic is not saved with the world.
 
 In LAN multiplayer, the host creates and simulates traffic, then shares vehicle
