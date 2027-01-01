@@ -289,30 +289,27 @@ fn spawn_boundary_walls(
     }
 }
 
-#[derive(Component)]
-struct WorldBoundary;
+#[derive(Component, Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct WorldBoundary {
+    coord: ChunkCoord,
+    dx: i32,
+    dz: i32,
+}
 
 fn refresh_world_boundary_walls(
     mut commands: Commands,
     settings: Res<WorldTerrainSettings>,
     chunks: Res<WorldChunkNeighborhood>,
-    walls: Query<Entity, With<WorldBoundary>>,
+    walls: Query<(Entity, &WorldBoundary)>,
 ) {
     if !settings.enabled || !chunks.is_changed() {
         return;
     }
-    for entity in &walls {
-        commands.entity(entity).despawn();
-    }
     const HEIGHT: f32 = 10_000.0;
     const THICKNESS: f32 = 0.3;
     let size = CHUNK_SIZE_METRES as f32;
+    let mut needed = std::collections::BTreeSet::new();
     for coord in chunks.chunks.keys() {
-        let center = Vec3::new(
-            (coord.x as i64 - chunks.center.x as i64) as f32 * size,
-            0.0,
-            (coord.z as i64 - chunks.center.z as i64) as f32 * size,
-        );
         for (dx, dz) in [(-1_i32, 0_i32), (1, 0), (0, -1), (0, 1)] {
             let neighbor = coord
                 .x
@@ -322,19 +319,41 @@ fn refresh_world_boundary_walls(
             if neighbor.is_some_and(|coord| chunks.chunks.contains_key(&coord)) {
                 continue;
             }
-            let offset = Vec3::new(dx as f32 * size * 0.5, 0.0, dz as f32 * size * 0.5);
-            let dimensions = if dx == 0 {
-                Vec3::new(size, HEIGHT, THICKNESS)
-            } else {
-                Vec3::new(THICKNESS, HEIGHT, size)
-            };
-            commands.spawn((
-                WorldBoundary,
-                RigidBody::Static,
-                Collider::cuboid(dimensions.x, dimensions.y, dimensions.z),
-                Transform::from_translation(center + offset),
-            ));
+            needed.insert(WorldBoundary {
+                coord: *coord,
+                dx,
+                dz,
+            });
         }
+    }
+
+    for (entity, wall) in &walls {
+        if !needed.remove(wall) {
+            commands.entity(entity).despawn();
+        }
+    }
+    for wall in needed {
+        let center = Vec3::new(
+            (wall.coord.x as i64 - chunks.center.x as i64) as f32 * size,
+            0.0,
+            (wall.coord.z as i64 - chunks.center.z as i64) as f32 * size,
+        );
+        let offset = Vec3::new(
+            wall.dx as f32 * size * 0.5,
+            0.0,
+            wall.dz as f32 * size * 0.5,
+        );
+        let dimensions = if wall.dx == 0 {
+            Vec3::new(size, HEIGHT, THICKNESS)
+        } else {
+            Vec3::new(THICKNESS, HEIGHT, size)
+        };
+        commands.spawn((
+            wall,
+            RigidBody::Static,
+            Collider::cuboid(dimensions.x, dimensions.y, dimensions.z),
+            Transform::from_translation(center + offset),
+        ));
     }
 }
 

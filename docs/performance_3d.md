@@ -40,3 +40,11 @@ distance and rendering options.
 The performance monitor also writes a warning when the average frame rate
 over a completed one-second sample falls below 15 FPS. It emits one warning
 per low-performance period and rearms after the average recovers to 15 FPS.
+
+## Runtime chunk streaming
+
+As the player travels through the expandable world, streaming reuses resident
+chunk data and render assets. It loads only newly needed chunks and rebuilds
+terrain and road meshes for those chunks and their immediate seam neighbours.
+Shared-height reconciliation visits border samples only, and collision walls
+are added or removed only where the loaded area's boundary changes.

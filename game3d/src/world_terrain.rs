@@ -4,7 +4,7 @@
 //! `--world-latlon=lat,lon`) previews saved chunks instead. The starting chunk
 //! remains the local render origin as the neighbourhood moves.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -160,6 +160,18 @@ struct StreamBatch {
     neighborhood: WorldChunkNeighborhood,
     meshes: BTreeMap<ChunkCoord, Mesh>,
     road_meshes: BTreeMap<(ChunkCoord, String), Mesh>,
+    refreshed: BTreeSet<ChunkCoord>,
+    replace_all: bool,
+}
+
+struct StreamBatchRequest {
+    target: ChunkCoord,
+    radius: u32,
+    load_coords: Vec<ChunkCoord>,
+    chunks: BTreeMap<ChunkCoord, WorldChunk>,
+    expected_resolution: Option<u32>,
+    mesh_height_range: (f32, f32),
+    replace_all: bool,
 }
 
 /// Tag async terrain results so work from before a reset cannot be applied.
@@ -179,6 +191,7 @@ struct WorldStream {
     task: Option<Task<StreamTaskResult>>,
     requested: Option<(ChunkCoord, u32)>,
     startup_error: Option<String>,
+    height_range: (f32, f32),
 }
 
 #[derive(SystemParam)]
@@ -280,6 +293,10 @@ impl Plugin for WorldTerrainPlugin {
         } else {
             empty_neighborhood(&settings)
         };
+        let height_range = generator.as_ref().map_or_else(
+            || height_range(&neighborhood.chunks),
+            GeneratedWorld::height_range,
+        );
         for warning in &neighborhood.warnings {
             crate::logging::warning("world", warning);
         }
@@ -306,6 +323,7 @@ impl Plugin for WorldTerrainPlugin {
                 task: None,
                 requested: None,
                 startup_error,
+                height_range,
             })
             .init_resource::<WorldResetControl>()
             .add_systems(Startup, (spawn_world_terrain, notify_world_startup_status))
@@ -478,43 +496,188 @@ fn build_batch(
     settings: &WorldTerrainSettings,
     generator: Option<&GeneratedWorld>,
     road_types: &crate::world_roads::RoadTypes,
-    target: ChunkCoord,
-    radius: u32,
+    request: StreamBatchRequest,
 ) -> Result<StreamBatch, String> {
-    let mut neighborhood = load_area(settings, generator, target, radius)?;
-    let range = generator.map_or_else(
-        || height_range(&neighborhood.chunks),
-        GeneratedWorld::height_range,
-    );
+    let StreamBatchRequest {
+        target,
+        radius,
+        load_coords,
+        mut chunks,
+        expected_resolution,
+        mesh_height_range,
+        replace_all,
+    } = request;
+    let store = WorldChunkStore::new(&settings.world_dir);
+    let existing_chunks = chunks.clone();
+    let mut warnings = Vec::new();
+    let mut expected_resolution = expected_resolution;
+    let mut loaded = BTreeSet::new();
+    let mut saved_chunks = Vec::new();
+    let mut missing_coords = Vec::new();
+    for coord in load_coords {
+        match store.load_chunk(coord) {
+            Ok(Some(chunk)) => saved_chunks.push((coord, chunk)),
+            Ok(None) => missing_coords.push(coord),
+            Err(error) => {
+                warnings.push(format!(
+                    "skipping chunk ({}, {}): {error}",
+                    coord.x, coord.z
+                ));
+            }
+        }
+    }
+    if expected_resolution.is_none() {
+        expected_resolution = saved_chunks.first().map(|(_, chunk)| chunk.resolution);
+    }
+    for (coord, chunk) in saved_chunks {
+        if let Some(resolution) = expected_resolution {
+            if chunk.resolution != resolution {
+                warnings.push(format!(
+                    "skipping chunk ({}, {}): resolution {} differs from loaded neighborhood resolution {}",
+                    coord.x, coord.z, chunk.resolution, resolution
+                ));
+                continue;
+            }
+        } else {
+            expected_resolution = Some(chunk.resolution);
+        }
+        chunks.insert(coord, chunk);
+        loaded.insert(coord);
+    }
+    if let Some(generator) = generator {
+        for coord in missing_coords {
+            let chunk = generator.generate(coord)?;
+            if let Some(resolution) = expected_resolution {
+                if chunk.resolution != resolution {
+                    warnings.push(format!(
+                        "skipping generated chunk ({}, {}): incompatible resolution",
+                        coord.x, coord.z
+                    ));
+                    continue;
+                }
+            } else {
+                expected_resolution = Some(chunk.resolution);
+            }
+            chunks.insert(coord, chunk);
+            loaded.insert(coord);
+        }
+    }
+
+    if loaded.is_empty() {
+        return Ok(StreamBatch {
+            target,
+            radius,
+            neighborhood: WorldChunkNeighborhood {
+                center: settings.center,
+                radius,
+                chunks: BTreeMap::new(),
+                warnings,
+            },
+            meshes: BTreeMap::new(),
+            road_meshes: BTreeMap::new(),
+            refreshed: BTreeSet::new(),
+            replace_all,
+        });
+    }
+
+    let adjusted = reconcile_shared_vertices(&mut chunks);
+    if adjusted > 0 {
+        warnings.push(format!(
+            "reconciled {adjusted} saved/generated shared terrain vertices"
+        ));
+    }
+
+    // New edge data changes the normals of adjacent meshes, including diagonal
+    // chunks that share a corner; all other resident meshes remain untouched.
+    let mut refresh_candidates = loaded.clone();
+    for coord in chunks.keys().copied() {
+        if loaded.iter().any(|new| chunk_distance(coord, *new) <= 1) {
+            refresh_candidates.insert(coord);
+        }
+    }
+    let mesh_height_range = if mesh_height_range.0.is_finite() && mesh_height_range.1.is_finite() {
+        mesh_height_range
+    } else {
+        height_range(&chunks)
+    };
     let mut meshes = BTreeMap::new();
-    for (coord, chunk) in &neighborhood.chunks {
-        match build_world_chunk_mesh_with_climate(chunk, &neighborhood.chunks, range, generator) {
+    let mut refreshed = BTreeSet::new();
+    for coord in &refresh_candidates {
+        let Some(chunk) = chunks.get(coord) else {
+            continue;
+        };
+        match build_world_chunk_mesh_with_climate(chunk, &chunks, mesh_height_range, generator) {
             Ok(mesh) => {
                 meshes.insert(*coord, mesh);
+                refreshed.insert(*coord);
             }
-            Err(error) => neighborhood.warnings.push(format!(
+            Err(error) => warnings.push(format!(
                 "could not mesh chunk ({}, {}): {error}",
                 coord.x, coord.z
             )),
         }
     }
-    let (mut road_meshes, road_warnings) = if let Some(generator) = generator {
-        crate::world_roads::build_neighborhood_meshes(&neighborhood.chunks, generator, road_types)
+
+    let road_chunks = refreshed
+        .iter()
+        .filter_map(|coord| chunks.get(coord).cloned().map(|chunk| (*coord, chunk)))
+        .collect::<BTreeMap<_, _>>();
+    let (road_meshes, road_warnings) = if let Some(generator) = generator {
+        crate::world_roads::build_neighborhood_meshes(&road_chunks, generator, road_types)
     } else {
         (BTreeMap::new(), Vec::new())
     };
-    neighborhood.warnings.extend(road_warnings);
-    neighborhood
-        .chunks
-        .retain(|coord, _| meshes.contains_key(coord));
-    road_meshes.retain(|(coord, _), _| meshes.contains_key(coord));
+    warnings.extend(road_warnings);
+
+    // Return only new or seam-adjusted chunk data. Unchanged resident chunks
+    // stay in the main resource without a full-neighborhood clone or reload.
+    let changed_chunks = chunks
+        .iter()
+        .filter_map(|(coord, chunk)| {
+            let changed = loaded.contains(coord)
+                || existing_chunks
+                    .get(coord)
+                    .is_some_and(|existing| existing != chunk);
+            (refreshed.contains(coord) && changed).then(|| (*coord, (*chunk).clone()))
+        })
+        .collect();
     Ok(StreamBatch {
         target,
         radius,
-        neighborhood,
+        neighborhood: WorldChunkNeighborhood {
+            center: settings.center,
+            radius,
+            chunks: changed_chunks,
+            warnings,
+        },
         meshes,
         road_meshes,
+        refreshed,
+        replace_all,
     })
+}
+
+fn chunk_distance(a: ChunkCoord, b: ChunkCoord) -> i64 {
+    (a.x as i64 - b.x as i64)
+        .abs()
+        .max((a.z as i64 - b.z as i64).abs())
+}
+
+fn neighborhood_coords(center: ChunkCoord, radius: u32) -> BTreeSet<ChunkCoord> {
+    let radius = radius as i64;
+    let mut coords = BTreeSet::new();
+    for dz in -radius..=radius {
+        for dx in -radius..=radius {
+            let Some(x) = i32::try_from(center.x as i64 + dx).ok() else {
+                continue;
+            };
+            let Some(z) = i32::try_from(center.z as i64 + dz).ok() else {
+                continue;
+            };
+            coords.insert(ChunkCoord::new(x, z));
+        }
+    }
+    coords
 }
 
 fn height_range(chunks: &BTreeMap<ChunkCoord, WorldChunk>) -> (f32, f32) {
@@ -587,7 +750,18 @@ fn stream_world(
                         for warning in &batch.neighborhood.warnings {
                             crate::logging::warning("world", warning);
                         }
-                        let center_loaded = batch.neighborhood.chunks.contains_key(&target);
+                        let desired = neighborhood_coords(target, radius);
+                        if batch.replace_all {
+                            neighborhood.chunks.clear();
+                        }
+                        neighborhood
+                            .chunks
+                            .retain(|coord, _| desired.contains(coord));
+                        neighborhood.chunks.append(&mut batch.neighborhood.chunks);
+                        neighborhood.center = settings.center;
+                        neighborhood.radius = radius;
+                        neighborhood.warnings = std::mem::take(&mut batch.neighborhood.warnings);
+                        let center_loaded = neighborhood.chunks.contains_key(&target);
                         if !center_loaded {
                             if let Some(notifications) = &mut notifications {
                                 notifications.notify_with_level(
@@ -598,18 +772,24 @@ fn stream_world(
                         }
                         let mut pending = batch.meshes;
                         for (entity, chunk, mut handle) in &mut chunks {
-                            if let Some(mesh) = pending.remove(&chunk.coord) {
+                            if batch.replace_all || !desired.contains(&chunk.coord) {
+                                commands.entity(entity).despawn();
+                            } else if let Some(mesh) = pending.remove(&chunk.coord) {
                                 *handle = Mesh3d(meshes.add(mesh));
-                            } else {
+                            } else if batch.refreshed.contains(&chunk.coord) {
                                 commands.entity(entity).despawn();
                             }
                         }
                         for (entity, road, mut handle) in &mut road_rendering.chunks {
                             let key = (road.coord, road.road_type.clone());
-                            if let Some(mesh) = batch.road_meshes.remove(&key) {
-                                *handle = Mesh3d(meshes.add(mesh));
-                            } else {
+                            if batch.replace_all
+                                || !desired.contains(&road.coord)
+                                || (batch.refreshed.contains(&road.coord)
+                                    && !batch.road_meshes.contains_key(&key))
+                            {
                                 commands.entity(entity).despawn();
+                            } else if let Some(mesh) = batch.road_meshes.remove(&key) {
+                                *handle = Mesh3d(meshes.add(mesh));
                             }
                         }
                         if !pending.is_empty() {
@@ -661,7 +841,6 @@ fn stream_world(
                                 ));
                             }
                         }
-                        *neighborhood = batch.neighborhood;
                         active_world.0 = stream.generator.clone();
                         stream.active_center = target;
                         stream.active_radius = radius;
@@ -716,17 +895,104 @@ fn stream_world(
             || stream.generation != stream.active_generation)
         && stream.requested != Some((target, radius))
     {
-        let settings = settings.clone();
-        let generator = stream.generator.clone();
-        let road_types = road_rendering.assets.types.as_ref().clone();
-        let generation = stream.generation;
-        stream.requested = Some((target, radius));
-        stream.task = Some(AsyncComputeTaskPool::get().spawn(async move {
-            StreamTaskResult {
-                generation,
-                result: build_batch(&settings, generator.as_ref(), &road_types, target, radius),
+        let replace_all = stream.generation != stream.active_generation;
+        let desired = neighborhood_coords(target, radius);
+        let load_coords = desired
+            .iter()
+            .filter(|coord| replace_all || !neighborhood.chunks.contains_key(coord))
+            .copied()
+            .collect::<Vec<_>>();
+        if load_coords.is_empty() && !replace_all {
+            neighborhood
+                .chunks
+                .retain(|coord, _| desired.contains(coord));
+            neighborhood.center = settings.center;
+            neighborhood.radius = radius;
+            neighborhood.warnings.clear();
+            for (entity, chunk, _) in &mut chunks {
+                if !desired.contains(&chunk.coord) {
+                    commands.entity(entity).despawn();
+                }
             }
-        }));
+            for (entity, road, _) in &mut road_rendering.chunks {
+                if !desired.contains(&road.coord) {
+                    commands.entity(entity).despawn();
+                }
+            }
+            stream.active_center = target;
+            stream.active_radius = radius;
+            stream.active_generation = stream.generation;
+            stream.requested = None;
+        } else {
+            let mut context_coords = BTreeSet::new();
+            for coord in &load_coords {
+                for dz in -2_i64..=2 {
+                    for dx in -2_i64..=2 {
+                        let Some(x) = i32::try_from(coord.x as i64 + dx).ok() else {
+                            continue;
+                        };
+                        let Some(z) = i32::try_from(coord.z as i64 + dz).ok() else {
+                            continue;
+                        };
+                        let candidate = ChunkCoord::new(x, z);
+                        if desired.contains(&candidate) {
+                            context_coords.insert(candidate);
+                        }
+                    }
+                }
+            }
+            let existing_context = if replace_all {
+                BTreeMap::new()
+            } else {
+                neighborhood
+                    .chunks
+                    .iter()
+                    .filter(|(coord, _)| context_coords.contains(coord))
+                    .map(|(coord, chunk)| (*coord, chunk.clone()))
+                    .collect()
+            };
+            let expected_resolution = if replace_all {
+                None
+            } else {
+                neighborhood
+                    .chunks
+                    .iter()
+                    .find_map(|(coord, chunk)| desired.contains(coord).then_some(chunk.resolution))
+            };
+            let settings = settings.clone();
+            let generator = stream.generator.clone();
+            let road_types = road_rendering.assets.types.as_ref().clone();
+            let has_retained_chunks = neighborhood
+                .chunks
+                .keys()
+                .any(|coord| desired.contains(coord));
+            let mesh_height_range = if stream.generator.is_some() || has_retained_chunks {
+                stream.height_range
+            } else {
+                (f32::INFINITY, f32::NEG_INFINITY)
+            };
+            let generation = stream.generation;
+            stream.requested = Some((target, radius));
+            stream.task = Some(AsyncComputeTaskPool::get().spawn(async move {
+                StreamTaskResult {
+                    generation,
+                    result: build_batch(
+                        &settings,
+                        generator.as_ref(),
+                        &road_types,
+                        StreamBatchRequest {
+                            target,
+                            radius,
+                            load_coords,
+                            chunks: existing_context,
+                            expected_resolution,
+                            mesh_height_range,
+                            replace_all,
+                        },
+                    ),
+                }
+            }));
+        }
     }
 }
 
@@ -1016,6 +1282,14 @@ mod tests {
                 .resource::<crate::notifications::NotificationCenter>()
                 .contains_message("World loaded successfully.")
         );
+        let unchanged_mesh = {
+            let mut terrain = app.world_mut().query::<(&WorldTerrainChunk, &Mesh3d)>();
+            terrain
+                .iter(app.world())
+                .find(|(chunk, _)| chunk.coord == ChunkCoord::new(0, 0))
+                .map(|(_, mesh)| mesh.0.id())
+                .unwrap()
+        };
         assert!(root.join("roads.xml").is_file());
         let mut roads = app
             .world_mut()
@@ -1035,11 +1309,26 @@ mod tests {
             assert!(Instant::now() < deadline, "streaming did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }
-        let area = app.world().resource::<WorldChunkNeighborhood>();
-        assert!(area.chunks.contains_key(&ChunkCoord::new(2, 0)));
-        assert!(!area.chunks.contains_key(&ChunkCoord::new(-1, 0)));
-        assert!(area.contains_render_position(1_000.0, 0.0));
-        let loaded_coords = area.chunks.keys().copied().collect::<Vec<_>>();
+        let loaded_coords = {
+            let area = app.world().resource::<WorldChunkNeighborhood>();
+            assert_eq!(area.chunks.len(), 9);
+            assert!(area.chunks.contains_key(&ChunkCoord::new(2, 0)));
+            assert!(!area.chunks.contains_key(&ChunkCoord::new(-1, 0)));
+            assert!(area.contains_render_position(1_000.0, 0.0));
+            area.chunks.keys().copied().collect::<Vec<_>>()
+        };
+        let current_mesh = {
+            let mut terrain = app.world_mut().query::<(&WorldTerrainChunk, &Mesh3d)>();
+            terrain
+                .iter(app.world())
+                .find(|(chunk, _)| chunk.coord == ChunkCoord::new(0, 0))
+                .map(|(_, mesh)| mesh.0.id())
+                .unwrap()
+        };
+        assert_eq!(
+            current_mesh, unchanged_mesh,
+            "streaming should keep unaffected terrain mesh assets"
+        );
         let mut road_chunks = app
             .world_mut()
             .query::<&crate::world_roads::WorldRoadChunk>();
@@ -1101,6 +1390,30 @@ mod tests {
                 .resource::<crate::notifications::NotificationCenter>()
                 .contains_message("Your world has been regenerated with a new seed.")
         );
+        let remote_coord = ChunkCoord::new(10, 0);
+        WorldChunkStore::new(&root)
+            .save_chunk(&WorldChunk::blank(remote_coord, 8).unwrap())
+            .unwrap();
+        app.world_mut()
+            .get_mut::<Transform>(player)
+            .unwrap()
+            .translation
+            .x = 9_500.0;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            app.update();
+            if app.world().resource::<WorldStream>().active_center == remote_coord {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "streaming did not load a disjoint neighborhood"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let remote_area = app.world().resource::<WorldChunkNeighborhood>();
+        assert_eq!(remote_area.chunks.len(), 1);
+        assert_eq!(remote_area.chunks[&remote_coord].resolution, 8);
         std::fs::remove_dir_all(root).unwrap();
     }
 

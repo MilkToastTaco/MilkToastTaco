@@ -626,6 +626,9 @@ pub(crate) fn reconcile_shared_vertices(
         let side = chunk.resolution as usize + 1;
         for iz in 0..side {
             for ix in 0..side {
+                if ix != 0 && ix != side - 1 && iz != 0 && iz != side - 1 {
+                    continue;
+                }
                 let key = (base_x + ix as i64, base_z + iz as i64);
                 let entry = shared.entry(key).or_insert((0.0, 0));
                 entry.0 += chunk.heights[iz * side + ix] as f64;
@@ -642,6 +645,9 @@ pub(crate) fn reconcile_shared_vertices(
         let side = chunk.resolution as usize + 1;
         for iz in 0..side {
             for ix in 0..side {
+                if ix != 0 && ix != side - 1 && iz != 0 && iz != side - 1 {
+                    continue;
+                }
                 let key = (base_x + ix as i64, base_z + iz as i64);
                 let Some((sum, count)) = shared.get(&key) else {
                     continue;
@@ -894,6 +900,28 @@ mod tests {
         east.heights[3] = 5.25;
         assert!(west.validate_shared_edge(&east, ChunkEdge::East).is_err());
         assert!(west.validate_shared_edge(&east, ChunkEdge::North).is_err());
+    }
+
+    #[test]
+    fn reconciliation_averages_shared_corners_without_touching_interiors() {
+        let mut chunks = std::collections::BTreeMap::new();
+        for (coord, height) in [
+            (ChunkCoord::new(0, 0), 1.0),
+            (ChunkCoord::new(1, 0), 3.0),
+            (ChunkCoord::new(0, 1), 5.0),
+            (ChunkCoord::new(1, 1), 7.0),
+        ] {
+            let mut chunk = WorldChunk::blank(coord, 2).unwrap();
+            chunk.heights.fill(height);
+            chunks.insert(coord, chunk);
+        }
+
+        assert!(reconcile_shared_vertices(&mut chunks) > 0);
+        assert_eq!(chunks[&ChunkCoord::new(0, 0)].heights[8], 4.0);
+        assert_eq!(chunks[&ChunkCoord::new(1, 0)].heights[6], 4.0);
+        assert_eq!(chunks[&ChunkCoord::new(0, 1)].heights[2], 4.0);
+        assert_eq!(chunks[&ChunkCoord::new(1, 1)].heights[0], 4.0);
+        assert_eq!(chunks[&ChunkCoord::new(0, 0)].heights[4], 1.0);
     }
 
     #[test]
