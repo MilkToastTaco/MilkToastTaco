@@ -22,10 +22,12 @@
 //! without opening a window.
 
 use std::f32::consts::{PI, TAU};
+use std::time::Duration;
 
 use avian3d::prelude::*;
 use bevy::ecs::message::MessageReader;
 use bevy::ecs::system::SystemParam;
+use bevy::gltf::GltfAssetLabel;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::input::mouse::{MouseButton, MouseMotion};
 use bevy::prelude::*;
@@ -77,6 +79,9 @@ const THIRD_DIST: f32 = 7.5;
 const LOOK_SENS: f32 = 0.0025;
 const PITCH_LIMIT: f32 = 1.45;
 const VEHICLE_ORBIT_PITCH: f32 = -0.36;
+const PLAYER_MODEL_FILE: &str = "3D/characters/mtt_player_character1.glb";
+const PLAYER_MOVEMENT_THRESHOLD: f32 = 0.15;
+const WALK_ANIMATION_SPEED: f32 = 1.4;
 // Player body: capsule radius 0.4, mid-section 1.0 -> 1.8 tall.
 pub(crate) const BODY_RADIUS: f32 = 0.4;
 pub(crate) const BODY_LENGTH: f32 = 1.0;
@@ -84,12 +89,29 @@ pub(crate) const BODY_LENGTH: f32 = 1.0;
 pub(crate) const STAND_OFFSET: f32 = BODY_LENGTH * 0.5 + BODY_RADIUS;
 // Keep this far from the world edge so you can't leave the land.
 const EDGE_MARGIN: f32 = 1.0;
-// Player paint: bright blue against the green hills.
-const BODY_COLOR: Color = Color::srgb(0.2, 0.5, 1.0);
 
 /// Marker on the walker body.
 #[derive(Component)]
 pub struct Player;
+
+#[derive(Resource)]
+struct PlayerCharacterAssets {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+    walk: AnimationNodeIndex,
+}
+
+#[derive(Component, Default)]
+struct PlayerAnimationState {
+    last_translation: Option<Vec3>,
+    active_gait: Option<PlayerGait>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PlayerGait {
+    Idle,
+    Walk,
+}
 
 /// Facing of the walker (radians, yaw). Eases toward travel (third
 /// person) or the look yaw (first person) each frame.
@@ -427,6 +449,7 @@ impl Plugin for PlayerPlugin {
             .init_resource::<PlacedToolAdjustment>()
             .init_resource::<LookAngles>()
             .add_systems(Startup, (spawn_player, spawn_camera))
+            .add_systems(Update, update_player_animation.after(move_player))
             .add_systems(
                 Update,
                 (look_player, move_player, follow_camera)
@@ -445,12 +468,11 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-// One-shot: blue capsule walker dropped near the middle of the land (the
-// first move tick settles its feet onto the exact hill height).
+// Spawn the player with a collision capsule and an animated model attached.
 fn spawn_player(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    asset_server: Res<AssetServer>,
+    mut animation_graphs: ResMut<Assets<AnimationGraph>>,
     heights: Res<TerrainHeights>,
     world_settings: Option<Res<WorldTerrainSettings>>,
     world_chunks: Option<Res<WorldChunkNeighborhood>>,
@@ -470,7 +492,7 @@ fn spawn_player(
     crate::logging::note(
         "player",
         &format!(
-            "Spawned walker at (0.0, {:.2}, 6.0){}",
+            "Spawned player at (0.0, {:.2}, 6.0){}",
             y,
             if world_mode {
                 " in world-chunk mode"
@@ -479,21 +501,37 @@ fn spawn_player(
             }
         ),
     );
-    commands.spawn((
-        Player,
-        PlayerStats::default(),
-        crate::temperature::PlayerTemperature::default(),
-        PlayerHeading(0.0),
-        PlayerVelocity::default(),
-        RigidBody::Kinematic,
-        Collider::capsule(BODY_RADIUS, BODY_LENGTH),
-        Mesh3d(meshes.add(Capsule3d::new(BODY_RADIUS, BODY_LENGTH))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: BODY_COLOR,
-            ..default()
-        })),
-        Transform::from_xyz(0.0, y, 6.0),
-    ));
+    let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(PLAYER_MODEL_FILE));
+    let (graph, animation_nodes) = AnimationGraph::from_clips([
+        asset_server.load(GltfAssetLabel::Animation(0).from_asset(PLAYER_MODEL_FILE)),
+        asset_server.load(GltfAssetLabel::Animation(2).from_asset(PLAYER_MODEL_FILE)),
+    ]);
+    commands.insert_resource(PlayerCharacterAssets {
+        graph: animation_graphs.add(graph),
+        idle: animation_nodes[0],
+        walk: animation_nodes[1],
+    });
+
+    let player = commands
+        .spawn((
+            Player,
+            PlayerStats::default(),
+            crate::temperature::PlayerTemperature::default(),
+            PlayerHeading(0.0),
+            PlayerVelocity::default(),
+            PlayerAnimationState::default(),
+            RigidBody::Kinematic,
+            Collider::capsule(BODY_RADIUS, BODY_LENGTH),
+            Visibility::Visible,
+            Transform::from_xyz(0.0, y, 6.0),
+        ))
+        .id();
+    commands.entity(player).with_children(|parent| {
+        parent.spawn((
+            WorldAssetRoot(scene),
+            Transform::from_xyz(0.0, -STAND_OFFSET, 0.0),
+        ));
+    });
 }
 
 // One-shot: the eye camera (positioned properly on its first follow tick).
@@ -504,6 +542,83 @@ fn spawn_camera(mut commands: Commands) {
         atmosphere_camera_components(),
         Transform::from_xyz(0.0, 10.0, 16.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+}
+
+// Follow horizontal player motion with the authored idle and walk cycles.
+fn update_player_animation(
+    time: Res<Time>,
+    animations: Res<PlayerCharacterAssets>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    mut players: Query<(Entity, &Transform, &mut PlayerAnimationState), With<Player>>,
+    mut animation_players: Query<(
+        Entity,
+        &mut AnimationPlayer,
+        Option<&mut AnimationTransitions>,
+    )>,
+) {
+    let dt = time.delta_secs();
+    for (entity, transform, mut state) in &mut players {
+        let gait = state.last_translation.map_or(PlayerGait::Idle, |previous| {
+            if player_is_moving(previous, transform.translation, dt) {
+                PlayerGait::Walk
+            } else {
+                PlayerGait::Idle
+            }
+        });
+        state.last_translation = Some(transform.translation);
+        if state.active_gait == Some(gait) {
+            continue;
+        }
+
+        let animation = match gait {
+            PlayerGait::Idle => animations.idle,
+            PlayerGait::Walk => animations.walk,
+        };
+        let speed = player_animation_speed(gait);
+        for descendant in children.iter_descendants(entity) {
+            let Ok((animation_entity, mut player, transitions)) =
+                animation_players.get_mut(descendant)
+            else {
+                continue;
+            };
+
+            if let Some(mut transitions) = transitions {
+                transitions
+                    .play(&mut player, animation, Duration::from_millis(150))
+                    .repeat()
+                    .set_speed(speed);
+            } else {
+                let mut transitions = AnimationTransitions::new();
+                transitions
+                    .play(&mut player, animation, Duration::ZERO)
+                    .repeat()
+                    .set_speed(speed);
+                commands
+                    .entity(animation_entity)
+                    .insert((AnimationGraphHandle(animations.graph.clone()), transitions));
+            }
+            state.active_gait = Some(gait);
+            break;
+        }
+    }
+}
+
+fn player_is_moving(previous: Vec3, current: Vec3, delta_secs: f32) -> bool {
+    if !delta_secs.is_finite() || delta_secs <= 0.0 || !previous.is_finite() || !current.is_finite()
+    {
+        return false;
+    }
+
+    let horizontal_delta = Vec2::new(current.x - previous.x, current.z - previous.z);
+    horizontal_delta.length() / delta_secs > PLAYER_MOVEMENT_THRESHOLD
+}
+
+fn player_animation_speed(gait: PlayerGait) -> f32 {
+    match gait {
+        PlayerGait::Idle => 1.0,
+        PlayerGait::Walk => WALK_ANIMATION_SPEED,
+    }
 }
 
 fn update_world_camera_clip(
@@ -1226,6 +1341,31 @@ mod tests {
     use bevy::asset::{AssetApp, AssetPlugin};
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
+
+    #[test]
+    fn walking_animation_uses_horizontal_motion_and_ignores_jumping() {
+        assert!(player_is_moving(
+            Vec3::ZERO,
+            Vec3::new(0.1, 0.0, 0.0),
+            1.0 / 60.0
+        ));
+        assert!(!player_is_moving(
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.2, 0.0),
+            1.0 / 60.0
+        ));
+        assert!(!player_is_moving(
+            Vec3::ZERO,
+            Vec3::new(0.001, 0.0, 0.0),
+            1.0 / 60.0
+        ));
+    }
+
+    #[test]
+    fn walk_animation_plays_40_percent_faster_than_idle() {
+        assert_eq!(player_animation_speed(PlayerGait::Idle), 1.0);
+        assert_eq!(player_animation_speed(PlayerGait::Walk), 1.4);
+    }
 
     #[test]
     fn world_camera_far_plane_tracks_render_distance() {
