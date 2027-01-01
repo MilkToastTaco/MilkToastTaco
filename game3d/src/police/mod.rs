@@ -1,6 +1,7 @@
 //! Police officers and their patrol, search, pursuit, and arrest behaviour.
 
 use std::f32::consts::{PI, TAU};
+use std::time::Duration;
 
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::system::SystemParam;
@@ -16,8 +17,11 @@ use crate::terrain::{HeightSource, TerrainConfig};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 
-const OFFICER_MODEL: &str = "3D/misc/mtt_police_officer_placeholder1.glb";
+const OFFICER_MODEL: &str = "3D/characters/mtt_police_character1.glb";
 const PISTOL_MODEL: &str = "3D/misc/mtt_pistol_basic_generic1.glb";
+const POLICE_MOVEMENT_THRESHOLD: f32 = 0.15;
+const POLICE_RUN_THRESHOLD_MPS: f32 = 4.8;
+const POLICE_MOVING_ANIMATION_SPEED: f32 = 1.4;
 const MAX_WANTED_LEVEL: u32 = 10;
 const SIGHT_RANGE: f32 = 30.0;
 const HALF_FIELD_OF_VIEW: f32 = PI / 3.0;
@@ -33,6 +37,21 @@ enum PoliceState {
     Pursuing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PoliceGait {
+    Idle,
+    Walk,
+    Run,
+}
+
+#[derive(Resource)]
+struct PoliceCharacterAnimations {
+    graph: Handle<AnimationGraph>,
+    idle: AnimationNodeIndex,
+    walk: AnimationNodeIndex,
+    run: AnimationNodeIndex,
+}
+
 #[derive(Component)]
 struct PoliceOfficer {
     state: PoliceState,
@@ -43,6 +62,8 @@ struct PoliceOfficer {
     scan_phase: f32,
     random_seed: u32,
     weapon: Entity,
+    animation_last_translation: Option<Vec3>,
+    active_gait: Option<PoliceGait>,
 }
 
 #[derive(Component)]
@@ -72,8 +93,29 @@ pub(crate) struct PolicePlugin;
 
 impl Plugin for PolicePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (maintain_officers, update_officers).chain());
+        app.add_systems(Startup, load_police_character_animations)
+            .add_systems(Update, (maintain_officers, update_officers).chain())
+            .add_systems(Update, update_officer_animation.after(update_officers));
     }
+}
+
+fn load_police_character_animations(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut animation_graphs: ResMut<Assets<AnimationGraph>>,
+) {
+    // The police GLB exports Action, run, and walk at animation indices 0, 3, and 4.
+    let (graph, nodes) = AnimationGraph::from_clips([
+        asset_server.load(GltfAssetLabel::Animation(0).from_asset(OFFICER_MODEL)),
+        asset_server.load(GltfAssetLabel::Animation(4).from_asset(OFFICER_MODEL)),
+        asset_server.load(GltfAssetLabel::Animation(3).from_asset(OFFICER_MODEL)),
+    ]);
+    commands.insert_resource(PoliceCharacterAnimations {
+        graph: animation_graphs.add(graph),
+        idle: nodes[0],
+        walk: nodes[1],
+        run: nodes[2],
+    });
 }
 
 // Keep officers in the world after an arrest so they can return to patrol.
@@ -150,6 +192,8 @@ fn maintain_officers(
                     scan_phase: index as f32,
                     random_seed: index as u32 + 1,
                     weapon,
+                    animation_last_translation: Some(position),
+                    active_gait: None,
                 },
                 Transform::from_translation(position).with_rotation(Quat::from_rotation_y(heading)),
                 Visibility::default(),
@@ -288,6 +332,84 @@ fn update_officers(
     }
 }
 
+fn update_officer_animation(
+    time: Res<Time>,
+    animations: Res<PoliceCharacterAnimations>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    mut officers: Query<(Entity, &Transform, &mut PoliceOfficer), Without<Player>>,
+    mut animation_players: Query<(
+        Entity,
+        &mut AnimationPlayer,
+        Option<&mut AnimationTransitions>,
+    )>,
+) {
+    let delta = time.delta_secs();
+    for (entity, transform, mut officer) in &mut officers {
+        let gait = officer
+            .animation_last_translation
+            .map_or(PoliceGait::Idle, |previous| {
+                police_gait(previous, transform.translation, delta)
+            });
+        officer.animation_last_translation = Some(transform.translation);
+        if officer.active_gait == Some(gait) {
+            continue;
+        }
+
+        let animation = match gait {
+            PoliceGait::Idle => animations.idle,
+            PoliceGait::Walk => animations.walk,
+            PoliceGait::Run => animations.run,
+        };
+        let speed = match gait {
+            PoliceGait::Idle => 1.0,
+            PoliceGait::Walk | PoliceGait::Run => POLICE_MOVING_ANIMATION_SPEED,
+        };
+        for descendant in children.iter_descendants(entity) {
+            let Ok((animation_entity, mut player, transitions)) =
+                animation_players.get_mut(descendant)
+            else {
+                continue;
+            };
+
+            if let Some(mut transitions) = transitions {
+                transitions
+                    .play(&mut player, animation, Duration::from_millis(150))
+                    .repeat()
+                    .set_speed(speed);
+            } else {
+                let mut transitions = AnimationTransitions::new();
+                transitions
+                    .play(&mut player, animation, Duration::ZERO)
+                    .repeat()
+                    .set_speed(speed);
+                commands
+                    .entity(animation_entity)
+                    .insert((AnimationGraphHandle(animations.graph.clone()), transitions));
+            }
+            officer.active_gait = Some(gait);
+            break;
+        }
+    }
+}
+
+fn police_gait(previous: Vec3, current: Vec3, delta_secs: f32) -> PoliceGait {
+    if !delta_secs.is_finite() || delta_secs <= 0.0 || !previous.is_finite() || !current.is_finite()
+    {
+        return PoliceGait::Idle;
+    }
+
+    let horizontal_delta = Vec2::new(current.x - previous.x, current.z - previous.z);
+    let speed = horizontal_delta.length() / delta_secs;
+    if speed <= POLICE_MOVEMENT_THRESHOLD {
+        PoliceGait::Idle
+    } else if speed < POLICE_RUN_THRESHOLD_MPS {
+        PoliceGait::Walk
+    } else {
+        PoliceGait::Run
+    }
+}
+
 fn sample_ground_height(
     position: Vec3,
     heights: &TerrainHeights,
@@ -415,6 +537,23 @@ mod tests {
         assert_eq!(state_for(0, false), PoliceState::Patrol);
         assert_eq!(state_for(1, false), PoliceState::Searching);
         assert_eq!(state_for(10, true), PoliceState::Pursuing);
+    }
+
+    #[test]
+    fn officer_gait_selects_idle_walk_and_run_from_horizontal_speed() {
+        assert_eq!(
+            police_gait(Vec3::ZERO, Vec3::new(0.0, 10.0, 0.0), 1.0),
+            PoliceGait::Idle
+        );
+        assert_eq!(
+            police_gait(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.5), 1.0),
+            PoliceGait::Walk
+        );
+        assert_eq!(
+            police_gait(Vec3::ZERO, Vec3::new(0.0, 0.0, 6.5), 1.0),
+            PoliceGait::Run
+        );
+        assert_eq!(police_gait(Vec3::ZERO, Vec3::ONE, 0.0), PoliceGait::Idle);
     }
 
     #[test]

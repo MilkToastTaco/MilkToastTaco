@@ -16,7 +16,9 @@ arrest and patrol while the wanted level is clear.
 - **Arrest:** an officer within 1.8 metres clears the wanted level and shows an
   arrest notification. Officers then resume patrol.
 
-The officer and pistol use the placeholder models under the shared 3D assets.
-Officer movement follows the active terrain height source. Runtime police
-positions and behaviour are not saved; the configured wanted level is saved
-with Game3D settings.
+Officers use the animated police character model: they idle while standing,
+walk while patrolling or searching, and run during pursuit. The GLB's `Action`,
+`walk`, and `run` clips drive those gaits. The pistol remains a separate visual
+model and is shown during pursuit. Officer movement follows the active terrain
+height source. Runtime police positions and behaviour are not saved; the
+configured wanted level is saved with Game3D settings.
