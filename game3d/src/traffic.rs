@@ -25,7 +25,11 @@ const TRAFFIC_SEPARATION_M: f32 = 45.0;
 const TRAFFIC_MIN_SPEED_MPS: f32 = 10.0;
 const TRAFFIC_MAX_SPEED_MPS: f32 = 16.0;
 const TRAFFIC_RECOVERY_SPEED_MPS: f32 = 5.0;
-const TRAFFIC_CURVE_LOOKAHEAD_POINTS: usize = 5;
+const TRAFFIC_ROUTE_SAMPLE_SPACING_M: f64 = 3.0;
+const TRAFFIC_STEERING_LOOKAHEAD_M: f32 = 15.0;
+const TRAFFIC_RECOVERY_LOOKAHEAD_M: f32 = 9.0;
+const TRAFFIC_ROUTE_TRANSITION_DISTANCE_M: f32 = 18.0;
+const TRAFFIC_CURVE_LOOKAHEAD_M: f32 = 80.0;
 const TRAFFIC_CURVE_MAX_SPEED_REDUCTION: f32 = 0.18;
 const TRAFFIC_SPEED_RESPONSE: f32 = 0.5;
 const TRAFFIC_COAST_DECELERATION_MPS2: f32 = 1.2;
@@ -405,16 +409,8 @@ fn manage_traffic(mut commands: Commands, params: TrafficManagerParams) {
         ) else {
             continue;
         };
-        let route_point_index = if candidate.toward_center {
-            candidate.point_index
-        } else {
-            candidate
-                .spoke
-                .points
-                .len()
-                .saturating_sub(1 + candidate.point_index)
-        };
-        let point_index = route_point_index.min(spawn_position.len().saturating_sub(2));
+        let point_index = nearest_route_point_any(&spawn_position, candidate.local_position)
+            .min(spawn_position.len().saturating_sub(2));
         let position = spawn_position[point_index];
         let direction = (spawn_position[point_index + 1] - position)
             .xz()
@@ -568,13 +564,12 @@ fn traffic_curve_speed_factor(points: &[Vec3], start_index: usize) -> f32 {
         return 1.0;
     }
 
-    let end_index = start_index
-        .saturating_add(TRAFFIC_CURVE_LOOKAHEAD_POINTS)
-        .min(points.len() - 1);
     let mut previous_direction: Option<Vec2> = None;
     let mut accumulated_turn = 0.0;
-    for index in start_index..end_index {
-        let direction = (points[index + 1] - points[index]).xz().normalize_or_zero();
+    let mut distance = 0.0;
+    for index in start_index..points.len() - 1 {
+        let segment = (points[index + 1] - points[index]).xz();
+        let direction = segment.normalize_or_zero();
         if direction.length_squared() < 0.5 {
             continue;
         }
@@ -582,6 +577,10 @@ fn traffic_curve_speed_factor(points: &[Vec3], start_index: usize) -> f32 {
             accumulated_turn += previous_direction.angle_to(direction).abs();
         }
         previous_direction = Some(direction);
+        distance += segment.length();
+        if distance >= TRAFFIC_CURVE_LOOKAHEAD_M {
+            break;
+        }
     }
 
     let turn_fraction = (accumulated_turn / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
@@ -637,8 +636,13 @@ fn update_traffic_routes(
         let nearest = route.points[route.point_index];
         let distance_from_lane = transform.translation.xz().distance(nearest.xz());
         let recovering = distance_from_lane > 7.0;
-        let lookahead = if recovering { 1 } else { 3 };
-        let target_index = (route.point_index + lookahead).min(route.points.len() - 1);
+        let lookahead_distance = if recovering {
+            TRAFFIC_RECOVERY_LOOKAHEAD_M
+        } else {
+            TRAFFIC_STEERING_LOOKAHEAD_M
+        };
+        let target_index =
+            route_lookahead_index(&route.points, route.point_index, lookahead_distance);
         let target = route.points[target_index];
         let target_direction = (target - transform.translation).xz().normalize_or_zero();
         let forward = (transform.rotation * Vec3::NEG_Z).xz().normalize_or_zero();
@@ -647,10 +651,14 @@ fn update_traffic_routes(
             input.steering = 0.0;
             continue;
         }
-        let angle = (forward.y * target_direction.x - forward.x * target_direction.y)
-            .atan2(forward.dot(target_direction));
         let steering_limit = config.0.steering_limit_radians().max(0.1);
-        input.steering = (angle / steering_limit).clamp(-1.0, 1.0);
+        input.steering = traffic_steering_input(
+            forward,
+            target_direction,
+            transform.translation.xz().distance(target.xz()),
+            config.0.wheelbase_m(),
+            steering_limit,
+        );
         let speed_limit = if recovering {
             TRAFFIC_RECOVERY_SPEED_MPS
         } else {
@@ -659,12 +667,13 @@ fn update_traffic_routes(
         let forward_speed = velocity.0.dot(transform.rotation * Vec3::NEG_Z);
         input.throttle =
             traffic_speed_throttle(forward_speed, speed_limit, config.0.acceleration_mps2());
-        if route.point_index + 3 >= route.points.len()
-            && transform
-                .translation
-                .xz()
-                .distance(route.points[route.points.len() - 1].xz())
-                < 18.0
+        let route_end_distance = transform
+            .translation
+            .xz()
+            .distance(route.points[route.points.len() - 1].xz());
+        if route_end_distance < TRAFFIC_ROUTE_TRANSITION_DISTANCE_M
+            && route_remaining_distance(&route.points, route.point_index)
+                < TRAFFIC_ROUTE_TRANSITION_DISTANCE_M
         {
             if let Some(next) = next_route_segment(&route, world, &road_types, chunks, center) {
                 *route = next;
@@ -687,6 +696,57 @@ fn nearest_route_point(points: &[Vec3], current: usize, position: Vec3) -> usize
                 .total_cmp(&points[*right].xz().distance_squared(position.xz()))
         })
         .unwrap_or(current.min(points.len() - 1))
+}
+
+fn nearest_route_point_any(points: &[Vec3], position: Vec3) -> usize {
+    (0..points.len())
+        .min_by(|left, right| {
+            points[*left]
+                .xz()
+                .distance_squared(position.xz())
+                .total_cmp(&points[*right].xz().distance_squared(position.xz()))
+        })
+        .unwrap_or_default()
+}
+
+fn route_lookahead_index(points: &[Vec3], start: usize, lookahead_m: f32) -> usize {
+    if points.is_empty() {
+        return 0;
+    }
+    let start = start.min(points.len() - 1);
+    let mut distance = 0.0;
+    for index in start..points.len() - 1 {
+        distance += points[index].xz().distance(points[index + 1].xz());
+        if distance >= lookahead_m {
+            return index + 1;
+        }
+    }
+    points.len() - 1
+}
+
+fn route_remaining_distance(points: &[Vec3], start: usize) -> f32 {
+    if points.len() < 2 || start >= points.len() - 1 {
+        return 0.0;
+    }
+    points[start..]
+        .windows(2)
+        .map(|pair| pair[0].xz().distance(pair[1].xz()))
+        .sum()
+}
+
+/// Converts the route target into a bounded pure-pursuit front-wheel command.
+fn traffic_steering_input(
+    forward: Vec2,
+    target_direction: Vec2,
+    target_distance: f32,
+    wheelbase: f32,
+    steering_limit: f32,
+) -> f32 {
+    let angle = (forward.y * target_direction.x - forward.x * target_direction.y)
+        .atan2(forward.dot(target_direction));
+    let desired_wheel_angle =
+        (2.0 * wheelbase.max(0.1) * angle.sin() / target_distance.max(0.1)).atan();
+    (desired_wheel_angle / steering_limit.max(0.1)).clamp(-1.0, 1.0)
 }
 
 fn next_route_segment(
@@ -750,7 +810,7 @@ fn build_lane_points(
         centerline.reverse();
     }
     let lane_offset = f64::from(spoke.width) * 0.25;
-    let mut points = Vec::with_capacity(centerline.len());
+    let mut lane_anchors = Vec::with_capacity(centerline.len());
     for index in 0..centerline.len() {
         let before = centerline[index.saturating_sub(1)];
         let after = centerline[(index + 1).min(centerline.len() - 1)];
@@ -760,7 +820,11 @@ fn build_lane_points(
         }
         // The left shoulder is west of a vehicle travelling north (-Z).
         let left = DVec2::new(tangent.y, -tangent.x);
-        let position = centerline[index] + left * lane_offset;
+        lane_anchors.push(centerline[index] + left * lane_offset);
+    }
+    let smooth_lane = sample_lane_spline(&lane_anchors);
+    let mut points = Vec::with_capacity(smooth_lane.len());
+    for position in smooth_lane {
         let local_x = (position.x - center.x) as f32;
         let local_z = (position.y - center.y) as f32;
         let ground = chunks
@@ -769,6 +833,42 @@ fn build_lane_points(
         points.push(Vec3::new(local_x, ground, local_z));
     }
     (points.len() >= 2).then_some(points)
+}
+
+/// Interpolates road-derived lane anchors into a dense path for traffic.
+fn sample_lane_spline(anchors: &[DVec2]) -> Vec<DVec2> {
+    if anchors.len() < 3 {
+        return anchors.to_vec();
+    }
+
+    let mut samples = Vec::new();
+    for segment in 0..anchors.len() - 1 {
+        let p0 = anchors[segment.saturating_sub(1)];
+        let p1 = anchors[segment];
+        let p2 = anchors[segment + 1];
+        let p3 = anchors[(segment + 2).min(anchors.len() - 1)];
+        let steps = (p1.distance(p2) / TRAFFIC_ROUTE_SAMPLE_SPACING_M)
+            .ceil()
+            .max(1.0) as usize;
+        for step in 0..steps {
+            let t = step as f64 / steps as f64;
+            let point = 0.5
+                * ((2.0 * p1)
+                    + (-p0 + p2) * t
+                    + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+                    + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t);
+            if samples
+                .last()
+                .is_none_or(|last: &DVec2| last.distance_squared(point) > 1e-8)
+            {
+                samples.push(point);
+            }
+        }
+    }
+    if let Some(last) = anchors.last() {
+        samples.push(*last);
+    }
+    samples
 }
 
 fn lane_point(spoke: &TrafficRoadSpoke, point_index: usize, toward_center: bool) -> DVec2 {
@@ -971,5 +1071,50 @@ mod tests {
         assert!((straight_factor - 1.0).abs() < 0.001);
         assert!(bend_factor < 1.0);
         assert!(bend_factor >= 1.0 - TRAFFIC_CURVE_MAX_SPEED_REDUCTION);
+    }
+
+    #[test]
+    fn lane_spline_resamples_road_anchors_without_large_gaps() {
+        let anchors = [
+            DVec2::ZERO,
+            DVec2::new(0.0, -20.0),
+            DVec2::new(20.0, -40.0),
+            DVec2::new(40.0, -40.0),
+        ];
+        let samples = sample_lane_spline(&anchors);
+
+        assert!(samples.len() > anchors.len());
+        assert_eq!(samples.first(), anchors.first());
+        assert_eq!(samples.last(), anchors.last());
+        assert!(samples
+            .windows(2)
+            .all(|pair| pair[0].distance(pair[1]) < 4.0));
+    }
+
+    #[test]
+    fn route_lookahead_tracks_distance_instead_of_sample_count() {
+        let points = (0..11)
+            .map(|index| Vec3::new(index as f32 * 4.0, 0.0, 0.0))
+            .collect::<Vec<_>>();
+
+        assert_eq!(route_lookahead_index(&points, 1, 15.0), 5);
+        assert_eq!(route_lookahead_index(&points, 8, 15.0), 10);
+        assert_eq!(route_remaining_distance(&points, 8), 8.0);
+    }
+
+    #[test]
+    fn pure_pursuit_steering_is_symmetric_and_does_not_exceed_lock() {
+        let forward = Vec2::new(0.0, -1.0);
+        let right = traffic_steering_input(forward, Vec2::new(0.5, -0.866_025_4), 15.0, 3.0, 0.5);
+        let left = traffic_steering_input(forward, Vec2::new(-0.5, -0.866_025_4), 15.0, 3.0, 0.5);
+
+        assert!(right < 0.0);
+        assert!(left > 0.0);
+        assert!((right.abs() - left.abs()).abs() < 1e-5);
+        assert!(right.abs() < 1.0 && left.abs() < 1.0);
+        assert_eq!(
+            traffic_steering_input(forward, forward, 15.0, 3.0, 0.5),
+            0.0
+        );
     }
 }

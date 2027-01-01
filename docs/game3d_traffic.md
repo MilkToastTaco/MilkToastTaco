@@ -25,6 +25,11 @@ other vehicle materials are unchanged.
 Traffic now eases its throttle to hold a steadier speed on straights and looks
 ahead to gently reduce speed for bends instead of braking sharply at a fixed
 speed threshold.
+The steering path is a separate Catmull-Rom spline through the road-derived
+lane points, sampled roughly every 3 metres. Traffic uses a distance-based
+pure-pursuit target 15 metres ahead (9 metres while recovering), rather than
+steering toward a point several road samples away; this helps it stay in its
+lane through corners.
 Traffic is not saved with the world.
 
 In LAN multiplayer, the host creates and simulates traffic, then shares vehicle

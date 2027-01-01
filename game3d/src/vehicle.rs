@@ -265,6 +265,10 @@ impl VehicleConfig {
         self.acceleration
     }
 
+    pub(crate) fn wheelbase_m(&self) -> f32 {
+        self.wheelbase
+    }
+
     fn load() -> Self {
         let path = find_maps_dir()
             .parent()
