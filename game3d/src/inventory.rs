@@ -64,12 +64,24 @@ pub struct ItemDefinition {
     pub placement_repeat: bool,
     pub storage_capacity_kg: Option<f64>,
     pub liquid_capacity_liters: Option<f32>,
+    pub fuel_bowser: Option<FuelBowserDefinition>,
     pub battery_capacity_ah: Option<f32>,
     pub solar_output_ah_per_game_hour: Option<f32>,
     pub holdable: bool,
     pub hold_mass_kg: f32,
     pub hold_break_force_n: f32,
     pub hold_collider_box: Option<HoldColliderBox>,
+}
+
+/// Model node names and physical properties for a placeable fuel bowser.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FuelBowserDefinition {
+    pub nozzle_node: String,
+    pub nozzle_end_node: String,
+    pub nozzle_hose_in_node: String,
+    pub hose_start_node: String,
+    pub nozzle_mass_kg: f32,
+    pub hose_length_meters: f32,
 }
 
 /// Box collision proxy for a model-backed holdable item.
@@ -1494,6 +1506,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                         None
                     })
             });
+        let fuel_bowser = parse_fuel_bowser_definition(&node, id);
         if items
             .insert(
                 id,
@@ -1522,6 +1535,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_repeat,
                     storage_capacity_kg,
                     liquid_capacity_liters,
+                    fuel_bowser,
                     battery_capacity_ah,
                     solar_output_ah_per_game_hour,
                     holdable,
@@ -1543,6 +1557,64 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
         entries: items.into_values().collect(),
         radial_options: radial_options_by_item,
     }
+}
+
+fn parse_fuel_bowser_definition(
+    item: &roxmltree::Node<'_, '_>,
+    item_id: i32,
+) -> Option<FuelBowserDefinition> {
+    let config = item
+        .children()
+        .find(|child| child.is_element() && child.tag_name().name() == "fuel_bowser")?;
+    let node_name = |attribute: &str| {
+        config
+            .attribute(attribute)
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && name.len() <= 128)
+            .map(ToOwned::to_owned)
+    };
+    let nozzle_node = node_name("nozzle_node");
+    let nozzle_end_node = node_name("nozzle_end_node");
+    let nozzle_hose_in_node = node_name("nozzle_hose_in_node");
+    let hose_start_node = node_name("hose_start_node");
+    let nozzle_mass_kg = config
+        .attribute("nozzle_mass_kg")
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|mass| mass.is_finite() && (0.05..=100.0).contains(mass));
+    let hose_length_meters = config
+        .attribute("hose_length_meters")
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|length| length.is_finite() && (0.5..=30.0).contains(length));
+    let (
+        Some(nozzle_node),
+        Some(nozzle_end_node),
+        Some(nozzle_hose_in_node),
+        Some(hose_start_node),
+        Some(nozzle_mass_kg),
+        Some(hose_length_meters),
+    ) = (
+        nozzle_node,
+        nozzle_end_node,
+        nozzle_hose_in_node,
+        hose_start_node,
+        nozzle_mass_kg,
+        hose_length_meters,
+    )
+    else {
+        crate::logging::warning(
+            "inventory",
+            &format!("Item {item_id} has invalid fuel bowser settings; ignoring them"),
+        );
+        return None;
+    };
+    Some(FuelBowserDefinition {
+        nozzle_node,
+        nozzle_end_node,
+        nozzle_hose_in_node,
+        hose_start_node,
+        nozzle_mass_kg,
+        hose_length_meters,
+    })
 }
 
 fn parse_hold_collider_box(
@@ -3537,6 +3609,19 @@ mod tests {
         assert_eq!(oil_barrel.liquid_capacity_liters, Some(200.0));
         assert_eq!(oil_barrel.hold_mass_kg, 15.0);
         assert_eq!(catalog.radial_options(9018)[0].label, "Place Oil Barrel");
+        let fuel_bowser = catalog.get(9019).expect("fuel bowser item");
+        assert_eq!(
+            fuel_bowser.placement_model.as_deref(),
+            Some("3D/misc/mtt_fuel_bowser_old_1.glb")
+        );
+        let fuel_bowser = fuel_bowser.fuel_bowser.as_ref().expect("fuel bowser setup");
+        assert_eq!(fuel_bowser.nozzle_node, "fuel_nozzle");
+        assert_eq!(fuel_bowser.nozzle_end_node, "fuel_pump_nozzle_end.001");
+        assert_eq!(
+            fuel_bowser.nozzle_hose_in_node,
+            "fuel_pump_nozzle_hose_in_point"
+        );
+        assert_eq!(fuel_bowser.hose_start_node, "fuel_hose_start_point");
         let extinguisher = catalog
             .get(FIRE_EXTINGUISHER_ITEM_ID)
             .expect("fire extinguisher");

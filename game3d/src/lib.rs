@@ -79,6 +79,7 @@ mod electrical;
 mod excavator;
 mod finance_menu;
 mod fire_tools;
+mod fuel_bowser;
 pub mod game_time;
 mod gamepad_input;
 mod generated_world;
@@ -530,6 +531,7 @@ pub fn run() {
             StoragePlugin,
             LiquidsPlugin,
             world_interaction::WorldInteractionPlugin,
+            fuel_bowser::FuelBowserPlugin,
             SurveyingPlugin,
             RadioPlugin,
             FireToolsPlugin,

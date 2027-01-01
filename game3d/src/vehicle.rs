@@ -10,15 +10,15 @@ use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::editor::EditorState;
 use crate::gamepad_input::{button_just_pressed, button_pressed, left_stick, trigger_axis};
-use crate::maps::{find_maps_dir, TerrainHeights};
+use crate::maps::{TerrainHeights, find_maps_dir};
 use crate::player::{
-    LookAngles, Player, PlayerVelocity, UiKeyboardBlocked, BODY_LENGTH, BODY_RADIUS, STAND_OFFSET,
+    BODY_LENGTH, BODY_RADIUS, LookAngles, Player, PlayerVelocity, STAND_OFFSET, UiKeyboardBlocked,
 };
 use crate::terrain::{HeightSource, TerrainChunk, TerrainConfig};
 use crate::vehicle_definitions::{VehicleCatalog, VehicleDefinition, VehicleModelDefinition};
@@ -3087,10 +3087,11 @@ mod tests {
         app.add_systems(Startup, || {});
         app.world_mut().run_schedule(Startup);
 
-        assert!(!app
-            .world()
-            .iter_entities()
-            .any(|entity| entity.get::<Vehicle>().is_some()));
+        assert!(
+            !app.world()
+                .iter_entities()
+                .any(|entity| entity.get::<Vehicle>().is_some())
+        );
     }
 
     #[test]
@@ -3098,9 +3099,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(VehiclePlugin);
 
-        assert!(app
-            .world()
-            .contains_resource::<Messages<VehicleSpawnRequested>>());
+        assert!(
+            app.world()
+                .contains_resource::<Messages<VehicleSpawnRequested>>()
+        );
     }
 
     fn driving_app(height: f32, ground: bool) -> (App, Entity) {
@@ -3421,11 +3423,13 @@ mod tests {
             .press(KeyCode::KeyW);
         frames(&mut app, 60);
         let state = app.world().get::<VehicleState>(vehicle).unwrap();
-        assert!(state
-            .contacts
-            .iter()
-            .flatten()
-            .any(|contact| contact.load > 0.0 && contact.slip_speed.abs() > 0.5));
+        assert!(
+            state
+                .contacts
+                .iter()
+                .flatten()
+                .any(|contact| contact.load > 0.0 && contact.slip_speed.abs() > 0.5)
+        );
         assert!(state.wheel_spin.iter().any(|rotation| rotation.abs() > 1.0));
     }
 

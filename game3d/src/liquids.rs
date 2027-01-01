@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use avian3d::prelude::Mass;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::inventory::ItemCatalog;
 use crate::player::FollowCamera;
@@ -593,12 +593,16 @@ mod tests {
         assert_eq!(container.amount_liters("water"), 26.0);
         assert_eq!(container.amount_liters("diesel"), 174.0);
         let mixture = container.contents().collect::<Vec<_>>();
-        assert!(mixture
-            .iter()
-            .any(|(id, _, percent)| *id == "water" && *percent == 13.0));
-        assert!(mixture
-            .iter()
-            .any(|(id, _, percent)| *id == "diesel" && *percent == 87.0));
+        assert!(
+            mixture
+                .iter()
+                .any(|(id, _, percent)| *id == "water" && *percent == 13.0)
+        );
+        assert!(
+            mixture
+                .iter()
+                .any(|(id, _, percent)| *id == "diesel" && *percent == 87.0)
+        );
         assert!((container.total_mass_kg(15.0, &catalog).unwrap() - 187.16).abs() < 0.001);
     }
 
@@ -626,11 +630,13 @@ mod tests {
         let restored =
             LiquidContainer::from_value(&container.to_value(), 200.0).expect("valid mixture");
         assert_eq!(restored, container);
-        assert!(LiquidContainer::from_value(
-            &serde_json::json!({"contents_liters": {"water": 201.0}}),
-            200.0
-        )
-        .is_err());
+        assert!(
+            LiquidContainer::from_value(
+                &serde_json::json!({"contents_liters": {"water": 201.0}}),
+                200.0
+            )
+            .is_err()
+        );
     }
 
     #[test]

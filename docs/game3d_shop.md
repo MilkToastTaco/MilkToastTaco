@@ -6,8 +6,8 @@ Total Station for **$1,200**, the Survey Prism Pole for **$130**, Surveyor Pegs
 for **$10 each**, Walkie Talkies for **$130**, and Storage Containers for
 **$250**, Wire Cable for **$30 each**, Wire Removers for **$15**, the GPS
 Map Device for **$160**, the Car Battery for **$200**, and the Medium Solar
-Panel for **$350**, and the 200-litre Oil Barrel for **$150**. Choose
-**Add to Cart** on each product to build your order. The cart
+Panel for **$350**, the 200-litre Oil Barrel for **$150**, and the Fuel Bowser
+for **$1,000**. Choose **Add to Cart** on each product to build your order. The cart
 shows each item's quantity and price; choose **Remove one** to remove a single
 unit. Select a personal bank account and choose **Buy Cart** to purchase
 everything together.
@@ -75,6 +75,18 @@ The Car Battery and Medium Solar Panel are described in the
 [Game3D Electrical guide](game3d_electrical.md).
 The Oil Barrel's liquid mixtures, density-based mass and XML definitions are
 described in the [Game3D Liquids guide](game3d_liquids.md).
+
+## Using the Fuel Bowser
+
+Buy the **Fuel Bowser** from **P** Shop for **$1,000**, move it into an active
+slot, and choose **Place Fuel Bowser** from the **X** Radial Menu. Aim the
+preview and right-click to place it. While nearby, use the radial menu to pick
+up the bowser and return it to your inventory.
+
+Right-click or hold the controller's left trigger on the fuel nozzle to lift
+it from its holder. The hose follows the nozzle as it moves; release the
+button or trigger and the nozzle snaps back into its holder. Fuel transfer is
+not available yet.
 
 ## Using the Total Station
 

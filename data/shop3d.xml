@@ -61,5 +61,9 @@
                  type="item"
                  item_id="9018"
                  price="150"/>
+        <product id="fuel_bowser"
+                 type="item"
+                 item_id="9019"
+                 price="1000"/>
     </category>
 </shop>

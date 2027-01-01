@@ -121,6 +121,9 @@ pub(crate) struct HeldObject {
     pub(crate) gamepad_controlled: bool,
 }
 
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct WorldInteractionSet;
+
 /// Stores the angle of an XML-configured hinged node on a placed world item.
 #[derive(Component, Clone, Debug, Default)]
 pub(crate) struct OpenableHinge {
@@ -183,6 +186,7 @@ impl Plugin for WorldInteractionPlugin {
                 Update,
                 (update_openable_hinges, update_world_interaction)
                     .chain()
+                    .in_set(WorldInteractionSet)
                     .after(prepare_openable_drag)
                     .after(crate::player::PlayerInputSet),
             );

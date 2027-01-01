@@ -782,4 +782,36 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>Fuel Bowser</item_name>
+        <item_id>9019</item_id>
+        <value>1000</value>
+        <item_description>A placeable fuel pump with a detachable nozzle and flexible hose.</item_description>
+        <weight>35</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Fuel Bowser"/>
+        </radial_options>
+        <radial_controls>
+            <control>Choose Place Fuel Bowser, aim the preview and right-click to place; press Esc to cancel</control>
+            <control>Right-click or hold the controller trigger on the fuel nozzle to lift it from its holder</control>
+            <control>Release the nozzle to return it to its holder</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_fuel_bowser_old_1.glb</placement_model>
+        <holdable>false</holdable>
+        <placement_autolevel>true</placement_autolevel>
+        <fuel_bowser
+            nozzle_node="fuel_nozzle"
+            nozzle_end_node="fuel_pump_nozzle_end.001"
+            nozzle_hose_in_node="fuel_pump_nozzle_hose_in_point"
+            hose_start_node="fuel_hose_start_point"
+            nozzle_mass_kg="1.5"
+            hose_length_meters="3.0"/>
+        <tags>
+            <tag>tool</tag>
+            <tag>fuel</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
+
 </items>
