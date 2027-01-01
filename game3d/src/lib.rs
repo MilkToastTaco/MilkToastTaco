@@ -37,6 +37,7 @@ use fire_tools::FireToolsPlugin;
 use game_time::{GameDateTime, GameTime, GameTimePlugin};
 use inventory::InventoryPlugin;
 use jobs::{JobBoardMenu, JobPlugin};
+use liquids::LiquidsPlugin;
 use map_device::MapDevicePlugin;
 use maps::MapsPlugin;
 use multiplayer::{MultiplayerPlugin, MultiplayerSession};
@@ -83,6 +84,7 @@ mod gamepad_input;
 mod generated_world;
 pub mod inventory;
 pub mod jobs;
+pub mod liquids;
 pub mod logging;
 mod map_device;
 pub mod maps;
@@ -526,6 +528,7 @@ pub fn run() {
             ShopPlugin,
             ToolPlacementPlugin,
             StoragePlugin,
+            LiquidsPlugin,
             world_interaction::WorldInteractionPlugin,
             SurveyingPlugin,
             RadioPlugin,

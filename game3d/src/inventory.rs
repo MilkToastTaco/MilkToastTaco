@@ -63,6 +63,7 @@ pub struct ItemDefinition {
     pub placement_allow_movement: bool,
     pub placement_repeat: bool,
     pub storage_capacity_kg: Option<f64>,
+    pub liquid_capacity_liters: Option<f32>,
     pub battery_capacity_ah: Option<f32>,
     pub solar_output_ah_per_game_hour: Option<f32>,
     pub holdable: bool,
@@ -1130,9 +1131,19 @@ fn load_item_catalog(mut commands: Commands) {
 }
 
 fn discover_items_xml() -> Option<PathBuf> {
+    discover_data_xml("items.xml")
+}
+
+pub(crate) fn discover_data_xml(file_name: &str) -> Option<PathBuf> {
+    if !Path::new(file_name)
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return None;
+    }
     if let Ok(mut directory) = std::env::current_dir() {
         loop {
-            let candidate = directory.join("data").join("items.xml");
+            let candidate = directory.join("data").join(file_name);
             if candidate.is_file() {
                 return Some(candidate);
             }
@@ -1144,7 +1155,7 @@ fn discover_items_xml() -> Option<PathBuf> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("data")
-        .join("items.xml");
+        .join(file_name);
     manifest.is_file().then_some(manifest)
 }
 
@@ -1467,6 +1478,22 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                         None
                     })
             });
+        let liquid_capacity_liters =
+            child_text(&node, "liquid_capacity_liters").and_then(|value| {
+                value
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|capacity| {
+                        capacity.is_finite() && (0.01..=1_000_000.0).contains(capacity)
+                    })
+                    .or_else(|| {
+                        crate::logging::warning(
+                            "inventory",
+                            &format!("Item {id} has an invalid liquid capacity; ignoring it"),
+                        );
+                        None
+                    })
+            });
         if items
             .insert(
                 id,
@@ -1494,6 +1521,7 @@ pub(crate) fn parse_item_catalog(xml: &str) -> ItemCatalog {
                     placement_allow_movement,
                     placement_repeat,
                     storage_capacity_kg,
+                    liquid_capacity_liters,
                     battery_capacity_ah,
                     solar_output_ah_per_game_hour,
                     holdable,
@@ -3501,6 +3529,14 @@ mod tests {
             catalog.radial_options(9007)[0].label,
             "Place Storage Container"
         );
+        let oil_barrel = catalog.get(9018).expect("oil barrel item");
+        assert_eq!(
+            oil_barrel.placement_model.as_deref(),
+            Some("3D/misc/mtt_oil_barrel1.glb")
+        );
+        assert_eq!(oil_barrel.liquid_capacity_liters, Some(200.0));
+        assert_eq!(oil_barrel.hold_mass_kg, 15.0);
+        assert_eq!(catalog.radial_options(9018)[0].label, "Place Oil Barrel");
         let extinguisher = catalog
             .get(FIRE_EXTINGUISHER_ITEM_ID)
             .expect("fire extinguisher");

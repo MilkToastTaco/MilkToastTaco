@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<liquids>
+    <liquid id="water">
+        <name>Water</name>
+        <density_kg_per_liter>1.0</density_kg_per_liter>
+        <flammability>0</flammability>
+        <explosivity>0</explosivity>
+        <drinkable>true</drinkable>
+    </liquid>
+    <liquid id="diesel">
+        <name>Diesel</name>
+        <density_kg_per_liter>0.84</density_kg_per_liter>
+        <flammability>0.8</flammability>
+        <explosivity>0.3</explosivity>
+        <extreme_heat_threshold_c>250</extreme_heat_threshold_c>
+        <drinkable>false</drinkable>
+    </liquid>
+    <liquid id="petrol">
+        <name>Petrol</name>
+        <density_kg_per_liter>0.75</density_kg_per_liter>
+        <flammability>1.0</flammability>
+        <explosivity>0.9</explosivity>
+        <extreme_heat_threshold_c>80</extreme_heat_threshold_c>
+        <drinkable>false</drinkable>
+    </liquid>
+    <liquid id="engine_oil">
+        <name>Engine Oil</name>
+        <density_kg_per_liter>0.88</density_kg_per_liter>
+        <flammability>0.6</flammability>
+        <explosivity>0.05</explosivity>
+        <extreme_heat_threshold_c>300</extreme_heat_threshold_c>
+        <drinkable>false</drinkable>
+    </liquid>
+</liquids>

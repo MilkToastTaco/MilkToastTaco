@@ -42,6 +42,9 @@ placing items, or using the wire tool.
 Filled Storage Containers and electrical items with connected cables cannot
 be held; empty the container or disconnect its cables first. This preserves
 the existing storage and electrical connection rules.
+A non-empty liquid container remains physically holdable, but cannot be
+returned to inventory from the Radial Menu until it is emptied so its contents
+are not discarded. Its liquid contents increase its physical mass.
 Items can opt out with `<holdable>false</holdable>`; the Total Station, prism
 pole and surveyor pegs remain available through their existing placement and
 nearby tool menus rather than right-click holding.

@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::ItemCatalog;
+use crate::liquids::LiquidContainer;
 use crate::tool_placement::PlacedToolProp;
 use crate::world_interaction::OpenableHinge;
 
@@ -145,6 +146,7 @@ impl StorageContainerInventory {
 pub(crate) struct SavedPlacedTool {
     pub(crate) item_id: i32,
     pub(crate) inventory: Option<StorageContainerInventory>,
+    pub(crate) liquid_container: Option<LiquidContainer>,
     battery: Option<CarBattery>,
     solar_panel: Option<SolarPanel>,
     transform: Transform,
@@ -211,6 +213,9 @@ pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_js
         }
         if let Some(storage) = storage {
             saved_tool["storage"] = storage.save_state();
+        }
+        if let Some(container) = entity.get::<LiquidContainer>() {
+            saved_tool["liquid_container"] = container.to_value();
         }
         if let Some(battery) = entity.get::<CarBattery>() {
             if placed.item_id != crate::electrical::CAR_BATTERY_ITEM_ID {
@@ -298,6 +303,16 @@ fn parse_saved_placed_tool(
         }
         (None, None) => None,
     };
+    let liquid_container = match (item.liquid_capacity_liters, state.get("liquid_container")) {
+        (Some(capacity), Some(saved_container)) => {
+            Some(LiquidContainer::from_value(saved_container, capacity)?)
+        }
+        (Some(capacity), None) => Some(LiquidContainer::new(capacity)?),
+        (None, Some(_)) => {
+            return Err("non-liquid item contains saved liquid data".to_string());
+        }
+        (None, None) => None,
+    };
     let battery = match (item.battery_capacity_ah, state.get("battery")) {
         (Some(capacity), Some(saved_battery)) => {
             Some(CarBattery::from_value(saved_battery, capacity)?)
@@ -351,6 +366,7 @@ fn parse_saved_placed_tool(
     Ok(SavedPlacedTool {
         item_id,
         inventory,
+        liquid_container,
         battery,
         solar_panel,
         transform,
@@ -454,6 +470,9 @@ pub(crate) fn restore_placed_tools(
         if let Some(inventory) = tool.inventory {
             world.entity_mut(entity).insert(inventory);
         }
+        if let Some(container) = tool.liquid_container {
+            world.entity_mut(entity).insert(container);
+        }
     }
     Ok(())
 }
@@ -514,6 +533,9 @@ mod tests {
                 <item><item_name>Medium Solar Panel</item_name><item_id>9016</item_id><weight>25</weight>
                     <solar_output_ah_per_game_hour>2</solar_output_ah_per_game_hour>
                     <placement_model>3D/misc/mtt_generic_solar_panel_medium.glb</placement_model></item>
+                <item><item_name>Oil Barrel</item_name><item_id>9018</item_id><weight>15</weight>
+                    <hold_mass_kg>15</hold_mass_kg><liquid_capacity_liters>200</liquid_capacity_liters>
+                    <placement_model>3D/misc/mtt_oil_barrel1.glb</placement_model></item>
             </items>"#,
         )
     }
@@ -645,6 +667,41 @@ mod tests {
                 .map(SolarPanel::output_ah_per_game_hour),
             Some(2.0)
         );
+    }
+
+    #[test]
+    fn placed_liquid_mixture_survives_world_save_and_load_parsing() {
+        let catalog = catalog();
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        let container = LiquidContainer::from_value(
+            &serde_json::json!({
+                "contents_liters": { "water": 26.0, "diesel": 174.0 }
+            }),
+            200.0,
+        )
+        .unwrap();
+        world.spawn((
+            Transform::from_xyz(2.0, 0.0, 3.0),
+            PlacedToolProp {
+                item_id: 9018,
+                owner,
+                rotation_degrees: 0.0,
+                head_angle_degrees: 0.0,
+            },
+            container,
+        ));
+
+        let saved = save_placed_tools(&world, owner).unwrap();
+        let restored = parse_saved_placed_tools(&catalog, &saved);
+
+        assert_eq!(restored.len(), 1);
+        let container = restored[0]
+            .liquid_container
+            .as_ref()
+            .expect("saved liquid container");
+        assert_eq!(container.amount_liters("water"), 26.0);
+        assert_eq!(container.amount_liters("diesel"), 174.0);
     }
 
     #[test]

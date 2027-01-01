@@ -754,4 +754,32 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>Oil Barrel</item_name>
+        <item_id>9018</item_id>
+        <value>150</value>
+        <item_description>A sturdy, empty 200-litre barrel for storing mixed liquids.</item_description>
+        <weight>15</weight>
+        <category>tool</category>
+        <radial_options>
+            <option id="place" label="Place Oil Barrel"/>
+        </radial_options>
+        <radial_controls>
+            <control>Choose Place Oil Barrel, aim the preview and right-click to place; press Esc to cancel</control>
+            <control>Look at the barrel to check its fill level and liquid mixture</control>
+            <control>Empty the barrel before picking it up from the Radial Menu</control>
+        </radial_controls>
+        <placement_model>3D/misc/mtt_oil_barrel1.glb</placement_model>
+        <hold_mass_kg>15</hold_mass_kg>
+        <hold_collider_box size_x="0.6" size_y="0.9" size_z="0.6" offset_y="0.45"/>
+        <placement_autolevel>true</placement_autolevel>
+        <placement_allow_movement>true</placement_allow_movement>
+        <liquid_capacity_liters>200</liquid_capacity_liters>
+        <tags>
+            <tag>tool</tag>
+            <tag>liquid_container</tag>
+            <tag>placeable</tag>
+        </tags>
+    </item>
+
 </items>

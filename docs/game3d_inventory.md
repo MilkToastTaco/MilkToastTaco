@@ -38,9 +38,9 @@ panel instead of forcing the window to fill the screen.
 
 Your inventory, active slots, nearby stash and placed objects are included in
 the world's saves. Loading restores their positions and rotations, storage
-container contents, and adjustments such as the Total Station's angle. A drone
-returns to its saved ground position. Older saves without placed-object records
-return those tools to general inventory. Open Configuration with
+container contents, liquid mixtures, and adjustments such as the Total
+Station's angle. A drone returns to its saved ground position. Older saves
+without placed-object records return those tools to general inventory. Open Configuration with
 `F3`, choose **Save Games**, and save or load a game. Placed tools appear in
 inventory as **Currently Placed** and cannot be moved, dropped or used until
 picked up.
@@ -104,6 +104,13 @@ dawn/dusk and stops at night. Look at the panel to see its output and charging
 status. Both device identities, their terminal connections and battery charge
 are saved with the world. See the
 [Game3D Electrical guide](game3d_electrical.md) for details.
+
+The 200-litre **Oil Barrel** is another placeable item. Look at it to see the
+fill level and mixture percentages. Its liquid contents affect its physical
+mass and are saved with the world; a non-empty barrel must be emptied before
+returning it to inventory from the Radial Menu. Player-facing filling and
+pouring controls are not available yet. See the
+[Game3D Liquids guide](game3d_liquids.md) for the liquid definitions and API.
 
 Each successful Shop checkout also adds a light **Paper Receipt** to your
 inventory. It can be moved to an active slot or stored in a nearby container.

@@ -273,6 +273,12 @@
   The inventory starts empty, and the catalogue simulates pickups until
   world item pickups are implemented. Inventory state persists in named
   Game3D saves.
+- Liquids (`src/liquids.rs`): reusable, mixed-volume containers use liquid
+  definitions from `data/liquids.xml` and capacity from `data/items.xml`.
+  Density updates placed holdable and physics mass; aimed HUD readouts show
+  capacity and mixture percentages, and placed contents persist in world saves.
+  The Oil Barrel is the first example; player-facing filling and pouring are
+  not available yet. See `docs/game3d_liquids.md`.
 - Radial Menu: press `X` on foot for a centered, semi-transparent circle.
   Five active-item segments fill the top half; the selected item's option
   segments fill the bottom half. Options are listed in an item's

@@ -10,6 +10,7 @@ use crate::inventory::{
     InventoryMenu, ItemCatalog, ItemRadialActionSelected, PlacedToolAdjustmentSelected,
     PlacedToolPickupSelected, PlayerInventory,
 };
+use crate::liquids::LiquidContainer;
 use crate::maps::TerrainHeights;
 use crate::notifications::{NotificationCenter, NotificationLevel};
 use crate::player::{CameraMode, FollowCamera, Player};
@@ -1107,6 +1108,7 @@ type PlacedToolsForPickup<'w, 's> = Query<
         &'static Transform,
         &'static PlacedToolProp,
         Option<&'static StorageContainerInventory>,
+        Option<&'static LiquidContainer>,
         Option<&'static CarBattery>,
         Option<&'static SolarPanel>,
     ),
@@ -1131,7 +1133,7 @@ fn pick_up_placed_tool(
         let Ok((player_transform, mut inventory)) = players.get_mut(action.player) else {
             continue;
         };
-        let Ok((entity, transform, placed, storage, battery, solar_panel)) =
+        let Ok((entity, transform, placed, storage, liquids, battery, solar_panel)) =
             placed_tools.get(target)
         else {
             continue;
@@ -1148,6 +1150,14 @@ fn pick_up_placed_tool(
         }
         if storage.is_some_and(|storage| !storage.is_empty()) {
             let message = "You cannot pick up a storage container with items in it.";
+            inventory_menu.status = Some(message.to_string());
+            if let Some(notifications) = notifications.as_deref_mut() {
+                notifications.notify_with_level(NotificationLevel::Warning, message);
+            }
+            continue;
+        }
+        if liquids.is_some_and(|container| !container.is_empty()) {
+            let message = "Empty the liquid container before picking it up.";
             inventory_menu.status = Some(message.to_string());
             if let Some(notifications) = notifications.as_deref_mut() {
                 notifications.notify_with_level(NotificationLevel::Warning, message);
@@ -1839,6 +1849,84 @@ mod tests {
                 .general_items()
                 .collect::<Vec<_>>(),
             vec![(9007, 1)]
+        );
+    }
+
+    #[test]
+    fn liquid_container_cannot_be_picked_up_with_contents() {
+        let catalog = parse_item_catalog(
+            r#"<items>
+                <item><item_name>Oil Barrel</item_name><item_id>9018</item_id>
+                    <weight>15</weight><category>tool</category>
+                    <placement_model>3D/misc/mtt_oil_barrel1.glb</placement_model>
+                    <liquid_capacity_liters>200</liquid_capacity_liters></item>
+            </items>"#,
+        );
+        let mut inventory = PlayerInventory::default();
+        inventory.add(&catalog, 9018, 1).unwrap();
+        assert!(inventory.move_to_active(9018, 0));
+        inventory.place_from_active(0, 9018).unwrap();
+
+        let mut app = App::new();
+        app.insert_resource(catalog)
+            .insert_resource(NotificationCenter::default())
+            .init_resource::<InventoryMenu>()
+            .add_message::<PlacedToolPickupSelected>()
+            .add_systems(Update, pick_up_placed_tool);
+        let owner = app
+            .world_mut()
+            .spawn((Player, Transform::default(), inventory))
+            .id();
+        let barrel = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(1.0, 0.0, 0.0),
+                PlacedToolProp {
+                    item_id: 9018,
+                    owner,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+                LiquidContainer::from_value(
+                    &serde_json::json!({"contents_liters": {"water": 10.0}}),
+                    200.0,
+                )
+                .unwrap(),
+            ))
+            .id();
+        app.world_mut().write_message(PlacedToolPickupSelected {
+            player: owner,
+            item_id: 9018,
+            target_entity: barrel,
+        });
+
+        app.update();
+
+        assert!(app.world().get_entity(barrel).is_ok());
+        assert_eq!(
+            app.world().resource::<InventoryMenu>().status.as_deref(),
+            Some("Empty the liquid container before picking it up.")
+        );
+        app.world_mut()
+            .get_mut::<LiquidContainer>(barrel)
+            .unwrap()
+            .remove_liquid("water", 10.0)
+            .unwrap();
+        app.world_mut().write_message(PlacedToolPickupSelected {
+            player: owner,
+            item_id: 9018,
+            target_entity: barrel,
+        });
+        app.update();
+
+        assert!(app.world().get_entity(barrel).is_err());
+        assert_eq!(
+            app.world()
+                .get::<PlayerInventory>(owner)
+                .unwrap()
+                .general_items()
+                .collect::<Vec<_>>(),
+            vec![(9018, 1)]
         );
     }
 

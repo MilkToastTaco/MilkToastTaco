@@ -102,6 +102,16 @@ impl HoldableObject {
         holdable.box_collider = Some(collider);
         Ok(holdable)
     }
+
+    pub(crate) fn mass_kg(&self) -> f32 {
+        self.mass_kg
+    }
+
+    pub(crate) fn set_mass_kg(&mut self, mass_kg: f32) {
+        if mass_kg.is_finite() && mass_kg >= 0.05 {
+            self.mass_kg = mass_kg;
+        }
+    }
 }
 
 #[derive(Resource, Default)]
@@ -156,8 +166,10 @@ impl Plugin for WorldInteractionPlugin {
                 Update,
                 (
                     register_placed_holdables,
+                    crate::liquids::register_placed_liquid_containers,
                     register_placed_openables,
                     initialize_holdable_physics,
+                    crate::liquids::synchronize_liquid_container_mass,
                 )
                     .chain(),
             )

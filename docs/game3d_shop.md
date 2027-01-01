@@ -6,7 +6,7 @@ Total Station for **$1,200**, the Survey Prism Pole for **$130**, Surveyor Pegs
 for **$10 each**, Walkie Talkies for **$130**, and Storage Containers for
 **$250**, Wire Cable for **$30 each**, Wire Removers for **$15**, the GPS
 Map Device for **$160**, the Car Battery for **$200**, and the Medium Solar
-Panel for **$350**. Choose
+Panel for **$350**, and the 200-litre Oil Barrel for **$150**. Choose
 **Add to Cart** on each product to build your order. The cart
 shows each item's quantity and price; choose **Remove one** to remove a single
 unit. Select a personal bank account and choose **Buy Cart** to purchase
@@ -73,6 +73,8 @@ Wire Cable and the Wire Remover are described in the
 [Game3D Wire guide](game3d_wires.md).
 The Car Battery and Medium Solar Panel are described in the
 [Game3D Electrical guide](game3d_electrical.md).
+The Oil Barrel's liquid mixtures, density-based mass and XML definitions are
+described in the [Game3D Liquids guide](game3d_liquids.md).
 
 ## Using the Total Station
 
@@ -126,6 +128,15 @@ inventory.
 The pole's prism target is tracked by the Total Station controller. Its placed
 position and height are restored with the world; older saves without placement
 records return the pole to inventory.
+
+## Using the Oil Barrel
+
+Buy the **Oil Barrel** from **P** Shop for **$150**, move it into an active
+slot, and choose **Place Oil Barrel** from the **X** Radial Menu. Aim its
+preview and right-click to place it. Look at the barrel to see its fill level
+and liquid mixture. The barrel currently has no player-facing way to add or
+remove liquids; non-empty barrels cannot be returned to inventory until they
+are emptied by a system using the liquid API.
 
 ## Using Surveyor Pegs
 
