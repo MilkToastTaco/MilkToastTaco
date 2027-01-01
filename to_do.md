@@ -125,7 +125,7 @@
 - [x] Stop vehicles from sliding when the player is sitting in them but not moving.
 - [x] Make it so that when a player saves while driving a vehicle, and then reloads that save, that the vehicle does not go flying into space. Maybe make the vehicle spawn slightly (1~ meter?) above where it was actually saved.
 - [x] Add Handbrake functionality to cars. Holding Space (or A on controller) to hold the handbrake, which will lock up the wheels and bring your vehicle to a stop faster than normal braking (also tends to make the vehicle slide out of control)
-
+- [ ] Make unocupied vehicles, when hit by another vehicle, activate their own physics and get bumped, just like occupied vehicles. once they settle again their physics are deactivated / paused again.
 
 
 
