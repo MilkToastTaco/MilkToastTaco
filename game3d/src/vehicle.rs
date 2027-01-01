@@ -261,6 +261,10 @@ impl VehicleConfig {
         self.steering_degrees.to_radians()
     }
 
+    pub(crate) fn acceleration_mps2(&self) -> f32 {
+        self.acceleration
+    }
+
     fn load() -> Self {
         let path = find_maps_dir()
             .parent()

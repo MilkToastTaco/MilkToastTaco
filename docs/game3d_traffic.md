@@ -22,6 +22,9 @@ also has a seeded cruising speed between 10 and 16 metres per second, helping
 traffic spread out as it travels. F-150s and police variants with a `body_color`
 material receive a varied paint colour, and LAN players see the same colour;
 other vehicle materials are unchanged.
+Traffic now eases its throttle to hold a steadier speed on straights and looks
+ahead to gently reduce speed for bends instead of braking sharply at a fixed
+speed threshold.
 Traffic is not saved with the world.
 
 In LAN multiplayer, the host creates and simulates traffic, then shares vehicle

@@ -25,6 +25,10 @@ const TRAFFIC_SEPARATION_M: f32 = 45.0;
 const TRAFFIC_MIN_SPEED_MPS: f32 = 10.0;
 const TRAFFIC_MAX_SPEED_MPS: f32 = 16.0;
 const TRAFFIC_RECOVERY_SPEED_MPS: f32 = 5.0;
+const TRAFFIC_CURVE_LOOKAHEAD_POINTS: usize = 5;
+const TRAFFIC_CURVE_MAX_SPEED_REDUCTION: f32 = 0.18;
+const TRAFFIC_SPEED_RESPONSE: f32 = 0.5;
+const TRAFFIC_COAST_DECELERATION_MPS2: f32 = 1.2;
 const TRAFFIC_REFRESH_SECONDS: f32 = 0.35;
 const TRAFFIC_BODY_COLORS: [Color; 7] = [
     Color::srgb(0.78, 0.12, 0.08),
@@ -552,6 +556,38 @@ pub(crate) fn traffic_body_color(seed: u64) -> Color {
     TRAFFIC_BODY_COLORS[(seed as usize) % TRAFFIC_BODY_COLORS.len()]
 }
 
+/// Holds cruise speed by easing throttle instead of toggling full braking.
+fn traffic_speed_throttle(speed: f32, target_speed: f32, acceleration: f32) -> f32 {
+    let cruise_throttle = (TRAFFIC_COAST_DECELERATION_MPS2 / acceleration.max(0.1)).clamp(0.0, 1.0);
+    (cruise_throttle + (target_speed - speed) * TRAFFIC_SPEED_RESPONSE).clamp(0.0, 1.0)
+}
+
+/// Gently lowers the speed target when the saved route bends ahead.
+fn traffic_curve_speed_factor(points: &[Vec3], start_index: usize) -> f32 {
+    if points.len() < 3 || start_index >= points.len() - 1 {
+        return 1.0;
+    }
+
+    let end_index = start_index
+        .saturating_add(TRAFFIC_CURVE_LOOKAHEAD_POINTS)
+        .min(points.len() - 1);
+    let mut previous_direction: Option<Vec2> = None;
+    let mut accumulated_turn = 0.0;
+    for index in start_index..end_index {
+        let direction = (points[index + 1] - points[index]).xz().normalize_or_zero();
+        if direction.length_squared() < 0.5 {
+            continue;
+        }
+        if let Some(previous_direction) = previous_direction {
+            accumulated_turn += previous_direction.angle_to(direction).abs();
+        }
+        previous_direction = Some(direction);
+    }
+
+    let turn_fraction = (accumulated_turn / std::f32::consts::FRAC_PI_2).clamp(0.0, 1.0);
+    1.0 - TRAFFIC_CURVE_MAX_SPEED_REDUCTION * turn_fraction
+}
+
 /// AI follows the saved road lane; its physics body remains dynamic so impacts
 /// from players and other traffic can push it away from the route.
 fn update_traffic_routes(
@@ -618,16 +654,11 @@ fn update_traffic_routes(
         let speed_limit = if recovering {
             TRAFFIC_RECOVERY_SPEED_MPS
         } else {
-            route.target_speed_mps
+            route.target_speed_mps * traffic_curve_speed_factor(&route.points, route.point_index)
         };
         let forward_speed = velocity.0.dot(transform.rotation * Vec3::NEG_Z);
-        input.throttle = if forward_speed < speed_limit - 0.6 {
-            1.0
-        } else if forward_speed > speed_limit + 1.0 {
-            -1.0
-        } else {
-            0.0
-        };
+        input.throttle =
+            traffic_speed_throttle(forward_speed, speed_limit, config.0.acceleration_mps2());
         if route.point_index + 3 >= route.points.len()
             && transform
                 .translation
@@ -905,5 +936,40 @@ mod tests {
         assert_ne!(traffic_target_speed(1), traffic_target_speed(2));
         assert_ne!(traffic_body_color(1), traffic_body_color(2));
         assert!((TRAFFIC_MIN_SPEED_MPS..=TRAFFIC_MAX_SPEED_MPS).contains(&traffic_target_speed(42)));
+    }
+
+    #[test]
+    fn traffic_speed_control_eases_throttle_without_applying_full_brakes() {
+        let target_speed = 12.0;
+        let cruising = traffic_speed_throttle(target_speed, target_speed, 4.0);
+        let slightly_fast = traffic_speed_throttle(target_speed + 0.5, target_speed, 4.0);
+        let too_fast = traffic_speed_throttle(target_speed + 2.0, target_speed, 4.0);
+
+        assert!((cruising - 0.3).abs() < 0.001);
+        assert!(slightly_fast > 0.0 && slightly_fast < cruising);
+        assert_eq!(too_fast, 0.0);
+        assert!(traffic_speed_throttle(target_speed - 2.0, target_speed, 4.0) > cruising);
+    }
+
+    #[test]
+    fn traffic_only_reduces_speed_for_bends_ahead() {
+        let straight = (0..7)
+            .map(|index| Vec3::new(0.0, 0.0, index as f32 * -20.0))
+            .collect::<Vec<_>>();
+        let bend = [
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, -20.0),
+            Vec3::new(0.0, 0.0, -40.0),
+            Vec3::new(5.0, 0.0, -60.0),
+            Vec3::new(20.0, 0.0, -70.0),
+            Vec3::new(35.0, 0.0, -70.0),
+            Vec3::new(50.0, 0.0, -70.0),
+        ];
+        let straight_factor = traffic_curve_speed_factor(&straight, 0);
+        let bend_factor = traffic_curve_speed_factor(&bend, 0);
+
+        assert!((straight_factor - 1.0).abs() < 0.001);
+        assert!(bend_factor < 1.0);
+        assert!(bend_factor >= 1.0 - TRAFFIC_CURVE_MAX_SPEED_REDUCTION);
     }
 }
