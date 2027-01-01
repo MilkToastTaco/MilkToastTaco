@@ -656,6 +656,7 @@ struct PlayerMovementBlockers<'w> {
     placement: Res<'w, ToolPlacementState>,
     head_adjustment: Res<'w, PlacedToolAdjustment>,
     drone_flight: Option<Res<'w, crate::drone::DroneFlightState>>,
+    depot_terminal: Option<Res<'w, crate::depots::DepotTerminalMenu>>,
 }
 
 #[derive(SystemParam)]
@@ -667,6 +668,7 @@ struct PlayerInputState<'w, 's> {
 #[derive(SystemParam)]
 struct CameraNotificationState<'w> {
     keyboard_blocked: Res<'w, UiKeyboardBlocked>,
+    depot_terminal: Option<Res<'w, crate::depots::DepotTerminalMenu>>,
     configuration: Option<Res<'w, GameConfiguration>>,
     notifications: Option<ResMut<'w, NotificationCenter>>,
 }
@@ -684,12 +686,16 @@ fn update_camera_keyboard(
         || job_board.open
         || shop.open
         || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
-        || movement_blockers.placement.blocks_player_movement()
-        || movement_blockers.head_adjustment.active
+        || movement_blockers
+            .depot_terminal
+            .as_ref()
+            .is_some_and(|menu| menu.is_open())
         || movement_blockers
             .drone_flight
             .as_ref()
             .is_some_and(|flight| flight.active)
+        || movement_blockers.placement.blocks_player_movement()
+        || movement_blockers.head_adjustment.active
         || contexts
             .ctx_mut()
             .map(|ctx| ctx.egui_wants_keyboard_input())
@@ -722,6 +728,10 @@ fn toggle_camera_mode(
         || job_board.open
         || shop.open
         || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
+        || camera_notifications
+            .depot_terminal
+            .as_ref()
+            .is_some_and(|menu| menu.is_open())
         || placement.active
         || wire_mode.as_ref().is_some_and(|state| state.active)
         || head_adjustment.active
@@ -794,6 +804,7 @@ fn lock_cursor(
     job_board: Res<JobBoardMenu>,
     shop: Res<ShopMenu>,
     walkie_talkie: Option<Res<WalkieTalkieState>>,
+    depot_terminal: Option<Res<crate::depots::DepotTerminalMenu>>,
     placement: Res<ToolPlacementState>,
     wire_mode: Option<Res<WireModeState>>,
     head_adjustment: Res<PlacedToolAdjustment>,
@@ -816,6 +827,7 @@ fn lock_cursor(
         || job_board.open
         || shop.open
         || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
+        || depot_terminal.as_ref().is_some_and(|menu| menu.is_open())
         || head_adjustment.active
     {
         cursor.grab_mode = CursorGrabMode::None;
@@ -837,10 +849,17 @@ fn lock_cursor(
 pub(crate) fn handle_client_escape(
     keys: Res<ButtonInput<KeyCode>>,
     mut configuration: ResMut<ConfigurationMenu>,
+    mut depot_terminal: Option<ResMut<crate::depots::DepotTerminalMenu>>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if !keys.just_pressed(KeyCode::Escape) {
         return;
+    }
+    if let Some(menu) = depot_terminal.as_deref_mut() {
+        if menu.is_open() {
+            menu.number = None;
+            return;
+        }
     }
     if let Ok(mut cursor) = cursors.single_mut() {
         if cursor.grab_mode != CursorGrabMode::None {
@@ -878,6 +897,10 @@ fn look_player(
         || job_board.open
         || shop.open
         || walkie_talkie.as_ref().is_some_and(|radio| radio.open)
+        || camera_notifications
+            .depot_terminal
+            .as_ref()
+            .is_some_and(|menu| menu.is_open())
     {
         for _ in motion.read() {}
         return;
@@ -1045,6 +1068,7 @@ struct PlayerMovementUi<'w> {
     editor: Res<'w, EditorState>,
     inventory: Res<'w, InventoryMenu>,
     radial: Res<'w, RadialMenu>,
+    depot_terminal: Option<Res<'w, crate::depots::DepotTerminalMenu>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1076,6 +1100,10 @@ fn move_player(
     if ui.editor.open
         || ui.inventory.open
         || ui.radial.open
+        || ui
+            .depot_terminal
+            .as_ref()
+            .is_some_and(|menu| menu.is_open())
         || input.keyboard_blocked.0
         || driving.vehicle.is_some()
     {

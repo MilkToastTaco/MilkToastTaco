@@ -27,6 +27,7 @@ use ambient_occlusion::AmbientOcclusionPlugin;
 use command_console::{CommandConsolePlugin, CommandConsoleState};
 use configuration::{ConfigurationMenu, ConfigurationPlugin, GameConfiguration};
 use crosshair::CrosshairPlugin;
+use depots::DepotsPlugin;
 use dirt_particles::DirtParticlePlugin;
 use drone::DronePlugin;
 use editor::{EditorPlugin, EditorState};
@@ -72,6 +73,7 @@ pub mod command_console;
 pub mod companies;
 mod configuration;
 mod crosshair;
+mod depots;
 mod dirt_particles;
 mod drone;
 pub mod editor;
@@ -139,6 +141,7 @@ struct CommandConsoleEscape<'w> {
     console: ResMut<'w, CommandConsoleState>,
     keyboard_blocked: ResMut<'w, player::UiKeyboardBlocked>,
     camera_mode: ResMut<'w, player::CameraMode>,
+    depot_menu: Option<ResMut<'w, depots::DepotTerminalMenu>>,
     wire_state: Option<ResMut<'w, WireModeState>>,
 }
 
@@ -167,6 +170,12 @@ fn handle_escape(
             .is_some_and(drone::DroneFlightState::consume_escape)
         {
             return;
+        }
+        if let Some(menu) = console_escape.depot_menu.as_deref_mut() {
+            if menu.is_open() {
+                menu.number = None;
+                return;
+            }
         }
         if let Some(state) = console_escape.wire_state.as_deref_mut() {
             if state.active {
@@ -480,6 +489,7 @@ pub fn run() {
             MapsPlugin,
             ConfigurationPlugin,
             WorldTerrainPlugin,
+            DepotsPlugin,
             TerrainPlugin,
             roads::RoadPlugin,
             PlayerPlugin,

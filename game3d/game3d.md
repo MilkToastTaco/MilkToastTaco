@@ -100,6 +100,11 @@
   Persistent-world roads use per-world road-class definitions and stable
   seeded spline routes; their chunk-clipped dirt meshes follow stored terrain
   and remain aligned as the world streams. See `docs/game3d_roads.md`.
+  Seeded pickup depots appear beside generated roads where their full footprint
+  fits reasonably gentle ground. Their named terminal opens on foot with **F**
+  or controller **X**; the menu shows the depot number, while orders and the
+  `pickup_spawn_area` marker are reserved for future delivery gameplay.
+  See `docs/game3d_depots.md`.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
   author, version, description, size in chunk tiles like 4x9 = 36 chunks,

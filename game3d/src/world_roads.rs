@@ -183,7 +183,7 @@ impl RoadTypes {
         self.types.get(id)
     }
 
-    fn values(&self) -> impl Iterator<Item = &RoadType> {
+    pub(crate) fn values(&self) -> impl Iterator<Item = &RoadType> {
         self.types.values()
     }
 }
@@ -553,6 +553,117 @@ fn sample_spline(spline: &RoadSpline) -> Option<Vec<RoadSample>> {
     Some(samples)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RoadsideDepotCandidate {
+    pub(crate) position: DVec2,
+    pub(crate) yaw: f32,
+    pub(crate) road_edge_distance_m: f32,
+}
+
+/// Make stable roadside site candidates from the same generated splines used
+/// to render roads, with room for callers to reject rough terrain.
+pub(crate) fn roadside_depot_candidates(
+    world: &GeneratedWorld,
+    road_type: &RoadType,
+    region_x: i64,
+    region_z: i64,
+) -> Vec<RoadsideDepotCandidate> {
+    const REGION_CHANCE: f64 = 0.35;
+    const ATTEMPTS: usize = 16;
+    const MIN_EDGE_DISTANCE_M: f64 = 12.0;
+    const MAX_EDGE_DISTANCE_M: f64 = 44.0;
+
+    let region_hash = depot_region_hash(world.seed(), road_type, region_x, region_z);
+    if depot_hash_unit(region_hash, 0) >= REGION_CHANCE {
+        return Vec::new();
+    }
+
+    let splines = generate_region_splines(
+        world,
+        RegionCoord {
+            x: region_x,
+            z: region_z,
+        },
+        road_type,
+    );
+    let routes = splines
+        .iter()
+        .filter_map(sample_spline)
+        .filter(|samples| samples.len() > 1)
+        .collect::<Vec<_>>();
+    if routes.is_empty() {
+        return Vec::new();
+    }
+
+    let mut candidates = Vec::with_capacity(ATTEMPTS);
+    for attempt in 0..ATTEMPTS {
+        let salt = attempt as u64;
+        let route_index = (depot_mix64(region_hash ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+            as usize)
+            % routes.len();
+        let samples = &routes[route_index];
+        let Some(last) = samples.last() else {
+            continue;
+        };
+        if last.distance <= f64::EPSILON {
+            continue;
+        }
+        let target_distance = depot_hash_unit(region_hash, salt + 1) * last.distance;
+        let end_index = samples
+            .partition_point(|sample| sample.distance < target_distance)
+            .clamp(1, samples.len() - 1);
+        let start = samples[end_index - 1];
+        let end = samples[end_index];
+        let segment_length = end.distance - start.distance;
+        if segment_length <= f64::EPSILON {
+            continue;
+        }
+        let amount = (target_distance - start.distance) / segment_length;
+        let road_position = start.position.lerp(end.position, amount);
+        let tangent = (end.position - start.position).normalize_or_zero();
+        if tangent == DVec2::ZERO {
+            continue;
+        }
+        let side = if depot_hash_unit(region_hash, salt + 2) < 0.5 {
+            -1.0
+        } else {
+            1.0
+        };
+        let normal = DVec2::new(-tangent.y, tangent.x) * side;
+        let edge_distance = MIN_EDGE_DISTANCE_M
+            + depot_hash_unit(region_hash, salt + 3) * (MAX_EDGE_DISTANCE_M - MIN_EDGE_DISTANCE_M);
+        let position = road_position + normal * (f64::from(road_type.width) * 0.5 + edge_distance);
+        let toward_road = -normal;
+        candidates.push(RoadsideDepotCandidate {
+            position,
+            yaw: toward_road.x.atan2(toward_road.y) as f32,
+            road_edge_distance_m: edge_distance as f32,
+        });
+    }
+    candidates
+}
+
+fn depot_region_hash(seed: u32, road_type: &RoadType, region_x: i64, region_z: i64) -> u64 {
+    let mut hash = u64::from(seed)
+        ^ (region_x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (region_z as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    for byte in road_type.id.bytes() {
+        hash = depot_mix64(hash ^ u64::from(byte));
+    }
+    depot_mix64(hash)
+}
+
+fn depot_hash_unit(hash: u64, salt: u64) -> f64 {
+    let bits = depot_mix64(hash ^ salt.wrapping_mul(0x94d0_49bb_1331_11eb)) >> 11;
+    bits as f64 / (1_u64 << 53) as f64
+}
+
+fn depot_mix64(mut value: u64) -> u64 {
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
+}
+
 #[derive(Clone, Copy)]
 struct RibbonVertex {
     position: DVec2,
@@ -845,6 +956,37 @@ mod tests {
             .find(|spline| spline.points.first().is_some_and(|point| point.x == 0.0))
             .unwrap();
         assert_eq!(left_east.points.first(), right_west.points.first());
+    }
+
+    #[test]
+    fn roadside_depot_candidates_are_seeded_and_stay_near_road_edges() {
+        let world = test_world(1337);
+        let road_type = country_type();
+        let mut site = None;
+        for region_z in -4..=4 {
+            for region_x in -4..=4 {
+                let candidates =
+                    roadside_depot_candidates(&world, &road_type, region_x, region_z);
+                if !candidates.is_empty() {
+                    site = Some((region_x, region_z, candidates));
+                    break;
+                }
+            }
+            if site.is_some() {
+                break;
+            }
+        }
+        let (region_x, region_z, candidates) =
+            site.expect("the test world should produce roadside depot sites");
+        assert_eq!(
+            candidates,
+            roadside_depot_candidates(&world, &road_type, region_x, region_z)
+        );
+        assert!(
+            candidates
+                .iter()
+                .all(|candidate| (12.0..=44.0).contains(&candidate.road_edge_distance_m))
+        );
     }
 
     #[test]

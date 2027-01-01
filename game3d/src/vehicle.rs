@@ -32,6 +32,7 @@ pub(crate) struct VehicleInteractionInput<'w, 's> {
     radial: Res<'w, crate::inventory::RadialMenu>,
     editor: Res<'w, EditorState>,
     keyboard_blocked: Res<'w, UiKeyboardBlocked>,
+    depot_terminal: Option<Res<'w, crate::depots::DepotTerminalMenu>>,
 }
 
 const ENTRY_DISTANCE: f32 = 3.2;
@@ -902,7 +903,14 @@ fn send_client_vehicle_interaction(
         *error_log = None;
         return;
     }
-    if input.editor.open || input.radial.open || input.keyboard_blocked.0 {
+    if input.editor.open
+        || input.radial.open
+        || input.keyboard_blocked.0
+        || input
+            .depot_terminal
+            .as_ref()
+            .is_some_and(|menu| menu.is_open())
+    {
         return;
     }
 
@@ -2568,7 +2576,15 @@ pub(crate) fn interact_vehicle(
         }
         _ => keys.just_pressed(KeyCode::KeyE) || gamepad_interact,
     };
-    if input.editor.open || input.radial.open || !interaction_pressed || input.keyboard_blocked.0 {
+    if input.editor.open
+        || input.radial.open
+        || !interaction_pressed
+        || input.keyboard_blocked.0
+        || input
+            .depot_terminal
+            .as_ref()
+            .is_some_and(|menu| menu.is_open())
+    {
         return;
     }
     if session.as_ref().is_some_and(|session| session.is_client()) {
