@@ -2321,8 +2321,96 @@ fn collision_force_newtons(impulse_ns: f32, physics_delta: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::AssetPlugin;
     use bevy::ecs::system::SystemState;
     use bevy::time::TimeUpdateStrategy;
+
+    #[test]
+    fn bowser_nozzle_collider_can_be_hit_at_its_visible_position() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+            crate::fuel_bowser::FuelBowserPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_resource::<HeldObject>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f32(1.0 / 60.0),
+        ))
+        .insert_resource(crate::inventory::parse_item_catalog(include_str!(
+            "../../data/items.xml"
+        )))
+        .add_systems(Update, initialize_holdable_physics);
+
+        let root = app
+            .world_mut()
+            .spawn((
+                PlacedToolProp {
+                    item_id: 9019,
+                    owner: Entity::PLACEHOLDER,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+                Transform::default(),
+            ))
+            .id();
+        let nozzle = app
+            .world_mut()
+            .spawn((
+                ChildOf(root),
+                Name::new("fuel_nozzle"),
+                Transform::from_xyz(0.0, 1.0, 0.0).with_scale(Vec3::splat(0.05)),
+            ))
+            .id();
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::default()));
+        for _ in 0..2 {
+            app.world_mut()
+                .spawn((ChildOf(nozzle), Mesh3d(mesh.clone()), Transform::default()));
+        }
+        for (name, translation) in [
+            ("fuel_hose_start_point", Vec3::new(0.0, 2.0, 0.0)),
+            ("fuel_pump_nozzle_hose_in_point", Vec3::new(0.0, 1.0, 0.2)),
+            ("fuel_pump_nozzle_end.001", Vec3::new(0.0, 1.0, -0.2)),
+        ] {
+            app.world_mut().spawn((
+                ChildOf(root),
+                Name::new(name),
+                Transform::from_translation(translation),
+            ));
+        }
+
+        app.finish();
+        app.cleanup();
+        for _ in 0..8 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut holdables = world.query_filtered::<(Entity, &Transform), With<HoldableObject>>();
+        let (body, transform) = holdables.single(world).unwrap();
+        let origin = transform.translation + Vec3::Z * 2.0;
+        let mut state = SystemState::<SpatialQuery>::new(world);
+        let spatial = state.get(world).expect("spatial query is ready");
+        let hit = spatial
+            .cast_ray(
+                origin,
+                Dir3::NEG_Z,
+                3.0,
+                true,
+                &SpatialQueryFilter::default(),
+            )
+            .expect("the nozzle collider should be hittable at its mesh");
+        let hit_body = world
+            .get::<ColliderOf>(hit.entity)
+            .map_or(hit.entity, |collider| collider.body);
+        assert_eq!(hit_body, body);
+    }
 
     #[test]
     fn object_snapshots_split_under_the_message_limit_and_reassemble_in_order() {

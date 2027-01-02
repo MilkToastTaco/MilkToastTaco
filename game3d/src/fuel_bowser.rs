@@ -1,10 +1,11 @@
 //! Placeable fuel bowsers with a detachable nozzle and a non-colliding hose.
 
 use avian3d::prelude::*;
+use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
-use crate::inventory::{FuelBowserDefinition, ItemCatalog};
+use crate::inventory::{FuelBowserDefinition, HoldColliderBox, ItemCatalog};
 use crate::player::Player;
 use crate::tool_placement::PlacedToolProp;
 use crate::world_interaction::{HeldObject, HoldableObject};
@@ -88,7 +89,7 @@ fn setup_fuel_bowsers(
             continue;
         };
         let (
-            Ok((_, Some(nozzle_transform), Some(nozzle_mesh), nozzle_material)),
+            Ok((_, Some(nozzle_transform), _, _)),
             Ok((_, Some(hose_start_transform), _, _)),
             Ok((_, Some(hose_in_transform), _, _)),
             Ok((_, Some(nozzle_tip_transform), _, _)),
@@ -102,21 +103,35 @@ fn setup_fuel_bowsers(
             continue;
         };
 
-        let nozzle_home_local = Transform::from_matrix(
+        let mut nozzle_home_local = Transform::from_matrix(
             root_transform.to_matrix().inverse() * nozzle_transform.to_matrix(),
         );
         let nozzle_world = nozzle_transform.compute_transform();
-        let hose_in_local = nozzle_transform
-            .affine()
-            .inverse()
-            .transform_point3(hose_in_transform.translation());
-        let nozzle_tip_local = nozzle_transform
-            .affine()
-            .inverse()
-            .transform_point3(nozzle_tip_transform.translation());
-        let Some(holdable) =
-            HoldableObject::new(0.15, definition.nozzle_mass_kg, NOZZLE_BREAK_FORCE_NEWTONS).ok()
-        else {
+        let nozzle_body = nozzle_body_transform(nozzle_world);
+        nozzle_home_local.scale = Vec3::ONE;
+        let hose_in_local = nozzle_body_local_point(
+            nozzle_transform
+                .affine()
+                .inverse()
+                .transform_point3(hose_in_transform.translation()),
+            nozzle_world.scale,
+        );
+        let nozzle_tip_local = nozzle_body_local_point(
+            nozzle_transform
+                .affine()
+                .inverse()
+                .transform_point3(nozzle_tip_transform.translation()),
+            nozzle_world.scale,
+        );
+        let Some(holdable) = HoldableObject::with_box_collider(
+            HoldColliderBox {
+                size_m: Vec3::splat(0.3),
+                offset_m: Vec3::ZERO,
+            },
+            definition.nozzle_mass_kg,
+            NOZZLE_BREAK_FORCE_NEWTONS,
+        )
+        .ok() else {
             crate::logging::warning(
                 "fuel_bowser",
                 &format!(
@@ -126,58 +141,90 @@ fn setup_fuel_bowsers(
             );
             continue;
         };
-        let mesh = nozzle_mesh.clone();
-        let material = nozzle_material.cloned().unwrap_or_else(|| {
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgb(0.15, 0.15, 0.15),
-                ..default()
-            }))
-        });
+        // A glTF node with multiple primitives stores its meshes on child entities.
+        let mut pending = vec![nozzle_node];
+        let mut visual_parts = Vec::new();
+        while let Some(entity) = pending.pop() {
+            if let Ok((_, Some(transform), Some(mesh), material)) = nodes.get(entity) {
+                let local = Transform::from_matrix(
+                    nozzle_body.to_matrix().inverse() * transform.to_matrix(),
+                );
+                visual_parts.push((mesh.clone(), material.cloned(), local));
+            }
+            if let Ok(descendants) = children.get(entity) {
+                pending.extend(descendants.iter());
+            }
+        }
+        if visual_parts.is_empty() {
+            continue;
+        }
 
         commands.entity(nozzle_node).insert(Visibility::Hidden);
         let nozzle = commands
             .spawn((
                 Name::new("Fuel bowser nozzle"),
-                mesh,
-                material,
-                nozzle_world,
-                GlobalTransform::from(nozzle_world),
-                Visibility::Inherited,
+                nozzle_body,
+                GlobalTransform::from(nozzle_body),
+                Visibility::Visible,
                 RigidBody::Static,
                 holdable,
                 FuelNozzle { bowser: root },
             ))
             .id();
-        commands.entity(nozzle).with_child((
-            Name::new("Fuel nozzle outlet"),
-            Transform::from_translation(nozzle_tip_local),
-            GlobalTransform::IDENTITY,
-            FuelNozzleOutlet,
-        ));
+        let outlet_transform = Transform::from_translation(nozzle_tip_local);
+        let outlet_global = GlobalTransform::from(nozzle_body * outlet_transform);
+        commands.entity(nozzle).with_children(|children| {
+            for (mesh, material, transform) in visual_parts {
+                let material = material.unwrap_or_else(|| {
+                    MeshMaterial3d(materials.add(StandardMaterial {
+                        base_color: Color::srgb(0.15, 0.15, 0.15),
+                        ..default()
+                    }))
+                });
+                children.spawn((
+                    Name::new("Fuel bowser nozzle mesh"),
+                    mesh,
+                    material,
+                    transform,
+                    GlobalTransform::from(nozzle_body * transform),
+                    Visibility::Inherited,
+                ));
+            }
+            children.spawn((
+                Name::new("Fuel nozzle outlet"),
+                outlet_transform,
+                outlet_global,
+                FuelNozzleOutlet,
+            ));
+        });
 
         let start = hose_start_transform.translation();
-        let end = nozzle_world.transform_point(hose_in_local);
+        let end = nozzle_body.transform_point(hose_in_local);
         let hose_origin = start.lerp(end, 0.5);
-        let hose_mesh = hose_tube_mesh(&[start - hose_origin, end - hose_origin]);
-        let mesh = meshes.add(hose_mesh);
+        let points = (0..HOSE_POINT_COUNT)
+            .map(|index| {
+                hose_start_transform.translation().lerp(
+                    nozzle_body.transform_point(hose_in_local),
+                    index as f32 / (HOSE_POINT_COUNT - 1) as f32,
+                )
+            })
+            .collect::<Vec<_>>();
+        let local_points = points
+            .iter()
+            .map(|point| *point - hose_origin)
+            .collect::<Vec<_>>();
+        let mesh = meshes.add(hose_tube_mesh(&local_points));
         let hose_material = materials.add(StandardMaterial {
             base_color: Color::srgb(0.13, 0.13, 0.13),
             perceptual_roughness: 0.95,
             unlit: true,
             ..default()
         });
-        let points = (0..HOSE_POINT_COUNT)
-            .map(|index| {
-                hose_start_transform.translation().lerp(
-                    nozzle_world.transform_point(hose_in_local),
-                    index as f32 / (HOSE_POINT_COUNT - 1) as f32,
-                )
-            })
-            .collect::<Vec<_>>();
         commands.spawn((
             Name::new("Fuel bowser hose"),
             Mesh3d(mesh.clone()),
             MeshMaterial3d(hose_material),
+            NoFrustumCulling,
             Visibility::Visible,
             Transform::from_translation(hose_origin),
             GlobalTransform::from(Transform::from_translation(hose_origin)),
@@ -335,7 +382,21 @@ fn remove_orphaned_parts(
 }
 
 fn nozzle_home_transform(bowser: &GlobalTransform, home_local: Transform) -> Transform {
-    Transform::from_matrix(bowser.to_matrix() * home_local.to_matrix())
+    let mut transform = Transform::from_matrix(bowser.to_matrix() * home_local.to_matrix());
+    transform.scale = Vec3::ONE;
+    transform
+}
+
+fn nozzle_body_transform(nozzle_world: Transform) -> Transform {
+    Transform {
+        translation: nozzle_world.translation,
+        rotation: nozzle_world.rotation,
+        scale: Vec3::ONE,
+    }
+}
+
+fn nozzle_body_local_point(nozzle_local: Vec3, model_scale: Vec3) -> Vec3 {
+    nozzle_local * model_scale
 }
 
 fn simulate_hose(
@@ -445,6 +506,112 @@ fn hose_tube_mesh(points: &[Vec3]) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::asset::AssetPlugin;
+
+    #[test]
+    fn setup_waits_for_and_copies_all_nozzle_mesh_primitives() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .insert_resource(crate::inventory::parse_item_catalog(include_str!(
+            "../../data/items.xml"
+        )))
+        .add_systems(
+            PostUpdate,
+            setup_fuel_bowsers.after(TransformSystems::Propagate),
+        );
+
+        let root = app
+            .world_mut()
+            .spawn((
+                PlacedToolProp {
+                    item_id: 9019,
+                    owner: Entity::PLACEHOLDER,
+                    rotation_degrees: 0.0,
+                    head_angle_degrees: 0.0,
+                },
+                Transform::from_xyz(3.0, 0.0, 2.0).with_rotation(Quat::from_rotation_y(0.5)),
+            ))
+            .id();
+        let nozzle = app
+            .world_mut()
+            .spawn((
+                ChildOf(root),
+                Name::new("fuel_nozzle"),
+                Transform::from_xyz(0.0, 1.0, 0.0).with_scale(Vec3::splat(0.05)),
+                Visibility::Inherited,
+            ))
+            .id();
+        for (name, translation) in [
+            ("fuel_hose_start_point", Vec3::new(0.0, 2.0, 0.0)),
+            ("fuel_pump_nozzle_hose_in_point", Vec3::new(0.0, 1.0, 0.2)),
+            ("fuel_pump_nozzle_end.001", Vec3::new(0.0, 1.0, -0.2)),
+        ] {
+            app.world_mut().spawn((
+                ChildOf(root),
+                Name::new(name),
+                Transform::from_translation(translation),
+            ));
+        }
+
+        app.update();
+        assert!(app.world().get::<FuelBowserNodes>(root).is_none());
+        assert_eq!(
+            *app.world().get::<Visibility>(nozzle).unwrap(),
+            Visibility::Inherited
+        );
+
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::default()));
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        for x in [-1.0, 1.0] {
+            app.world_mut().spawn((
+                ChildOf(nozzle),
+                Transform::from_xyz(x, 0.0, 0.0),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+            ));
+        }
+        app.update();
+        app.update();
+
+        assert!(app.world().get::<FuelBowserNodes>(root).is_some());
+        assert_eq!(
+            *app.world().get::<Visibility>(nozzle).unwrap(),
+            Visibility::Hidden
+        );
+        let world = app.world_mut();
+        let mut nozzles =
+            world.query_filtered::<(Entity, &Transform, &Children), With<FuelNozzle>>();
+        let (body, body_transform, children) = nozzles.single(world).unwrap();
+        assert_eq!(body_transform.scale, Vec3::ONE);
+        assert!(world.get::<HoldableObject>(body).is_some());
+        let visuals = children
+            .iter()
+            .filter_map(|entity| {
+                let mesh = world.get::<Mesh3d>(entity)?;
+                let transform = world.get::<GlobalTransform>(entity)?;
+                Some((mesh, transform))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(visuals.len(), 2);
+        assert!(visuals.iter().all(|(visual, _)| visual.0 == mesh));
+        assert!(visuals.iter().all(|(_, transform)| {
+            transform.translation().distance(body_transform.translation) < 0.051
+        }));
+        let mut hoses = world.query_filtered::<Entity, With<FuelHose>>();
+        assert_eq!(hoses.iter(world).count(), 1);
+    }
 
     #[test]
     fn hose_simulation_keeps_both_ends_fixed_and_respects_length() {
@@ -461,11 +628,9 @@ mod tests {
         assert_eq!(points[0], start);
         assert_eq!(*points.last().unwrap(), end);
         assert!(points[HOSE_POINT_COUNT / 2].y < 0.0);
-        assert!(
-            points
-                .windows(2)
-                .all(|segment| segment[0].distance(segment[1]) <= 0.22)
-        );
+        assert!(points
+            .windows(2)
+            .all(|segment| segment[0].distance(segment[1]) <= 0.22));
     }
 
     #[test]
@@ -488,12 +653,28 @@ mod tests {
         let bowser = GlobalTransform::from(
             Transform::from_xyz(5.0, 1.0, -2.0).with_rotation(Quat::from_rotation_y(0.5)),
         );
-        let home = Transform::from_xyz(1.0, 0.5, 0.0);
+        let home = Transform::from_xyz(1.0, 0.5, 0.0).with_scale(Vec3::splat(0.05));
         let returned = nozzle_home_transform(&bowser, home);
 
         assert_eq!(
             returned.translation,
             bowser.transform_point(home.translation)
         );
+        assert_eq!(returned.scale, Vec3::ONE);
+    }
+
+    #[test]
+    fn nozzle_visual_scale_does_not_shrink_its_pickup_body_or_anchor_points() {
+        let nozzle_world = Transform::from_xyz(2.0, 1.0, -3.0)
+            .with_rotation(Quat::from_rotation_y(0.7))
+            .with_scale(Vec3::new(0.035, 0.052, 0.052));
+        let nozzle_body = nozzle_body_transform(nozzle_world);
+        let hose_in_nozzle_local = Vec3::new(0.0, 0.4, 3.0);
+        let hose_in_body_local = nozzle_body_local_point(hose_in_nozzle_local, nozzle_world.scale);
+
+        assert_eq!(nozzle_body.scale, Vec3::ONE);
+        assert!(nozzle_body
+            .transform_point(hose_in_body_local)
+            .abs_diff_eq(nozzle_world.transform_point(hose_in_nozzle_local), 0.0001));
     }
 }

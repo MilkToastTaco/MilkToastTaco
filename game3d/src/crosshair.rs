@@ -1,10 +1,10 @@
 //! Screen-centred reticle for on-foot world interactions.
 
-use avian3d::prelude::RigidBodyColliders;
+use avian3d::prelude::{ColliderOf, RigidBodyColliders, SpatialQuery, SpatialQueryFilter};
 use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 use crate::electrical::{CarBattery, SolarPanel};
 use crate::inventory::ItemCatalog;
@@ -14,7 +14,7 @@ use crate::tool_placement::PlacedToolProp;
 use crate::vehicle::Driving;
 use crate::wires::WireNetwork;
 use crate::world_interaction::{
-    HoldableObject, OpenableHinge, holdable_is_available, openable_node_bounds, ray_aabb_distance,
+    holdable_is_available, openable_node_bounds, ray_aabb_distance, HoldableObject, OpenableHinge,
 };
 
 const INTERACTION_REACH_METERS: f32 = 3.0;
@@ -75,7 +75,7 @@ impl Plugin for CrosshairPlugin {
 fn draw_crosshair(
     mut contexts: EguiContexts,
     windows: Query<&CursorOptions, With<PrimaryWindow>>,
-    players: Query<&Transform, With<Player>>,
+    players: Query<(Entity, &Transform), With<Player>>,
     cameras: Query<&Transform, With<FollowCamera>>,
     props: Query<(
         Entity,
@@ -94,6 +94,19 @@ fn draw_crosshair(
         Option<&Aabb>,
         Option<&GlobalTransform>,
     )>,
+    standalone_holdables: Query<
+        (
+            &Transform,
+            &HoldableObject,
+            Option<&RigidBodyColliders>,
+            Option<&StorageContainerInventory>,
+            Option<&CarBattery>,
+            Option<&SolarPanel>,
+        ),
+        Without<PlacedToolProp>,
+    >,
+    collider_bodies: Query<&ColliderOf>,
+    spatial: SpatialQuery,
     catalog: Option<Res<ItemCatalog>>,
     wires: Option<Res<WireNetwork>>,
     driving: Option<Res<Driving>>,
@@ -101,7 +114,7 @@ fn draw_crosshair(
     if !should_draw_crosshair(driving.as_deref()) {
         return;
     }
-    let (Ok(window), Ok(player), Ok(camera)) =
+    let (Ok(window), Ok((player_entity, player)), Ok(camera)) =
         (windows.single(), players.single(), cameras.single())
     else {
         return;
@@ -152,6 +165,32 @@ fn draw_crosshair(
         );
         if nearest.is_none_or(|(nearest_distance, _)| distance < nearest_distance) {
             nearest = Some((distance, target));
+        }
+    }
+
+    // Use the same physics hit as pickup for detached objects such as fuel nozzles.
+    let filter = SpatialQueryFilter::from_excluded_entities([player_entity]);
+    if let Some(hit) = spatial.cast_ray(
+        camera.translation,
+        camera.forward(),
+        max_distance,
+        true,
+        &filter,
+    ) {
+        let body = collider_bodies
+            .get(hit.entity)
+            .map_or(hit.entity, |collider| collider.body);
+        if let Ok((transform, _, colliders, storage, battery, solar_panel)) =
+            standalone_holdables.get(body)
+        {
+            let target = classify_target(
+                false,
+                true,
+                transform.translation.distance(player.translation) <= INTERACTION_REACH_METERS,
+                holdable_is_available(storage, battery, solar_panel, wires.as_deref()),
+                colliders.is_some_and(|colliders| colliders.iter().next().is_some()),
+            );
+            nearest = Some((hit.distance, target));
         }
     }
 
