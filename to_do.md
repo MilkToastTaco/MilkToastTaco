@@ -130,6 +130,12 @@
 - [ ] Make unocupied vehicles, when hit by another vehicle, activate their own physics and get bumped, just like occupied vehicles. once they settle again their physics are deactivated / paused again.
 - [ ] Add a limit to the fuel bowsers hose length (6~ meters?). When limit is reached hose will return to holder.
 - [ ] Add a maximum distance at which you can view the fuel filler cap display on a vehicle (currently you can see it from very far away).
+- [ ] Make inventories work for Clients in multiplayer.
+- [ ] Fix bug where picking up and rotating the Diesel bowser nozzle at depots, for clients in multiplayer, the WHOLE depot rotates.
+- [ ] Make tire tracks work in Multiplayer for Clients + Host
+- [ ] Fix trailer being extremely buggy in multiplayer for clients.
+- [ ] Add failsafe so if the player falls through the ground, they get reset at the map starting point.
+- [ ] Make so that the Right stick on controller only rotates a held item IF the 'A' button is held, otherwise it Moves the camera (and the held object).
 
 
 
