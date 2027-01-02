@@ -21,8 +21,11 @@ Moving the right stick switches to the free follow camera; press **C** or the
 controller's **North** button to return to the fixed view.
 An exit needs enough clear space beside the vehicle.
 While driving, press **R** to lift the car upright and stop its motion. The
-vehicle HUD shows your horizontal speed in km/h. Press **Esc** first if the
-mouse is captured.
+vehicle HUD replaces the player needs bars and shows your speed in large
+text, plus the fuel amount, tank capacity and percentage. Engine temperature
+is shown as unavailable until it is simulated. If **Show altitude reading** is
+enabled in **F3**, altitude remains visible while driving. The old driving
+key reminders are no longer shown. Press **Esc** first if the mouse is captured.
 The low-poly Kei Truck, Ford F-150, and single-cab 1995 Chevrolet pickup use
 separate models. Both catalog pickups expose their tires and rims as named
 parts; those pairs steer, spin, and follow the suspension together without

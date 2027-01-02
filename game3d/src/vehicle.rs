@@ -15,12 +15,14 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::configuration::GameConfiguration;
 use crate::editor::EditorState;
 use crate::gamepad_input::{button_just_pressed, button_pressed, left_stick, trigger_axis};
 use crate::maps::{TerrainHeights, find_maps_dir};
 use crate::player::{
     BODY_LENGTH, BODY_RADIUS, LookAngles, Player, PlayerVelocity, STAND_OFFSET, UiKeyboardBlocked,
 };
+use crate::temperature::PlayerTemperature;
 use crate::terrain::{HeightSource, TerrainChunk, TerrainConfig};
 use crate::vehicle_definitions::{VehicleCatalog, VehicleDefinition, VehicleModelDefinition};
 use crate::vehicle_menu::{VehicleKind, VehicleMenu, VehicleSpawnRequested};
@@ -855,7 +857,7 @@ impl Plugin for VehiclePlugin {
                 ),
             )
             .init_resource::<PendingVehicleNetworkStates>();
-        app.add_systems(EguiPrimaryContextPass, vehicle_hint);
+        app.add_systems(EguiPrimaryContextPass, (vehicle_hint, vehicle_hud));
     }
 }
 
@@ -2933,47 +2935,20 @@ pub(crate) fn vehicle_hint(
     driving: Res<Driving>,
     session: Option<Res<crate::multiplayer::MultiplayerSession>>,
     mut reset: ResMut<VehicleResetRequest>,
-    vehicles: Query<
-        (
-            Entity,
-            &Transform,
-            &LinearVelocity,
-            Option<&crate::traffic::TrafficVehicle>,
-        ),
-        With<Vehicle>,
-    >,
-    excavators: Query<(), With<crate::excavator::Excavator>>,
+    vehicles: Query<(Entity, &Transform, Option<&crate::traffic::TrafficVehicle>), With<Vehicle>>,
     players: Query<&Transform, (With<Player>, Without<Vehicle>)>,
 ) {
     if editor.open || vehicle_menu.open {
         return;
     }
     let joined = session.as_ref().is_some_and(|session| session.is_client());
-    let speed_kmh = driving.vehicle.and_then(|entity| {
-        vehicles
-            .get(entity)
-            .ok()
-            .map(|(_, _, velocity, _)| vehicle_speed_kmh(velocity.0))
-    });
-    let text = if let Some(entity) = driving.vehicle {
-        vehicles.get(entity).ok().map(|(_, _, velocity, _)| {
-            if excavators.get(entity).is_ok() {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  C/Y: camera  |  Q/E: body  |  Num 8/2: boom  |  Num 6/4: stick  |  Num 9/7: bucket  |  F/X: exit"
-            } else if joined && velocity.0.length() > 1.0 {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  Stop to exit (E/X)"
-            } else if joined {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  E/X: exit"
-            } else if velocity.0.length() > 1.0 {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  B: right vehicle  |  Stop to exit (E/X)"
-            } else {
-                "W/S or RT/LT: drive  |  A/D or left stick: steer  |  Space/A: handbrake  |  C/Y: camera  |  B: right vehicle  |  E/X: exit"
-            }
-        })
+    let text = if driving.vehicle.is_some() {
+        None
     } else {
         players.single().ok().and_then(|player| {
             vehicles
                 .iter()
-                .any(|(_, vehicle, _, traffic)| {
+                .any(|(_, vehicle, traffic)| {
                     traffic.is_none()
                         && vehicle.translation.distance(player.translation) <= ENTRY_DISTANCE
                 })
@@ -2990,7 +2965,7 @@ pub(crate) fn vehicle_hint(
                 )
         })
     };
-    if let (Some(text), Ok(ctx)) = (text, contexts.ctx_mut()) {
+    if let Ok(ctx) = contexts.ctx_mut() {
         let in_vehicle = driving.vehicle.is_some();
         if in_vehicle
             && !joined
@@ -3000,18 +2975,97 @@ pub(crate) fn vehicle_hint(
         {
             reset.0 = true;
         }
-        egui::Area::new(egui::Id::new("vehicle_hint"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0])
-            .interactable(false)
-            .show(ctx, |ui| {
-                egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.label(text);
-                    if let Some(speed_kmh) = speed_kmh {
-                        ui.label(format!("Speed: {speed_kmh:.0} km/h"));
+        if let Some(text) = text {
+            egui::Area::new(egui::Id::new("vehicle_hint"))
+                .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0])
+                .interactable(false)
+                .show(ctx, |ui| {
+                    egui::Frame::window(ui.style()).show(ui, |ui| {
+                        ui.label(text);
+                    });
+                });
+        }
+    }
+}
+
+fn vehicle_hud(
+    mut contexts: EguiContexts,
+    configuration: Res<GameConfiguration>,
+    driving: Res<Driving>,
+    vehicles: Query<(&LinearVelocity, Option<&crate::liquids::LiquidContainer>), With<Vehicle>>,
+    players: Query<&PlayerTemperature, With<Player>>,
+) {
+    let Some(vehicle) = driving.vehicle else {
+        return;
+    };
+    let Ok((velocity, fuel_tank)) = vehicles.get(vehicle) else {
+        return;
+    };
+    let Ok(ctx) = contexts.ctx_mut() else {
+        return;
+    };
+
+    egui::Area::new("mtt_game3d_vehicle_hud".into())
+        .anchor(egui::Align2::LEFT_BOTTOM, [12.0, -12.0])
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_black_alpha(190))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(12, 9))
+                .show(ui, |ui| {
+                    ui.set_min_width(270.0);
+                    ui.label(
+                        egui::RichText::new(format!("{:.0} km/h", vehicle_speed_kmh(velocity.0)))
+                            .size(38.0)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Fuel")
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        );
+                        if let Some((liters, capacity, percent)) = vehicle_fuel_readout(fuel_tank) {
+                            ui.add(
+                                egui::ProgressBar::new(percent / 100.0)
+                                    .fill(egui::Color32::from_rgb(225, 160, 55))
+                                    .desired_width(190.0)
+                                    .text(format!("{liters:.1} / {capacity:.1} L ({percent:.0}%)")),
+                            );
+                        } else {
+                            ui.label("No tank");
+                        }
+                    });
+                    // Engine temperature is shown as a placeholder until it is simulated.
+                    ui.label(
+                        egui::RichText::new("Engine Temp: -- °C").color(egui::Color32::LIGHT_GRAY),
+                    );
+                    if configuration.show_altitude {
+                        if let Some(temperature) = players.iter().next() {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Altitude: {:.0} m",
+                                    temperature.altitude_m()
+                                ))
+                                .color(egui::Color32::WHITE),
+                            );
+                        }
                     }
                 });
-            });
-    }
+        });
+}
+
+/// Return the vehicle tank's current volume, capacity, and fill percentage for the HUD.
+fn vehicle_fuel_readout(tank: Option<&crate::liquids::LiquidContainer>) -> Option<(f32, f32, f32)> {
+    tank.map(|tank| {
+        (
+            tank.total_liters(),
+            tank.capacity_liters(),
+            tank.fill_percent(),
+        )
+    })
 }
 
 fn vehicle_speed_kmh(velocity: Vec3) -> f32 {
@@ -3126,6 +3180,18 @@ mod tests {
     #[test]
     fn vehicle_speed_readout_uses_horizontal_speed_in_kilometres_per_hour() {
         assert_eq!(vehicle_speed_kmh(Vec3::new(3.0, 40.0, 4.0)), 18.0);
+    }
+
+    #[test]
+    fn vehicle_fuel_readout_shows_current_volume_capacity_and_fill_percent() {
+        let tank = crate::liquids::LiquidContainer::from_value(
+            &serde_json::json!({"contents_liters": {"petrol": 20.0}}),
+            80.0,
+        )
+        .expect("valid fuel tank");
+
+        assert_eq!(vehicle_fuel_readout(Some(&tank)), Some((20.0, 80.0, 25.0)));
+        assert_eq!(vehicle_fuel_readout(None), None);
     }
 
     #[test]

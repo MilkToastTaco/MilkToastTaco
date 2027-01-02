@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::configuration::GameConfiguration;
 use crate::player::Player;
 use crate::temperature::PlayerTemperature;
+use crate::vehicle::Driving;
 
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerStats {
@@ -182,9 +183,14 @@ fn render_player_stats(
     mut contexts: EguiContexts,
     configuration: Res<GameConfiguration>,
     drone_flight: Option<Res<crate::drone::DroneFlightState>>,
+    driving: Option<Res<Driving>>,
     players: Query<(&PlayerStats, Option<&PlayerTemperature>), With<Player>>,
 ) {
-    if drone_flight.as_ref().is_some_and(|flight| flight.active) {
+    let drone_active = drone_flight.as_ref().is_some_and(|flight| flight.active);
+    let in_vehicle = driving
+        .as_ref()
+        .is_some_and(|driving| driving.vehicle.is_some());
+    if !player_stats_hud_visible(drone_active, in_vehicle) {
         return;
     }
     let Some((stats, temperature)) = players.iter().next() else {
@@ -238,6 +244,10 @@ fn render_player_stats(
                     }
                 });
         });
+}
+
+fn player_stats_hud_visible(drone_active: bool, in_vehicle: bool) -> bool {
+    !drone_active && !in_vehicle
 }
 
 fn stat_bar_color(id: &str, progress: f32) -> egui::Color32 {
@@ -338,6 +348,13 @@ mod tests {
             temperature_bar_color(1.0),
             egui::Color32::from_rgb(220, 65, 65)
         );
+    }
+
+    #[test]
+    fn player_stats_hud_is_hidden_in_a_vehicle_or_while_flying() {
+        assert!(player_stats_hud_visible(false, false));
+        assert!(!player_stats_hud_visible(false, true));
+        assert!(!player_stats_hud_visible(true, false));
     }
 
     #[test]
