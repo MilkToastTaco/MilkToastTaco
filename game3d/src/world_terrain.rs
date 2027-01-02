@@ -159,7 +159,7 @@ struct StreamBatch {
     radius: u32,
     neighborhood: WorldChunkNeighborhood,
     meshes: BTreeMap<ChunkCoord, Mesh>,
-    road_meshes: BTreeMap<(ChunkCoord, String), Mesh>,
+    road_meshes: BTreeMap<crate::world_roads::RoadMeshKey, Mesh>,
     refreshed: BTreeSet<ChunkCoord>,
     replace_all: bool,
 }
@@ -781,7 +781,7 @@ fn stream_world(
                             }
                         }
                         for (entity, road, mut handle) in &mut road_rendering.chunks {
-                            let key = (road.coord, road.road_type.clone());
+                            let key = (road.coord, road.road_type.clone(), road.surface);
                             if batch.replace_all
                                 || !desired.contains(&road.coord)
                                 || (batch.refreshed.contains(&road.coord)
@@ -808,7 +808,7 @@ fn stream_world(
                             }
                         }
                         if !batch.road_meshes.is_empty() {
-                            for ((coord, road_type_id), mesh) in batch.road_meshes {
+                            for ((coord, road_type_id, surface), mesh) in batch.road_meshes {
                                 let Some(road_type) =
                                     road_rendering.assets.types.get(&road_type_id)
                                 else {
@@ -822,6 +822,7 @@ fn stream_world(
                                 };
                                 let material = crate::world_roads::road_material(
                                     road_type,
+                                    surface,
                                     &asset_server,
                                     &mut road_rendering.assets.standard_materials,
                                     &mut road_rendering.assets.materials,
@@ -834,6 +835,7 @@ fn stream_world(
                                     crate::world_roads::WorldRoadChunk {
                                         coord,
                                         road_type: road_type_id,
+                                        surface,
                                     },
                                     Mesh3d(meshes.add(mesh)),
                                     MeshMaterial3d(material),
@@ -1082,13 +1084,14 @@ fn spawn_world_terrain(
         for warning in warnings {
             crate::logging::warning("roads", &warning);
         }
-        for ((coord, road_type_id), mesh) in road_meshes {
+        for ((coord, road_type_id, surface), mesh) in road_meshes {
             let Some(road_type) = road_assets.types.get(&road_type_id) else {
                 crate::logging::warning("roads", &format!("unknown road type '{road_type_id}'"));
                 continue;
             };
             let material = crate::world_roads::road_material(
                 road_type,
+                surface,
                 &asset_server,
                 &mut road_assets.standard_materials,
                 &mut road_assets.materials,
@@ -1101,6 +1104,7 @@ fn spawn_world_terrain(
                 crate::world_roads::WorldRoadChunk {
                     coord,
                     road_type: road_type_id,
+                    surface,
                 },
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(material),
@@ -1295,6 +1299,12 @@ mod tests {
             .world_mut()
             .query::<&crate::world_roads::WorldRoadChunk>();
         assert!(roads.iter(app.world()).count() > 0);
+        assert!(roads
+            .iter(app.world())
+            .any(|road| { road.surface == crate::world_roads::RoadSurface::Road }));
+        assert!(roads
+            .iter(app.world())
+            .any(|road| { road.surface == crate::world_roads::RoadSurface::Shoulder }));
         app.world_mut()
             .get_mut::<Transform>(player)
             .unwrap()

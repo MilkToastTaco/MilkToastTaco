@@ -21,6 +21,10 @@ const MAX_ROAD_TYPES: usize = 32;
 const MAX_ROUTE_SAMPLES: usize = 20_000;
 const ROUTE_SAMPLE_SPACING: f64 = 20.0;
 const ROAD_SURFACE_OFFSET: f32 = 0.001;
+const DEFAULT_SHOULDER_WIDTH: f32 = 1.25;
+const DEFAULT_SHOULDER_BLEND_WIDTH: f32 = 0.35;
+const DEFAULT_SHOULDER_TEXTURE_REPEAT: f32 = 3.0;
+const DEFAULT_SHOULDER_TEXTURE: &str = "3D/textures/Dirt/Dirt_01-512x512.png";
 
 /// A data-defined road class. Existing worlds keep their own copy of these
 /// parameters, so tuning one class does not rewrite another world's roads.
@@ -34,6 +38,10 @@ pub(crate) struct RoadType {
     pub(crate) roughness_weight: f64,
     pub(crate) texture_repeat: f32,
     pub(crate) texture: String,
+    pub(crate) shoulder_width: f32,
+    pub(crate) shoulder_blend_width: f32,
+    pub(crate) shoulder_texture_repeat: f32,
+    pub(crate) shoulder_texture: String,
     pub(crate) region_weight: u32,
 }
 
@@ -130,6 +138,28 @@ impl RoadTypes {
                 let roughness_weight = node.attribute("roughness_weight")?.parse::<f64>().ok()?;
                 let texture_repeat = node.attribute("texture_repeat")?.parse::<f32>().ok()?;
                 let texture = node.attribute("texture")?.trim();
+                let shoulder_width = node
+                    .attribute("shoulder_width")
+                    .map(str::parse::<f32>)
+                    .transpose()
+                    .ok()?
+                    .unwrap_or(DEFAULT_SHOULDER_WIDTH);
+                let shoulder_blend_width = node
+                    .attribute("shoulder_blend_width")
+                    .map(str::parse::<f32>)
+                    .transpose()
+                    .ok()?
+                    .unwrap_or(DEFAULT_SHOULDER_BLEND_WIDTH.min(shoulder_width));
+                let shoulder_texture_repeat = node
+                    .attribute("shoulder_texture_repeat")
+                    .map(str::parse::<f32>)
+                    .transpose()
+                    .ok()?
+                    .unwrap_or(DEFAULT_SHOULDER_TEXTURE_REPEAT);
+                let shoulder_texture = node
+                    .attribute("shoulder_texture")
+                    .unwrap_or(DEFAULT_SHOULDER_TEXTURE)
+                    .trim();
                 let region_weight = node
                     .attribute("region_weight")
                     .map(str::parse::<u32>)
@@ -143,9 +173,14 @@ impl RoadTypes {
                     || !(0.03..=0.5).contains(&maximum_grade)
                     || !(0.0..=100.0).contains(&roughness_weight)
                     || !(0.5..=64.0).contains(&texture_repeat)
+                    || !(0.0..=8.0).contains(&shoulder_width)
+                    || !(0.0..=shoulder_width).contains(&shoulder_blend_width)
+                    || !(0.5..=64.0).contains(&shoulder_texture_repeat)
                     || !(1..=100).contains(&region_weight)
                     || texture.is_empty()
                     || texture.len() > 256
+                    || shoulder_texture.is_empty()
+                    || shoulder_texture.len() > 256
                     || !region_size.is_finite()
                     || (region_size / path_spacing).fract().abs() > 1e-8
                 {
@@ -160,6 +195,10 @@ impl RoadTypes {
                     roughness_weight,
                     texture: texture.to_string(),
                     texture_repeat,
+                    shoulder_width,
+                    shoulder_blend_width,
+                    shoulder_texture_repeat,
+                    shoulder_texture: shoulder_texture.to_string(),
                     region_weight,
                 })
             })();
@@ -190,6 +229,10 @@ impl RoadTypes {
                 paved_country.path_spacing = country.path_spacing;
                 paved_country.maximum_grade = country.maximum_grade;
                 paved_country.roughness_weight = country.roughness_weight;
+                paved_country.shoulder_width = country.shoulder_width;
+                paved_country.shoulder_blend_width = country.shoulder_blend_width;
+                paved_country.shoulder_texture_repeat = country.shoulder_texture_repeat;
+                paved_country.shoulder_texture = country.shoulder_texture.clone();
                 types.insert("paved_country".to_string(), paved_country);
             } else {
                 warnings.push("road type limit reached; paved_country was not added".into());
@@ -251,22 +294,40 @@ impl RoadTypes {
     }
 }
 
+/// Distinguishes the opaque road deck from its fading terrain shoulder.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum RoadSurface {
+    Road,
+    Shoulder,
+}
+
+pub(crate) type RoadMeshKey = (ChunkCoord, String, RoadSurface);
+
 #[derive(Resource, Default)]
-pub(crate) struct RoadMaterials(BTreeMap<String, Handle<StandardMaterial>>);
+pub(crate) struct RoadMaterials {
+    road: BTreeMap<String, Handle<StandardMaterial>>,
+    shoulder: BTreeMap<String, Handle<StandardMaterial>>,
+}
 
 #[derive(Component, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WorldRoadChunk {
     pub(crate) coord: ChunkCoord,
     pub(crate) road_type: String,
+    pub(crate) surface: RoadSurface,
 }
 
 pub(crate) fn road_material(
     road_type: &RoadType,
+    surface: RoadSurface,
     asset_server: &AssetServer,
     materials: &mut Assets<StandardMaterial>,
     cache: &mut RoadMaterials,
 ) -> Handle<StandardMaterial> {
-    if let Some(material) = cache.0.get(&road_type.id) {
+    let material_cache = match surface {
+        RoadSurface::Road => &mut cache.road,
+        RoadSurface::Shoulder => &mut cache.shoulder,
+    };
+    if let Some(material) = material_cache.get(&road_type.id) {
         return material.clone();
     }
     let texture = asset_server
@@ -278,13 +339,21 @@ pub(crate) fn road_material(
                 ..ImageSamplerDescriptor::linear()
             });
         })
-        .load(road_type.texture.clone());
+        .load(match surface {
+            RoadSurface::Road => road_type.texture.clone(),
+            RoadSurface::Shoulder => road_type.shoulder_texture.clone(),
+        });
     let material = materials.add(StandardMaterial {
         base_color_texture: Some(texture),
+        alpha_mode: if surface == RoadSurface::Shoulder {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        },
         perceptual_roughness: 1.0,
         ..default()
     });
-    cache.0.insert(road_type.id.clone(), material.clone());
+    material_cache.insert(road_type.id.clone(), material.clone());
     material
 }
 
@@ -339,7 +408,7 @@ pub(crate) fn build_neighborhood_meshes(
     chunks: &BTreeMap<ChunkCoord, WorldChunk>,
     world: &GeneratedWorld,
     road_types: &RoadTypes,
-) -> (BTreeMap<(ChunkCoord, String), Mesh>, Vec<String>) {
+) -> (BTreeMap<RoadMeshKey, Mesh>, Vec<String>) {
     let mut cache = BTreeMap::<(String, RegionCoord), Vec<RoadSpline>>::new();
     let mut meshes = BTreeMap::new();
     let mut warnings = Vec::new();
@@ -347,7 +416,7 @@ pub(crate) fn build_neighborhood_meshes(
     let region_size = f64::from(region_chunks) * CHUNK_SIZE_METRES;
     let margin = road_types
         .values()
-        .map(|road_type| f64::from(road_type.width) * 0.5)
+        .map(|road_type| f64::from(road_type.width) * 0.5 + f64::from(road_type.shoulder_width))
         .fold(0.0, f64::max);
     for (coord, chunk) in chunks {
         let (origin_x, origin_z) = coord.world_origin_metres();
@@ -377,11 +446,15 @@ pub(crate) fn build_neighborhood_meshes(
             let Some(road_type) = road_types.get(&road_type_id) else {
                 continue;
             };
-            match build_chunk_mesh(chunk, &splines, road_type) {
-                Ok(Some(mesh)) => {
-                    meshes.insert((*coord, road_type_id), mesh);
+            match build_chunk_meshes(chunk, &splines, road_type) {
+                Ok((road_mesh, shoulder_mesh)) => {
+                    if let Some(mesh) = road_mesh {
+                        meshes.insert((*coord, road_type_id.clone(), RoadSurface::Road), mesh);
+                    }
+                    if let Some(mesh) = shoulder_mesh {
+                        meshes.insert((*coord, road_type_id, RoadSurface::Shoulder), mesh);
+                    }
                 }
-                Ok(None) => {}
                 Err(error) => warnings.push(format!(
                     "could not build {} road mesh for chunk ({}, {}): {error}",
                     road_type.id, coord.x, coord.z
@@ -800,6 +873,7 @@ struct RibbonVertex {
     position: DVec2,
     distance: f64,
     across: f64,
+    alpha: f64,
 }
 
 impl RibbonVertex {
@@ -808,6 +882,7 @@ impl RibbonVertex {
             position: self.position.lerp(other.position, amount),
             distance: self.distance + (other.distance - self.distance) * amount,
             across: self.across + (other.across - self.across) * amount,
+            alpha: self.alpha + (other.alpha - self.alpha) * amount,
         }
     }
 }
@@ -909,6 +984,7 @@ struct RoadMeshBuffers {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
 
@@ -919,7 +995,7 @@ impl RoadMeshBuffers {
         chunk: &WorldChunk,
         origin_x: f64,
         origin_z: f64,
-        road_type: &RoadType,
+        texture_repeat: f32,
     ) -> Result<(), String> {
         if polygon.len() < 3 {
             return Ok(());
@@ -956,39 +1032,147 @@ impl RoadMeshBuffers {
                 self.normals.push(normal.to_array());
                 self.uvs.push([
                     vertex.across as f32,
-                    (vertex.distance / f64::from(road_type.texture_repeat)) as f32,
+                    (vertex.distance / f64::from(texture_repeat)) as f32,
                 ]);
+                self.colors.push([1.0, 1.0, 1.0, vertex.alpha as f32]);
                 self.indices.push((self.positions.len() - 1) as u32);
+            }
+        }
+        Ok(())
+    }
+
+    fn into_mesh(self) -> Option<Mesh> {
+        if self.indices.is_empty() {
+            return None;
+        }
+        let mut mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, self.positions);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colors);
+        mesh.insert_indices(bevy::mesh::Indices::U32(self.indices));
+        Some(mesh)
+    }
+}
+
+struct RoadMeshBuilder<'a> {
+    chunk: &'a WorldChunk,
+    origin_x: f64,
+    origin_z: f64,
+    min: DVec2,
+    max: DVec2,
+    surface_resolution: usize,
+    surface_spacing: f64,
+}
+
+impl RoadMeshBuilder<'_> {
+    fn append_triangle(
+        &self,
+        buffers: &mut RoadMeshBuffers,
+        triangle: [RibbonVertex; 3],
+        texture_repeat: f32,
+    ) -> Result<(), String> {
+        let polygon = clip_triangle_to_chunk(triangle, self.min, self.max);
+        if polygon.len() < 3 {
+            return Ok(());
+        }
+        let min_x = polygon
+            .iter()
+            .map(|vertex| vertex.position.x)
+            .fold(f64::INFINITY, f64::min);
+        let max_x = polygon
+            .iter()
+            .map(|vertex| vertex.position.x)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let min_z = polygon
+            .iter()
+            .map(|vertex| vertex.position.y)
+            .fold(f64::INFINITY, f64::min);
+        let max_z = polygon
+            .iter()
+            .map(|vertex| vertex.position.y)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let min_cell_x = (((min_x - self.origin_x) / self.surface_spacing).floor() as usize)
+            .min(self.surface_resolution - 1);
+        let max_cell_x = (((max_x - self.origin_x) / self.surface_spacing).floor() as usize)
+            .min(self.surface_resolution - 1);
+        let min_cell_z = (((min_z - self.origin_z) / self.surface_spacing).floor() as usize)
+            .min(self.surface_resolution - 1);
+        let max_cell_z = (((max_z - self.origin_z) / self.surface_spacing).floor() as usize)
+            .min(self.surface_resolution - 1);
+        for cell_z in min_cell_z..=max_cell_z {
+            for cell_x in min_cell_x..=max_cell_x {
+                let cell_min_x = self.origin_x + cell_x as f64 * self.surface_spacing;
+                let cell_min_z = self.origin_z + cell_z as f64 * self.surface_spacing;
+                let cell_max_x = cell_min_x + self.surface_spacing;
+                let cell_max_z = cell_min_z + self.surface_spacing;
+                let cell_polygon = clip_polygon(polygon.clone(), 0, cell_min_x, true);
+                let cell_polygon = clip_polygon(cell_polygon, 0, cell_max_x, false);
+                let cell_polygon = clip_polygon(cell_polygon, 1, cell_min_z, true);
+                let cell_polygon = clip_polygon(cell_polygon, 1, cell_max_z, false);
+                let diagonal = cell_min_x + cell_min_z + self.surface_spacing;
+                let first_triangle =
+                    clip_polygon_to_diagonal(cell_polygon.clone(), diagonal, false);
+                buffers.append_surface_polygon(
+                    &first_triangle,
+                    self.chunk,
+                    self.origin_x,
+                    self.origin_z,
+                    texture_repeat,
+                )?;
+                let second_triangle = clip_polygon_to_diagonal(cell_polygon, diagonal, true);
+                buffers.append_surface_polygon(
+                    &second_triangle,
+                    self.chunk,
+                    self.origin_x,
+                    self.origin_z,
+                    texture_repeat,
+                )?;
             }
         }
         Ok(())
     }
 }
 
-fn build_chunk_mesh(
+fn build_chunk_meshes(
     chunk: &WorldChunk,
     splines: &[RoadSpline],
     road_type: &RoadType,
-) -> Result<Option<Mesh>, String> {
+) -> Result<(Option<Mesh>, Option<Mesh>), String> {
     chunk.validate()?;
     let (origin_x, origin_z) = chunk.coord.world_origin_metres();
     let min = DVec2::new(origin_x, origin_z);
     let max = min + DVec2::splat(CHUNK_SIZE_METRES);
-    let mut mesh_buffers = RoadMeshBuffers::default();
     let surface_resolution = chunk
         .resolution
         .min(crate::terrain::mesh::MAX_WORLD_MESH_RESOLUTION);
     let surface_spacing = CHUNK_SIZE_METRES / f64::from(surface_resolution);
+    let builder = RoadMeshBuilder {
+        chunk,
+        origin_x,
+        origin_z,
+        min,
+        max,
+        surface_resolution: surface_resolution as usize,
+        surface_spacing,
+    };
+    let mut road_buffers = RoadMeshBuffers::default();
+    let mut shoulder_buffers = RoadMeshBuffers::default();
     for spline in splines {
         let Some(samples) = sample_spline(spline) else {
             continue;
         };
         let half_width = f64::from(road_type.width) * 0.5;
+        let shoulder_width = f64::from(road_type.shoulder_width);
         for index in 0..samples.len().saturating_sub(1) {
             let start = samples[index];
             let end = samples[index + 1];
-            let segment_min = start.position.min(end.position) - DVec2::splat(half_width);
-            let segment_max = start.position.max(end.position) + DVec2::splat(half_width);
+            let segment_margin = half_width + shoulder_width;
+            let segment_min = start.position.min(end.position) - DVec2::splat(segment_margin);
+            let segment_max = start.position.max(end.position) + DVec2::splat(segment_margin);
             if segment_max.x < min.x
                 || segment_min.x > max.x
                 || segment_max.y < min.y
@@ -1000,110 +1184,153 @@ fn build_chunk_mesh(
             if tangent == DVec2::ZERO {
                 continue;
             }
-            let side = DVec2::new(tangent.y, -tangent.x) * half_width;
+            let side = DVec2::new(tangent.y, -tangent.x);
             let left_start = RibbonVertex {
-                position: start.position + side,
+                position: start.position + side * half_width,
                 distance: start.distance,
                 across: 0.0,
+                alpha: 1.0,
             };
             let right_start = RibbonVertex {
-                position: start.position - side,
+                position: start.position - side * half_width,
                 distance: start.distance,
                 across: 1.0,
+                alpha: 1.0,
             };
             let left_end = RibbonVertex {
-                position: end.position + side,
+                position: end.position + side * half_width,
                 distance: end.distance,
                 across: 0.0,
+                alpha: 1.0,
             };
             let right_end = RibbonVertex {
-                position: end.position - side,
+                position: end.position - side * half_width,
                 distance: end.distance,
                 across: 1.0,
+                alpha: 1.0,
             };
             for triangle in [
                 [left_start, right_start, right_end],
                 [left_start, right_end, left_end],
             ] {
-                let polygon = clip_triangle_to_chunk(triangle, min, max);
-                if polygon.len() < 3 {
-                    continue;
-                }
-                let min_x = polygon
-                    .iter()
-                    .map(|vertex| vertex.position.x)
-                    .fold(f64::INFINITY, f64::min);
-                let max_x = polygon
-                    .iter()
-                    .map(|vertex| vertex.position.x)
-                    .fold(f64::NEG_INFINITY, f64::max);
-                let min_z = polygon
-                    .iter()
-                    .map(|vertex| vertex.position.y)
-                    .fold(f64::INFINITY, f64::min);
-                let max_z = polygon
-                    .iter()
-                    .map(|vertex| vertex.position.y)
-                    .fold(f64::NEG_INFINITY, f64::max);
-                let min_cell_x = (((min_x - origin_x) / surface_spacing).floor() as usize)
-                    .min(surface_resolution as usize - 1);
-                let max_cell_x = (((max_x - origin_x) / surface_spacing).floor() as usize)
-                    .min(surface_resolution as usize - 1);
-                let min_cell_z = (((min_z - origin_z) / surface_spacing).floor() as usize)
-                    .min(surface_resolution as usize - 1);
-                let max_cell_z = (((max_z - origin_z) / surface_spacing).floor() as usize)
-                    .min(surface_resolution as usize - 1);
-                for cell_z in min_cell_z..=max_cell_z {
-                    for cell_x in min_cell_x..=max_cell_x {
-                        let cell_min_x = origin_x + cell_x as f64 * surface_spacing;
-                        let cell_min_z = origin_z + cell_z as f64 * surface_spacing;
-                        let cell_max_x = cell_min_x + surface_spacing;
-                        let cell_max_z = cell_min_z + surface_spacing;
-                        let cell_polygon = clip_polygon(polygon.clone(), 0, cell_min_x, true);
-                        let cell_polygon = clip_polygon(cell_polygon, 0, cell_max_x, false);
-                        let cell_polygon = clip_polygon(cell_polygon, 1, cell_min_z, true);
-                        let cell_polygon = clip_polygon(cell_polygon, 1, cell_max_z, false);
-                        let diagonal = cell_min_x + cell_min_z + surface_spacing;
-                        let first_triangle =
-                            clip_polygon_to_diagonal(cell_polygon.clone(), diagonal, false);
-                        mesh_buffers.append_surface_polygon(
-                            &first_triangle,
-                            chunk,
-                            origin_x,
-                            origin_z,
-                            road_type,
-                        )?;
-                        let second_triangle =
-                            clip_polygon_to_diagonal(cell_polygon, diagonal, true);
-                        mesh_buffers.append_surface_polygon(
-                            &second_triangle,
-                            chunk,
-                            origin_x,
-                            origin_z,
-                            road_type,
+                builder.append_triangle(&mut road_buffers, triangle, road_type.texture_repeat)?;
+            }
+
+            if shoulder_width > 0.0 {
+                let fade_start = shoulder_width - f64::from(road_type.shoulder_blend_width);
+                let scale = f64::from(road_type.shoulder_texture_repeat);
+                for side_sign in [-1.0, 1.0] {
+                    let strip = ShoulderStrip {
+                        start,
+                        end,
+                        side,
+                        side_sign,
+                        half_width,
+                    };
+                    for band in [
+                        ShoulderBand {
+                            inner: ShoulderEdge {
+                                offset: 0.0,
+                                across: 0.0,
+                                alpha: 1.0,
+                            },
+                            outer: ShoulderEdge {
+                                offset: fade_start,
+                                across: fade_start / scale,
+                                alpha: 1.0,
+                            },
+                        },
+                        ShoulderBand {
+                            inner: ShoulderEdge {
+                                offset: fade_start,
+                                across: fade_start / scale,
+                                alpha: 1.0,
+                            },
+                            outer: ShoulderEdge {
+                                offset: shoulder_width,
+                                across: shoulder_width / scale,
+                                alpha: 0.0,
+                            },
+                        },
+                    ] {
+                        if band.outer.offset - band.inner.offset <= f64::EPSILON {
+                            continue;
+                        }
+                        append_shoulder_band(
+                            &builder,
+                            &mut shoulder_buffers,
+                            strip,
+                            band,
+                            road_type.shoulder_texture_repeat,
                         )?;
                     }
                 }
             }
         }
     }
-    if mesh_buffers.indices.is_empty() {
-        return Ok(None);
+    Ok((road_buffers.into_mesh(), shoulder_buffers.into_mesh()))
+}
+
+#[derive(Clone, Copy)]
+struct ShoulderStrip {
+    start: RoadSample,
+    end: RoadSample,
+    side: DVec2,
+    side_sign: f64,
+    half_width: f64,
+}
+
+#[derive(Clone, Copy)]
+struct ShoulderEdge {
+    offset: f64,
+    across: f64,
+    alpha: f64,
+}
+
+#[derive(Clone, Copy)]
+struct ShoulderBand {
+    inner: ShoulderEdge,
+    outer: ShoulderEdge,
+}
+
+fn append_shoulder_band(
+    builder: &RoadMeshBuilder<'_>,
+    buffers: &mut RoadMeshBuffers,
+    strip: ShoulderStrip,
+    band: ShoulderBand,
+    texture_repeat: f32,
+) -> Result<(), String> {
+    let vertex = |sample: RoadSample, edge: ShoulderEdge| RibbonVertex {
+        position: sample.position + strip.side * (strip.half_width + edge.offset) * strip.side_sign,
+        distance: sample.distance,
+        across: edge.across,
+        alpha: edge.alpha,
+    };
+    let inner_start = vertex(strip.start, band.inner);
+    let outer_start = vertex(strip.start, band.outer);
+    let inner_end = vertex(strip.end, band.inner);
+    let outer_end = vertex(strip.end, band.outer);
+    let triangles = if strip.side_sign > 0.0 {
+        [
+            [outer_start, inner_start, inner_end],
+            [outer_start, inner_end, outer_end],
+        ]
+    } else {
+        [
+            [inner_start, outer_start, outer_end],
+            [inner_start, outer_end, inner_end],
+        ]
+    };
+    for triangle in triangles {
+        builder.append_triangle(buffers, triangle, texture_repeat)?;
     }
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, mesh_buffers.positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, mesh_buffers.normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, mesh_buffers.uvs);
-    mesh.insert_indices(bevy::mesh::Indices::U32(mesh_buffers.indices));
-    Ok(Some(mesh))
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::render::mesh::VertexAttributeValues;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn test_world(seed: u32) -> GeneratedWorld {
@@ -1158,6 +1385,30 @@ mod tests {
         assert!((paved_country.width - 7.35).abs() < 1e-5);
         assert_eq!(paved_country.region_chunks, country.region_chunks);
         assert_eq!(paved_country.path_spacing, country.path_spacing);
+        assert_eq!(country.shoulder_width, DEFAULT_SHOULDER_WIDTH);
+        assert_eq!(
+            country.shoulder_texture,
+            DEFAULT_SHOULDER_TEXTURE.to_string()
+        );
+        assert_eq!(paved_country.shoulder_width, country.shoulder_width);
+    }
+
+    #[test]
+    fn road_profiles_can_configure_shoulder_width_fade_and_texture() {
+        let xml = r#"<road_types version="1">
+            <road_type id="country" width="7" region_chunks="4" path_spacing="100"
+                maximum_grade="0.12" roughness_weight="8" texture_repeat="8"
+                texture="country.png" shoulder_width="2.0" shoulder_blend_width="0.5"
+                shoulder_texture_repeat="4" shoulder_texture="shoulder.png" />
+        </road_types>"#;
+        let (road_types, warnings) = RoadTypes::parse(xml);
+
+        assert!(warnings.is_empty());
+        let country = road_types.get("country").unwrap();
+        assert_eq!(country.shoulder_width, 2.0);
+        assert_eq!(country.shoulder_blend_width, 0.5);
+        assert_eq!(country.shoulder_texture_repeat, 4.0);
+        assert_eq!(country.shoulder_texture, "shoulder.png");
     }
 
     #[test]
@@ -1168,12 +1419,16 @@ mod tests {
                 texture="3D/textures/Dirt/Dirt_05-512x512.png" />
             <road_type id="bad" width="0" region_chunks="4" path_spacing="100"
                 maximum_grade="0.12" roughness_weight="8" texture_repeat="8" texture="x" />
+            <road_type id="wide_shoulder" width="5.5" region_chunks="4" path_spacing="100"
+                maximum_grade="0.12" roughness_weight="8" texture_repeat="8" texture="x"
+                shoulder_width="9" />
         </road_types>"#;
         let (profiles, warnings) = RoadTypes::parse(xml);
         assert!(profiles.get("country").is_some());
         assert!(profiles.get("paved_country").is_some());
         assert!(profiles.get("bad").is_none());
-        assert_eq!(warnings.len(), 1);
+        assert!(profiles.get("wide_shoulder").is_none());
+        assert_eq!(warnings.len(), 2);
     }
 
     #[test]
@@ -1322,8 +1577,9 @@ mod tests {
         let mut chunk = WorldChunk::blank(coord, 4).unwrap();
         chunk.heights.fill(25.0);
         let region = generate_region_splines(&world, RegionCoord { x: 0, z: 0 }, &country_type());
-        let mesh = build_chunk_mesh(&chunk, &region, &country_type())
+        let mesh = build_chunk_meshes(&chunk, &region, &country_type())
             .unwrap()
+            .0
             .unwrap();
         let positions = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -1350,8 +1606,9 @@ mod tests {
             0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0,
             0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         ];
-        let mesh = build_chunk_mesh(&chunk, &[spline], &road_type)
+        let mesh = build_chunk_meshes(&chunk, &[spline], &road_type)
             .unwrap()
+            .0
             .unwrap();
         let positions = mesh
             .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -1382,11 +1639,13 @@ mod tests {
         };
         let west = WorldChunk::blank(ChunkCoord::new(-1, 0), 4).unwrap();
         let east = WorldChunk::blank(ChunkCoord::new(0, 0), 4).unwrap();
-        let west_mesh = build_chunk_mesh(&west, std::slice::from_ref(&spline), &road_type)
+        let west_mesh = build_chunk_meshes(&west, std::slice::from_ref(&spline), &road_type)
             .unwrap()
+            .0
             .unwrap();
-        let east_mesh = build_chunk_mesh(&east, std::slice::from_ref(&spline), &road_type)
+        let east_mesh = build_chunk_meshes(&east, std::slice::from_ref(&spline), &road_type)
             .unwrap()
+            .0
             .unwrap();
         let edge_coordinates = |mesh: &Mesh, edge_x: f32| {
             let mut coordinates = mesh
@@ -1408,5 +1667,70 @@ mod tests {
         for (west, east) in west_edge.iter().zip(east_edge) {
             assert!((west - east).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn shoulder_mesh_adds_configured_width_and_fades_into_terrain() {
+        let mut road_type = country_type();
+        road_type.shoulder_width = 1.5;
+        road_type.shoulder_blend_width = 0.5;
+        let spline = RoadSpline {
+            side: 0,
+            points: vec![DVec2::new(420.0, 500.0), DVec2::new(580.0, 500.0)],
+        };
+        let chunk = WorldChunk::blank(ChunkCoord::new(0, 0), 4).unwrap();
+        let (road, shoulder) = build_chunk_meshes(&chunk, &[spline], &road_type).unwrap();
+        let shoulder = shoulder.unwrap();
+
+        let road_positions = road
+            .unwrap()
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+            .to_vec();
+        let shoulder_positions = shoulder
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        let Some(VertexAttributeValues::Float32x4(shoulder_colors)) =
+            shoulder.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("shoulder mesh should contain vertex alpha values");
+        };
+        let road_span = road_positions
+            .iter()
+            .map(|position| position[2])
+            .fold(f32::NEG_INFINITY, f32::max)
+            - road_positions
+                .iter()
+                .map(|position| position[2])
+                .fold(f32::INFINITY, f32::min);
+        let shoulder_span = shoulder_positions
+            .iter()
+            .map(|position| position[2])
+            .fold(f32::NEG_INFINITY, f32::max)
+            - shoulder_positions
+                .iter()
+                .map(|position| position[2])
+                .fold(f32::INFINITY, f32::min);
+
+        assert!((shoulder_span - road_span - 3.0).abs() < 1e-3);
+        assert!(shoulder_colors.iter().any(|color| color[3] == 0.0));
+        assert!(shoulder_colors.iter().any(|color| color[3] == 1.0));
+
+        road_type.shoulder_width = 0.0;
+        road_type.shoulder_blend_width = 0.0;
+        let (_, shoulder) = build_chunk_meshes(
+            &WorldChunk::blank(ChunkCoord::new(0, 0), 4).unwrap(),
+            &[RoadSpline {
+                side: 0,
+                points: vec![DVec2::new(420.0, 500.0), DVec2::new(580.0, 500.0)],
+            }],
+            &road_type,
+        )
+        .unwrap();
+        assert!(shoulder.is_none());
     }
 }

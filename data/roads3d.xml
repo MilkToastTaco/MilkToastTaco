@@ -2,6 +2,10 @@
 <road_types version="1">
     <road_type id="country"
                width="5.5"
+               shoulder_width="1.25"
+               shoulder_blend_width="0.35"
+               shoulder_texture_repeat="3"
+               shoulder_texture="3D/textures/Dirt/Dirt_01-512x512.png"
                region_chunks="4"
                path_spacing="100"
                maximum_grade="0.12"
@@ -11,6 +15,10 @@
                texture="3D/textures/Dirt/Dirt_05-512x512.png" />
     <road_type id="paved_country"
                width="5.775"
+               shoulder_width="1.25"
+               shoulder_blend_width="0.35"
+               shoulder_texture_repeat="3"
+               shoulder_texture="3D/textures/Dirt/Dirt_01-512x512.png"
                region_chunks="4"
                path_spacing="100"
                maximum_grade="0.12"

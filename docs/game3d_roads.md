@@ -31,14 +31,21 @@ the world seed instead of being duplicated in each chunk.
 
 Each `<road_type>` has an `id`, `width`, `region_chunks`, `path_spacing`,
 `maximum_grade`, `roughness_weight`, `region_weight`, `texture_repeat`, and
-`texture`. `region_weight` controls how often a class is selected for each
-region; the built-in 3:1 weights produce about one paved region in four.
+`texture`. `shoulder_width` adds that many metres on each side of the road;
+`shoulder_blend_width` fades the outside edge into the terrain; and
+`shoulder_texture` and `shoulder_texture_repeat` set its texture and world
+scale. These shoulder settings are optional in older world profiles and
+default to a 1.25 m shoulder, a 0.35 m fade, a 3 m texture repeat, and Dirt 01
+texture.
+Set `shoulder_width` to `0` to disable shoulders. `region_weight` controls how
+often a class is selected for each region; the built-in 3:1 weights produce
+about one paved region in four.
 Connected classes must use the same `region_chunks` and `path_spacing` so
 their shared anchors line up. `region_chunks` controls the scale of route
 regions; `path_spacing` sets the terrain samples used to find routes.
 `maximum_grade` is the preferred grade cap, with gradual relaxation only when
 a region otherwise has no route. `texture` is an asset path relative to the
-game's asset root.
+game's asset root; `shoulder_texture` uses the same asset-root-relative paths.
 The catalog version also identifies the route-generation rules; changing
 those rules needs explicit version handling so existing worlds do not silently
 switch to a different road network.
