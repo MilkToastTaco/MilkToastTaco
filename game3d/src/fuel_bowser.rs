@@ -1,15 +1,25 @@
 //! Placeable fuel bowsers with a detachable nozzle and a non-colliding hose.
 
+use std::collections::{BTreeMap, VecDeque};
+
 use avian3d::prelude::*;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::inventory::{FuelBowserDefinition, HoldColliderBox, ItemCatalog};
-use crate::liquids::LiquidContainer;
+use crate::game_time::{GameDateTime, GameTime};
+use crate::inventory::{FuelBowserDefinition, HoldColliderBox, ItemCatalog, PlayerInventory};
+use crate::liquids::{LiquidCatalog, LiquidContainer};
+use crate::notifications::{NotificationCenter, NotificationLevel};
+use crate::ownership::{OwnershipIdentity, OwnershipRegistry, PAPER_RECEIPT_ITEM_ID};
 use crate::player::Player;
 use crate::tool_placement::PlacedToolProp;
 use crate::vehicle::{Vehicle, VehicleInstance};
+use crate::vehicle_definitions::VehicleCatalog;
+use crate::wallet::{Account, CardKind, Wallet, GAME3D_PLAYER_OWNER};
 use crate::world_interaction::{
     HeldObject, HoldableObject, NetworkInteractionOwner, NetworkObjectId,
 };
@@ -31,6 +41,11 @@ struct FuelNozzle {
     outlet_local: Transform,
     attached_to: Option<Entity>,
     pending_vehicle_id: Option<u64>,
+    transaction_vehicle_id: Option<u64>,
+    rejected_vehicle_id: Option<u64>,
+    fuel_type: String,
+    flow_rate_liters_per_minute: f32,
+    price_per_liter: f64,
     was_held: bool,
 }
 
@@ -61,22 +76,59 @@ struct FuelHose {
     mesh: Handle<Mesh>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct FuelSession {
+    vehicle_id: u64,
+    fuel_type: String,
+    liters: f64,
+    price_per_liter: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct FuelInvoice {
+    vehicle_id: u64,
+    fuel_type: String,
+    liters: f64,
+    price_per_liter: f64,
+}
+
+#[derive(Resource, Clone, Debug, Default)]
+struct FuelingState {
+    active: BTreeMap<u64, FuelSession>,
+    pending: VecDeque<FuelInvoice>,
+}
+
+#[derive(Resource, Default)]
+struct FuelBowserMenu {
+    selected_account: String,
+    wants_receipt: bool,
+    status: Option<String>,
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FuelBowserPlugin;
 
 impl Plugin for FuelBowserPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            PostUpdate,
-            (setup_fuel_bowsers, bind_vehicle_fillers).after(TransformSystems::Propagate),
-        )
-        .add_systems(
-            Update,
-            (return_unheld_nozzles, update_hoses, remove_orphaned_parts)
-                .chain()
-                .in_set(FuelNozzleUpdateSet)
-                .after(crate::world_interaction::WorldInteractionSet),
-        );
+        app.init_resource::<FuelingState>()
+            .init_resource::<FuelBowserMenu>()
+            .add_systems(EguiPrimaryContextPass, fuel_bowser_window)
+            .add_systems(
+                PostUpdate,
+                (setup_fuel_bowsers, bind_vehicle_fillers).after(TransformSystems::Propagate),
+            )
+            .add_systems(
+                Update,
+                (
+                    return_unheld_nozzles,
+                    update_fuel_transfer,
+                    update_hoses,
+                    remove_orphaned_parts,
+                )
+                    .chain()
+                    .in_set(FuelNozzleUpdateSet)
+                    .after(crate::world_interaction::WorldInteractionSet),
+            );
     }
 }
 
@@ -208,6 +260,11 @@ fn setup_fuel_bowsers(
                     outlet_local,
                     attached_to: None,
                     pending_vehicle_id: pending_attachment.map(|pending| pending.0),
+                    transaction_vehicle_id: None,
+                    rejected_vehicle_id: None,
+                    fuel_type: definition.fuel_type.clone(),
+                    flow_rate_liters_per_minute: definition.flow_rate_liters_per_minute,
+                    price_per_liter: definition.price_per_liter,
                     was_held: false,
                 },
             ))
@@ -394,6 +451,7 @@ fn bind_vehicle_fillers(
 fn return_unheld_nozzles(
     mut commands: Commands,
     held: Res<HeldObject>,
+    mut fueling: ResMut<FuelingState>,
     session: Option<Res<crate::multiplayer::MultiplayerSession>>,
     bowsers: Query<&GlobalTransform>,
     nodes: Query<&FuelBowserNodes>,
@@ -420,6 +478,15 @@ fn return_unheld_nozzles(
                 .is_some_and(|session| owner.0 != session.local_player_id())
         });
         if held.entity == Some(entity) || remotely_held {
+            if nozzle.transaction_vehicle_id.is_none() {
+                nozzle.transaction_vehicle_id = nozzle.attached_to.and_then(|filler_entity| {
+                    let (_, _, filler) = fillers.get(filler_entity).ok()?;
+                    vehicles
+                        .get(filler.vehicle)
+                        .ok()
+                        .map(|vehicle| vehicle.instance_id)
+                });
+            }
             if sensor.is_some() {
                 commands.entity(entity).remove::<Sensor>();
             }
@@ -434,6 +501,7 @@ fn return_unheld_nozzles(
             continue;
         };
         if nozzle.was_held {
+            let previous_vehicle_id = nozzle.transaction_vehicle_id;
             let outlet_position = transform.transform_point(nozzle.outlet_local.translation);
             nozzle.attached_to = fillers
                 .iter()
@@ -443,6 +511,19 @@ fn return_unheld_nozzles(
                 })
                 .min_by(|left, right| left.1.total_cmp(&right.1))
                 .map(|(entity, _)| entity);
+            let attached_vehicle_id = nozzle.attached_to.and_then(|filler_entity| {
+                let (_, _, filler) = fillers.get(filler_entity).ok()?;
+                vehicles
+                    .get(filler.vehicle)
+                    .ok()
+                    .map(|vehicle| vehicle.instance_id)
+            });
+            if let Some(previous_vehicle_id) =
+                previous_vehicle_id.filter(|previous| Some(*previous) != attached_vehicle_id)
+            {
+                finish_fuel_session(&mut fueling, previous_vehicle_id);
+            }
+            nozzle.transaction_vehicle_id = attached_vehicle_id;
             nozzle.was_held = false;
         }
         if let Some(vehicle_id) = nozzle.pending_vehicle_id {
@@ -462,6 +543,9 @@ fn return_unheld_nozzles(
             nozzle_filler_transform(filler, nozzle.outlet_local)
         } else {
             nozzle.attached_to = None;
+            if let Some(vehicle_id) = nozzle.transaction_vehicle_id.take() {
+                finish_fuel_session(&mut fueling, vehicle_id);
+            }
             nozzle_home_transform(bowser_transform, nodes.nozzle_home_local)
         };
         if nozzle.attached_to.is_some() && sensor.is_none() {
@@ -483,6 +567,476 @@ fn return_unheld_nozzles(
             angular.0 = Vec3::ZERO;
         }
     }
+}
+
+/// Calculate the litres delivered for one elapsed-time step without exceeding tank capacity.
+fn fuel_transfer_liters(
+    capacity_liters: f32,
+    current_liters: f32,
+    flow_rate_liters_per_minute: f32,
+    delta_seconds: f32,
+) -> f32 {
+    if !capacity_liters.is_finite()
+        || !current_liters.is_finite()
+        || !flow_rate_liters_per_minute.is_finite()
+        || !delta_seconds.is_finite()
+        || flow_rate_liters_per_minute <= 0.0
+        || delta_seconds <= 0.0
+    {
+        return 0.0;
+    }
+    let remaining = (capacity_liters - current_liters).max(0.0);
+    (flow_rate_liters_per_minute * delta_seconds / 60.0)
+        .min(remaining)
+        .max(0.0)
+}
+
+fn finish_fuel_session(fueling: &mut FuelingState, vehicle_id: u64) {
+    let Some(session) = fueling.active.remove(&vehicle_id) else {
+        return;
+    };
+    if session.liters > 0.0 {
+        fueling.pending.push_back(FuelInvoice {
+            vehicle_id: session.vehicle_id,
+            fuel_type: session.fuel_type,
+            liters: session.liters,
+            price_per_liter: session.price_per_liter,
+        });
+    }
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn update_fuel_transfer(
+    time: Res<Time>,
+    session: Option<Res<crate::multiplayer::MultiplayerSession>>,
+    liquid_catalog: Option<Res<LiquidCatalog>>,
+    vehicle_catalog: Option<Res<VehicleCatalog>>,
+    fillers: Query<&VehicleFuelFiller>,
+    mut vehicles: Query<(&VehicleInstance, &mut LiquidContainer)>,
+    mut nozzles: Query<&mut FuelNozzle>,
+    mut fueling: ResMut<FuelingState>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
+) {
+    if session
+        .as_deref()
+        .is_some_and(|session| !session.is_authoritative())
+    {
+        return;
+    }
+    let Some(liquid_catalog) = liquid_catalog.as_deref() else {
+        return;
+    };
+    let Some(vehicle_catalog) = vehicle_catalog.as_deref() else {
+        return;
+    };
+    let delta_seconds = time.delta_secs().max(0.0);
+    for mut nozzle in &mut nozzles {
+        let Some(filler_entity) = nozzle.attached_to else {
+            continue;
+        };
+        let Ok(filler) = fillers.get(filler_entity) else {
+            continue;
+        };
+        let Ok((vehicle_instance, mut tank)) = vehicles.get_mut(filler.vehicle) else {
+            continue;
+        };
+        let Some(vehicle_definition) = vehicle_catalog
+            .vehicles
+            .iter()
+            .find(|definition| definition.id == vehicle_instance.definition_id)
+        else {
+            continue;
+        };
+        let compatible_fuel = vehicle_definition
+            .fuel_type
+            .as_deref()
+            .is_some_and(|fuel_type| fuel_type.eq_ignore_ascii_case(&nozzle.fuel_type));
+        let tank_has_other_fuel = tank
+            .contents()
+            .any(|(fuel_type, liters, _)| liters > 0.0 && fuel_type != nozzle.fuel_type);
+        if !compatible_fuel || tank_has_other_fuel {
+            if nozzle.rejected_vehicle_id != Some(vehicle_instance.instance_id) {
+                let required = vehicle_definition
+                    .fuel_type
+                    .as_deref()
+                    .unwrap_or("an unspecified fuel type");
+                let message = if tank_has_other_fuel {
+                    format!(
+                        "This tank already contains a different fuel; the bowser dispenses {}.",
+                        nozzle.fuel_type
+                    )
+                } else {
+                    format!(
+                        "This vehicle uses {required}; the bowser dispenses {}.",
+                        nozzle.fuel_type
+                    )
+                };
+                if let Some(notifications) = notifications.as_deref_mut() {
+                    notifications.notify_with_level(NotificationLevel::Warning, message);
+                }
+                nozzle.rejected_vehicle_id = Some(vehicle_instance.instance_id);
+            }
+            continue;
+        }
+        nozzle.rejected_vehicle_id = None;
+        if liquid_catalog.get(&nozzle.fuel_type).is_none() {
+            continue;
+        }
+        let vehicle_id = vehicle_instance.instance_id;
+        if fueling.active.get(&vehicle_id).is_some_and(|active| {
+            active.fuel_type != nozzle.fuel_type
+                || (active.price_per_liter - nozzle.price_per_liter).abs() >= f64::EPSILON
+        }) {
+            continue;
+        }
+        let liters = fuel_transfer_liters(
+            tank.capacity_liters(),
+            tank.total_liters(),
+            nozzle.flow_rate_liters_per_minute,
+            delta_seconds,
+        );
+        if liters <= 0.0 {
+            continue;
+        }
+        if let Err(error) = tank.add_liquid(&nozzle.fuel_type, liters, liquid_catalog) {
+            crate::logging::warning(
+                "fuel_bowser",
+                &format!("Could not transfer fuel into vehicle: {error}"),
+            );
+            continue;
+        }
+
+        let fueling_session = fueling
+            .active
+            .entry(vehicle_id)
+            .or_insert_with(|| FuelSession {
+                vehicle_id,
+                fuel_type: nozzle.fuel_type.clone(),
+                liters: 0.0,
+                price_per_liter: nozzle.price_per_liter,
+            });
+        fueling_session.liters += f64::from(liters);
+        nozzle.transaction_vehicle_id = Some(vehicle_id);
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct FuelingSave {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    active: Vec<FuelSession>,
+    #[serde(default)]
+    pending: Vec<FuelInvoice>,
+}
+
+pub(crate) fn save_state(world: &World) -> Result<Value, String> {
+    let fueling = world
+        .get_resource::<FuelingState>()
+        .ok_or_else(|| "fueling state is not initialized".to_string())?;
+    serde_json::to_value(FuelingSave {
+        version: 1,
+        active: fueling.active.values().cloned().collect(),
+        pending: fueling.pending.iter().cloned().collect(),
+    })
+    .map_err(|error| format!("could not encode fuel transactions: {error}"))
+}
+
+pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String> {
+    let saved: FuelingSave = serde_json::from_value(state.clone())
+        .map_err(|error| format!("could not decode fuel transactions: {error}"))?;
+    if saved.version != 1 {
+        crate::logging::warning(
+            "fuel_bowser",
+            &format!(
+                "fuel transaction save version {} is being loaded leniently",
+                saved.version
+            ),
+        );
+    }
+    let mut restored = FuelingState::default();
+    for session in saved.active {
+        if !valid_fuel_transaction(
+            session.vehicle_id,
+            &session.fuel_type,
+            session.liters,
+            session.price_per_liter,
+        ) || restored.active.contains_key(&session.vehicle_id)
+        {
+            crate::logging::warning("fuel_bowser", "Skipped an invalid saved fuel session");
+            continue;
+        }
+        restored.active.insert(session.vehicle_id, session);
+    }
+    for invoice in saved.pending {
+        if valid_fuel_transaction(
+            invoice.vehicle_id,
+            &invoice.fuel_type,
+            invoice.liters,
+            invoice.price_per_liter,
+        ) {
+            restored.pending.push_back(invoice);
+        } else {
+            crate::logging::warning("fuel_bowser", "Skipped an invalid saved fuel invoice");
+        }
+    }
+    let mut fueling = world
+        .get_resource_mut::<FuelingState>()
+        .ok_or_else(|| "fueling state is not initialized".to_string())?;
+    *fueling = restored;
+    Ok(())
+}
+
+fn valid_fuel_transaction(
+    vehicle_id: u64,
+    fuel_type: &str,
+    liters: f64,
+    price_per_liter: f64,
+) -> bool {
+    vehicle_id > 0
+        && !fuel_type.is_empty()
+        && fuel_type.len() <= 64
+        && fuel_type
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte))
+        && liters.is_finite()
+        && liters > 0.0
+        && price_per_liter.is_finite()
+        && price_per_liter > 0.0
+}
+
+fn fuel_invoice_total(invoice: &FuelInvoice) -> Result<f64, String> {
+    if !valid_fuel_transaction(
+        invoice.vehicle_id,
+        &invoice.fuel_type,
+        invoice.liters,
+        invoice.price_per_liter,
+    ) {
+        return Err("Fuel amount or price is invalid.".to_string());
+    }
+    let total = invoice.liters * invoice.price_per_liter;
+    if !total.is_finite() {
+        return Err("Fuel total is too large to process.".to_string());
+    }
+    let cents = (total * 100.0).round();
+    if !cents.is_finite() {
+        return Err("Fuel total is too large to process.".to_string());
+    }
+    Ok(cents.max(1.0) / 100.0)
+}
+
+fn fuel_payment_account_label(account: &Account) -> String {
+    match account.kind {
+        CardKind::Debit => format!(
+            "{} Debit ({}) - ${:.2} available",
+            account.bank_id, account.number, account.balance
+        ),
+        CardKind::Credit => format!(
+            "{} Credit ({}) - ${:.2} available, ${:.2} owed",
+            account.bank_id,
+            account.number,
+            (account.credit_limit - account.debt).max(0.0),
+            account.debt
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pay_fuel_invoice(
+    invoice: &FuelInvoice,
+    account_id: &str,
+    wants_receipt: bool,
+    item_catalog: &ItemCatalog,
+    inventory: &mut PlayerInventory,
+    wallet: &mut Wallet,
+    ownership: &mut OwnershipRegistry,
+    purchased_at: GameDateTime,
+    fuel_name: &str,
+) -> Result<f64, String> {
+    let total = fuel_invoice_total(invoice)?;
+    let mut staged_inventory = inventory.clone();
+    let mut staged_ownership = ownership.clone();
+    if wants_receipt {
+        if !staged_inventory.can_add(item_catalog, PAPER_RECEIPT_ITEM_ID, 1) {
+            return Err("The Paper Receipt would exceed your carry-weight limit.".to_string());
+        }
+        staged_inventory.add(item_catalog, PAPER_RECEIPT_ITEM_ID, 1)?;
+        staged_ownership.register_service_receipt(
+            &OwnershipIdentity {
+                id: GAME3D_PLAYER_OWNER.to_string(),
+                name: "Player".to_string(),
+            },
+            purchased_at,
+            &invoice.fuel_type,
+            &format!(
+                "{fuel_name} · {:.2} L at ${:.2}/L",
+                invoice.liters, invoice.price_per_liter
+            ),
+            total,
+        )?;
+    }
+    wallet.system_mut().pay_with_card(
+        GAME3D_PLAYER_OWNER,
+        account_id,
+        total,
+        &format!("{fuel_name}: {:.2} L", invoice.liters),
+    )?;
+    *inventory = staged_inventory;
+    *ownership = staged_ownership;
+    Ok(total)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fuel_bowser_window(
+    mut contexts: EguiContexts,
+    session: Option<Res<crate::multiplayer::MultiplayerSession>>,
+    mut fueling: ResMut<FuelingState>,
+    mut menu: ResMut<FuelBowserMenu>,
+    item_catalog: Option<Res<ItemCatalog>>,
+    liquid_catalog: Res<LiquidCatalog>,
+    mut wallet: Option<ResMut<Wallet>>,
+    mut ownership: Option<ResMut<OwnershipRegistry>>,
+    clock: Option<Res<GameTime>>,
+    mut inventory: Query<&mut PlayerInventory, With<Player>>,
+    mut notifications: Option<ResMut<NotificationCenter>>,
+) {
+    if session
+        .as_deref()
+        .is_some_and(|session| session.is_client())
+    {
+        return;
+    }
+    let Some(invoice) = fueling.pending.front().cloned() else {
+        menu.status = None;
+        menu.wants_receipt = false;
+        return;
+    };
+    let Ok(context) = contexts.ctx_mut() else {
+        return;
+    };
+    let accounts = wallet
+        .as_deref()
+        .map(|wallet| wallet.accounts(GAME3D_PLAYER_OWNER))
+        .unwrap_or_default();
+    let mut selected_account = menu.selected_account.clone();
+    if !accounts
+        .iter()
+        .any(|account| account.card_id == selected_account)
+    {
+        selected_account.clear();
+    }
+    let mut wants_receipt = menu.wants_receipt;
+    let mut status = menu.status.clone();
+    let total = fuel_invoice_total(&invoice).ok();
+    let fuel_name = liquid_catalog
+        .get(&invoice.fuel_type)
+        .map_or_else(|| invoice.fuel_type.clone(), |liquid| liquid.name.clone());
+    egui::Window::new("Fuel Bowser")
+        .id("mtt_game3d_fuel_bowser_invoice".into())
+        .default_width(390.0)
+        .collapsible(false)
+        .resizable(false)
+        .show(context, |ui| {
+            ui.label(format!("Amount filled: {:.2} L", invoice.liters));
+            ui.label(format!("Fuel type: {fuel_name}"));
+            ui.label(format!("Price per litre: ${:.2}", invoice.price_per_liter));
+            if let Some(total) = total {
+                ui.strong(format!("Total: ${total:.2}"));
+            } else {
+                ui.colored_label(egui::Color32::LIGHT_RED, "The fuel total is invalid.");
+            }
+            ui.separator();
+            ui.checkbox(&mut wants_receipt, "Would you like a receipt?");
+            if accounts.is_empty() {
+                ui.weak("Open a personal bank account from Finances before paying.");
+            } else {
+                let selected_label = accounts
+                    .iter()
+                    .find(|account| account.card_id == selected_account)
+                    .map(fuel_payment_account_label)
+                    .unwrap_or_else(|| "Select an account".to_string());
+                egui::ComboBox::from_id_salt("mtt_game3d_fuel_payment_account")
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        for account in &accounts {
+                            ui.selectable_value(
+                                &mut selected_account,
+                                account.card_id.clone(),
+                                fuel_payment_account_label(account),
+                            );
+                        }
+                    });
+            }
+            let can_pay = total.is_some()
+                && accounts
+                    .iter()
+                    .any(|account| account.card_id == selected_account)
+                && wallet.is_some()
+                && ownership.is_some()
+                && item_catalog.is_some()
+                && inventory.iter().next().is_some();
+            let pay_label =
+                total.map_or_else(|| "Pay".to_string(), |amount| format!("Pay ${amount:.2}"));
+            if ui
+                .add_enabled(can_pay, egui::Button::new(pay_label))
+                .clicked()
+            {
+                let result = match (
+                    inventory.iter_mut().next(),
+                    item_catalog.as_deref(),
+                    wallet.as_deref_mut(),
+                    ownership.as_deref_mut(),
+                    accounts
+                        .iter()
+                        .find(|account| account.card_id == selected_account),
+                ) {
+                    (
+                        Some(mut inventory),
+                        Some(item_catalog),
+                        Some(wallet),
+                        Some(ownership),
+                        Some(account),
+                    ) => pay_fuel_invoice(
+                        &invoice,
+                        &account.card_id,
+                        wants_receipt,
+                        item_catalog,
+                        &mut inventory,
+                        wallet,
+                        ownership,
+                        clock
+                            .as_deref()
+                            .map(GameTime::date_time)
+                            .unwrap_or_default(),
+                        &fuel_name,
+                    ),
+                    _ => {
+                        Err("The selected account or player inventory is unavailable.".to_string())
+                    }
+                };
+                match result {
+                    Ok(amount) => {
+                        fueling.pending.pop_front();
+                        status = Some(format!("Paid ${amount:.2} for {fuel_name}."));
+                        wants_receipt = false;
+                        if let Some(notifications) = notifications.as_deref_mut() {
+                            notifications.notify_with_level(
+                                NotificationLevel::Success,
+                                format!("Fuel payment of ${amount:.2} complete."),
+                            );
+                        }
+                    }
+                    Err(error) => status = Some(error),
+                }
+            }
+            if let Some(status) = &status {
+                ui.separator();
+                ui.label(status);
+            }
+        });
+    menu.selected_account = selected_account;
+    menu.wants_receipt = wants_receipt;
+    menu.status = status;
 }
 
 fn nozzle_filler_transform(filler: &GlobalTransform, outlet_local: Transform) -> Transform {
@@ -676,6 +1230,8 @@ fn hose_tube_mesh(points: &[Vec3]) -> Mesh {
 mod tests {
     use super::*;
     use bevy::asset::AssetPlugin;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
 
     #[test]
     fn filler_binding_requires_a_tank_and_both_named_nodes() {
@@ -719,6 +1275,7 @@ mod tests {
     fn nozzle_snaps_to_nearest_filler_on_release_and_tracks_its_pose() {
         let mut app = App::new();
         app.init_resource::<HeldObject>()
+            .init_resource::<FuelingState>()
             .add_systems(Update, return_unheld_nozzles);
         let bowser = app
             .world_mut()
@@ -739,6 +1296,11 @@ mod tests {
                     outlet_local: outlet,
                     attached_to: None,
                     pending_vehicle_id: None,
+                    transaction_vehicle_id: None,
+                    rejected_vehicle_id: None,
+                    fuel_type: "petrol".to_string(),
+                    flow_rate_liters_per_minute: 50.0,
+                    price_per_liter: 2.0,
                     was_held: false,
                 },
                 RigidBody::Static,
@@ -781,25 +1343,21 @@ mod tests {
         assert!(app.world().get::<Sensor>(nozzle).is_some());
         let body = *app.world().get::<Transform>(nozzle).unwrap();
         let marker = app.world().get::<GlobalTransform>(closer).unwrap();
-        assert!(
-            body.transform_point(outlet.translation)
-                .abs_diff_eq(marker.translation(), 0.0001)
-        );
-        assert!(
-            (body.rotation * outlet.rotation)
-                .abs_diff_eq(marker.compute_transform().rotation, 0.0001)
-        );
+        assert!(body
+            .transform_point(outlet.translation)
+            .abs_diff_eq(marker.translation(), 0.0001));
+        assert!((body.rotation * outlet.rotation)
+            .abs_diff_eq(marker.compute_transform().rotation, 0.0001));
 
         let moved = Transform::from_xyz(5.0, 2.0, 1.0).with_rotation(Quat::from_rotation_y(0.7));
         *app.world_mut().get_mut::<GlobalTransform>(closer).unwrap() = GlobalTransform::from(moved);
         app.update();
-        assert!(
-            app.world()
-                .get::<Transform>(nozzle)
-                .unwrap()
-                .transform_point(outlet.translation)
-                .abs_diff_eq(moved.translation, 0.0001)
-        );
+        assert!(app
+            .world()
+            .get::<Transform>(nozzle)
+            .unwrap()
+            .transform_point(outlet.translation)
+            .abs_diff_eq(moved.translation, 0.0001));
 
         app.world_mut().resource_mut::<HeldObject>().entity = Some(nozzle);
         app.update();
@@ -819,6 +1377,7 @@ mod tests {
     fn restored_nozzle_waits_for_the_vehicle_filler() {
         let mut app = App::new();
         app.init_resource::<HeldObject>()
+            .init_resource::<FuelingState>()
             .add_systems(Update, return_unheld_nozzles);
         let bowser = app
             .world_mut()
@@ -838,6 +1397,11 @@ mod tests {
                     outlet_local: Transform::default(),
                     attached_to: None,
                     pending_vehicle_id: Some(42),
+                    transaction_vehicle_id: None,
+                    rejected_vehicle_id: None,
+                    fuel_type: "petrol".to_string(),
+                    flow_rate_liters_per_minute: 50.0,
+                    price_per_liter: 2.0,
                     was_held: false,
                 },
                 RigidBody::Static,
@@ -1049,5 +1613,321 @@ mod tests {
         assert!(nozzle_body
             .transform_point(hose_in_body_local)
             .abs_diff_eq(nozzle_world.transform_point(hose_in_nozzle_local), 0.0001));
+    }
+
+    #[test]
+    fn fuel_flow_obeys_rate_and_never_exceeds_tank_capacity() {
+        assert!((fuel_transfer_liters(100.0, 0.0, 50.0, 60.0) - 50.0).abs() < 1e-5);
+        assert!((fuel_transfer_liters(100.0, 0.0, 50.0, 1.0) - 50.0 / 60.0).abs() < 1e-5);
+        assert_eq!(fuel_transfer_liters(87.0, 86.75, 50.0, 60.0), 0.25);
+        assert_eq!(fuel_transfer_liters(87.0, 87.0, 50.0, 1.0), 0.0);
+        assert_eq!(fuel_transfer_liters(87.0, 0.0, 50.0, -1.0), 0.0);
+    }
+
+    #[test]
+    fn attached_nozzle_fills_the_petrol_tank_at_rate_and_stops_when_disconnected() {
+        let (ford, _) = crate::vehicle_definitions::parse_vehicle_data(
+            include_str!("../../data/vehicles3d/ford_f150/vehicledata.xml"),
+            std::path::Path::new("ford_f150"),
+        )
+        .unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+                0.1,
+            )))
+            .insert_resource(crate::multiplayer::MultiplayerSession::offline(
+                "Player".to_string(),
+            ))
+            .insert_resource(LiquidCatalog::parse(include_str!("../../data/liquids.xml")))
+            .insert_resource(VehicleCatalog {
+                vehicles: vec![ford],
+                ..default()
+            })
+            .init_resource::<FuelingState>()
+            .add_systems(Update, update_fuel_transfer);
+        app.update();
+        let vehicle = app
+            .world_mut()
+            .spawn((
+                VehicleInstance {
+                    instance_id: 42,
+                    definition_id: "ford_f150".to_string(),
+                    owner_player_id: 1,
+                },
+                LiquidContainer::new(87.0).unwrap(),
+            ))
+            .id();
+        let filler = app.world_mut().spawn_empty().id();
+        let nozzle = app
+            .world_mut()
+            .spawn(FuelNozzle {
+                bowser: Entity::PLACEHOLDER,
+                outlet_local: Transform::default(),
+                attached_to: Some(filler),
+                pending_vehicle_id: None,
+                transaction_vehicle_id: None,
+                rejected_vehicle_id: None,
+                fuel_type: "petrol".to_string(),
+                flow_rate_liters_per_minute: 50.0,
+                price_per_liter: 2.0,
+                was_held: false,
+            })
+            .id();
+        app.world_mut()
+            .entity_mut(filler)
+            .insert(VehicleFuelFiller {
+                vehicle,
+                visual: vehicle,
+            });
+
+        app.update();
+
+        let delivered = 50.0 / 600.0;
+        assert!(
+            (app.world()
+                .get::<LiquidContainer>(vehicle)
+                .unwrap()
+                .total_liters()
+                - delivered)
+                .abs()
+                < 1e-5
+        );
+        assert_eq!(
+            app.world()
+                .resource::<FuelingState>()
+                .active
+                .get(&42)
+                .unwrap()
+                .liters,
+            f64::from(delivered)
+        );
+        app.world_mut()
+            .get_mut::<FuelNozzle>(nozzle)
+            .unwrap()
+            .attached_to = None;
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<LiquidContainer>(vehicle)
+                .unwrap()
+                .total_liters(),
+            delivered
+        );
+    }
+
+    #[test]
+    fn releasing_nozzle_creates_an_invoice_for_only_the_delivered_fuel() {
+        let mut app = App::new();
+        let invoice = FuelInvoice {
+            vehicle_id: 42,
+            fuel_type: "petrol".to_string(),
+            liters: 20.0,
+            price_per_liter: 2.0,
+        };
+        let mut fueling = FuelingState::default();
+        fueling.active.insert(
+            42,
+            FuelSession {
+                vehicle_id: 42,
+                fuel_type: "petrol".to_string(),
+                liters: 20.0,
+                price_per_liter: 2.0,
+            },
+        );
+        app.insert_resource(fueling)
+            .insert_resource(crate::multiplayer::MultiplayerSession::offline(
+                "Player".to_string(),
+            ))
+            .init_resource::<HeldObject>()
+            .add_systems(Update, return_unheld_nozzles);
+        let bowser = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::IDENTITY,
+                FuelBowserNodes {
+                    nozzle_home_local: Transform::default(),
+                },
+            ))
+            .id();
+        app.world_mut().spawn((
+            Transform::default(),
+            FuelNozzle {
+                bowser,
+                outlet_local: Transform::default(),
+                attached_to: None,
+                pending_vehicle_id: None,
+                transaction_vehicle_id: Some(42),
+                rejected_vehicle_id: None,
+                fuel_type: "petrol".to_string(),
+                flow_rate_liters_per_minute: 50.0,
+                price_per_liter: 2.0,
+                was_held: true,
+            },
+        ));
+
+        app.update();
+
+        assert!(app.world().resource::<FuelingState>().active.is_empty());
+        assert_eq!(
+            app.world().resource::<FuelingState>().pending.front(),
+            Some(&invoice)
+        );
+    }
+
+    #[test]
+    fn fuel_invoice_total_rounds_to_cents_and_rejects_invalid_amounts() {
+        let invoice = FuelInvoice {
+            vehicle_id: 42,
+            fuel_type: "petrol".to_string(),
+            liters: 12.345,
+            price_per_liter: 2.0,
+        };
+        assert_eq!(fuel_invoice_total(&invoice).unwrap(), 24.69);
+        let invalid = FuelInvoice {
+            liters: f64::NAN,
+            ..invoice.clone()
+        };
+        assert!(fuel_invoice_total(&invalid).is_err());
+        let cents_overflow = FuelInvoice {
+            liters: 1e307,
+            price_per_liter: 1.0,
+            ..invoice
+        };
+        assert!(fuel_invoice_total(&cents_overflow).is_err());
+    }
+
+    #[test]
+    fn paying_for_fuel_charges_the_selected_account_and_adds_receipt_only_when_requested() {
+        let item_catalog =
+            crate::inventory::parse_item_catalog(include_str!("../../data/items.xml"));
+        let invoice = FuelInvoice {
+            vehicle_id: 42,
+            fuel_type: "petrol".to_string(),
+            liters: 20.0,
+            price_per_liter: 2.0,
+        };
+        let mut inventory = PlayerInventory::default();
+        let mut wallet = Wallet::default();
+        let account = wallet
+            .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Debit)
+            .unwrap();
+        wallet.credit(GAME3D_PLAYER_OWNER, 100.0).unwrap();
+        wallet
+            .system_mut()
+            .fund_card(GAME3D_PLAYER_OWNER, &account.card_id, 100.0)
+            .unwrap();
+        let mut ownership = OwnershipRegistry::default();
+
+        let paid = pay_fuel_invoice(
+            &invoice,
+            &account.card_id,
+            true,
+            &item_catalog,
+            &mut inventory,
+            &mut wallet,
+            &mut ownership,
+            GameDateTime::default(),
+            "Petrol",
+        )
+        .unwrap();
+
+        assert_eq!(paid, 40.0);
+        assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 60.0);
+        assert_eq!(inventory.item_type_count(), 1);
+        let receipt = ownership.receipts().next().unwrap();
+        assert_eq!(receipt.total_price, 40.0);
+        assert!(receipt.lines[0].asset_ids.is_empty());
+        assert_eq!(receipt.lines[0].display_name, "Petrol · 20.00 L at $2.00/L");
+
+        pay_fuel_invoice(
+            &invoice,
+            &account.card_id,
+            false,
+            &item_catalog,
+            &mut inventory,
+            &mut wallet,
+            &mut ownership,
+            GameDateTime::default(),
+            "Petrol",
+        )
+        .unwrap();
+        assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 20.0);
+        assert_eq!(inventory.item_type_count(), 1);
+        assert_eq!(ownership.receipts().count(), 1);
+    }
+
+    #[test]
+    fn failed_fuel_payment_does_not_add_a_receipt_or_charge_the_account() {
+        let item_catalog =
+            crate::inventory::parse_item_catalog(include_str!("../../data/items.xml"));
+        let invoice = FuelInvoice {
+            vehicle_id: 42,
+            fuel_type: "petrol".to_string(),
+            liters: 20.0,
+            price_per_liter: 2.0,
+        };
+        let mut inventory = PlayerInventory::default();
+        let mut wallet = Wallet::default();
+        let account = wallet
+            .open_account(GAME3D_PLAYER_OWNER, "Westbank", CardKind::Debit)
+            .unwrap();
+        let mut ownership = OwnershipRegistry::default();
+
+        assert!(pay_fuel_invoice(
+            &invoice,
+            &account.card_id,
+            true,
+            &item_catalog,
+            &mut inventory,
+            &mut wallet,
+            &mut ownership,
+            GameDateTime::default(),
+            "Petrol",
+        )
+        .is_err());
+        assert_eq!(wallet.accounts(GAME3D_PLAYER_OWNER)[0].balance, 0.0);
+        assert_eq!(inventory.item_type_count(), 0);
+        assert_eq!(ownership.receipts().count(), 0);
+    }
+
+    #[test]
+    fn pending_fuel_invoices_persist_with_world_saves() {
+        let mut app = App::new();
+        let invoice = FuelInvoice {
+            vehicle_id: 42,
+            fuel_type: "petrol".to_string(),
+            liters: 20.0,
+            price_per_liter: 2.0,
+        };
+        let mut fueling = FuelingState::default();
+        fueling.pending.push_back(invoice.clone());
+        fueling.active.insert(
+            43,
+            FuelSession {
+                vehicle_id: 43,
+                fuel_type: "petrol".to_string(),
+                liters: 2.5,
+                price_per_liter: 2.0,
+            },
+        );
+        app.insert_resource(fueling);
+
+        let saved = save_state(app.world()).unwrap();
+        load_state(app.world_mut(), &saved).unwrap();
+
+        assert_eq!(
+            app.world().resource::<FuelingState>().pending.front(),
+            Some(&invoice)
+        );
+        assert_eq!(
+            app.world()
+                .resource::<FuelingState>()
+                .active
+                .get(&43)
+                .unwrap()
+                .liters,
+            2.5
+        );
     }
 }

@@ -59,7 +59,17 @@ Game3D vehicles can use the same liquid containers for their fuel tanks. Add
 mixture; its contents are saved with the vehicle and sent to multiplayer
 clients. New tanks start empty.
 
-The Fuel Bowser nozzle can be released near the filler point to attach it,
-matching the marker's position and rotation. Pick it up again to disconnect
-it. The nozzle attachment is saved with the placed bowser. Fuel transfer,
-consumption, and effects on driving are not implemented yet.
+The Ford F-150 has an 87-litre petrol tank. Its `<fuel>` element declares both
+capacity and fuel type, so a vehicle can only use a bowser that dispenses its
+declared fuel. The placeable Fuel Bowser is configured in `data/items.xml` with
+a fuel type, flow rate, and price per litre; it currently dispenses petrol at
+50 litres per minute for $2.00 per litre.
+
+Release the nozzle near the vehicle's filler point to attach it. Fuel flows
+while the nozzle is attached, stopping at tank capacity or as soon as the
+nozzle is picked up. Releasing it away from the filler returns it to the
+bowser and creates an invoice for only the amount delivered. Choose a personal
+bank account and press **Pay** to complete the purchase. The optional receipt
+checkbox adds a Paper Receipt to inventory and records the fuel purchase in
+the receipt viewer. Active refuelling and unpaid invoices are saved with the
+world. Fuel consumption and effects on driving are not implemented yet.

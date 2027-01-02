@@ -457,6 +457,21 @@ pub fn parse_vehicle_data(
             None
         }
     });
+    let fuel_type = child(root, "fuel").and_then(|node| {
+        let raw = node.attribute("type")?.trim();
+        let fuel_type = raw.to_ascii_lowercase();
+        if !fuel_type.is_empty()
+            && fuel_type.len() <= 64
+            && fuel_type.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte)
+            })
+        {
+            Some(fuel_type)
+        } else {
+            warnings.push(format!("invalid fuel type '{raw}'; fuel type ignored"));
+            None
+        }
+    });
     let seats = child(root, "seats").map(|node| parse_seats(node, &mut warnings));
     let registration =
         child(root, "registration").map(|node| parse_registration(node, &mut warnings));
@@ -504,6 +519,7 @@ pub fn parse_vehicle_data(
             mass,
             economy,
             fuel_capacity_liters,
+            fuel_type,
             seats,
             registration,
             runtime,
@@ -1443,6 +1459,11 @@ mod tests {
         };
         let (vehicle, warnings) = parse(r#"<fuel capacity_l="87" />"#);
         assert_eq!(vehicle.fuel_capacity_liters, Some(87.0));
+        assert_eq!(vehicle.fuel_type, None);
+        assert!(warnings.is_empty());
+        let (vehicle, warnings) = parse(r#"<fuel capacity_l="87" type="Diesel" />"#);
+        assert_eq!(vehicle.fuel_capacity_liters, Some(87.0));
+        assert_eq!(vehicle.fuel_type.as_deref(), Some("diesel"));
         assert!(warnings.is_empty());
         for capacity in ["0", "-1", "NaN", "1000001"] {
             let (vehicle, warnings) = parse(&format!(r#"<fuel capacity_l="{capacity}" />"#));
@@ -1620,18 +1641,14 @@ mod tests {
             .find(|vehicle| vehicle.id == "shared_vehicle")
             .expect("built-in vehicle retained");
         assert_eq!(built_in_vehicle.name, "Built-in Vehicle");
-        assert!(
-            catalog
-                .warnings
-                .iter()
-                .any(|warning| { warning.contains("Duplicate vehicle id 'shared_vehicle'") })
-        );
-        assert!(
-            !catalog
-                .vehicles
-                .iter()
-                .any(|vehicle| vehicle.id == "ignored_vehicle")
-        );
+        assert!(catalog
+            .warnings
+            .iter()
+            .any(|warning| { warning.contains("Duplicate vehicle id 'shared_vehicle'") }));
+        assert!(!catalog
+            .vehicles
+            .iter()
+            .any(|vehicle| vehicle.id == "ignored_vehicle"));
 
         let (installed_mods, warnings) = mtt_modding::scan_mods(&mods_root.0);
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -1785,12 +1802,10 @@ mod tests {
         let part = catalog.parts.get("shared.accessory").expect("shared part");
         assert_eq!(part.source_vehicle_id, "first_owner");
         assert_eq!(part.name, "First Definition");
-        assert!(
-            catalog
-                .warnings
-                .iter()
-                .any(|warning| { warning.contains("Duplicate part id 'shared.accessory'") })
-        );
+        assert!(catalog
+            .warnings
+            .iter()
+            .any(|warning| { warning.contains("Duplicate part id 'shared.accessory'") }));
     }
 
     #[test]

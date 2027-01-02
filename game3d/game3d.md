@@ -284,8 +284,13 @@
   definitions from `data/liquids.xml` and capacity from `data/items.xml`.
   Density updates placed holdable and physics mass; aimed HUD readouts show
   capacity and mixture percentages, and placed contents persist in world saves.
-  The Oil Barrel is the first example; player-facing filling and pouring are
-  not available yet. See `docs/game3d_liquids.md`.
+  The Oil Barrel is the first general-purpose container; player-facing barrel
+  filling and pouring are not available yet. The Fuel Bowser dispenses petrol
+  at 50 L/min for $2.00/L into compatible vehicle tanks. Attach the nozzle to
+  the filler to start, then pick it up and release it away from the filler to
+  stop and invoice only the delivered amount. Pay from a personal bank account
+  and optionally add a Paper Receipt to inventory. Fuel transactions are saved.
+  See `docs/game3d_liquids.md`.
 - Radial Menu: press `X` on foot for a centered, semi-transparent circle.
   Five active-item segments fill the top half; the selected item's option
   segments fill the bottom half. Options are listed in an item's

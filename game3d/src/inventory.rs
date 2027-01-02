@@ -7,26 +7,26 @@ use std::path::{Component, Path, PathBuf};
 use bevy::ecs::system::SystemParam;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde_json::Value;
 
 use crate::fire_tools::{
-    EQUIP_EXTINGUISHER_ACTION, ExtinguisherEquipment, FIRE_EXTINGUISHER_ITEM_ID,
+    ExtinguisherEquipment, EQUIP_EXTINGUISHER_ACTION, FIRE_EXTINGUISHER_ITEM_ID,
     UNEQUIP_EXTINGUISHER_ACTION,
 };
 use crate::gamepad_input::{self, button_just_pressed};
 use crate::map_device::{
-    ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID, MapDeviceState,
+    MapDeviceState, ADJUST_MAP_SETTINGS_ACTION, EQUIP_MAP_DEVICE_ACTION, GPS_MAP_DEVICE_ITEM_ID,
     UNEQUIP_MAP_DEVICE_ACTION,
 };
-use crate::ownership::{PAPER_RECEIPT_ITEM_ID, ReceiptViewer, VIEW_RECEIPT_ACTION};
+use crate::ownership::{ReceiptViewer, PAPER_RECEIPT_ITEM_ID, VIEW_RECEIPT_ACTION};
 use crate::radio::WalkieTalkieState;
 use crate::shop::ShopMenu;
 use crate::storage::StorageContainerInventory;
 use crate::tool_placement::{
-    PLACED_TOOL_PICKUP_RANGE, PlacedToolAdjustment, PlacedToolProp, ToolPlacementState,
+    PlacedToolAdjustment, PlacedToolProp, ToolPlacementState, PLACED_TOOL_PICKUP_RANGE,
 };
-use crate::wires::{EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION, WireModeState};
+use crate::wires::{WireModeState, EQUIP_WIRE_REMOVER_ACTION, UNEQUIP_WIRE_REMOVER_ACTION};
 
 const DEFAULT_CARRY_WEIGHT_KG: f64 = 50.0;
 const ACTIVE_SLOT_COUNT: usize = 5;
@@ -82,6 +82,9 @@ pub struct FuelBowserDefinition {
     pub hose_start_node: String,
     pub nozzle_mass_kg: f32,
     pub hose_length_meters: f32,
+    pub fuel_type: String,
+    pub flow_rate_liters_per_minute: f32,
+    pub price_per_liter: f64,
 }
 
 /// Box collision proxy for a model-backed holdable item.
@@ -1585,6 +1588,32 @@ fn parse_fuel_bowser_definition(
         .attribute("hose_length_meters")
         .and_then(|value| value.parse::<f32>().ok())
         .filter(|length| length.is_finite() && (0.5..=30.0).contains(length));
+    let fuel_type = match config.attribute("fuel_type") {
+        Some(value) => {
+            let value = value.trim().to_ascii_lowercase();
+            (!value.is_empty()
+                && value.len() <= 64
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-".contains(&byte)
+                }))
+            .then_some(value)
+        }
+        None => Some("petrol".to_string()),
+    };
+    let flow_rate_liters_per_minute = match config.attribute("flow_rate_liters_per_minute") {
+        Some(value) => value
+            .parse::<f32>()
+            .ok()
+            .filter(|rate| rate.is_finite() && (0.01..=10_000.0).contains(rate)),
+        None => Some(50.0),
+    };
+    let price_per_liter = match config.attribute("price_per_liter") {
+        Some(value) => value
+            .parse::<f64>()
+            .ok()
+            .filter(|price| price.is_finite() && (0.01..=1_000_000.0).contains(price)),
+        None => Some(2.0),
+    };
     let (
         Some(nozzle_node),
         Some(nozzle_end_node),
@@ -1592,6 +1621,9 @@ fn parse_fuel_bowser_definition(
         Some(hose_start_node),
         Some(nozzle_mass_kg),
         Some(hose_length_meters),
+        Some(fuel_type),
+        Some(flow_rate_liters_per_minute),
+        Some(price_per_liter),
     ) = (
         nozzle_node,
         nozzle_end_node,
@@ -1599,6 +1631,9 @@ fn parse_fuel_bowser_definition(
         hose_start_node,
         nozzle_mass_kg,
         hose_length_meters,
+        fuel_type,
+        flow_rate_liters_per_minute,
+        price_per_liter,
     )
     else {
         crate::logging::warning(
@@ -1614,6 +1649,9 @@ fn parse_fuel_bowser_definition(
         hose_start_node,
         nozzle_mass_kg,
         hose_length_meters,
+        fuel_type,
+        flow_rate_liters_per_minute,
+        price_per_liter,
     })
 }
 
@@ -3622,6 +3660,9 @@ mod tests {
             "fuel_pump_nozzle_hose_in_point"
         );
         assert_eq!(fuel_bowser.hose_start_node, "fuel_hose_start_point");
+        assert_eq!(fuel_bowser.fuel_type, "petrol");
+        assert_eq!(fuel_bowser.flow_rate_liters_per_minute, 50.0);
+        assert_eq!(fuel_bowser.price_per_liter, 2.0);
         let extinguisher = catalog
             .get(FIRE_EXTINGUISHER_ITEM_ID)
             .expect("fire extinguisher");
@@ -3651,11 +3692,9 @@ mod tests {
                 label: "Unequip Fire Extinguisher".to_string()
             })
         );
-        assert!(
-            extinguisher_options
-                .iter()
-                .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION)
-        );
+        assert!(extinguisher_options
+            .iter()
+            .all(|option| option.id != EQUIP_EXTINGUISHER_ACTION));
 
         let lighter = catalog.get(9009).expect("lighter");
         assert_eq!(
@@ -3686,11 +3725,9 @@ mod tests {
                 label: "Unequip Wire Remover".to_string()
             })
         );
-        assert!(
-            remover_options
-                .iter()
-                .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION)
-        );
+        assert!(remover_options
+            .iter()
+            .all(|option| option.id != EQUIP_WIRE_REMOVER_ACTION));
         let drone = catalog
             .get(GENERIC_DRONE_ITEM_ID)
             .expect("generic drone item");
@@ -3959,13 +3996,11 @@ mod tests {
 
         let legacy_player_state = PlayerInventory::default().save_state();
         load_state(&mut restored_world, &legacy_player_state).unwrap();
-        assert!(
-            restored_world
-                .get_resource::<NearbyInventory>()
-                .unwrap()
-                .items
-                .is_empty()
-        );
+        assert!(restored_world
+            .get_resource::<NearbyInventory>()
+            .unwrap()
+            .items
+            .is_empty());
     }
 
     #[test]

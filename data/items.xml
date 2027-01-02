@@ -806,7 +806,10 @@
             nozzle_hose_in_node="fuel_pump_nozzle_hose_in_point"
             hose_start_node="fuel_hose_start_point"
             nozzle_mass_kg="1.5"
-            hose_length_meters="3.0"/>
+            hose_length_meters="3.0"
+            fuel_type="petrol"
+            flow_rate_liters_per_minute="50"
+            price_per_liter="2.00"/>
         <tags>
             <tag>tool</tag>
             <tag>fuel</tag>

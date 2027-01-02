@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -260,6 +260,47 @@ impl OwnershipRegistry {
                 total_price,
             },
         );
+        *self = staged;
+        Ok(receipt_id)
+    }
+
+    /// Record a paid service or consumable without inventing a physical asset.
+    pub fn register_service_receipt(
+        &mut self,
+        purchaser: &OwnershipIdentity,
+        purchased_at: GameDateTime,
+        service_id: &str,
+        display_name: &str,
+        total_price: f64,
+    ) -> Result<String, String> {
+        purchaser.validate()?;
+        validate_date_time(purchased_at)?;
+        if service_id.trim().is_empty() || display_name.trim().is_empty() {
+            return Err("service receipt is missing identifying data".to_string());
+        }
+        if !total_price.is_finite() || total_price < 0.0 {
+            return Err("service receipt has an invalid total".to_string());
+        }
+
+        let mut staged = self.clone();
+        let receipt_id = staged.allocate_receipt_id()?;
+        let receipt = ReceiptDocument {
+            receipt_id: receipt_id.clone(),
+            purchaser: purchaser.clone(),
+            purchased_at,
+            lines: vec![ReceiptLine {
+                asset_type: "service".to_string(),
+                asset_type_id: service_id.to_string(),
+                display_name: display_name.to_string(),
+                quantity: 1,
+                unit_price: total_price,
+                total_price,
+                asset_ids: Vec::new(),
+            }],
+            total_price,
+        };
+        validate_receipt(&receipt)?;
+        staged.receipts.insert(receipt_id.clone(), receipt);
         *self = staged;
         Ok(receipt_id)
     }
@@ -526,7 +567,7 @@ fn validate_receipt(receipt: &ReceiptDocument) -> Result<(), String> {
             || line.asset_type_id.trim().is_empty()
             || line.display_name.trim().is_empty()
             || line.quantity == 0
-            || line.asset_ids.len() != line.quantity as usize
+            || (!line.asset_ids.is_empty() && line.asset_ids.len() != line.quantity as usize)
         {
             return Err("receipt has an invalid product line".to_string());
         }
@@ -614,15 +655,22 @@ fn receipt_window(
                             receipt.purchaser.name, receipt.purchaser.id
                         ));
                         for line in &receipt.lines {
-                            ui.label(format!(
-                                "{} · {} × {} · ${:.2} each · ${:.2}",
-                                line.display_name,
-                                line.asset_type_id,
-                                line.quantity,
-                                line.unit_price,
-                                line.total_price
-                            ));
-                            ui.label(format!("Asset IDs: {}", line.asset_ids.join(", ")));
+                            if line.asset_ids.is_empty() {
+                                ui.label(format!(
+                                    "{} · ${:.2}",
+                                    line.display_name, line.total_price
+                                ));
+                            } else {
+                                ui.label(format!(
+                                    "{} · {} × {} · ${:.2} each · ${:.2}",
+                                    line.display_name,
+                                    line.asset_type_id,
+                                    line.quantity,
+                                    line.unit_price,
+                                    line.total_price
+                                ));
+                                ui.label(format!("Asset IDs: {}", line.asset_ids.join(", ")));
+                            }
                         }
                         ui.separator();
                         ui.strong(format!("Total: ${:.2}", receipt.total_price));
@@ -704,6 +752,28 @@ mod tests {
             &another_registry.receipt(&another_receipt).unwrap().lines[0].asset_ids[0];
         assert_ne!(assets[0].as_str(), another_asset_id.as_str());
         assert_ne!(receipt_id, another_receipt);
+    }
+
+    #[test]
+    fn service_receipts_round_trip_without_creating_owned_assets() {
+        let mut registry = OwnershipRegistry::default();
+        let receipt_id = registry
+            .register_service_receipt(
+                &buyer(),
+                GameDateTime::default(),
+                "fuel",
+                "Petrol · 20.00 L at $2.00/L",
+                40.0,
+            )
+            .unwrap();
+        let receipt = registry.receipt(&receipt_id).unwrap().clone();
+
+        assert_eq!(receipt.total_price, 40.0);
+        assert!(receipt.lines[0].asset_ids.is_empty());
+        assert_eq!(registry.assets().count(), 0);
+        let restored =
+            OwnershipRegistry::from_saved_state(&registry.save_state().unwrap()).unwrap();
+        assert_eq!(restored.receipt(&receipt_id), Some(&receipt));
     }
 
     #[test]
@@ -829,11 +899,9 @@ mod tests {
         let mut invalid = lines();
         invalid[0].unit_price = f64::NAN;
 
-        assert!(
-            registry
-                .register_purchase(&buyer(), GameDateTime::default(), &invalid)
-                .is_err()
-        );
+        assert!(registry
+            .register_purchase(&buyer(), GameDateTime::default(), &invalid)
+            .is_err());
         assert!(registry.assets.is_empty());
         assert!(registry.receipts.is_empty());
     }
