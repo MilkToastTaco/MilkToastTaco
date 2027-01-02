@@ -128,7 +128,7 @@
   (camera-relative — `W` is away from you), `Shift` sprints, `Space`
   jumps, click captures the mouse for looking, `C` flips first/third
   person (first is the default), `L` opens the Lighting panel, `V` opens
-  the Vehicles menu to spawn the Kei Truck, Ford F-150, or excavator, and `E` enters
+  the Vehicles menu to spawn the Kei Truck, Ford F-150, excavator, or trailer, and `E` enters
   a nearby vehicle; `F2` opens the World Editor on authored maps, `F3` opens Configuration,
   `B` opens Finances, `J` opens the Job Board, `P` opens the Shop,
   `I` opens Inventory, and `X` opens the on-foot Radial Menu.
@@ -149,6 +149,8 @@
   In a vehicle, `W`
   accelerates, `S` brakes and reverses, `A`/`D` steer, `R` rights the
   vehicle, `C` switches fixed/free follow views, and `E` exits after stopping.
+  Back the F-150 up until the tow-ball and trailer hitch markers are within
+  about 0.4 m, then press `G` to couple or uncouple the trailer.
   When the controls are neutral and the vehicle is nearly stopped, it holds
   its position instead of creeping or sliding.
   New worlds start without the Kei Truck, Ford F-150, or test excavator; select them from
@@ -355,6 +357,12 @@
   slipping wheels dig deeper; see `docs/terrain_deformation_3d.md`.
   Steering turns gradually and self-centres with speed, holding its angle
   when stopped.
+  - Trailer (`src/trailer.rs`): trailers are loaded from the XML trailer
+    catalog and spawned from **V > Trailers**. The small tandem trailer uses
+    its named hitch, tire, and rim nodes; press `G` while driving the F-150
+    when the two hitch points are within 0.4 m. Attached trailers follow the
+    truck, animate their wheels, persist with the world, and synchronize over
+    LAN through host-approved coupling requests.
   Driving on soft terrain leaves temporary dirt-textured tyre tracks that
   become more prominent with repeated passes, without deforming the ground.
   Wheelspin also creates short-lived dirt and dust puffs on soft ground; the

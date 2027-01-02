@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<trailers version="1">
+    <trailer id="little_trailer"
+             name="Small Tandem Trailer"
+             asset="3D/vehicles/trailers/mtt_little_trailer_1.glb"
+             hitch_node="attach_point"
+             wheel_radius_m="0.25"
+             collider_width_m="1.5"
+             collider_height_m="0.65"
+             collider_length_m="2.8"
+             mass_kg="350">
+        <wheel_nodes front_left="front_left_tire"
+                     front_right="front_right_tire"
+                     rear_left="rear_left_tire"
+                     rear_right="rear_right_tire" />
+        <rim_nodes front_left="front_left_rim"
+                   front_right="front_right_rim"
+                   rear_left="rear_left_rim"
+                   rear_right="rear_right_rim" />
+    </trailer>
+</trailers>

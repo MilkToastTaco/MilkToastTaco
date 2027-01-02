@@ -57,6 +57,7 @@ use temperature::TemperaturePlugin;
 use terrain::TerrainPlugin;
 use tool_placement::{PlacedToolAdjustment, ToolPlacementPlugin, ToolPlacementState};
 use traffic::TrafficPlugin;
+use trailer::TrailerPlugin;
 use vehicle::VehiclePlugin;
 use vehicle_definitions::VehicleDefinitionsPlugin;
 use vehicle_menu::{VehicleMenu, VehicleMenuPlugin};
@@ -115,6 +116,7 @@ pub mod time_of_day;
 mod tire_tracks;
 mod tool_placement;
 mod traffic;
+mod trailer;
 mod trees;
 pub mod vehicle;
 pub mod vehicle_definitions;
@@ -500,6 +502,7 @@ pub fn run() {
         ))
         .add_plugins((
             VehiclePlugin,
+            TrailerPlugin,
             MultiplayerPlugin,
             TrafficPlugin,
             world_interaction::WorldInteractionPlugin,

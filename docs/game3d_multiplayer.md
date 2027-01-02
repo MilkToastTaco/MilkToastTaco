@@ -65,6 +65,9 @@ takes priority, so a client cannot turn tags on when the host has disabled them.
   shared with clients. Joined players can request to enter and exit cars with
   **E** or the gamepad **West** button. The host approves those requests, while
   the driver simulates the car locally and the host relays its accepted state.
+- The host also shares spawned trailers and their movement. Coupling requests
+  are checked against the driver's vehicle and the two hitch points before
+  everyone sees the trailer attached.
 - In expandable worlds, the host controls AI traffic and simulates its vehicle
   physics. Joined players receive traffic movement and removal updates, and
   hide distant traffic using their own **F3 > Performance > AI Vehicle Render

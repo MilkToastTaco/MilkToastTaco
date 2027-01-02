@@ -6,6 +6,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use crate::command_console::{CommandRegistry, CommandValue};
 use crate::excavator::Excavator;
 use crate::player::UiKeyboardBlocked;
+use crate::trailer::{TrailerCatalog, TrailerSpawnRequested};
 use crate::vehicle::{KeiTruck, VehicleInstance};
 use crate::vehicle_definitions::{VehicleCatalog, VehicleDefinition};
 
@@ -113,6 +114,7 @@ fn vehicle_menu_toggle_requested(keys: &ButtonInput<KeyCode>, typing: bool) -> b
     !typing && keys.just_pressed(KeyCode::KeyV)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn vehicle_menu(
     mut contexts: EguiContexts,
     mut menu: ResMut<VehicleMenu>,
@@ -121,6 +123,8 @@ fn vehicle_menu(
     kei_trucks: Query<(), With<KeiTruck>>,
     vehicle_instances: Query<&VehicleInstance>,
     excavators: Query<(), With<Excavator>>,
+    trailer_catalog: Option<Res<TrailerCatalog>>,
+    mut trailer_requests: Option<MessageWriter<TrailerSpawnRequested>>,
 ) {
     if !menu.open {
         return;
@@ -180,6 +184,22 @@ fn vehicle_menu(
                         ));
                     }
                 }
+            }
+            if let Some(catalog) = trailer_catalog.as_deref() {
+                ui.separator();
+                ui.collapsing("Trailers", |ui| {
+                    ui.label("Back up to a hitch and press G to connect or disconnect.");
+                    if let Some(requests) = trailer_requests.as_mut() {
+                        for definition in catalog.definitions() {
+                            if ui.button(format!("Spawn {}", definition.name)).clicked() {
+                                requests.write(TrailerSpawnRequested {
+                                    definition_id: definition.id.clone(),
+                                    owner_player_id: None,
+                                });
+                            }
+                        }
+                    }
+                });
             }
         });
     menu.open = open;
