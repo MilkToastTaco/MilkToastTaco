@@ -15,6 +15,7 @@ pub struct VehicleDefinition {
     pub dimensions: Option<VehicleDimensions>,
     pub mass: Option<MassProperties>,
     pub economy: Option<VehicleEconomy>,
+    pub fuel_capacity_liters: Option<f32>,
     pub seats: Option<SeatLayout>,
     pub registration: Option<RegistrationRequirements>,
     pub runtime: Option<VehicleRuntimeDefinition>,

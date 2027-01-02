@@ -429,6 +429,7 @@ pub fn parse_vehicle_data(
         "dimensions",
         "mass",
         "economy",
+        "fuel",
         "seats",
         "registration",
         "runtime",
@@ -445,6 +446,17 @@ pub fn parse_vehicle_data(
     let dimensions = child(root, "dimensions").map(|node| parse_dimensions(node, &mut warnings));
     let mass = child(root, "mass").map(|node| parse_mass(node, &mut warnings));
     let economy = child(root, "economy").map(|node| parse_economy(node, &mut warnings));
+    let fuel_capacity_liters = child(root, "fuel").and_then(|node| {
+        let capacity = float_attribute(node, "capacity_l", "fuel", &mut warnings)?;
+        if (0.01..=1_000_000.0).contains(&capacity) {
+            Some(capacity)
+        } else {
+            warnings.push(format!(
+                "<fuel> has invalid capacity_l={capacity}; tank ignored"
+            ));
+            None
+        }
+    });
     let seats = child(root, "seats").map(|node| parse_seats(node, &mut warnings));
     let registration =
         child(root, "registration").map(|node| parse_registration(node, &mut warnings));
@@ -491,6 +503,7 @@ pub fn parse_vehicle_data(
             dimensions,
             mass,
             economy,
+            fuel_capacity_liters,
             seats,
             registration,
             runtime,
@@ -1416,6 +1429,27 @@ mod tests {
         assert!(vehicle.package.assets_dir.is_some());
         assert!(vehicle.package.sounds_dir.is_some());
         assert!(vehicle.package.scripts_dir.is_some());
+    }
+
+    #[test]
+    fn fuel_capacity_is_optional_and_invalid_values_warn_without_dropping_the_vehicle() {
+        let base = sample_vehicle("tank_test");
+        let parse = |fuel: &str| {
+            parse_vehicle_data(
+                &base.replace("</vehicle>", &format!("{fuel}</vehicle>")),
+                Path::new("tank_test"),
+            )
+            .unwrap()
+        };
+        let (vehicle, warnings) = parse(r#"<fuel capacity_l="87" />"#);
+        assert_eq!(vehicle.fuel_capacity_liters, Some(87.0));
+        assert!(warnings.is_empty());
+        for capacity in ["0", "-1", "NaN", "1000001"] {
+            let (vehicle, warnings) = parse(&format!(r#"<fuel capacity_l="{capacity}" />"#));
+            assert_eq!(vehicle.fuel_capacity_liters, None);
+            assert!(!warnings.is_empty());
+        }
+        assert_eq!(parse("").0.fuel_capacity_liters, None);
     }
 
     #[test]

@@ -6,14 +6,19 @@ use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use crate::inventory::{FuelBowserDefinition, HoldColliderBox, ItemCatalog};
+use crate::liquids::LiquidContainer;
 use crate::player::Player;
 use crate::tool_placement::PlacedToolProp;
-use crate::world_interaction::{HeldObject, HoldableObject};
+use crate::vehicle::{Vehicle, VehicleInstance};
+use crate::world_interaction::{
+    HeldObject, HoldableObject, NetworkInteractionOwner, NetworkObjectId,
+};
 
 const NOZZLE_BREAK_FORCE_NEWTONS: f32 = 500.0;
 const HOSE_POINT_COUNT: usize = 16;
 const HOSE_RADIAL_SEGMENTS: usize = 6;
 const HOSE_RADIUS_METERS: f32 = 0.025;
+const FILLER_SNAP_DISTANCE_METERS: f32 = 0.45;
 
 #[derive(Component)]
 struct FuelBowserNodes {
@@ -23,10 +28,26 @@ struct FuelBowserNodes {
 #[derive(Component)]
 struct FuelNozzle {
     bowser: Entity,
+    outlet_local: Transform,
+    attached_to: Option<Entity>,
+    pending_vehicle_id: Option<u64>,
+    was_held: bool,
 }
 
 #[derive(Component)]
 pub(crate) struct FuelNozzleOutlet;
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FuelNozzleUpdateSet;
+
+#[derive(Component)]
+pub(crate) struct VehicleFuelFiller {
+    pub(crate) vehicle: Entity,
+    pub(crate) visual: Entity,
+}
+
+#[derive(Component)]
+pub(crate) struct PendingFuelNozzleAttachment(pub(crate) u64);
 
 #[derive(Component)]
 struct FuelHose {
@@ -47,12 +68,13 @@ impl Plugin for FuelBowserPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            setup_fuel_bowsers.after(TransformSystems::Propagate),
+            (setup_fuel_bowsers, bind_vehicle_fillers).after(TransformSystems::Propagate),
         )
         .add_systems(
             Update,
             (return_unheld_nozzles, update_hoses, remove_orphaned_parts)
                 .chain()
+                .in_set(FuelNozzleUpdateSet)
                 .after(crate::world_interaction::WorldInteractionSet),
         );
     }
@@ -62,7 +84,17 @@ impl Plugin for FuelBowserPlugin {
 fn setup_fuel_bowsers(
     mut commands: Commands,
     catalog: Option<Res<ItemCatalog>>,
-    roots: Query<(Entity, &PlacedToolProp, &Children, &GlobalTransform), Without<FuelBowserNodes>>,
+    roots: Query<
+        (
+            Entity,
+            &PlacedToolProp,
+            &Children,
+            &GlobalTransform,
+            Option<&NetworkObjectId>,
+            Option<&PendingFuelNozzleAttachment>,
+        ),
+        Without<FuelBowserNodes>,
+    >,
     children: Query<&Children>,
     nodes: Query<(
         Option<&Name>,
@@ -77,7 +109,7 @@ fn setup_fuel_bowsers(
         return;
     };
 
-    for (root, placed, root_children, root_transform) in &roots {
+    for (root, placed, root_children, root_transform, network_id, pending_attachment) in &roots {
         let Some(item) = catalog.get(placed.item_id) else {
             continue;
         };
@@ -122,6 +154,9 @@ fn setup_fuel_bowsers(
                 .inverse()
                 .transform_point3(nozzle_tip_transform.translation()),
             nozzle_world.scale,
+        );
+        let outlet_local = Transform::from_translation(nozzle_tip_local).with_rotation(
+            nozzle_body.rotation.inverse() * nozzle_tip_transform.compute_transform().rotation,
         );
         let Some(holdable) = HoldableObject::with_box_collider(
             HoldColliderBox {
@@ -168,10 +203,21 @@ fn setup_fuel_bowsers(
                 Visibility::Visible,
                 RigidBody::Static,
                 holdable,
-                FuelNozzle { bowser: root },
+                FuelNozzle {
+                    bowser: root,
+                    outlet_local,
+                    attached_to: None,
+                    pending_vehicle_id: pending_attachment.map(|pending| pending.0),
+                    was_held: false,
+                },
             ))
             .id();
-        let outlet_transform = Transform::from_translation(nozzle_tip_local);
+        if let Some(network_id) = network_id {
+            commands
+                .entity(nozzle)
+                .insert(NetworkObjectId(nozzle_network_id(network_id.0)));
+        }
+        let outlet_transform = outlet_local;
         let outlet_global = GlobalTransform::from(nozzle_body * outlet_transform);
         commands.entity(nozzle).with_children(|children| {
             for (mesh, material, transform) in visual_parts {
@@ -241,8 +287,34 @@ fn setup_fuel_bowsers(
         ));
         commands
             .entity(root)
-            .insert(FuelBowserNodes { nozzle_home_local });
+            .insert(FuelBowserNodes { nozzle_home_local })
+            .remove::<PendingFuelNozzleAttachment>();
     }
+}
+
+fn nozzle_network_id(bowser_id: uuid::Uuid) -> uuid::Uuid {
+    let mut bytes = *bowser_id.as_bytes();
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    uuid::Uuid::from_bytes(bytes)
+}
+
+pub(crate) fn attached_vehicle_id(world: &World, bowser: Entity) -> Option<u64> {
+    if let Some(pending) = world.get::<PendingFuelNozzleAttachment>(bowser) {
+        return Some(pending.0);
+    }
+    world.get::<FuelBowserNodes>(bowser)?;
+    world.iter_entities().find_map(|entity| {
+        let nozzle = entity.get::<FuelNozzle>()?;
+        if nozzle.bowser != bowser {
+            return None;
+        }
+        nozzle.pending_vehicle_id.or_else(|| {
+            let filler = world.get::<VehicleFuelFiller>(nozzle.attached_to?)?;
+            world
+                .get::<VehicleInstance>(filler.vehicle)
+                .map(|vehicle| vehicle.instance_id)
+        })
+    })
 }
 
 #[allow(clippy::type_complexity)]
@@ -280,16 +352,60 @@ fn find_bowser_nodes(
 }
 
 #[allow(clippy::type_complexity)]
+fn bind_vehicle_fillers(
+    mut commands: Commands,
+    vehicles: Query<(Entity, &Children), (With<Vehicle>, With<LiquidContainer>)>,
+    children: Query<&Children>,
+    names: Query<&Name>,
+    bound: Query<(Entity, &VehicleFuelFiller)>,
+) {
+    for (marker, filler) in &bound {
+        if vehicles.get(filler.vehicle).is_err() {
+            commands.entity(marker).remove::<VehicleFuelFiller>();
+        }
+    }
+    for (vehicle, root_children) in &vehicles {
+        let mut pending = root_children.iter().collect::<Vec<_>>();
+        let mut marker = None;
+        let mut visual = None;
+        while let Some(entity) = pending.pop() {
+            if let Ok(name) = names.get(entity) {
+                match name.as_str() {
+                    "fuel_filler_point" => marker = Some(entity),
+                    "fuel_filler" => visual = Some(entity),
+                    _ => {}
+                }
+            }
+            if let Ok(descendants) = children.get(entity) {
+                pending.extend(descendants.iter());
+            }
+        }
+        if let (Some(marker), Some(visual)) = (marker, visual) {
+            if bound.get(marker).is_err() {
+                commands
+                    .entity(marker)
+                    .insert(VehicleFuelFiller { vehicle, visual });
+            }
+        }
+    }
+}
+
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn return_unheld_nozzles(
     mut commands: Commands,
     held: Res<HeldObject>,
+    session: Option<Res<crate::multiplayer::MultiplayerSession>>,
     bowsers: Query<&GlobalTransform>,
     nodes: Query<&FuelBowserNodes>,
+    fillers: Query<(Entity, &GlobalTransform, &VehicleFuelFiller)>,
+    vehicles: Query<&VehicleInstance>,
     mut nozzles: Query<
         (
             Entity,
             &mut Transform,
-            &FuelNozzle,
+            &mut FuelNozzle,
+            Option<&NetworkInteractionOwner>,
+            Option<&Sensor>,
             Option<&RigidBody>,
             Option<&mut LinearVelocity>,
             Option<&mut AngularVelocity>,
@@ -297,8 +413,19 @@ fn return_unheld_nozzles(
         Without<Player>,
     >,
 ) {
-    for (entity, mut transform, nozzle, body, linear, angular) in &mut nozzles {
-        if held.entity == Some(entity) {
+    for (entity, mut transform, mut nozzle, owner, sensor, body, linear, angular) in &mut nozzles {
+        let remotely_held = owner.is_some_and(|owner| {
+            session
+                .as_deref()
+                .is_some_and(|session| owner.0 != session.local_player_id())
+        });
+        if held.entity == Some(entity) || remotely_held {
+            if sensor.is_some() {
+                commands.entity(entity).remove::<Sensor>();
+            }
+            nozzle.was_held = true;
+            nozzle.attached_to = None;
+            nozzle.pending_vehicle_id = None;
             continue;
         }
         let (Ok(bowser_transform), Ok(nodes)) =
@@ -306,7 +433,42 @@ fn return_unheld_nozzles(
         else {
             continue;
         };
-        *transform = nozzle_home_transform(bowser_transform, nodes.nozzle_home_local);
+        if nozzle.was_held {
+            let outlet_position = transform.transform_point(nozzle.outlet_local.translation);
+            nozzle.attached_to = fillers
+                .iter()
+                .filter_map(|(entity, filler, _)| {
+                    let distance = outlet_position.distance(filler.translation());
+                    (distance <= FILLER_SNAP_DISTANCE_METERS).then_some((entity, distance))
+                })
+                .min_by(|left, right| left.1.total_cmp(&right.1))
+                .map(|(entity, _)| entity);
+            nozzle.was_held = false;
+        }
+        if let Some(vehicle_id) = nozzle.pending_vehicle_id {
+            if let Some((entity, _, _)) = fillers.iter().find(|(_, _, filler)| {
+                vehicles
+                    .get(filler.vehicle)
+                    .is_ok_and(|vehicle| vehicle.instance_id == vehicle_id)
+            }) {
+                nozzle.attached_to = Some(entity);
+                nozzle.pending_vehicle_id = None;
+            }
+        }
+        *transform = if let Some((_, filler, _)) = nozzle
+            .attached_to
+            .and_then(|entity| fillers.get(entity).ok())
+        {
+            nozzle_filler_transform(filler, nozzle.outlet_local)
+        } else {
+            nozzle.attached_to = None;
+            nozzle_home_transform(bowser_transform, nodes.nozzle_home_local)
+        };
+        if nozzle.attached_to.is_some() && sensor.is_none() {
+            commands.entity(entity).insert(Sensor);
+        } else if nozzle.attached_to.is_none() && sensor.is_some() {
+            commands.entity(entity).remove::<Sensor>();
+        }
         if !body.is_some_and(|body| *body == RigidBody::Static) {
             commands.entity(entity).insert((
                 RigidBody::Static,
@@ -321,6 +483,13 @@ fn return_unheld_nozzles(
             angular.0 = Vec3::ZERO;
         }
     }
+}
+
+fn nozzle_filler_transform(filler: &GlobalTransform, outlet_local: Transform) -> Transform {
+    let filler = filler.compute_transform();
+    let rotation = filler.rotation * outlet_local.rotation.inverse();
+    Transform::from_translation(filler.translation - rotation * outlet_local.translation)
+        .with_rotation(rotation)
 }
 
 #[allow(clippy::type_complexity)]
@@ -507,6 +676,210 @@ fn hose_tube_mesh(points: &[Vec3]) -> Mesh {
 mod tests {
     use super::*;
     use bevy::asset::AssetPlugin;
+
+    #[test]
+    fn filler_binding_requires_a_tank_and_both_named_nodes() {
+        let mut app = App::new();
+        app.add_systems(Update, bind_vehicle_fillers);
+        let vehicle = app
+            .world_mut()
+            .spawn((Vehicle, LiquidContainer::new(87.0).unwrap()))
+            .id();
+        let scene = app.world_mut().spawn(ChildOf(vehicle)).id();
+        let marker = app
+            .world_mut()
+            .spawn((ChildOf(scene), Name::new("fuel_filler_point")))
+            .id();
+        app.update();
+        assert!(app.world().get::<VehicleFuelFiller>(marker).is_none());
+        let visual = app
+            .world_mut()
+            .spawn((ChildOf(scene), Name::new("fuel_filler")))
+            .id();
+        app.update();
+        let filler = app.world().get::<VehicleFuelFiller>(marker).unwrap();
+        assert_eq!(filler.vehicle, vehicle);
+        assert_eq!(filler.visual, visual);
+        app.world_mut()
+            .entity_mut(vehicle)
+            .remove::<LiquidContainer>();
+        let other_vehicle = app.world_mut().spawn(Vehicle).id();
+        let other_marker = app
+            .world_mut()
+            .spawn((ChildOf(other_vehicle), Name::new("fuel_filler_point")))
+            .id();
+        app.world_mut()
+            .spawn((ChildOf(other_vehicle), Name::new("fuel_filler")));
+        app.update();
+        assert!(app.world().get::<VehicleFuelFiller>(marker).is_none());
+        assert!(app.world().get::<VehicleFuelFiller>(other_marker).is_none());
+    }
+
+    #[test]
+    fn nozzle_snaps_to_nearest_filler_on_release_and_tracks_its_pose() {
+        let mut app = App::new();
+        app.init_resource::<HeldObject>()
+            .add_systems(Update, return_unheld_nozzles);
+        let bowser = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::IDENTITY,
+                FuelBowserNodes {
+                    nozzle_home_local: Transform::from_xyz(0.0, 1.0, 0.0),
+                },
+            ))
+            .id();
+        let outlet = Transform::from_xyz(0.0, 0.0, -0.2).with_rotation(Quat::from_rotation_x(0.3));
+        let nozzle = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(2.0, 1.0, 0.2),
+                FuelNozzle {
+                    bowser,
+                    outlet_local: outlet,
+                    attached_to: None,
+                    pending_vehicle_id: None,
+                    was_held: false,
+                },
+                RigidBody::Static,
+            ))
+            .id();
+        let vehicle = app.world_mut().spawn_empty().id();
+        let first = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::from(
+                    Transform::from_xyz(2.2, 1.0, 0.0).with_rotation(Quat::from_rotation_z(0.6)),
+                ),
+                VehicleFuelFiller {
+                    vehicle,
+                    visual: vehicle,
+                },
+            ))
+            .id();
+        let closer = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::from(
+                    Transform::from_xyz(2.05, 1.0, 0.0).with_rotation(Quat::from_rotation_z(-0.4)),
+                ),
+                VehicleFuelFiller {
+                    vehicle,
+                    visual: vehicle,
+                },
+            ))
+            .id();
+        app.world_mut().resource_mut::<HeldObject>().entity = Some(nozzle);
+        app.update();
+        app.world_mut().resource_mut::<HeldObject>().entity = None;
+        app.update();
+
+        assert_eq!(
+            app.world().get::<FuelNozzle>(nozzle).unwrap().attached_to,
+            Some(closer)
+        );
+        assert!(app.world().get::<Sensor>(nozzle).is_some());
+        let body = *app.world().get::<Transform>(nozzle).unwrap();
+        let marker = app.world().get::<GlobalTransform>(closer).unwrap();
+        assert!(
+            body.transform_point(outlet.translation)
+                .abs_diff_eq(marker.translation(), 0.0001)
+        );
+        assert!(
+            (body.rotation * outlet.rotation)
+                .abs_diff_eq(marker.compute_transform().rotation, 0.0001)
+        );
+
+        let moved = Transform::from_xyz(5.0, 2.0, 1.0).with_rotation(Quat::from_rotation_y(0.7));
+        *app.world_mut().get_mut::<GlobalTransform>(closer).unwrap() = GlobalTransform::from(moved);
+        app.update();
+        assert!(
+            app.world()
+                .get::<Transform>(nozzle)
+                .unwrap()
+                .transform_point(outlet.translation)
+                .abs_diff_eq(moved.translation, 0.0001)
+        );
+
+        app.world_mut().resource_mut::<HeldObject>().entity = Some(nozzle);
+        app.update();
+        assert!(app.world().get::<Sensor>(nozzle).is_none());
+        *app.world_mut().get_mut::<Transform>(nozzle).unwrap() =
+            Transform::from_xyz(-4.0, 1.0, 0.0);
+        app.world_mut().resource_mut::<HeldObject>().entity = None;
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(nozzle).unwrap().translation,
+            Vec3::Y
+        );
+        assert_ne!(first, closer);
+    }
+
+    #[test]
+    fn restored_nozzle_waits_for_the_vehicle_filler() {
+        let mut app = App::new();
+        app.init_resource::<HeldObject>()
+            .add_systems(Update, return_unheld_nozzles);
+        let bowser = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::IDENTITY,
+                FuelBowserNodes {
+                    nozzle_home_local: Transform::default(),
+                },
+            ))
+            .id();
+        let nozzle = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                FuelNozzle {
+                    bowser,
+                    outlet_local: Transform::default(),
+                    attached_to: None,
+                    pending_vehicle_id: Some(42),
+                    was_held: false,
+                },
+                RigidBody::Static,
+            ))
+            .id();
+        app.update();
+        assert_eq!(attached_vehicle_id(app.world(), bowser), Some(42));
+        let vehicle = app
+            .world_mut()
+            .spawn(VehicleInstance {
+                instance_id: 42,
+                definition_id: "example".into(),
+                owner_player_id: 1,
+            })
+            .id();
+        let marker = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::from(Transform::from_xyz(3.0, 1.0, 0.0)),
+                VehicleFuelFiller {
+                    vehicle,
+                    visual: vehicle,
+                },
+            ))
+            .id();
+        app.update();
+        assert_eq!(
+            app.world().get::<FuelNozzle>(nozzle).unwrap().attached_to,
+            Some(marker)
+        );
+        assert_eq!(
+            app.world().get::<Transform>(nozzle).unwrap().translation,
+            Vec3::new(3.0, 1.0, 0.0)
+        );
+        assert_eq!(attached_vehicle_id(app.world(), bowser), Some(42));
+        app.world_mut().entity_mut(marker).despawn();
+        app.update();
+        assert_eq!(
+            app.world().get::<Transform>(nozzle).unwrap().translation,
+            Vec3::ZERO
+        );
+    }
 
     #[test]
     fn setup_waits_for_and_copies_all_nozzle_mesh_primitives() {

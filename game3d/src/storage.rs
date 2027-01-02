@@ -149,6 +149,7 @@ pub(crate) struct SavedPlacedTool {
     pub(crate) network_id: Uuid,
     pub(crate) inventory: Option<StorageContainerInventory>,
     pub(crate) liquid_container: Option<LiquidContainer>,
+    fuel_nozzle_vehicle_id: Option<u64>,
     battery: Option<CarBattery>,
     solar_panel: Option<SolarPanel>,
     transform: Transform,
@@ -222,6 +223,9 @@ pub(crate) fn save_placed_tools(world: &World, owner: Entity) -> Result<serde_js
         }
         if let Some(container) = entity.get::<LiquidContainer>() {
             saved_tool["liquid_container"] = container.to_value();
+        }
+        if let Some(vehicle_id) = crate::fuel_bowser::attached_vehicle_id(world, entity.id()) {
+            saved_tool["fuel_nozzle_vehicle_id"] = serde_json::Value::from(vehicle_id);
         }
         if let Some(battery) = entity.get::<CarBattery>() {
             if placed.item_id != crate::electrical::CAR_BATTERY_ITEM_ID {
@@ -329,6 +333,16 @@ fn parse_saved_placed_tool(
         }
         (None, None) => None,
     };
+    let fuel_nozzle_vehicle_id = match state.get("fuel_nozzle_vehicle_id") {
+        Some(value) if item.fuel_bowser.is_some() => Some(
+            value
+                .as_u64()
+                .filter(|id| *id > 0)
+                .ok_or_else(|| "fuel nozzle has an invalid vehicle id".to_string())?,
+        ),
+        Some(_) => return Err("non-bowser item contains fuel nozzle data".to_string()),
+        None => None,
+    };
     let battery = match (item.battery_capacity_ah, state.get("battery")) {
         (Some(capacity), Some(saved_battery)) => {
             Some(CarBattery::from_value(saved_battery, capacity)?)
@@ -384,6 +398,7 @@ fn parse_saved_placed_tool(
         network_id,
         inventory,
         liquid_container,
+        fuel_nozzle_vehicle_id,
         battery,
         solar_panel,
         transform,
@@ -503,6 +518,11 @@ pub(crate) fn restore_placed_tool(
     }
     if let Some(container) = tool.liquid_container {
         world.entity_mut(entity).insert(container);
+    }
+    if let Some(vehicle_id) = tool.fuel_nozzle_vehicle_id {
+        world
+            .entity_mut(entity)
+            .insert(crate::fuel_bowser::PendingFuelNozzleAttachment(vehicle_id));
     }
     Ok(entity)
 }
@@ -722,6 +742,28 @@ mod tests {
                 .map(SolarPanel::output_ah_per_game_hour),
             Some(2.0)
         );
+    }
+
+    #[test]
+    fn bowser_attachment_survives_placed_object_snapshot() {
+        let catalog = parse_item_catalog(include_str!("../../data/items.xml"));
+        let mut world = World::new();
+        let owner = world.spawn_empty().id();
+        world.spawn((
+            Transform::default(),
+            PlacedToolProp {
+                item_id: 9019,
+                owner,
+                rotation_degrees: 0.0,
+                head_angle_degrees: 0.0,
+            },
+            crate::fuel_bowser::PendingFuelNozzleAttachment(42),
+        ));
+
+        let saved = save_placed_tools(&world, owner).unwrap();
+        let restored = parse_saved_placed_tools(&catalog, &saved);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].fuel_nozzle_vehicle_id, Some(42));
     }
 
     #[test]

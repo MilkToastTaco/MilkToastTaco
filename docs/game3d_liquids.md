@@ -49,3 +49,17 @@ works.
 Placed liquid contents are included in Game3D world saves. Save data stores
 litres by liquid ID, while item definitions remain the source of container
 capacity and liquid definitions remain the source of density and properties.
+
+## Vehicle fuel tanks
+
+Game3D vehicles can use the same liquid containers for their fuel tanks. Add
+`<fuel capacity_l="87" />` inside a vehicle's `vehicledata.xml` to give it an
+87-litre tank. Its model must also contain a `fuel_filler` visual and a
+`fuel_filler_point` marker. Aim at the filler to see the tank's volume and
+mixture; its contents are saved with the vehicle and sent to multiplayer
+clients. New tanks start empty.
+
+The Fuel Bowser nozzle can be released near the filler point to attach it,
+matching the marker's position and rotation. Pick it up again to disconnect
+it. The nozzle attachment is saved with the placed bowser. Fuel transfer,
+consumption, and effects on driving are not implemented yet.

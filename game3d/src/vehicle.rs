@@ -107,6 +107,7 @@ struct SavedVehicleInstance {
     linear_velocity: Vec3,
     angular_velocity: Vec3,
     is_driving: bool,
+    fuel_tank: Option<Value>,
 }
 
 #[derive(Resource, Default)]
@@ -381,6 +382,8 @@ struct VehicleNetworkState {
     driver_player_id: Option<u64>,
     #[serde(default)]
     traffic: bool,
+    #[serde(default)]
+    fuel_tank: Option<Value>,
     position: [f32; 3],
     rotation: [f32; 4],
     linear_velocity: [f32; 3],
@@ -532,6 +535,7 @@ pub(crate) fn save_state(world: &World) -> Result<Value, String> {
             "linear_velocity": linear.0.to_array(),
             "angular_velocity": angular.0.to_array(),
             "driving": driving.vehicle == Some(entity.id()),
+            "fuel_tank": entity.get::<crate::liquids::LiquidContainer>().map(|tank| tank.to_value()),
         }));
     }
     instances.sort_by_key(|instance| {
@@ -587,6 +591,10 @@ pub(crate) fn load_state(world: &mut World, state: &Value) -> Result<(), String>
                 linear_velocity: saved.linear_velocity,
                 angular_velocity: saved.angular_velocity,
                 is_driving: saved.is_driving,
+                fuel_tank: value
+                    .get("fuel_tank")
+                    .filter(|tank| !tank.is_null())
+                    .cloned(),
             });
         }
         load_legacy_kei_truck_state(world, kei_truck)?;
@@ -886,6 +894,7 @@ fn send_client_vehicle_state(
         owner_player_id: instance.owner_player_id,
         driver_player_id: Some(session.local_player_id()),
         traffic: false,
+        fuel_tank: None,
         position: transform.translation.to_array(),
         rotation: transform.rotation.to_array(),
         linear_velocity: velocity.0.to_array(),
@@ -1260,6 +1269,7 @@ type NetworkStateVehicleQueryData<'w> = (
     &'w VehicleState,
     Option<&'w NetworkVehicleDriver>,
     Option<&'w crate::traffic::TrafficVehicle>,
+    Option<&'w crate::liquids::LiquidContainer>,
 );
 
 pub(crate) fn publish_vehicle_network_states(
@@ -1280,8 +1290,17 @@ pub(crate) fn publish_vehicle_network_states(
     }
     broadcast.elapsed_seconds = 0.0;
 
-    for (entity, transform, velocity, angular_velocity, instance, state, network_driver, traffic) in
-        &vehicles
+    for (
+        entity,
+        transform,
+        velocity,
+        angular_velocity,
+        instance,
+        state,
+        network_driver,
+        traffic,
+        tank,
+    ) in &vehicles
     {
         let state = VehicleNetworkState {
             instance_id: instance.instance_id,
@@ -1291,6 +1310,7 @@ pub(crate) fn publish_vehicle_network_states(
                 .map(|driver| driver.player_id)
                 .or_else(|| (driving.vehicle == Some(entity)).then_some(1)),
             traffic: traffic.is_some(),
+            fuel_tank: tank.map(crate::liquids::LiquidContainer::to_value),
             position: transform.translation.to_array(),
             rotation: transform.rotation.to_array(),
             linear_velocity: velocity.0.to_array(),
@@ -1332,6 +1352,7 @@ pub(crate) fn apply_remote_vehicle_states(
             &mut ReplicatedVehicle,
             &mut Transform,
             &mut VehicleState,
+            Option<&mut crate::liquids::LiquidContainer>,
         ),
         With<Vehicle>,
     >,
@@ -1351,12 +1372,12 @@ pub(crate) fn apply_remote_vehicle_states(
         if state.driver_player_id == Some(session.local_player_id()) {
             local_vehicle = vehicles
                 .iter()
-                .find(|(_, replica, _, _)| replica.instance_id == state.instance_id)
-                .map(|(entity, _, _, _)| entity);
+                .find(|(_, replica, _, _, _)| replica.instance_id == state.instance_id)
+                .map(|(entity, _, _, _, _)| entity);
         }
-        if let Some((_, mut replica, _, _)) = vehicles
+        if let Some((entity, mut replica, _, _, tank)) = vehicles
             .iter_mut()
-            .find(|(_, replica, _, _)| replica.instance_id == state.instance_id)
+            .find(|(_, replica, _, _, _)| replica.instance_id == state.instance_id)
         {
             replica.definition_id.clone_from(&state.definition_id);
             replica.owner_player_id = state.owner_player_id;
@@ -1367,6 +1388,27 @@ pub(crate) fn apply_remote_vehicle_states(
             replica.steering = state.steering;
             replica.wheel_lengths = state.wheel_lengths;
             replica.wheel_spin = state.wheel_spin;
+            if let Some(definition) = catalog.as_deref().and_then(|catalog| {
+                catalog
+                    .vehicles
+                    .iter()
+                    .find(|definition| definition.id == state.definition_id)
+            }) {
+                match vehicle_fuel_tank(definition.fuel_capacity_liters, state.fuel_tank.as_ref()) {
+                    Ok(Some(updated)) => match tank {
+                        Some(mut current) if *current != updated => *current = updated,
+                        None => {
+                            commands.entity(entity).insert(updated);
+                        }
+                        _ => {}
+                    },
+                    Ok(None) => {}
+                    Err(error) => crate::logging::warning(
+                        "vehicle",
+                        &format!("Invalid replicated fuel tank: {error}"),
+                    ),
+                }
+            }
         } else if let Some(catalog) = catalog.as_deref() {
             let Some(definition) = catalog
                 .vehicles
@@ -1448,6 +1490,16 @@ pub(crate) fn apply_remote_vehicle_states(
                     Visibility::default(),
                 ))
                 .id();
+            match vehicle_fuel_tank(definition.fuel_capacity_liters, state.fuel_tank.as_ref()) {
+                Ok(Some(tank)) => {
+                    commands.entity(entity).insert(tank);
+                }
+                Ok(None) => {}
+                Err(error) => crate::logging::warning(
+                    "vehicle",
+                    &format!("Invalid replicated fuel tank: {error}"),
+                ),
+            }
             let scene = asset_server.load(GltfAssetLabel::Scene(0).from_asset(model.asset.clone()));
             commands.entity(entity).with_children(|parent| {
                 let mut visual = parent.spawn((
@@ -1484,6 +1536,20 @@ pub(crate) fn apply_remote_vehicle_states(
         } else {
             Visibility::Visible
         };
+    }
+}
+
+fn vehicle_fuel_tank(
+    capacity: Option<f32>,
+    saved: Option<&Value>,
+) -> Result<Option<crate::liquids::LiquidContainer>, String> {
+    match (capacity, saved) {
+        (Some(capacity), Some(value)) => {
+            crate::liquids::LiquidContainer::from_value(value, capacity).map(Some)
+        }
+        (Some(capacity), None) => crate::liquids::LiquidContainer::new(capacity).map(Some),
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err("the vehicle has no configured tank capacity".to_string()),
     }
 }
 
@@ -1777,6 +1843,7 @@ pub(crate) fn spawn_traffic_vehicle(
     body_color: Color,
 ) -> Result<Entity, String> {
     let config = VehicleConfig::from_definition(definition)?;
+    let fuel_tank = vehicle_fuel_tank(definition.fuel_capacity_liters, None)?;
     let model = config
         .model
         .as_ref()
@@ -1816,6 +1883,9 @@ pub(crate) fn spawn_traffic_vehicle(
             Visibility::default(),
         ))
         .id();
+    if let Some(tank) = fuel_tank {
+        commands.entity(entity).insert(tank);
+    }
     commands.entity(entity).with_children(|parent| {
         parent
             .spawn((
@@ -2204,6 +2274,17 @@ fn spawn_defined_vehicles(
                 Visibility::default(),
             ))
             .id();
+        let saved_tank = saved.as_ref().and_then(|saved| saved.fuel_tank.as_ref());
+        match vehicle_fuel_tank(definition.fuel_capacity_liters, saved_tank) {
+            Ok(Some(tank)) => {
+                commands.entity(chassis).insert(tank);
+            }
+            Ok(None) => {}
+            Err(error) => crate::logging::warning(
+                "vehicle",
+                &format!("Could not restore fuel tank for '{definition_id}': {error}"),
+            ),
+        }
         commands.entity(chassis).with_children(|parent| {
             parent
                 .spawn((
@@ -3039,6 +3120,7 @@ mod tests {
             owner_player_id: 1,
             driver_player_id: None,
             traffic: false,
+            fuel_tank: None,
             position: [1.0, 2.0, 3.0],
             rotation: Quat::IDENTITY.to_array(),
             linear_velocity: [0.0; 3],
@@ -3070,6 +3152,7 @@ mod tests {
             owner_player_id: 1,
             driver_player_id: None,
             traffic: false,
+            fuel_tank: None,
             position: [1.0, 2.0, 3.0],
             rotation: Quat::IDENTITY.to_array(),
             linear_velocity: [0.0; 3],
@@ -3083,10 +3166,12 @@ mod tests {
             .as_object_mut()
             .expect("vehicle state is an object")
             .remove("traffic");
+        state.as_object_mut().unwrap().remove("fuel_tank");
 
         let legacy: VehicleNetworkState =
             serde_json::from_value(state).expect("legacy vehicle state remains compatible");
         assert!(!legacy.traffic);
+        assert!(legacy.fuel_tank.is_none());
     }
 
     #[test]
@@ -3102,6 +3187,7 @@ mod tests {
             owner_player_id: 1,
             driver_player_id: Some(2),
             traffic: false,
+            fuel_tank: None,
             position: [1.0, 2.0, 3.0],
             rotation: Quat::IDENTITY.to_array(),
             linear_velocity: [0.0; 3],
@@ -3511,6 +3597,11 @@ mod tests {
     fn catalog_vehicle_saves_preserve_multiple_instances_and_player_owners() {
         let mut world = World::new();
         world.insert_resource(Driving::default());
+        let tank = crate::liquids::LiquidContainer::from_value(
+            &serde_json::json!({"contents_liters": {"petrol": 20.0}}),
+            87.0,
+        )
+        .unwrap();
         world.spawn((
             VehicleInstance {
                 instance_id: 7,
@@ -3520,6 +3611,7 @@ mod tests {
             Transform::from_xyz(12.0, 3.0, 4.0),
             LinearVelocity(Vec3::new(2.0, 0.0, 1.0)),
             AngularVelocity(Vec3::new(0.0, 0.5, 0.0)),
+            tank.clone(),
         ));
         world.spawn((
             VehicleInstance {
@@ -3542,8 +3634,13 @@ mod tests {
         assert_eq!(pending[0].definition_id, "ford_f150");
         assert_eq!(pending[0].owner_player_id, 2);
         assert_eq!(pending[0].position, Vec3::new(12.0, 3.0, 4.0));
+        assert_eq!(
+            vehicle_fuel_tank(Some(87.0), pending[0].fuel_tank.as_ref()).unwrap(),
+            Some(tank)
+        );
         assert_eq!(pending[1].instance_id, 8);
         assert_eq!(pending[1].owner_player_id, 3);
+        assert!(pending[1].fuel_tank.is_none());
     }
 
     fn frames(app: &mut App, count: usize) {

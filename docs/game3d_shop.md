@@ -84,9 +84,10 @@ preview and right-click to place it. While nearby, use the radial menu to pick
 up the bowser and return it to your inventory.
 
 Right-click or hold the controller's left trigger on the fuel nozzle to lift
-it from its holder. The hose follows the nozzle as it moves; release the
-button or trigger and the nozzle snaps back into its holder. Fuel transfer is
-not available yet.
+it from its holder. The hose follows the nozzle as it moves. Release the
+button or trigger near a vehicle's fuel filler to attach the nozzle; otherwise
+it returns to its holder. Pick up the attached nozzle to disconnect it. Look
+at the filler to see the tank's contents. Fuel transfer is not available yet.
 
 ## Using the Total Station
 

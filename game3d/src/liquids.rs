@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use avian3d::prelude::Mass;
+use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
@@ -428,12 +429,22 @@ pub(crate) fn synchronize_liquid_container_mass(
     }
 }
 
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn liquid_container_readout(
     mut contexts: EguiContexts,
     cameras: Query<&Transform, With<FollowCamera>>,
     catalog: Option<Res<ItemCatalog>>,
     liquids: Res<LiquidCatalog>,
     containers: Query<(&LiquidContainer, &GlobalTransform, &PlacedToolProp)>,
+    fillers: Query<(&crate::fuel_bowser::VehicleFuelFiller, &GlobalTransform)>,
+    vehicle_tanks: Query<(&LiquidContainer, &crate::vehicle::VehicleInstance)>,
+    vehicle_catalog: Option<Res<crate::vehicle_definitions::VehicleCatalog>>,
+    nodes: Query<(
+        Option<&Name>,
+        Option<&Children>,
+        Option<&Aabb>,
+        Option<&GlobalTransform>,
+    )>,
 ) {
     let (Some(camera), Some(catalog)) = (cameras.single().ok(), catalog.as_deref()) else {
         return;
@@ -452,15 +463,45 @@ fn liquid_container_readout(
             .then(|| {
                 catalog
                     .get(placed.item_id)
-                    .map(|item| (container, item.name.as_str(), distance))
+                    .map(|item| (container, item.name.clone(), distance))
             })
             .flatten()
         })
         .min_by(|left, right| left.2.total_cmp(&right.2));
+    let filler_target = fillers
+        .iter()
+        .filter_map(|(filler, _)| {
+            let (container, vehicle) = vehicle_tanks.get(filler.vehicle).ok()?;
+            let (minimum, maximum) =
+                crate::world_interaction::openable_node_bounds(filler.visual, &nodes)?;
+            let distance =
+                crate::world_interaction::ray_aabb_distance(origin, direction, minimum, maximum)?;
+            if distance > LIQUID_AIM_DISTANCE_METERS {
+                return None;
+            }
+            let name = vehicle_catalog
+                .as_deref()
+                .and_then(|catalog| {
+                    catalog
+                        .vehicles
+                        .iter()
+                        .find(|definition| definition.id == vehicle.definition_id)
+                })
+                .map_or_else(
+                    || "Vehicle fuel tank".to_string(),
+                    |definition| format!("{} fuel tank", definition.name),
+                );
+            Some((container, name, distance))
+        })
+        .min_by(|left, right| left.2.total_cmp(&right.2));
+    let target = target
+        .into_iter()
+        .chain(filler_target)
+        .min_by(|left, right| left.2.total_cmp(&right.2));
     let Some((container, name, _)) = target else {
         return;
     };
-    let readout = liquid_readout_text(name, container, &liquids);
+    let readout = liquid_readout_text(&name, container, &liquids);
     let Ok(context) = contexts.ctx_mut() else {
         return;
     };

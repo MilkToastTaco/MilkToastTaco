@@ -549,19 +549,21 @@ pub fn run() {
             ShopPlugin,
             ToolPlacementPlugin,
             StoragePlugin,
-            LiquidsPlugin,
-            fuel_bowser::FuelBowserPlugin,
             SurveyingPlugin,
             RadioPlugin,
             FireToolsPlugin,
             ElectricalPlugin,
             WirePlugin,
-            CrosshairPlugin,
         ))
         .add_plugins((EditorPlugin, NotificationPlugin, CommandConsolePlugin))
         .add_systems(Update, handle_escape);
     }
 
+    app.add_plugins((
+        LiquidsPlugin,
+        fuel_bowser::FuelBowserPlugin,
+        CrosshairPlugin,
+    ));
     app.run();
     drop(app);
     if let Some(directory) = client_world_dir {

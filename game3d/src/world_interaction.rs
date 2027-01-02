@@ -55,7 +55,7 @@ const WORLD_INTERACTION_STATE_TOPIC: &str = "world.interaction.state";
 pub(crate) struct NetworkObjectId(pub(crate) Uuid);
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-struct NetworkInteractionOwner(u64);
+pub(crate) struct NetworkInteractionOwner(pub(crate) u64);
 
 #[derive(Serialize, Deserialize)]
 struct WorldObjectsRequest;
@@ -273,7 +273,9 @@ impl Plugin for WorldInteractionPlugin {
             )
             .add_systems(
                 Update,
-                send_local_interaction_updates.after(WorldInteractionSet),
+                send_local_interaction_updates
+                    .after(WorldInteractionSet)
+                    .after(crate::fuel_bowser::FuelNozzleUpdateSet),
             );
     }
 }
@@ -2410,6 +2412,53 @@ mod tests {
             .get::<ColliderOf>(hit.entity)
             .map_or(hit.entity, |collider| collider.body);
         assert_eq!(hit_body, body);
+    }
+
+    #[test]
+    fn sensor_colliders_remain_pickable_by_the_interaction_ray() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f32(1.0 / 60.0),
+        ));
+        let nozzle = app
+            .world_mut()
+            .spawn((
+                RigidBody::Static,
+                Collider::cuboid(0.3, 0.3, 0.3),
+                Sensor,
+                Transform::from_xyz(0.0, 1.0, 0.0),
+            ))
+            .id();
+        app.finish();
+        app.cleanup();
+        for _ in 0..4 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut state = SystemState::<SpatialQuery>::new(world);
+        let spatial = state.get(world).unwrap();
+        let hit = spatial
+            .cast_ray(
+                Vec3::new(0.0, 1.0, 2.0),
+                Dir3::NEG_Z,
+                3.0,
+                true,
+                &SpatialQueryFilter::default(),
+            )
+            .expect("sensor should remain raycastable");
+        assert_eq!(
+            world
+                .get::<ColliderOf>(hit.entity)
+                .map_or(hit.entity, |collider| collider.body),
+            nozzle
+        );
     }
 
     #[test]
