@@ -256,7 +256,7 @@ impl RoadTypes {
         (Self { types }, warnings)
     }
 
-    fn fallback() -> Self {
+    pub(crate) fn fallback() -> Self {
         Self::parse(DEFAULT_ROAD_TYPES).0
     }
 
@@ -1267,6 +1267,17 @@ fn build_chunk_meshes(
                 }
             }
         }
+        for index in 1..samples.len().saturating_sub(1) {
+            append_corner_join(
+                &builder,
+                &mut road_buffers,
+                &mut shoulder_buffers,
+                samples[index - 1],
+                samples[index],
+                samples[index + 1],
+                road_type,
+            )?;
+        }
     }
     Ok((road_buffers.into_mesh(), shoulder_buffers.into_mesh()))
 }
@@ -1327,6 +1338,123 @@ fn append_shoulder_band(
     Ok(())
 }
 
+fn append_corner_join(
+    builder: &RoadMeshBuilder<'_>,
+    road_buffers: &mut RoadMeshBuffers,
+    shoulder_buffers: &mut RoadMeshBuffers,
+    before: RoadSample,
+    corner: RoadSample,
+    after: RoadSample,
+    road_type: &RoadType,
+) -> Result<(), String> {
+    let incoming = (corner.position - before.position).normalize_or_zero();
+    let outgoing = (after.position - corner.position).normalize_or_zero();
+    let turn = incoming.perp_dot(outgoing);
+    if incoming == DVec2::ZERO || outgoing == DVec2::ZERO || turn.abs() < 1e-5 {
+        return Ok(());
+    }
+
+    let turn_side = turn.signum();
+    let incoming_side = DVec2::new(incoming.y, -incoming.x);
+    let outgoing_side = DVec2::new(outgoing.y, -outgoing.x);
+    let half_width = f64::from(road_type.width) * 0.5;
+    let (outer_incoming, outer_outgoing, across) = if turn_side > 0.0 {
+        (incoming_side, outgoing_side, 0.0)
+    } else {
+        (-incoming_side, -outgoing_side, 1.0)
+    };
+    let road_center = RibbonVertex {
+        position: corner.position,
+        distance: corner.distance,
+        across: 0.5,
+        alpha: 1.0,
+    };
+    let road_incoming = RibbonVertex {
+        position: corner.position + outer_incoming * half_width,
+        distance: corner.distance,
+        across,
+        alpha: 1.0,
+    };
+    let road_outgoing = RibbonVertex {
+        position: corner.position + outer_outgoing * half_width,
+        distance: corner.distance,
+        across,
+        alpha: 1.0,
+    };
+    let road_triangle = if turn_side > 0.0 {
+        [road_center, road_outgoing, road_incoming]
+    } else {
+        [road_center, road_incoming, road_outgoing]
+    };
+    builder.append_triangle(road_buffers, road_triangle, road_type.texture_repeat)?;
+
+    let shoulder_width = f64::from(road_type.shoulder_width);
+    if shoulder_width <= 0.0 {
+        return Ok(());
+    }
+    let fade_start = shoulder_width - f64::from(road_type.shoulder_blend_width);
+    let repeat = f64::from(road_type.shoulder_texture_repeat);
+    for band in [
+        ShoulderBand {
+            inner: ShoulderEdge {
+                offset: 0.0,
+                across: 0.0,
+                alpha: 1.0,
+            },
+            outer: ShoulderEdge {
+                offset: fade_start,
+                across: fade_start / repeat,
+                alpha: 1.0,
+            },
+        },
+        ShoulderBand {
+            inner: ShoulderEdge {
+                offset: fade_start,
+                across: fade_start / repeat,
+                alpha: 1.0,
+            },
+            outer: ShoulderEdge {
+                offset: shoulder_width,
+                across: shoulder_width / repeat,
+                alpha: 0.0,
+            },
+        },
+    ] {
+        if band.outer.offset - band.inner.offset <= f64::EPSILON {
+            continue;
+        }
+        let edge_vertex = |side: DVec2, edge: ShoulderEdge| RibbonVertex {
+            position: corner.position + side * (half_width + edge.offset),
+            distance: corner.distance,
+            across: edge.across,
+            alpha: edge.alpha,
+        };
+        let inner_incoming = edge_vertex(outer_incoming, band.inner);
+        let outer_incoming = edge_vertex(outer_incoming, band.outer);
+        let inner_outgoing = edge_vertex(outer_outgoing, band.inner);
+        let outer_outgoing = edge_vertex(outer_outgoing, band.outer);
+        let triangles = if turn_side > 0.0 {
+            [
+                [outer_incoming, inner_incoming, inner_outgoing],
+                [outer_incoming, inner_outgoing, outer_outgoing],
+            ]
+        } else {
+            [
+                [inner_incoming, outer_incoming, outer_outgoing],
+                [inner_incoming, outer_outgoing, inner_outgoing],
+            ]
+        };
+        for triangle in triangles {
+            builder.append_triangle(
+                shoulder_buffers,
+                triangle,
+                road_type.shoulder_texture_repeat,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1342,6 +1470,23 @@ mod tests {
 
     fn country_type() -> RoadType {
         RoadTypes::fallback().get("country").unwrap().clone()
+    }
+
+    fn mesh_contains_xz(mesh: &Mesh, point: DVec2) -> bool {
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap();
+        positions.chunks_exact(3).any(|triangle| {
+            let a = DVec2::new(f64::from(triangle[0][0]), f64::from(triangle[0][2]));
+            let b = DVec2::new(f64::from(triangle[1][0]), f64::from(triangle[1][2]));
+            let c = DVec2::new(f64::from(triangle[2][0]), f64::from(triangle[2][2]));
+            let ab = (b - a).perp_dot(point - a);
+            let bc = (c - b).perp_dot(point - b);
+            let ca = (a - c).perp_dot(point - c);
+            (ab >= -1e-5 && bc >= -1e-5 && ca >= -1e-5) || (ab <= 1e-5 && bc <= 1e-5 && ca <= 1e-5)
+        })
     }
 
     #[test]
@@ -1627,6 +1772,61 @@ mod tests {
                 )
                 .unwrap();
             assert!((centroid_height - terrain_height).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn sharp_corner_joins_cover_road_and_shoulder_wedges_in_both_directions() {
+        let chunk = WorldChunk::blank(ChunkCoord::new(0, 0), 4).unwrap();
+        let road_type = country_type();
+        let origin = DVec2::splat(500.0);
+        for (turn_side, outer) in [(1.0, DVec2::new(1.0, -1.0)), (-1.0, DVec2::new(1.0, 1.0))] {
+            let incoming = DVec2::X;
+            let outgoing = DVec2::new(0.0, turn_side);
+            let before = RoadSample {
+                position: origin - incoming * 100.0,
+                distance: 0.0,
+            };
+            let corner = RoadSample {
+                position: origin,
+                distance: 100.0,
+            };
+            let after = RoadSample {
+                position: origin + outgoing * 100.0,
+                distance: 200.0,
+            };
+            let builder = RoadMeshBuilder {
+                chunk: &chunk,
+                origin_x: 0.0,
+                origin_z: 0.0,
+                min: DVec2::ZERO,
+                max: DVec2::splat(CHUNK_SIZE_METRES),
+                surface_resolution: 4,
+                surface_spacing: CHUNK_SIZE_METRES / 4.0,
+            };
+            let mut road_buffers = RoadMeshBuffers::default();
+            let mut shoulder_buffers = RoadMeshBuffers::default();
+            append_corner_join(
+                &builder,
+                &mut road_buffers,
+                &mut shoulder_buffers,
+                before,
+                corner,
+                after,
+                &road_type,
+            )
+            .unwrap();
+
+            let road_mesh = road_buffers.into_mesh().unwrap();
+            let shoulder_mesh = shoulder_buffers.into_mesh().unwrap();
+            let outer_road_point = origin + outer * (f64::from(road_type.width) * 0.2);
+            let outer_shoulder_point =
+                origin + outer * ((f64::from(road_type.width) * 0.5 + 0.5) * 0.5);
+            assert!(mesh_contains_xz(&road_mesh, outer_road_point - origin));
+            assert!(mesh_contains_xz(
+                &shoulder_mesh,
+                outer_shoulder_point - origin
+            ));
         }
     }
 

@@ -56,6 +56,11 @@ uses two-way left-hand lanes and is available only on generated country roads;
 see [Game3D expandable-world traffic](game3d_traffic.md) for its controls and
 multiplayer behavior.
 
+Road meshes fill the outside of tight bends so sharp turns do not leave gaps
+between adjacent ribbon sections. Procedural trees and bushes avoid the road
+deck, shoulders, and a small surrounding clearance, including near road-region
+boundaries.
+
 Roads are visual surfaces only for now: they do not change tire grip, flatten
 terrain, or add separate vehicle collision. The existing authored-map road
 editor remains a separate system and is unchanged.

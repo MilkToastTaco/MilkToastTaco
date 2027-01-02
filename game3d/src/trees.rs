@@ -8,6 +8,7 @@ use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::system::SystemParam;
 use bevy::gltf::GltfAssetLabel;
 use bevy::light::NotShadowCaster;
+use bevy::math::DVec2;
 use bevy::prelude::*;
 
 use crate::configuration::{
@@ -18,6 +19,7 @@ use crate::generated_world::{ActiveGeneratedWorld, GeneratedWorld};
 use crate::player::Player;
 use crate::vehicle::Driving;
 use crate::world_chunks::{ChunkCoord, WorldChunkNeighborhood};
+use crate::world_roads::{self, RoadTypes};
 use crate::world_terrain::WorldTerrainSettings;
 
 const TREE_MODEL: &str = "3D/trees/tree_new_full_lod1.glb";
@@ -34,6 +36,9 @@ const TREE_CULLING_CENTER_Y: f32 = 10.0;
 const TREE_CULLING_RADIUS: f32 = 12.0;
 const BUSH_MODEL: &str = "3D/trees/bush_new_1.glb";
 const BUSH_CELL_SIZE: f64 = 14.0;
+const TREE_ROAD_CLEARANCE_M: f64 = 2.0;
+const BUSH_ROAD_CLEARANCE_M: f64 = 0.75;
+const MAX_CACHED_ROAD_REGIONS: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct TreeCell {
@@ -100,6 +105,143 @@ struct BushPopulation {
     last_seed: Option<u32>,
 }
 
+#[derive(Clone, Copy)]
+struct RoadClearanceSegment {
+    start: DVec2,
+    end: DVec2,
+    clearance_radius: f64,
+}
+
+#[derive(Resource, Default)]
+struct VegetationRoadCache {
+    seed: Option<u32>,
+    regions: BTreeMap<(i64, i64), Vec<RoadClearanceSegment>>,
+}
+
+impl VegetationRoadCache {
+    fn is_near_road(
+        &mut self,
+        world: &GeneratedWorld,
+        road_types: &RoadTypes,
+        world_x: f64,
+        world_z: f64,
+        extra_clearance: f64,
+    ) -> bool {
+        let Some(region_size) = world_roads::traffic_region_size(road_types) else {
+            return false;
+        };
+        if !region_size.is_finite() || region_size <= 0.0 {
+            return false;
+        }
+        if self.seed != Some(world.seed()) {
+            self.seed = Some(world.seed());
+            self.regions.clear();
+        }
+
+        let region_x = (world_x / region_size).floor() as i64;
+        let region_z = (world_z / region_size).floor() as i64;
+        let local_x = world_x - region_x as f64 * region_size;
+        let local_z = world_z - region_z as f64 * region_size;
+        let max_clearance = road_types
+            .values()
+            .map(|road_type| {
+                f64::from(road_type.width) * 0.5
+                    + f64::from(road_type.shoulder_width)
+                    + extra_clearance
+            })
+            .fold(0.0, f64::max);
+        // Check adjacent route regions only when their road strips can reach this point.
+        let mut region_xs = vec![region_x];
+        let mut region_zs = vec![region_z];
+        if local_x <= max_clearance {
+            region_xs.push(region_x - 1);
+        }
+        if region_size - local_x <= max_clearance {
+            region_xs.push(region_x + 1);
+        }
+        if local_z <= max_clearance {
+            region_zs.push(region_z - 1);
+        }
+        if region_size - local_z <= max_clearance {
+            region_zs.push(region_z + 1);
+        }
+
+        let point = DVec2::new(world_x, world_z);
+        for region_x in region_xs {
+            for region_z in &region_zs {
+                let key = (region_x, *region_z);
+                self.ensure_region(world, road_types, key);
+                if self.regions[&key].iter().any(|segment| {
+                    point_segment_distance_squared(point, segment.start, segment.end)
+                        <= (segment.clearance_radius + extra_clearance).powi(2)
+                }) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn ensure_region(
+        &mut self,
+        world: &GeneratedWorld,
+        road_types: &RoadTypes,
+        region: (i64, i64),
+    ) {
+        if self.regions.contains_key(&region) {
+            return;
+        }
+        if self.regions.len() >= MAX_CACHED_ROAD_REGIONS {
+            self.regions.clear();
+        }
+        let road_type = road_types.for_region(world.seed(), region.0, region.1);
+        let clearance_radius =
+            f64::from(road_type.width) * 0.5 + f64::from(road_type.shoulder_width);
+        let mut segments = Vec::new();
+        for spoke in world_roads::traffic_road_spokes(world, road_types, region.0, region.1) {
+            for pair in spoke.points.windows(2) {
+                segments.push(RoadClearanceSegment {
+                    start: pair[0],
+                    end: pair[1],
+                    clearance_radius,
+                });
+            }
+        }
+        self.regions.insert(region, segments);
+    }
+}
+
+fn point_segment_distance_squared(point: DVec2, start: DVec2, end: DVec2) -> f64 {
+    let segment = end - start;
+    let length_squared = segment.length_squared();
+    let amount = if length_squared > f64::EPSILON {
+        ((point - start).dot(segment) / length_squared).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    point.distance_squared(start + segment * amount)
+}
+
+struct RoadAvoidance<'a> {
+    road_types: Option<&'a RoadTypes>,
+    cache: &'a mut VegetationRoadCache,
+}
+
+impl RoadAvoidance<'_> {
+    fn excludes(
+        &mut self,
+        world: &GeneratedWorld,
+        world_x: f64,
+        world_z: f64,
+        clearance_m: f64,
+    ) -> bool {
+        self.road_types.is_some_and(|road_types| {
+            self.cache
+                .is_near_road(world, road_types, world_x, world_z, clearance_m)
+        })
+    }
+}
+
 #[derive(Resource, Default)]
 struct TreeBranchColliderCache {
     mesh: Option<AssetId<Mesh>>,
@@ -143,6 +285,7 @@ struct VegetationUpdateContext<'w, 's> {
     settings: Res<'w, WorldTerrainSettings>,
     active_world: Res<'w, ActiveGeneratedWorld>,
     neighborhood: Option<Res<'w, WorldChunkNeighborhood>>,
+    road_types: Option<Res<'w, RoadTypes>>,
     configuration: Res<'w, GameConfiguration>,
     driving: Res<'w, Driving>,
     players: Query<'w, 's, &'static Transform, With<Player>>,
@@ -194,6 +337,7 @@ impl Plugin for ProceduralTreesPlugin {
         if enabled {
             app.init_resource::<TreePopulation>()
                 .init_resource::<BushPopulation>()
+                .init_resource::<VegetationRoadCache>()
                 .init_resource::<TreeBranchColliderCache>()
                 .init_resource::<TreeBillboardUpdateState>()
                 .add_systems(Startup, setup_tree_visual_assets)
@@ -222,6 +366,7 @@ impl Plugin for ProceduralTreesPlugin {
 fn update_procedural_trees(
     mut commands: Commands,
     context: VegetationUpdateContext,
+    mut road_cache: ResMut<VegetationRoadCache>,
     visual_assets: Res<TreeVisualAssets>,
     mut population: ResMut<TreePopulation>,
     mut tree_transforms: Query<&mut Transform, (With<ProceduralTree>, Without<Player>)>,
@@ -260,6 +405,10 @@ fn update_procedural_trees(
         player_position,
         context.configuration.tree_view_distance_m,
         context.configuration.tree_scale_variation,
+        RoadAvoidance {
+            road_types: context.road_types.as_deref(),
+            cache: &mut road_cache,
+        },
     );
     population.entities.retain(|cell, entity| {
         if desired.contains_key(cell) {
@@ -452,6 +601,7 @@ fn should_use_tree_billboard(
 fn update_procedural_bushes(
     mut commands: Commands,
     context: VegetationUpdateContext,
+    mut road_cache: ResMut<VegetationRoadCache>,
     mut population: ResMut<BushPopulation>,
     mut bush_transforms: Query<&mut Transform, (With<ProceduralBush>, Without<Player>)>,
 ) {
@@ -487,6 +637,10 @@ fn update_procedural_bushes(
         context.settings.center,
         player_position,
         context.configuration.tree_view_distance_m,
+        RoadAvoidance {
+            road_types: context.road_types.as_deref(),
+            cache: &mut road_cache,
+        },
     );
     population.entities.retain(|cell, entity| {
         if desired.contains_key(cell) {
@@ -672,6 +826,7 @@ fn tree_placements(
     player_position: Vec2,
     view_distance_m: u32,
     vary_scale: bool,
+    mut road_avoidance: RoadAvoidance,
 ) -> BTreeMap<TreeCell, TreePlacement> {
     let (origin_x, origin_z) = world_center.world_origin_metres();
     let center_x = origin_x + 500.0;
@@ -707,6 +862,9 @@ fn tree_placements(
             let Some(chunk) = neighborhood.chunks.get(&chunk_coord) else {
                 continue;
             };
+            if road_avoidance.excludes(world, world_x, world_z, TREE_ROAD_CLEARANCE_M) {
+                continue;
+            }
             let Ok((local_x, local_z)) = ChunkCoord::local_position(world_x, world_z) else {
                 continue;
             };
@@ -753,6 +911,7 @@ fn bush_placements(
     world_center: ChunkCoord,
     player_position: Vec2,
     view_distance_m: u32,
+    mut road_avoidance: RoadAvoidance,
 ) -> BTreeMap<TreeCell, TreePlacement> {
     let (origin_x, origin_z) = world_center.world_origin_metres();
     let center_x = origin_x + 500.0;
@@ -788,6 +947,9 @@ fn bush_placements(
             let Some(chunk) = neighborhood.chunks.get(&chunk_coord) else {
                 continue;
             };
+            if road_avoidance.excludes(world, world_x, world_z, BUSH_ROAD_CLEARANCE_M) {
+                continue;
+            }
             let Ok((local_x, local_z)) = ChunkCoord::local_position(world_x, world_z) else {
                 continue;
             };
@@ -1210,6 +1372,8 @@ mod tests {
             chunks,
             warnings: Vec::new(),
         };
+        let road_types = RoadTypes::fallback();
+        let mut road_cache = VegetationRoadCache::default();
         let placements = tree_placements(
             &world,
             &neighborhood,
@@ -1217,13 +1381,20 @@ mod tests {
             Vec2::ZERO,
             300,
             true,
+            RoadAvoidance {
+                road_types: Some(&road_types),
+                cache: &mut road_cache,
+            },
         );
         assert!(
             placements.len() >= 40,
             "expected many nearby trees, got {}",
             placements.len()
         );
+        let (origin_x, origin_z) = ChunkCoord::new(0, 0).world_origin_metres();
         assert!(placements.values().all(|tree| {
+            let world_x = origin_x + 500.0 + f64::from(tree.transform.translation.x);
+            let world_z = origin_z + 500.0 + f64::from(tree.transform.translation.z);
             (0.95..=1.05).contains(&tree.transform.scale.x)
                 && tree
                     .transform
@@ -1231,6 +1402,13 @@ mod tests {
                     .x
                     .hypot(tree.transform.translation.z)
                     <= 300.0
+                && !road_cache.is_near_road(
+                    &world,
+                    &road_types,
+                    world_x,
+                    world_z,
+                    TREE_ROAD_CLEARANCE_M,
+                )
         }));
         let bushes = bush_placements(
             &world,
@@ -1238,6 +1416,10 @@ mod tests {
             ChunkCoord::new(0, 0),
             Vec2::ZERO,
             300,
+            RoadAvoidance {
+                road_types: Some(&road_types),
+                cache: &mut road_cache,
+            },
         );
         assert!(!bushes.is_empty(), "expected bushes near the starting area");
         let repeated_bushes = bush_placements(
@@ -1246,10 +1428,16 @@ mod tests {
             ChunkCoord::new(0, 0),
             Vec2::ZERO,
             300,
+            RoadAvoidance {
+                road_types: Some(&road_types),
+                cache: &mut road_cache,
+            },
         );
         assert_eq!(bushes.len(), repeated_bushes.len());
         assert!(bushes.iter().all(|(cell, bush)| {
             repeated_bushes.get(cell).is_some_and(|repeated| {
+                let world_x = origin_x + 500.0 + f64::from(bush.transform.translation.x);
+                let world_z = origin_z + 500.0 + f64::from(bush.transform.translation.z);
                 repeated.transform == bush.transform
                     && bush
                         .transform
@@ -1257,6 +1445,13 @@ mod tests {
                         .x
                         .hypot(bush.transform.translation.z)
                         <= 300.0
+                    && !road_cache.is_near_road(
+                        &world,
+                        &road_types,
+                        world_x,
+                        world_z,
+                        BUSH_ROAD_CLEARANCE_M,
+                    )
             })
         }));
         let fixed_scale = tree_placements(
@@ -1266,12 +1461,137 @@ mod tests {
             Vec2::ZERO,
             300,
             false,
+            RoadAvoidance {
+                road_types: Some(&road_types),
+                cache: &mut road_cache,
+            },
         );
-        assert!(
-            fixed_scale
-                .values()
-                .all(|tree| tree.transform.scale == Vec3::ONE)
+        assert!(fixed_scale
+            .values()
+            .all(|tree| tree.transform.scale == Vec3::ONE));
+    }
+
+    #[test]
+    fn trees_and_bushes_reject_candidates_inside_road_clearance() {
+        let world = GeneratedWorld::parse(include_str!("../../data/world3d.xml")).unwrap();
+        let mut chunks = BTreeMap::new();
+        for z in -1..=1 {
+            for x in -1..=1 {
+                let coord = ChunkCoord::new(x, z);
+                chunks.insert(coord, world.generate(coord).unwrap());
+            }
+        }
+        let neighborhood = WorldChunkNeighborhood {
+            center: ChunkCoord::new(0, 0),
+            radius: 1,
+            chunks,
+            warnings: Vec::new(),
+        };
+        let road_types = RoadTypes::fallback();
+        let mut empty_cache = VegetationRoadCache::default();
+        let tree_candidates = tree_placements(
+            &world,
+            &neighborhood,
+            ChunkCoord::new(0, 0),
+            Vec2::ZERO,
+            300,
+            true,
+            RoadAvoidance {
+                road_types: None,
+                cache: &mut empty_cache,
+            },
         );
+        let bush_candidates = bush_placements(
+            &world,
+            &neighborhood,
+            ChunkCoord::new(0, 0),
+            Vec2::ZERO,
+            300,
+            RoadAvoidance {
+                road_types: None,
+                cache: &mut empty_cache,
+            },
+        );
+        let (origin_x, origin_z) = ChunkCoord::new(0, 0).world_origin_metres();
+        let region_size = world_roads::traffic_region_size(&road_types).unwrap();
+        let mut road_cache = VegetationRoadCache {
+            seed: Some(world.seed()),
+            regions: BTreeMap::new(),
+        };
+        let add_test_road =
+            |cache: &mut VegetationRoadCache, x: f64, z: f64, offset: f64, radius: f64| {
+                let region = (
+                    (x / region_size).floor() as i64,
+                    (z / region_size).floor() as i64,
+                );
+                cache
+                    .regions
+                    .entry(region)
+                    .or_default()
+                    .push(RoadClearanceSegment {
+                        start: DVec2::new(x + offset, z),
+                        end: DVec2::new(x + offset, z),
+                        clearance_radius: radius,
+                    });
+            };
+        let (tree_cell, tree) = tree_candidates.first_key_value().unwrap();
+        let tree_x = origin_x + 500.0 + f64::from(tree.transform.translation.x);
+        let tree_z = origin_z + 500.0 + f64::from(tree.transform.translation.z);
+        let tree_region = (
+            (tree_x / region_size).floor() as i64,
+            (tree_z / region_size).floor() as i64,
+        );
+        let tree_road = road_types.for_region(world.seed(), tree_region.0, tree_region.1);
+        let tree_half_width = f64::from(tree_road.width) * 0.5;
+        add_test_road(
+            &mut road_cache,
+            tree_x,
+            tree_z,
+            tree_half_width + TREE_ROAD_CLEARANCE_M + 0.5,
+            tree_half_width + f64::from(tree_road.shoulder_width),
+        );
+        let filtered_trees = tree_placements(
+            &world,
+            &neighborhood,
+            ChunkCoord::new(0, 0),
+            Vec2::ZERO,
+            300,
+            true,
+            RoadAvoidance {
+                road_types: Some(&road_types),
+                cache: &mut road_cache,
+            },
+        );
+        assert!(!filtered_trees.contains_key(tree_cell));
+
+        let (bush_cell, bush) = bush_candidates.first_key_value().unwrap();
+        let bush_x = origin_x + 500.0 + f64::from(bush.transform.translation.x);
+        let bush_z = origin_z + 500.0 + f64::from(bush.transform.translation.z);
+        let bush_region = (
+            (bush_x / region_size).floor() as i64,
+            (bush_z / region_size).floor() as i64,
+        );
+        let bush_road = road_types.for_region(world.seed(), bush_region.0, bush_region.1);
+        let bush_half_width = f64::from(bush_road.width) * 0.5;
+        add_test_road(
+            &mut road_cache,
+            bush_x,
+            bush_z,
+            bush_half_width + BUSH_ROAD_CLEARANCE_M + 0.5,
+            bush_half_width + f64::from(bush_road.shoulder_width),
+        );
+        let filtered_bushes = bush_placements(
+            &world,
+            &neighborhood,
+            ChunkCoord::new(0, 0),
+            Vec2::ZERO,
+            300,
+            RoadAvoidance {
+                road_types: Some(&road_types),
+                cache: &mut road_cache,
+            },
+        );
+        assert!(!filtered_bushes.contains_key(bush_cell));
     }
 
     #[test]
