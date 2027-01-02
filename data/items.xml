@@ -817,4 +817,23 @@
         </tags>
     </item>
 
+    <item>
+        <item_name>Pickup Depot Diesel Bowser</item_name>
+        <item_id>9020</item_id>
+        <item_description>Configuration for the diesel bowser installed at generated pickup depots; not sold separately.</item_description>
+        <weight>0</weight>
+        <category>world_object</category>
+        <holdable>false</holdable>
+        <fuel_bowser
+            nozzle_node="fuel_nozzle"
+            nozzle_end_node="fuel_pump_nozzle_end.001"
+            nozzle_hose_in_node="fuel_pump_nozzle_hose_in_point"
+            hose_start_node="fuel_hose_start_point"
+            nozzle_mass_kg="1.5"
+            hose_length_meters="3.0"
+            fuel_type="diesel"
+            flow_rate_liters_per_minute="50"
+            price_per_liter="2.00"/>
+    </item>
+
 </items>

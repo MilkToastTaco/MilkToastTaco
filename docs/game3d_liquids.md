@@ -64,6 +64,9 @@ capacity and fuel type, so a vehicle can only use a bowser that dispenses its
 declared fuel. The placeable Fuel Bowser is configured in `data/items.xml` with
 a fuel type, flow rate, and price per litre; it currently dispenses petrol at
 50 litres per minute for $2.00 per litre.
+Generated roadside Pickup Depots also include a diesel bowser, configured with
+the same rate and price. It only fuels vehicles whose declared fuel type is
+diesel.
 
 Release the nozzle near the vehicle's filler point to attach it. Fuel flows
 while the nozzle is attached, stopping at tank capacity or as soon as the

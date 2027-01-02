@@ -13,7 +13,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use crate::editor::EditorState;
 use crate::gamepad_input;
 use crate::generated_world::ActiveGeneratedWorld;
-use crate::inventory::{InventoryMenu, RadialMenu};
+use crate::inventory::{FuelBowserDefinition, InventoryMenu, ItemCatalog, RadialMenu};
 use crate::jobs::JobBoardMenu;
 use crate::player::{FollowCamera, Player, UiKeyboardBlocked};
 use crate::radio::WalkieTalkieState;
@@ -25,6 +25,7 @@ use crate::world_roads::{self, RoadTypes};
 use crate::world_terrain::WorldTerrainSettings;
 
 const DEPOT_MODEL: &str = "3D/misc/mtt_pickup_depot1.glb";
+const DEPOT_DIESEL_BOWSER_ITEM_ID: i32 = 9020;
 const DEPOT_VIEW_DISTANCE_M: f64 = 2_500.0;
 const DEPOT_REFRESH_DISTANCE_M: f32 = 100.0;
 const DEPOT_HALF_WIDTH_M: f64 = 9.0;
@@ -152,6 +153,7 @@ impl Plugin for DepotsPlugin {
                 Update,
                 (
                     update_procedural_depots,
+                    bind_depot_bowser_definition,
                     register_depot_scene_markers,
                     update_depot_terminal_target,
                 )
@@ -169,6 +171,34 @@ fn load_depot_scene(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(DepotVisualAssets {
         scene: asset_server.load(GltfAssetLabel::Scene(0).from_asset(DEPOT_MODEL)),
     });
+}
+
+/// Reuse the item catalog's fueling settings for the generated depot bowser.
+fn bind_depot_bowser_definition(
+    mut commands: Commands,
+    catalog: Option<Res<ItemCatalog>>,
+    depots: Query<Entity, (With<ProceduralDepot>, Without<FuelBowserDefinition>)>,
+    mut warned_missing_definition: Local<bool>,
+) {
+    let Some(catalog) = catalog else {
+        return;
+    };
+    let Some(definition) = catalog
+        .get(DEPOT_DIESEL_BOWSER_ITEM_ID)
+        .and_then(|item| item.fuel_bowser.as_ref())
+    else {
+        if !*warned_missing_definition && !depots.is_empty() {
+            crate::logging::warning(
+                "depots",
+                "Generated pickup depots have no valid diesel bowser item definition",
+            );
+            *warned_missing_definition = true;
+        }
+        return;
+    };
+    for depot in &depots {
+        commands.entity(depot).insert(definition.clone());
+    }
 }
 
 /// Generate stable site choices per road region and keep visible scenes near
@@ -333,6 +363,7 @@ fn update_procedural_depots(
         let entity = commands
             .spawn((
                 ProceduralDepot { number },
+                crate::world_interaction::NetworkObjectId(depot_network_id(world.seed(), &key)),
                 Name::new(format!("Depot #{number}")),
                 RigidBody::Static,
                 transform,
@@ -350,6 +381,32 @@ fn update_procedural_depots(
     }
     population.last_player_position = Some(player_position);
     population.last_loaded_chunks = loaded_chunks;
+}
+
+/// Stable depot IDs let each LAN peer resolve the matching locally generated nozzle.
+fn depot_network_id(seed: u32, key: &DepotSiteKey) -> uuid::Uuid {
+    let mut first = 0xcbf2_9ce4_8422_2325_u64;
+    let mut second = 0x8422_2325_cbf2_9ce4_u64;
+    for byte in seed
+        .to_le_bytes()
+        .into_iter()
+        .chain(key.region_x.to_le_bytes())
+        .chain(key.region_z.to_le_bytes())
+        .chain(key.road_type.bytes())
+        .chain(std::iter::once(0))
+    {
+        first = (first ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        second = (second ^ u64::from(byte ^ 0xa5))
+            .wrapping_mul(0x0000_0100_0000_01b3)
+            .rotate_left(11);
+    }
+
+    let mut bytes = [0; 16];
+    bytes[..8].copy_from_slice(&first.to_be_bytes());
+    bytes[8..].copy_from_slice(&second.to_be_bytes());
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes)
 }
 
 /// Sample the full footprint, rejecting steep sites while allowing the
@@ -576,6 +633,47 @@ fn draw_depot_interaction_hint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn depot_network_identity_is_stable_and_site_specific() {
+        let site = DepotSiteKey {
+            road_type: "country".to_string(),
+            region_x: 12,
+            region_z: -7,
+        };
+        assert_eq!(depot_network_id(42, &site), depot_network_id(42, &site));
+        assert_ne!(depot_network_id(42, &site), depot_network_id(43, &site));
+        assert_ne!(
+            depot_network_id(42, &site),
+            depot_network_id(
+                42,
+                &DepotSiteKey {
+                    region_x: 13,
+                    ..site
+                }
+            )
+        );
+    }
+
+    #[test]
+    fn generated_depots_get_the_catalog_diesel_bowser_settings() {
+        let mut app = App::new();
+        app.insert_resource(crate::inventory::parse_item_catalog(include_str!(
+            "../../data/items.xml"
+        )))
+        .add_systems(Update, bind_depot_bowser_definition);
+        let depot = app.world_mut().spawn(ProceduralDepot { number: 1 }).id();
+
+        app.update();
+
+        let definition = app
+            .world()
+            .get::<FuelBowserDefinition>(depot)
+            .expect("depot diesel bowser configuration");
+        assert_eq!(definition.fuel_type, "diesel");
+        assert_eq!(definition.flow_rate_liters_per_minute, 50.0);
+        assert_eq!(definition.price_per_liter, 2.0);
+    }
 
     #[test]
     fn terminal_ray_only_hits_ahead_and_inside_the_target_radius() {

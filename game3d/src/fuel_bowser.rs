@@ -139,13 +139,17 @@ fn setup_fuel_bowsers(
     roots: Query<
         (
             Entity,
-            &PlacedToolProp,
+            Option<&PlacedToolProp>,
+            Option<&FuelBowserDefinition>,
             &Children,
             &GlobalTransform,
             Option<&NetworkObjectId>,
             Option<&PendingFuelNozzleAttachment>,
         ),
-        Without<FuelBowserNodes>,
+        (
+            Without<FuelBowserNodes>,
+            Or<(With<PlacedToolProp>, With<FuelBowserDefinition>)>,
+        ),
     >,
     children: Query<&Children>,
     nodes: Query<(
@@ -157,15 +161,25 @@ fn setup_fuel_bowsers(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let Some(catalog) = catalog.as_deref() else {
-        return;
-    };
-
-    for (root, placed, root_children, root_transform, network_id, pending_attachment) in &roots {
-        let Some(item) = catalog.get(placed.item_id) else {
-            continue;
-        };
-        let Some(definition) = item.fuel_bowser.as_ref() else {
+    for (
+        root,
+        placed,
+        configured_definition,
+        root_children,
+        root_transform,
+        network_id,
+        pending_attachment,
+    ) in &roots
+    {
+        let definition = configured_definition.or_else(|| {
+            let placed = placed?;
+            catalog
+                .as_deref()?
+                .get(placed.item_id)?
+                .fuel_bowser
+                .as_ref()
+        });
+        let Some(definition) = definition else {
             continue;
         };
         let named = find_bowser_nodes(root_children, &children, &nodes, definition);
@@ -210,6 +224,10 @@ fn setup_fuel_bowsers(
         let outlet_local = Transform::from_translation(nozzle_tip_local).with_rotation(
             nozzle_body.rotation.inverse() * nozzle_tip_transform.compute_transform().rotation,
         );
+        let source = placed.map_or_else(
+            || "generated depot".to_string(),
+            |placed| format!("item {}", placed.item_id),
+        );
         let Some(holdable) = HoldableObject::with_box_collider(
             HoldColliderBox {
                 size_m: Vec3::splat(0.3),
@@ -221,10 +239,7 @@ fn setup_fuel_bowsers(
         .ok() else {
             crate::logging::warning(
                 "fuel_bowser",
-                &format!(
-                    "Fuel bowser item {} has invalid nozzle mass",
-                    placed.item_id
-                ),
+                &format!("Fuel bowser {source} has invalid nozzle mass"),
             );
             continue;
         };
@@ -1091,7 +1106,7 @@ fn update_hoses(
 
 fn remove_orphaned_parts(
     mut commands: Commands,
-    bowsers: Query<(), With<PlacedToolProp>>,
+    bowsers: Query<(), Or<(With<PlacedToolProp>, With<FuelBowserDefinition>)>>,
     parts: Query<(Entity, Option<&FuelNozzle>, Option<&FuelHose>)>,
 ) {
     for (entity, nozzle, hose) in &parts {
@@ -1548,6 +1563,92 @@ mod tests {
         }));
         let mut hoses = world.query_filtered::<Entity, With<FuelHose>>();
         assert_eq!(hoses.iter(world).count(), 1);
+    }
+
+    #[test]
+    fn setup_supports_configured_bowsers_without_placed_tool_components() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .add_systems(
+            PostUpdate,
+            setup_fuel_bowsers.after(TransformSystems::Propagate),
+        );
+
+        let definition = FuelBowserDefinition {
+            nozzle_node: "fuel_nozzle".to_string(),
+            nozzle_end_node: "fuel_pump_nozzle_end.001".to_string(),
+            nozzle_hose_in_node: "fuel_pump_nozzle_hose_in_point".to_string(),
+            hose_start_node: "fuel_hose_start_point".to_string(),
+            nozzle_mass_kg: 1.5,
+            hose_length_meters: 3.0,
+            fuel_type: "diesel".to_string(),
+            flow_rate_liters_per_minute: 50.0,
+            price_per_liter: 2.0,
+        };
+        let root = app
+            .world_mut()
+            .spawn((definition, Transform::default()))
+            .id();
+        let nozzle = app
+            .world_mut()
+            .spawn((
+                ChildOf(root),
+                Name::new("fuel_nozzle"),
+                Transform::from_scale(Vec3::splat(0.05)),
+                Visibility::Inherited,
+            ))
+            .id();
+        for (name, translation) in [
+            ("fuel_hose_start_point", Vec3::new(0.0, 2.0, 0.0)),
+            ("fuel_pump_nozzle_hose_in_point", Vec3::new(0.0, 1.0, 0.2)),
+            ("fuel_pump_nozzle_end.001", Vec3::new(0.0, 1.0, -0.2)),
+        ] {
+            app.world_mut().spawn((
+                ChildOf(root),
+                Name::new(name),
+                Transform::from_translation(translation),
+            ));
+        }
+        let mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::from(Cuboid::default()));
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        app.world_mut().spawn((
+            ChildOf(nozzle),
+            Transform::default(),
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+        ));
+
+        app.update();
+        app.update();
+
+        assert!(app.world().get::<FuelBowserNodes>(root).is_some());
+        assert_eq!(
+            *app.world().get::<Visibility>(nozzle).unwrap(),
+            Visibility::Hidden
+        );
+        let nozzle_component = app
+            .world()
+            .iter_entities()
+            .find_map(|entity| entity.get::<FuelNozzle>())
+            .expect("configured diesel nozzle");
+        assert_eq!(nozzle_component.bowser, root);
+        assert_eq!(nozzle_component.fuel_type, "diesel");
+        assert_eq!(nozzle_component.flow_rate_liters_per_minute, 50.0);
+        assert_eq!(nozzle_component.price_per_liter, 2.0);
+        let mut hoses = app.world_mut().query_filtered::<Entity, With<FuelHose>>();
+        assert_eq!(hoses.iter(app.world()).count(), 1);
     }
 
     #[test]

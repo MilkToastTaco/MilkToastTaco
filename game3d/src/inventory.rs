@@ -73,8 +73,8 @@ pub struct ItemDefinition {
     pub hold_collider_box: Option<HoldColliderBox>,
 }
 
-/// Model node names and physical properties for a placeable fuel bowser.
-#[derive(Clone, Debug, PartialEq)]
+/// Model nodes and fueling settings shared by placeable and generated bowsers.
+#[derive(Component, Clone, Debug, PartialEq)]
 pub struct FuelBowserDefinition {
     pub nozzle_node: String,
     pub nozzle_end_node: String,
@@ -3663,6 +3663,20 @@ mod tests {
         assert_eq!(fuel_bowser.fuel_type, "petrol");
         assert_eq!(fuel_bowser.flow_rate_liters_per_minute, 50.0);
         assert_eq!(fuel_bowser.price_per_liter, 2.0);
+        let depot_bowser = catalog
+            .get(9020)
+            .and_then(|item| item.fuel_bowser.as_ref())
+            .expect("pickup depot diesel bowser settings");
+        assert_eq!(depot_bowser.nozzle_node, "fuel_nozzle");
+        assert_eq!(depot_bowser.nozzle_end_node, "fuel_pump_nozzle_end.001");
+        assert_eq!(
+            depot_bowser.nozzle_hose_in_node,
+            "fuel_pump_nozzle_hose_in_point"
+        );
+        assert_eq!(depot_bowser.hose_start_node, "fuel_hose_start_point");
+        assert_eq!(depot_bowser.fuel_type, "diesel");
+        assert_eq!(depot_bowser.flow_rate_liters_per_minute, 50.0);
+        assert_eq!(depot_bowser.price_per_liter, 2.0);
         let extinguisher = catalog
             .get(FIRE_EXTINGUISHER_ITEM_ID)
             .expect("fire extinguisher");

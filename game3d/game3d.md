@@ -102,8 +102,9 @@
   and remain aligned as the world streams. See `docs/game3d_roads.md`.
   Seeded pickup depots appear beside generated roads where their full footprint
   fits reasonably gentle ground. Their named terminal opens on foot with **F**
-  or controller **X**; the menu shows the depot number, while orders and the
-  `pickup_spawn_area` marker are reserved for future delivery gameplay.
+  or controller **X**; the menu shows the depot number, and each depot has a
+  usable diesel bowser. Orders and the `pickup_spawn_area` marker are reserved
+  for future delivery gameplay.
   See `docs/game3d_depots.md`.
 - Maps (`src/maps/` — authored worlds, never procedural soup): each map is
   a folder under `data/maps3d/<id>/` with a `map.xml` record (id, name,
@@ -285,11 +286,13 @@
   Density updates placed holdable and physics mass; aimed HUD readouts show
   capacity and mixture percentages, and placed contents persist in world saves.
   The Oil Barrel is the first general-purpose container; player-facing barrel
-  filling and pouring are not available yet. The Fuel Bowser dispenses petrol
-  at 50 L/min for $2.00/L into compatible vehicle tanks. Attach the nozzle to
-  the filler to start, then pick it up and release it away from the filler to
-  stop and invoice only the delivered amount. Pay from a personal bank account
-  and optionally add a Paper Receipt to inventory. Fuel transactions are saved.
+  filling and pouring are not available yet. The placeable Fuel Bowser
+  dispenses petrol, while generated pickup depots have a diesel bowser; both
+  pump at 50 L/min for $2.00/L into compatible vehicle tanks. Attach the nozzle
+  to the filler to start, then pick it up and release it away from the filler
+  to stop and invoice only the delivered amount. Pay from a personal bank
+  account and optionally add a Paper Receipt to inventory. Fuel transactions
+  are saved.
   See `docs/game3d_liquids.md`.
 - Radial Menu: press `X` on foot for a centered, semi-transparent circle.
   Five active-item segments fill the top half; the selected item's option
