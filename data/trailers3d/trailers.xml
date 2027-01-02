@@ -17,5 +17,10 @@
                    front_right="front_right_rim"
                    rear_left="rear_left_rim"
                    rear_right="rear_right_rim" />
+        <suspension rest_length_m="0.38"
+                    travel_m="0.35"
+                    spring_frequency_hz="3.5"
+                    damping_ratio="0.9" />
+        <handling lateral_grip="1.2" />
     </trailer>
 </trailers>

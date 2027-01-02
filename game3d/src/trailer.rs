@@ -5,6 +5,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use avian3d::prelude::*;
+use bevy::ecs::query::QueryFilter;
+use bevy::ecs::schedule::ApplyDeferred;
 use bevy::prelude::*;
 use bevy::world_serialization::WorldInstanceReady;
 use serde::{Deserialize, Serialize};
@@ -13,7 +15,9 @@ use serde_json::{json, Value};
 use crate::multiplayer::{MultiplayerMessage, MultiplayerSession};
 use crate::player::{Player, UiKeyboardBlocked};
 use crate::terrain::{HeightSource, TerrainConfig};
-use crate::vehicle::{ground_at, Driving, Vehicle, VehicleInstance};
+use crate::vehicle::{
+    ground_at, suspension_spring_force, Driving, NetworkVehicleDriver, Vehicle, VehicleInstance,
+};
 use crate::world_chunks::WorldChunkNeighborhood;
 use crate::world_terrain::WorldTerrainSettings;
 
@@ -37,6 +41,11 @@ pub(crate) struct TrailerDefinition {
     collider_height_m: f32,
     collider_length_m: f32,
     mass_kg: f32,
+    suspension_rest_length_m: f32,
+    suspension_travel_m: f32,
+    spring_frequency_hz: f32,
+    damping_ratio: f32,
+    lateral_grip: f32,
 }
 
 fn valid_network_state(state: &TrailerNetworkState) -> bool {
@@ -59,6 +68,11 @@ fn valid_network_state(state: &TrailerNetworkState) -> bool {
         && state
             .trailer_hitch_local
             .is_none_or(|values| values.iter().all(|value| value.is_finite()))
+        && state.wheel_spin.is_finite()
+        && state
+            .wheel_lengths
+            .iter()
+            .all(|value| value.is_finite() && value.abs() <= 10.0)
 }
 
 #[derive(Resource, Default)]
@@ -127,6 +141,14 @@ fn parse_definition(node: roxmltree::Node<'_, '_>) -> Result<TrailerDefinition, 
             .filter(|value| value.is_finite() && *value > 0.0)
             .unwrap_or(fallback)
     };
+    let section_number = |section: &str, key: &str, fallback: f32, min: f32, max: f32| {
+        node.children()
+            .find(|child| child.has_tag_name(section))
+            .and_then(|child| child.attribute(key))
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite() && (*value >= min && *value <= max))
+            .unwrap_or(fallback)
+    };
     let wheel_nodes = parse_wheel_names(node, "wheel_nodes")?;
     let rim_nodes = parse_wheel_names(node, "rim_nodes")?;
     let asset = required("asset")?;
@@ -145,6 +167,11 @@ fn parse_definition(node: roxmltree::Node<'_, '_>) -> Result<TrailerDefinition, 
         collider_height_m: number("collider_height_m", 0.65),
         collider_length_m: number("collider_length_m", 2.8),
         mass_kg: number("mass_kg", 350.0),
+        suspension_rest_length_m: section_number("suspension", "rest_length_m", 0.38, 0.05, 2.0),
+        suspension_travel_m: section_number("suspension", "travel_m", 0.35, 0.05, 2.0),
+        spring_frequency_hz: section_number("suspension", "spring_frequency_hz", 3.5, 0.5, 6.0),
+        damping_ratio: section_number("suspension", "damping_ratio", 0.9, 0.1, 2.0),
+        lateral_grip: section_number("handling", "lateral_grip", 1.2, 0.1, 3.0),
     })
 }
 
@@ -177,12 +204,28 @@ struct TrailerInstance {
     trailer_hitch_local: Option<Vec3>,
     wheel_spin: f32,
     wheel_radius_m: f32,
+    wheel_mounts: Option<[Vec3; 4]>,
+    wheel_lengths: [f32; 4],
+    joint_entity: Option<Entity>,
 }
 
 #[derive(Component)]
 struct TrailerWheelVisual {
     trailer: Entity,
+    wheel_index: usize,
+    travel_m: f32,
+    base_translation: Vec3,
     base_rotation: Quat,
+    local_up: Vec3,
+}
+
+#[derive(Component, Clone, Copy)]
+struct TrailerCollider(Entity);
+
+#[derive(Component)]
+struct TrailerCouplingJoint {
+    trailer: Entity,
+    vehicle: Entity,
 }
 
 #[derive(Resource, Default)]
@@ -217,6 +260,10 @@ struct TrailerNetworkState {
     attached_to: Option<u64>,
     truck_hitch_local: Option<[f32; 3]>,
     trailer_hitch_local: Option<[f32; 3]>,
+    #[serde(default)]
+    wheel_spin: f32,
+    #[serde(default)]
+    wheel_lengths: [f32; 4],
 }
 
 #[derive(Resource, Default)]
@@ -238,6 +285,15 @@ struct TrailerCouplingRequest {
     attach: bool,
     requester_id: Option<u64>,
 }
+
+type TrailerCouplingVehicleQueryData<'w> = (
+    Entity,
+    &'w VehicleInstance,
+    &'w Transform,
+    &'w LinearVelocity,
+    &'w AngularVelocity,
+    Option<&'w NetworkVehicleDriver>,
+);
 
 pub(crate) struct TrailerPlugin;
 
@@ -266,7 +322,15 @@ impl Plugin for TrailerPlugin {
             )
             .add_systems(
                 FixedPostUpdate,
-                update_towed_trailers.after(PhysicsSystems::StepSimulation),
+                (sync_trailer_joints, ApplyDeferred)
+                    .chain()
+                    .before(PhysicsSystems::Prepare),
+            )
+            .add_systems(
+                FixedPostUpdate,
+                simulate_trailer_suspension
+                    .after(PhysicsSystems::Prepare)
+                    .before(PhysicsSystems::StepSimulation),
             );
     }
 }
@@ -423,41 +487,50 @@ fn spawn_trailers(
                         .and_then(|saved| saved.trailer_hitch_local.map(Vec3::from_array)),
                     wheel_spin: 0.0,
                     wheel_radius_m: definition.wheel_radius_m,
+                    wheel_mounts: None,
+                    wheel_lengths: [definition.suspension_rest_length_m; 4],
+                    joint_entity: None,
                 },
-                if attached_to.is_some() {
-                    RigidBody::Kinematic
-                } else {
-                    RigidBody::Dynamic
-                },
+                RigidBody::Dynamic,
                 LinearVelocity(velocity),
                 AngularVelocity(angular_velocity),
-                LinearDamping(0.2),
-                AngularDamping(1.5),
+                LinearDamping(0.03),
+                AngularDamping(0.8),
                 Transform::from_translation(position).with_rotation(rotation),
                 Visibility::default(),
             ))
             .id();
         let scene = asset_server
             .load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(definition.asset.clone()));
+        let mut collider_entity = None;
         commands.entity(trailer).with_children(|parent| {
-            parent.spawn((
-                Collider::cuboid(
-                    definition.collider_width_m,
-                    definition.collider_height_m,
-                    definition.collider_length_m,
-                ),
-                ColliderDensity(
-                    definition.mass_kg
-                        / (definition.collider_width_m
-                            * definition.collider_height_m
-                            * definition.collider_length_m),
-                ),
-                Transform::from_xyz(0.0, definition.collider_height_m * 0.5, 0.0),
-            ));
+            collider_entity = Some(
+                parent
+                    .spawn((
+                        Collider::cuboid(
+                            definition.collider_width_m,
+                            definition.collider_height_m,
+                            definition.collider_length_m,
+                        ),
+                        ColliderDensity(
+                            definition.mass_kg
+                                / (definition.collider_width_m
+                                    * definition.collider_height_m
+                                    * definition.collider_length_m),
+                        ),
+                        Transform::from_xyz(0.0, definition.collider_height_m * 0.5, 0.0),
+                    ))
+                    .id(),
+            );
             parent
                 .spawn((WorldAssetRoot(scene), Transform::default()))
                 .observe(bind_trailer_wheels);
         });
+        if let Some(collider_entity) = collider_entity {
+            commands
+                .entity(trailer)
+                .insert(TrailerCollider(collider_entity));
+        }
         ordinal += 1;
     }
 }
@@ -470,14 +543,14 @@ fn bind_trailer_wheels(
     children: Query<&Children>,
     names: Query<&Name>,
     transforms: Query<&Transform>,
-    trailers: Query<&TrailerInstance>,
+    mut trailers: Query<&mut TrailerInstance>,
     catalog: Res<TrailerCatalog>,
 ) {
     let Ok(parent) = parents.get(scene_ready.entity) else {
         return;
     };
     let trailer = parent.parent();
-    let Ok(instance) = trailers.get(trailer) else {
+    let Ok(mut instance) = trailers.get_mut(trailer) else {
         return;
     };
     let Some(definition) = catalog
@@ -487,23 +560,66 @@ fn bind_trailer_wheels(
     else {
         return;
     };
+    let wheel_mounts = std::array::from_fn(|index| {
+        let wheel_name = &definition.wheel_nodes[index];
+        children
+            .iter_descendants(scene_ready.entity)
+            .find(|entity| {
+                names
+                    .get(*entity)
+                    .is_ok_and(|name| name.as_str() == wheel_name)
+            })
+            .and_then(|entity| local_transform(entity, trailer, &parents, &transforms))
+            .map(|transform| transform.translation)
+    });
+    if wheel_mounts.iter().any(Option::is_none) {
+        crate::logging::warning(
+            "trailers",
+            &format!(
+                "Trailer '{}' is missing one or more named wheel nodes; suspension is disabled",
+                instance.definition_id
+            ),
+        );
+        instance.wheel_mounts = None;
+    } else {
+        instance.wheel_mounts = Some(wheel_mounts.map(|mount| mount.unwrap_or(Vec3::ZERO)));
+    }
+
     for entity in children.iter_descendants(scene_ready.entity) {
         let Ok(name) = names.get(entity) else {
             continue;
         };
-        if definition
+        let wheel_index = definition
             .wheel_nodes
             .iter()
-            .chain(definition.rim_nodes.iter())
-            .any(|wheel| wheel == name.as_str())
-        {
-            if let Ok(transform) = transforms.get(entity) {
-                commands.entity(entity).insert(TrailerWheelVisual {
-                    trailer,
-                    base_rotation: transform.rotation,
-                });
-            }
-        }
+            .position(|wheel| wheel == name.as_str())
+            .or_else(|| {
+                definition
+                    .rim_nodes
+                    .iter()
+                    .position(|rim| rim == name.as_str())
+            });
+        let Some(wheel_index) = wheel_index else {
+            continue;
+        };
+        let Ok(transform) = transforms.get(entity) else {
+            continue;
+        };
+        let parent_transform = parents
+            .get(entity)
+            .ok()
+            .and_then(|parent| local_transform(parent.parent(), trailer, &parents, &transforms))
+            .unwrap_or(Transform::IDENTITY);
+        let local_up =
+            parent_transform.rotation.inverse() * Vec3::Y * parent_transform.scale.recip();
+        commands.entity(entity).insert(TrailerWheelVisual {
+            trailer,
+            wheel_index,
+            travel_m: definition.suspension_travel_m,
+            base_translation: transform.translation,
+            base_rotation: transform.rotation,
+            local_up,
+        });
     }
 }
 
@@ -632,34 +748,48 @@ fn toggle_trailer_coupling(
 fn apply_trailer_coupling_requests(
     mut commands: Commands,
     mut requests: MessageReader<TrailerCouplingRequest>,
-    mut trailers: Query<(Entity, &mut TrailerInstance, &Transform)>,
-    vehicles: Query<
+    mut trailers: Query<
         (
             Entity,
-            &VehicleInstance,
-            &Transform,
-            Option<&crate::vehicle::NetworkVehicleDriver>,
+            &mut TrailerInstance,
+            &mut Transform,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
         ),
-        With<Vehicle>,
+        Without<Vehicle>,
     >,
+    vehicles: Query<TrailerCouplingVehicleQueryData<'_>, With<Vehicle>>,
     children: Query<&Children>,
     names: Query<&Name>,
     parents: Query<&ChildOf>,
-    transforms: Query<&Transform>,
+    transforms: Query<&Transform, (Without<Vehicle>, Without<TrailerInstance>)>,
     catalog: Res<TrailerCatalog>,
     session: Res<MultiplayerSession>,
     driving: Res<Driving>,
 ) {
     for request in requests.read() {
-        let Some((vehicle_entity, vehicle, vehicle_transform, network_driver)) = vehicles
+        let Some((
+            vehicle_entity,
+            vehicle,
+            vehicle_transform,
+            vehicle_velocity,
+            vehicle_angular_velocity,
+            network_driver,
+        )) = vehicles
             .iter()
-            .find(|(_, instance, _, _)| instance.instance_id == request.vehicle_id)
+            .find(|(_, instance, ..)| instance.instance_id == request.vehicle_id)
         else {
             continue;
         };
-        let Some((trailer_entity, mut trailer, trailer_transform)) = trailers
+        let Some((
+            trailer_entity,
+            mut trailer,
+            mut trailer_transform,
+            mut trailer_velocity,
+            mut trailer_angular_velocity,
+        )) = trailers
             .iter_mut()
-            .find(|(_, instance, _)| instance.instance_id == request.trailer_id)
+            .find(|(_, instance, ..)| instance.instance_id == request.trailer_id)
         else {
             continue;
         };
@@ -681,7 +811,7 @@ fn apply_trailer_coupling_requests(
                 trailer.attached_to = None;
                 trailer.truck_hitch_local = None;
                 trailer.trailer_hitch_local = None;
-                commands.entity(trailer_entity).insert(RigidBody::Dynamic);
+                commands.entity(trailer_entity).remove::<Sleeping>();
             }
             continue;
         }
@@ -721,47 +851,54 @@ fn apply_trailer_coupling_requests(
         if !hitch_points_are_close(truck_world, trailer_world) {
             continue;
         }
+        let next_position =
+            trailer_root_for_hitch(truck_world, trailer_transform.rotation, trailer_hitch);
         trailer.attached_to = Some(vehicle.instance_id);
         trailer.truck_hitch_local = Some(truck_hitch);
         trailer.trailer_hitch_local = Some(trailer_hitch);
-        commands.entity(trailer_entity).insert(RigidBody::Kinematic);
+        trailer_transform.translation = next_position;
+        trailer_velocity.0 = vehicle_velocity.0
+            + vehicle_angular_velocity
+                .0
+                .cross(truck_world - vehicle_transform.translation);
+        trailer_angular_velocity.0 = vehicle_angular_velocity.0;
+        commands
+            .entity(trailer_entity)
+            .insert(RigidBody::Dynamic)
+            .remove::<Sleeping>();
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn update_towed_trailers(
-    time: Res<Time<Fixed>>,
-    session: Res<MultiplayerSession>,
+// Keep each hitch physically constrained without colliding the overlapping bodies.
+fn sync_trailer_joints(
     mut commands: Commands,
-    vehicles: Query<
-        (&VehicleInstance, &Transform, &LinearVelocity),
-        (With<Vehicle>, Without<TrailerInstance>),
-    >,
-    mut trailers: Query<(
-        Entity,
-        &mut TrailerInstance,
-        &mut Transform,
-        &mut LinearVelocity,
-        &mut AngularVelocity,
-    )>,
+    session: Res<MultiplayerSession>,
+    vehicles: Query<(Entity, &VehicleInstance), With<Vehicle>>,
+    mut trailers: Query<(Entity, &mut TrailerInstance), Without<Vehicle>>,
+    joints: Query<&TrailerCouplingJoint>,
 ) {
     if session.is_client() {
         return;
     }
-    let dt = time.delta_secs().max(0.0001);
-    for (entity, mut trailer, mut transform, mut velocity, mut angular_velocity) in &mut trailers {
-        if trailer.attached_to.is_none() {
-            trailer.wheel_spin +=
-                velocity.0.dot(transform.rotation * Vec3::NEG_Z) * dt / trailer.wheel_radius_m;
-            continue;
-        }
+
+    for (entity, mut trailer) in &mut trailers {
         let Some(vehicle_id) = trailer.attached_to else {
+            if let Some(joint) = trailer.joint_entity.take() {
+                if joints.get(joint).is_ok() {
+                    commands.entity(joint).despawn();
+                }
+            }
             continue;
         };
-        let Some((_, vehicle_transform, vehicle_velocity)) = vehicles
+        let Some((vehicle_entity, _)) = vehicles
             .iter()
-            .find(|(vehicle, _, _)| vehicle.instance_id == vehicle_id)
+            .find(|(_, vehicle)| vehicle.instance_id == vehicle_id)
         else {
+            if let Some(joint) = trailer.joint_entity.take() {
+                if joints.get(joint).is_ok() {
+                    commands.entity(joint).despawn();
+                }
+            }
             trailer.attached_to = None;
             trailer.truck_hitch_local = None;
             trailer.trailer_hitch_local = None;
@@ -771,27 +908,146 @@ fn update_towed_trailers(
         let (Some(truck_hitch), Some(trailer_hitch)) =
             (trailer.truck_hitch_local, trailer.trailer_hitch_local)
         else {
+            crate::logging::warning(
+                "trailers",
+                &format!(
+                    "Trailer {} has no saved hitch points; releasing it",
+                    trailer.instance_id
+                ),
+            );
+            if let Some(joint) = trailer.joint_entity.take() {
+                if joints.get(joint).is_ok() {
+                    commands.entity(joint).despawn();
+                }
+            }
+            trailer.attached_to = None;
+            trailer.truck_hitch_local = None;
+            trailer.trailer_hitch_local = None;
+            commands.entity(entity).insert(RigidBody::Dynamic);
             continue;
         };
-        let target_yaw =
-            vehicle_transform.rotation.to_euler(EulerRot::YXZ).0 + std::f32::consts::PI;
-        let current_yaw = transform.rotation.to_euler(EulerRot::YXZ).0;
-        let blend = (dt * (1.0 + vehicle_velocity.0.length() * 0.35)).clamp(0.0, 1.0);
-        let yaw_delta = shortest_angle_delta(current_yaw, target_yaw) * blend;
-        let next_rotation = Quat::from_rotation_y(current_yaw + yaw_delta);
-        let hitch_world = vehicle_transform.translation + vehicle_transform.rotation * truck_hitch;
-        let next_position = trailer_root_for_hitch(hitch_world, next_rotation, trailer_hitch);
-        velocity.0 = (next_position - transform.translation) / dt;
-        angular_velocity.0 = Vec3::Y * (yaw_delta / dt);
-        transform.translation = next_position;
-        transform.rotation = next_rotation;
-        trailer.wheel_spin +=
-            velocity.0.dot(next_rotation * Vec3::NEG_Z) * dt / trailer.wheel_radius_m;
+
+        if let Some(joint) = trailer.joint_entity {
+            if joints
+                .get(joint)
+                .is_ok_and(|joint| joint.trailer == entity && joint.vehicle == vehicle_entity)
+            {
+                continue;
+            }
+            if joints.get(joint).is_ok() {
+                commands.entity(joint).despawn();
+            }
+            trailer.joint_entity = None;
+        }
+
+        let joint = commands
+            .spawn((
+                SphericalJoint::new(vehicle_entity, entity)
+                    .with_local_anchor1(truck_hitch)
+                    .with_local_anchor2(trailer_hitch),
+                JointCollisionDisabled,
+                TrailerCouplingJoint {
+                    trailer: entity,
+                    vehicle: vehicle_entity,
+                },
+            ))
+            .id();
+        trailer.joint_entity = Some(joint);
     }
 }
 
-fn shortest_angle_delta(from: f32, to: f32) -> f32 {
-    (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+#[allow(clippy::type_complexity)]
+// Support the trailer with four car-style raycast springs and unsteered tyres.
+fn simulate_trailer_suspension(
+    time: Res<Time<Fixed>>,
+    session: Res<MultiplayerSession>,
+    spatial: SpatialQuery,
+    catalog: Res<TrailerCatalog>,
+    mut trailers: Query<(Entity, &mut TrailerInstance, &TrailerCollider, Forces), Without<Vehicle>>,
+) {
+    if session.is_client() {
+        return;
+    }
+    let dt = time.delta_secs().max(0.001);
+    for (entity, mut trailer, collider, mut forces) in &mut trailers {
+        let Some(definition) = catalog
+            .definitions()
+            .iter()
+            .find(|definition| definition.id == trailer.definition_id)
+        else {
+            continue;
+        };
+        let rest_length = definition.suspension_rest_length_m;
+        let max_length = rest_length + definition.suspension_travel_m;
+        let Some(wheel_mounts) = trailer.wheel_mounts else {
+            trailer.wheel_lengths = [max_length; 4];
+            trailer.wheel_spin += forces
+                .linear_velocity()
+                .dot(forces.rotation().0 * Vec3::NEG_Z)
+                * dt
+                / trailer.wheel_radius_m;
+            continue;
+        };
+        let position = forces.position().0;
+        let rotation = forces.rotation().0;
+        let up = rotation * Vec3::Y;
+        let Ok(down) = Dir3::new(-up) else {
+            continue;
+        };
+        let filter = SpatialQueryFilter::from_excluded_entities([entity, collider.0]);
+        let corner_mass = definition.mass_kg * 0.25;
+
+        for (index, wheel_mount) in wheel_mounts.into_iter().enumerate() {
+            let ray_origin =
+                position + rotation * (wheel_mount + Vec3::Y * definition.suspension_travel_m);
+            let Some(hit) = spatial.cast_ray(
+                ray_origin,
+                down,
+                max_length + definition.wheel_radius_m,
+                true,
+                &filter,
+            ) else {
+                trailer.wheel_lengths[index] = max_length;
+                continue;
+            };
+            if hit.normal.dot(up) < 0.2 {
+                trailer.wheel_lengths[index] = max_length;
+                continue;
+            }
+
+            let length = (hit.distance - definition.wheel_radius_m).clamp(0.0, max_length);
+            trailer.wheel_lengths[index] = length;
+            let contact_point = ray_origin - up * hit.distance;
+            let contact_velocity = forces.velocity_at_point(contact_point);
+            let load = suspension_spring_force(
+                rest_length - length,
+                contact_velocity.dot(up),
+                corner_mass,
+                definition.spring_frequency_hz,
+                definition.damping_ratio,
+            );
+            if load <= 0.0 {
+                continue;
+            }
+            let wheel_mount = position + rotation * wheel_mount;
+            forces.apply_force_at_point(up * load, wheel_mount);
+
+            let forward = rotation * Vec3::NEG_Z;
+            let tangent_forward =
+                (forward - hit.normal * forward.dot(hit.normal)).normalize_or_zero();
+            let tangent_right = tangent_forward.cross(hit.normal).normalize_or_zero();
+            if tangent_forward != Vec3::ZERO && tangent_right != Vec3::ZERO {
+                let side_force = -contact_velocity.dot(tangent_right) * corner_mass * 6.0;
+                forces.apply_force_at_point(
+                    (tangent_right * side_force).clamp_length_max(load * definition.lateral_grip),
+                    contact_point,
+                );
+            }
+        }
+
+        trailer.wheel_spin +=
+            forces.linear_velocity().dot(rotation * Vec3::NEG_Z) * dt / trailer.wheel_radius_m;
+    }
 }
 
 fn hitch_points_are_close(first: Vec3, second: Vec3) -> bool {
@@ -810,6 +1066,9 @@ fn animate_trailer_wheels(
         let Ok(trailer) = trailers.get(wheel.trailer) else {
             continue;
         };
+        let wheel_length = trailer.wheel_lengths[wheel.wheel_index];
+        transform.translation =
+            wheel.base_translation + wheel.local_up * (wheel.travel_m - wheel_length);
         transform.rotation = wheel.base_rotation * Quat::from_rotation_x(trailer.wheel_spin);
     }
 }
@@ -917,6 +1176,12 @@ fn apply_trailer_network_states(
             trailer.attached_to = state.attached_to;
             trailer.truck_hitch_local = state.truck_hitch_local.map(Vec3::from_array);
             trailer.trailer_hitch_local = state.trailer_hitch_local.map(Vec3::from_array);
+            trailer.wheel_spin = state.wheel_spin;
+            trailer.wheel_lengths = if state.wheel_lengths == [0.0; 4] {
+                [definition.suspension_rest_length_m; 4]
+            } else {
+                state.wheel_lengths
+            };
             continue;
         }
         let position = Vec3::from_array(state.position);
@@ -930,8 +1195,15 @@ fn apply_trailer_network_states(
                     attached_to: state.attached_to,
                     truck_hitch_local: state.truck_hitch_local.map(Vec3::from_array),
                     trailer_hitch_local: state.trailer_hitch_local.map(Vec3::from_array),
-                    wheel_spin: 0.0,
+                    wheel_spin: state.wheel_spin,
                     wheel_radius_m: definition.wheel_radius_m,
+                    wheel_mounts: None,
+                    wheel_lengths: if state.wheel_lengths == [0.0; 4] {
+                        [definition.suspension_rest_length_m; 4]
+                    } else {
+                        state.wheel_lengths
+                    },
+                    joint_entity: None,
                 },
                 RigidBody::Kinematic,
                 LinearVelocity(Vec3::from_array(state.linear_velocity)),
@@ -942,19 +1214,29 @@ fn apply_trailer_network_states(
             .id();
         let scene = asset_server
             .load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset(definition.asset.clone()));
+        let mut collider_entity = None;
         commands.entity(trailer_entity).with_children(|parent| {
-            parent.spawn((
-                Collider::cuboid(
-                    definition.collider_width_m,
-                    definition.collider_height_m,
-                    definition.collider_length_m,
-                ),
-                Transform::from_xyz(0.0, definition.collider_height_m * 0.5, 0.0),
-            ));
+            collider_entity = Some(
+                parent
+                    .spawn((
+                        Collider::cuboid(
+                            definition.collider_width_m,
+                            definition.collider_height_m,
+                            definition.collider_length_m,
+                        ),
+                        Transform::from_xyz(0.0, definition.collider_height_m * 0.5, 0.0),
+                    ))
+                    .id(),
+            );
             parent
                 .spawn((WorldAssetRoot(scene), Transform::default()))
                 .observe(bind_trailer_wheels);
         });
+        if let Some(collider_entity) = collider_entity {
+            commands
+                .entity(trailer_entity)
+                .insert(TrailerCollider(collider_entity));
+        }
     }
 }
 
@@ -992,6 +1274,8 @@ fn broadcast_trailer_states(
                 attached_to: trailer.attached_to,
                 truck_hitch_local: trailer.truck_hitch_local.map(|value| value.to_array()),
                 trailer_hitch_local: trailer.trailer_hitch_local.map(|value| value.to_array()),
+                wheel_spin: trailer.wheel_spin,
+                wheel_lengths: trailer.wheel_lengths,
             },
         )
         .collect::<Vec<_>>();
@@ -1085,13 +1369,13 @@ pub(crate) fn load_state(world: &mut World, value: &Value) -> Result<(), String>
     Ok(())
 }
 
-fn find_named_local(
+fn find_named_local<F: QueryFilter>(
     root: Entity,
     name: &str,
     children: &Query<&Children>,
     names: &Query<&Name>,
     parents: &Query<&ChildOf>,
-    transforms: &Query<&Transform>,
+    transforms: &Query<&Transform, F>,
 ) -> Option<Vec3> {
     children
         .iter_descendants(root)
@@ -1104,11 +1388,11 @@ fn find_named_local(
         .map(|transform| transform.translation)
 }
 
-fn local_transform(
+fn local_transform<F: QueryFilter>(
     entity: Entity,
     root: Entity,
     parents: &Query<&ChildOf>,
-    transforms: &Query<&Transform>,
+    transforms: &Query<&Transform, F>,
 ) -> Option<Transform> {
     let mut chain = Vec::new();
     let mut current = entity;
@@ -1132,9 +1416,56 @@ fn local_transform(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::time::TimeUpdateStrategy;
+
+    fn test_trailer_instance(
+        definition: &TrailerDefinition,
+        instance_id: u64,
+        attached_to: Option<u64>,
+        wheel_mounts: Option<[Vec3; 4]>,
+    ) -> TrailerInstance {
+        TrailerInstance {
+            instance_id,
+            definition_id: definition.id.clone(),
+            owner_player_id: 1,
+            attached_to,
+            truck_hitch_local: None,
+            trailer_hitch_local: None,
+            wheel_spin: 0.0,
+            wheel_radius_m: definition.wheel_radius_m,
+            wheel_mounts,
+            wheel_lengths: [definition.suspension_rest_length_m; 4],
+            joint_entity: None,
+        }
+    }
 
     #[test]
     fn shipped_trailer_definition_loads_named_tandem_wheels() {
+        let xml = r#"<trailers><trailer id="test" name="Test" asset="trailer.glb"
+            hitch_node="attach_point">
+            <wheel_nodes front_left="fl_tire" front_right="fr_tire"
+                rear_left="rl_tire" rear_right="rr_tire" />
+            <rim_nodes front_left="fl_rim" front_right="fr_rim"
+                rear_left="rl_rim" rear_right="rr_rim" />
+            <suspension rest_length_m="0.4" travel_m="0.3"
+                spring_frequency_hz="3.2" damping_ratio="0.85" />
+            <handling lateral_grip="1.1" />
+        </trailer></trailers>"#;
+        let document = roxmltree::Document::parse(xml).unwrap();
+        let definition =
+            parse_definition(document.root_element().first_element_child().unwrap()).unwrap();
+        assert_eq!(definition.hitch_node, "attach_point");
+        assert_eq!(definition.wheel_nodes[2], "rl_tire");
+        assert_eq!(definition.rim_nodes[3], "rr_rim");
+        assert_eq!(definition.suspension_rest_length_m, 0.4);
+        assert_eq!(definition.suspension_travel_m, 0.3);
+        assert_eq!(definition.spring_frequency_hz, 3.2);
+        assert_eq!(definition.damping_ratio, 0.85);
+        assert_eq!(definition.lateral_grip, 1.1);
+    }
+
+    #[test]
+    fn missing_suspension_settings_keep_legacy_trailer_defaults() {
         let xml = r#"<trailers><trailer id="test" name="Test" asset="trailer.glb"
             hitch_node="attach_point">
             <wheel_nodes front_left="fl_tire" front_right="fr_tire"
@@ -1145,9 +1476,11 @@ mod tests {
         let document = roxmltree::Document::parse(xml).unwrap();
         let definition =
             parse_definition(document.root_element().first_element_child().unwrap()).unwrap();
-        assert_eq!(definition.hitch_node, "attach_point");
-        assert_eq!(definition.wheel_nodes[2], "rl_tire");
-        assert_eq!(definition.rim_nodes[3], "rr_rim");
+        assert_eq!(definition.suspension_rest_length_m, 0.38);
+        assert_eq!(definition.suspension_travel_m, 0.35);
+        assert_eq!(definition.spring_frequency_hz, 3.5);
+        assert_eq!(definition.damping_ratio, 0.9);
+        assert_eq!(definition.lateral_grip, 1.2);
     }
 
     #[test]
@@ -1167,9 +1500,165 @@ mod tests {
     }
 
     #[test]
-    fn shortest_yaw_delta_crosses_the_wrap_boundary() {
-        let delta = shortest_angle_delta(3.1, -3.1);
-        assert!(delta > 0.0 && delta < 0.1);
+    fn attached_trailer_uses_collision_disabled_spherical_hitch() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(MultiplayerSession::default())
+        .add_systems(Update, (sync_trailer_joints, ApplyDeferred).chain());
+
+        let vehicle_id = 7;
+        let vehicle = app
+            .world_mut()
+            .spawn((
+                Vehicle,
+                VehicleInstance {
+                    instance_id: vehicle_id,
+                    definition_id: "test_vehicle".to_string(),
+                    owner_player_id: 1,
+                },
+                RigidBody::Static,
+                Transform::IDENTITY,
+            ))
+            .id();
+        let definition = TrailerCatalog::load().definitions()[0].clone();
+        let truck_hitch = Vec3::new(0.0, 0.4, -2.0);
+        let trailer_hitch = Vec3::new(0.0, 0.4, 2.8);
+        let mut instance = test_trailer_instance(&definition, 8, Some(vehicle_id), None);
+        instance.truck_hitch_local = Some(truck_hitch);
+        instance.trailer_hitch_local = Some(trailer_hitch);
+        let trailer = app
+            .world_mut()
+            .spawn((instance, RigidBody::Dynamic, Transform::IDENTITY))
+            .id();
+
+        app.update();
+
+        let joint_entity = app
+            .world()
+            .get::<TrailerInstance>(trailer)
+            .unwrap()
+            .joint_entity
+            .unwrap();
+        let joint = app.world().get::<SphericalJoint>(joint_entity).unwrap();
+        assert_eq!(joint.body1, vehicle);
+        assert_eq!(joint.body2, trailer);
+        assert_eq!(joint.local_anchor1(), Some(truck_hitch));
+        assert_eq!(joint.local_anchor2(), Some(trailer_hitch));
+        assert!(app
+            .world()
+            .get::<JointCollisionDisabled>(joint_entity)
+            .is_some());
+    }
+
+    #[test]
+    fn trailer_coupling_system_initializes_without_transform_query_conflicts() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_message::<TrailerCouplingRequest>()
+            .insert_resource(TrailerCatalog::load())
+            .insert_resource(MultiplayerSession::default())
+            .init_resource::<Driving>()
+            .add_systems(Update, apply_trailer_coupling_requests);
+
+        app.update();
+    }
+
+    #[test]
+    fn trailer_suspension_settles_on_its_four_wheels() {
+        let definition = TrailerCatalog::load().definitions()[0].clone();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ))
+        .insert_resource(Time::<Fixed>::from_hz(120.0))
+        .insert_resource(MultiplayerSession::default())
+        .insert_resource(TrailerCatalog {
+            definitions: vec![definition.clone()],
+        })
+        .add_systems(
+            FixedPostUpdate,
+            simulate_trailer_suspension
+                .after(PhysicsSystems::Prepare)
+                .before(PhysicsSystems::StepSimulation),
+        );
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(100.0, 1.0, 100.0),
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ));
+        let wheel_mounts = [
+            Vec3::new(0.715, 0.237, 1.122),
+            Vec3::new(-0.721, 0.237, 1.122),
+            Vec3::new(0.715, 0.237, 0.516),
+            Vec3::new(-0.721, 0.237, 0.516),
+        ];
+        let trailer = app
+            .world_mut()
+            .spawn((
+                test_trailer_instance(&definition, 1, None, Some(wheel_mounts)),
+                RigidBody::Dynamic,
+                LinearVelocity::ZERO,
+                AngularVelocity::ZERO,
+                LinearDamping(0.03),
+                AngularDamping(0.8),
+                Transform::from_xyz(0.0, 0.3, 0.0)
+                    .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
+            ))
+            .id();
+        let collider = app
+            .world_mut()
+            .spawn((
+                Collider::cuboid(
+                    definition.collider_width_m,
+                    definition.collider_height_m,
+                    definition.collider_length_m,
+                ),
+                ColliderDensity(
+                    definition.mass_kg
+                        / (definition.collider_width_m
+                            * definition.collider_height_m
+                            * definition.collider_length_m),
+                ),
+                Transform::from_xyz(0.0, definition.collider_height_m * 0.5, 0.0),
+            ))
+            .id();
+        app.world_mut().entity_mut(trailer).add_child(collider);
+        app.world_mut()
+            .entity_mut(trailer)
+            .insert(TrailerCollider(collider));
+        app.finish();
+        app.cleanup();
+
+        for _ in 0..240 {
+            app.update();
+        }
+
+        let height = app.world().get::<Transform>(trailer).unwrap().translation.y;
+        let velocity = app.world().get::<LinearVelocity>(trailer).unwrap().0;
+        let trailer_state = app.world().get::<TrailerInstance>(trailer).unwrap();
+        assert!(height > 0.0 && height < 0.1, "trailer height: {height}");
+        assert!(velocity.length() < 0.5, "trailer velocity: {velocity:?}");
+        assert!(
+            trailer_state
+                .wheel_lengths
+                .iter()
+                .all(|length| (0.2..0.5).contains(length)),
+            "wheel lengths: {:?}",
+            trailer_state.wheel_lengths
+        );
     }
 
     #[test]

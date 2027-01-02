@@ -2497,10 +2497,26 @@ pub(crate) fn ground_at(
 }
 
 fn spring_force(compression: f32, velocity: f32, config: &VehicleConfig) -> f32 {
-    let omega = config.spring_frequency * std::f32::consts::TAU;
     let corner_mass = config.mass * 0.25;
-    (corner_mass * (omega * omega * compression - 2.0 * config.spring_damping * omega * velocity))
-        .max(0.0)
+    suspension_spring_force(
+        compression,
+        velocity,
+        corner_mass,
+        config.spring_frequency,
+        config.spring_damping,
+    )
+}
+
+/// Shared one-corner spring-damper force used by powered vehicles and trailers.
+pub(crate) fn suspension_spring_force(
+    compression: f32,
+    velocity: f32,
+    corner_mass: f32,
+    spring_frequency_hz: f32,
+    damping_ratio: f32,
+) -> f32 {
+    let omega = spring_frequency_hz * std::f32::consts::TAU;
+    (corner_mass * (omega * omega * compression - 2.0 * damping_ratio * omega * velocity)).max(0.0)
 }
 
 fn steering_step(angle: f32, input: f32, speed: f32, dt: f32, config: &VehicleConfig) -> f32 {
