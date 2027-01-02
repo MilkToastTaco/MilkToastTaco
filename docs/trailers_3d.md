@@ -8,6 +8,8 @@ Press **G** while driving to connect or disconnect the nearest trailer.
 
 An attached trailer uses a physics hitch at the authored points, so it can
 articulate as the truck turns instead of being repositioned every physics tick.
+The Avian XPBD joint solver must remain enabled for this hitch to constrain the
+two bodies. It transmits forces in both forward and reverse.
 Its four wheels use raycast suspension and lateral tyre grip, with no steering
 or engine force; the named tire/rim pairs follow suspension travel and spin.
 Unattached trailers settle onto the terrain as independent physics bodies.

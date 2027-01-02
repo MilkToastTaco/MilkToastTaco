@@ -1557,6 +1557,142 @@ mod tests {
     }
 
     #[test]
+    fn attached_trailer_follows_a_moving_vehicle_and_detaches() {
+        let definition = TrailerCatalog::load().definitions()[0].clone();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+            PhysicsPlugins::default(),
+        ))
+        .init_asset::<Mesh>()
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ))
+        .insert_resource(Time::<Fixed>::from_hz(120.0))
+        .insert_resource(Gravity(Vec3::ZERO))
+        .insert_resource(MultiplayerSession::default())
+        .add_systems(
+            FixedPostUpdate,
+            (sync_trailer_joints, ApplyDeferred)
+                .chain()
+                .before(PhysicsSystems::Prepare),
+        );
+        let vehicle = app
+            .world_mut()
+            .spawn((
+                Vehicle,
+                VehicleInstance {
+                    instance_id: 7,
+                    definition_id: "test_vehicle".to_string(),
+                    owner_player_id: 1,
+                },
+                RigidBody::Dynamic,
+                Collider::cuboid(2.0, 1.0, 4.0),
+                LinearVelocity(Vec3::new(0.0, 0.0, -4.0)),
+                Transform::IDENTITY,
+            ))
+            .id();
+        let mut instance = test_trailer_instance(&definition, 8, Some(7), None);
+        instance.truck_hitch_local = Some(Vec3::new(0.0, 0.0, -2.0));
+        instance.trailer_hitch_local = Some(Vec3::new(0.0, 0.0, 2.0));
+        let trailer = app
+            .world_mut()
+            .spawn((
+                instance,
+                RigidBody::Dynamic,
+                Collider::cuboid(1.5, 1.0, 3.0),
+                Transform::from_xyz(0.0, 0.0, -4.0),
+            ))
+            .id();
+        app.finish();
+        app.cleanup();
+        for _ in 0..120 {
+            app.update();
+        }
+        let truck_position = app.world().get::<Transform>(vehicle).unwrap().translation;
+        let trailer_position = app.world().get::<Transform>(trailer).unwrap().translation;
+        assert!(trailer_position.z < -6.0, "trailer: {trailer_position:?}");
+        assert!(
+            (truck_position.z - trailer_position.z - 4.0).abs() < 0.3,
+            "truck: {truck_position:?}, trailer: {trailer_position:?}"
+        );
+
+        app.world_mut()
+            .get_mut::<LinearVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::new(3.0, 0.0, -1.0);
+        app.world_mut()
+            .get_mut::<AngularVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::Y * 0.4;
+        let mut max_articulation = 0.0_f32;
+        for _ in 0..120 {
+            app.world_mut()
+                .get_mut::<AngularVelocity>(vehicle)
+                .unwrap()
+                .0 = Vec3::Y * 0.4;
+            app.update();
+            let truck = app.world().get::<Transform>(vehicle).unwrap();
+            let trailer = app.world().get::<Transform>(trailer).unwrap();
+            max_articulation = max_articulation.max(truck.rotation.angle_between(trailer.rotation));
+        }
+        let truck = app.world().get::<Transform>(vehicle).unwrap();
+        let trailer_transform = app.world().get::<Transform>(trailer).unwrap();
+        let truck_hitch = truck.translation + truck.rotation * Vec3::new(0.0, 0.0, -2.0);
+        let trailer_hitch =
+            trailer_transform.translation + trailer_transform.rotation * Vec3::new(0.0, 0.0, 2.0);
+        assert!(
+            truck_hitch.distance(trailer_hitch) < 0.3,
+            "hitch separation: {}",
+            truck_hitch.distance(trailer_hitch)
+        );
+        assert!(
+            max_articulation > 0.05,
+            "the hitch should allow the trailer to articulate: {max_articulation}"
+        );
+
+        app.world_mut()
+            .get_mut::<TrailerInstance>(trailer)
+            .unwrap()
+            .attached_to = None;
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(app
+            .world()
+            .get::<TrailerInstance>(trailer)
+            .unwrap()
+            .joint_entity
+            .is_none());
+        app.world_mut()
+            .get_mut::<LinearVelocity>(trailer)
+            .unwrap()
+            .0 = Vec3::ZERO;
+        app.world_mut()
+            .get_mut::<AngularVelocity>(trailer)
+            .unwrap()
+            .0 = Vec3::ZERO;
+        app.world_mut()
+            .get_mut::<LinearVelocity>(vehicle)
+            .unwrap()
+            .0 = Vec3::X * 5.0;
+        let detached_position = app.world().get::<Transform>(trailer).unwrap().translation;
+        for _ in 0..60 {
+            app.update();
+        }
+        assert!(
+            app.world()
+                .get::<Transform>(trailer)
+                .unwrap()
+                .translation
+                .distance(detached_position)
+                < 0.1
+        );
+    }
+
+    #[test]
     fn trailer_coupling_system_initializes_without_transform_query_conflicts() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -1588,6 +1724,12 @@ mod tests {
         .insert_resource(TrailerCatalog {
             definitions: vec![definition.clone()],
         })
+        .add_systems(
+            FixedPostUpdate,
+            (sync_trailer_joints, ApplyDeferred)
+                .chain()
+                .before(PhysicsSystems::Prepare),
+        )
         .add_systems(
             FixedPostUpdate,
             simulate_trailer_suspension
@@ -1659,6 +1801,75 @@ mod tests {
             "wheel lengths: {:?}",
             trailer_state.wheel_lengths
         );
+
+        let initial = *app.world().get::<Transform>(trailer).unwrap();
+        let truck = app
+            .world_mut()
+            .spawn((
+                Vehicle,
+                VehicleInstance {
+                    instance_id: 7,
+                    definition_id: "test_vehicle".to_string(),
+                    owner_player_id: 1,
+                },
+                RigidBody::Kinematic,
+                Collider::cuboid(2.0, 1.0, 4.0),
+                LinearVelocity(initial.rotation * Vec3::NEG_Z * 2.0),
+                Transform::from_translation(
+                    initial.translation + initial.rotation * Vec3::new(0.0, 0.0, -4.0),
+                )
+                .with_rotation(initial.rotation),
+            ))
+            .id();
+        let mut trailer_state = app.world_mut().get_mut::<TrailerInstance>(trailer).unwrap();
+        trailer_state.attached_to = Some(7);
+        trailer_state.truck_hitch_local = Some(Vec3::new(0.0, 0.4, 2.0));
+        trailer_state.trailer_hitch_local = Some(Vec3::new(0.0, 0.4, -2.0));
+        for _ in 0..180 {
+            app.update();
+        }
+        let truck_transform = app.world().get::<Transform>(truck).unwrap();
+        let trailer_transform = app.world().get::<Transform>(trailer).unwrap();
+        let truck_hitch =
+            truck_transform.translation + truck_transform.rotation * Vec3::new(0.0, 0.4, 2.0);
+        let trailer_hitch =
+            trailer_transform.translation + trailer_transform.rotation * Vec3::new(0.0, 0.4, -2.0);
+        assert!(
+            trailer_transform.translation.distance(initial.translation) > 2.0,
+            "trailer did not roll behind the truck: {trailer_transform:?}"
+        );
+        assert!(
+            truck_hitch.distance(trailer_hitch) < 0.3,
+            "grounded hitch separation: {}",
+            truck_hitch.distance(trailer_hitch)
+        );
+        assert!(
+            app.world()
+                .get::<TrailerInstance>(trailer)
+                .unwrap()
+                .wheel_spin
+                .abs()
+                > 1.0,
+            "rolling wheels should turn"
+        );
+
+        let forward = initial.rotation * Vec3::NEG_Z;
+        let before_reverse = trailer_transform.translation;
+        app.world_mut().get_mut::<LinearVelocity>(truck).unwrap().0 = -forward * 2.0;
+        for _ in 0..120 {
+            app.update();
+        }
+        let truck_transform = app.world().get::<Transform>(truck).unwrap();
+        let trailer_transform = app.world().get::<Transform>(trailer).unwrap();
+        let truck_hitch =
+            truck_transform.translation + truck_transform.rotation * Vec3::new(0.0, 0.4, 2.0);
+        let trailer_hitch =
+            trailer_transform.translation + trailer_transform.rotation * Vec3::new(0.0, 0.4, -2.0);
+        assert!(
+            (trailer_transform.translation - before_reverse).dot(forward) < -1.0,
+            "trailer should roll backwards when pushed"
+        );
+        assert!(truck_hitch.distance(trailer_hitch) < 0.3);
     }
 
     #[test]
