@@ -26,6 +26,9 @@ text, plus the fuel amount, tank capacity and percentage. Engine temperature
 is shown as unavailable until it is simulated. If **Show altitude reading** is
 enabled in **F3**, altitude remains visible while driving. The old driving
 key reminders are no longer shown. Press **Esc** first if the mouse is captured.
+The Ford F-150 starts with a full tank and uses fuel as it travels. Below 2%
+fuel it gradually loses power, and with an empty tank it cannot accelerate.
+Refuel it at a compatible Fuel Bowser.
 The low-poly Kei Truck, Ford F-150, and single-cab 1995 Chevrolet pickup use
 separate models. Both catalog pickups expose their tires and rims as named
 parts; those pairs steer, spin, and follow the suspension together without

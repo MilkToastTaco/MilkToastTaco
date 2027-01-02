@@ -147,6 +147,8 @@ pub(crate) struct VehicleConfig {
     collider_length: f32,
     angular_damping: f32,
     linear_damping: f32,
+    fuel_type: Option<String>,
+    fuel_usage_l_per_100km: Option<f32>,
     model: Option<VehicleModelDefinition>,
 }
 
@@ -180,6 +182,8 @@ impl Default for VehicleConfig {
             collider_length: 3.7,
             angular_damping: 0.8,
             linear_damping: 0.03,
+            fuel_type: None,
+            fuel_usage_l_per_100km: None,
             model: None,
         }
     }
@@ -256,6 +260,8 @@ impl VehicleConfig {
         config.collider_length = runtime.chassis.collider_length_m;
         config.angular_damping = runtime.chassis.angular_damping;
         config.linear_damping = runtime.chassis.linear_damping;
+        config.fuel_type.clone_from(&definition.fuel_type);
+        config.fuel_usage_l_per_100km = definition.fuel_usage_l_per_100km;
         config.model = Some(runtime.model.clone());
         Ok(config)
     }
@@ -1396,7 +1402,11 @@ pub(crate) fn apply_remote_vehicle_states(
                     .iter()
                     .find(|definition| definition.id == state.definition_id)
             }) {
-                match vehicle_fuel_tank(definition.fuel_capacity_liters, state.fuel_tank.as_ref()) {
+                match vehicle_fuel_tank(
+                    definition.fuel_capacity_liters,
+                    definition.fuel_type.as_deref(),
+                    state.fuel_tank.as_ref(),
+                ) {
                     Ok(Some(updated)) => match tank {
                         Some(mut current) if *current != updated => *current = updated,
                         None => {
@@ -1492,7 +1502,11 @@ pub(crate) fn apply_remote_vehicle_states(
                     Visibility::default(),
                 ))
                 .id();
-            match vehicle_fuel_tank(definition.fuel_capacity_liters, state.fuel_tank.as_ref()) {
+            match vehicle_fuel_tank(
+                definition.fuel_capacity_liters,
+                definition.fuel_type.as_deref(),
+                state.fuel_tank.as_ref(),
+            ) {
                 Ok(Some(tank)) => {
                     commands.entity(entity).insert(tank);
                 }
@@ -1543,15 +1557,77 @@ pub(crate) fn apply_remote_vehicle_states(
 
 fn vehicle_fuel_tank(
     capacity: Option<f32>,
+    fuel_type: Option<&str>,
     saved: Option<&Value>,
 ) -> Result<Option<crate::liquids::LiquidContainer>, String> {
     match (capacity, saved) {
         (Some(capacity), Some(value)) => {
             crate::liquids::LiquidContainer::from_value(value, capacity).map(Some)
         }
-        (Some(capacity), None) => crate::liquids::LiquidContainer::new(capacity).map(Some),
+        (Some(capacity), None) => {
+            let Some(fuel_type) = fuel_type else {
+                return crate::liquids::LiquidContainer::new(capacity).map(Some);
+            };
+            let mut contents = serde_json::Map::new();
+            contents.insert(fuel_type.to_string(), Value::from(capacity));
+            let mut tank_state = serde_json::Map::new();
+            tank_state.insert("contents_liters".to_string(), Value::Object(contents));
+            crate::liquids::LiquidContainer::from_value(&Value::Object(tank_state), capacity)
+                .map(Some)
+        }
         (None, None) => Ok(None),
         (None, Some(_)) => Err("the vehicle has no configured tank capacity".to_string()),
+    }
+}
+
+const LOW_FUEL_POWER_RESERVE_PERCENT: f32 = 2.0;
+
+/// Fade propulsion linearly from full power at the reserve to zero when empty.
+fn vehicle_fuel_power_fraction(
+    tank: Option<&crate::liquids::LiquidContainer>,
+    fuel_type: Option<&str>,
+) -> f32 {
+    let Some(tank) = tank else {
+        return 1.0;
+    };
+    let Some(fuel_type) = fuel_type else {
+        return 0.0;
+    };
+    let fuel_percent = tank.amount_liters(fuel_type) / tank.capacity_liters() * 100.0;
+    (fuel_percent / LOW_FUEL_POWER_RESERVE_PERCENT).clamp(0.0, 1.0)
+}
+
+/// Convert the configured litres-per-100-kilometres rate into fuel for this distance.
+fn consume_vehicle_fuel(
+    tank: Option<&mut crate::liquids::LiquidContainer>,
+    fuel_type: Option<&str>,
+    usage_l_per_100km: Option<f32>,
+    distance_m: f32,
+) {
+    if !distance_m.is_finite() || distance_m <= 0.0 {
+        return;
+    }
+    let Some(tank) = tank else {
+        return;
+    };
+    let Some(fuel_type) = fuel_type else {
+        return;
+    };
+    let Some(usage) = usage_l_per_100km.filter(|usage| usage.is_finite() && *usage > 0.0) else {
+        return;
+    };
+    let liters = usage * distance_m / 100_000.0;
+    if !liters.is_finite() || liters <= 0.0 {
+        return;
+    }
+    let consumed = liters.min(tank.amount_liters(fuel_type));
+    if consumed > 0.0 {
+        if let Err(error) = tank.remove_liquid(fuel_type, consumed) {
+            crate::logging::warning(
+                "vehicle",
+                &format!("Could not consume vehicle fuel: {error}"),
+            );
+        }
     }
 }
 
@@ -1845,7 +1921,11 @@ pub(crate) fn spawn_traffic_vehicle(
     body_color: Color,
 ) -> Result<Entity, String> {
     let config = VehicleConfig::from_definition(definition)?;
-    let fuel_tank = vehicle_fuel_tank(definition.fuel_capacity_liters, None)?;
+    let fuel_tank = vehicle_fuel_tank(
+        definition.fuel_capacity_liters,
+        definition.fuel_type.as_deref(),
+        None,
+    )?;
     let model = config
         .model
         .as_ref()
@@ -2277,7 +2357,11 @@ fn spawn_defined_vehicles(
             ))
             .id();
         let saved_tank = saved.as_ref().and_then(|saved| saved.fuel_tank.as_ref());
-        match vehicle_fuel_tank(definition.fuel_capacity_liters, saved_tank) {
+        match vehicle_fuel_tank(
+            definition.fuel_capacity_liters,
+            definition.fuel_type.as_deref(),
+            saved_tank,
+        ) {
             Ok(Some(tank)) => {
                 commands.entity(chassis).insert(tank);
             }
@@ -2542,6 +2626,8 @@ type VehicleDrivingQueryData<'w> = (
     &'w mut VehicleState,
     Forces,
     Option<&'w TrafficDriveInput>,
+    Option<&'w mut crate::liquids::LiquidContainer>,
+    Option<&'w crate::fuel_bowser::VehicleFuelFillerAvailable>,
 );
 
 /// Controller input supplied by the traffic route follower.
@@ -2563,7 +2649,16 @@ pub(crate) fn drive_vehicles(
     mut vehicles: Query<VehicleDrivingQueryData<'_>, With<Vehicle>>,
 ) {
     let dt = time.delta_secs().max(0.001);
-    for (entity, vehicle_config, mut state, mut forces, traffic_input) in &mut vehicles {
+    for (
+        entity,
+        vehicle_config,
+        mut state,
+        mut forces,
+        traffic_input,
+        mut fuel_tank,
+        fuel_filler,
+    ) in &mut vehicles
+    {
         let config = &vehicle_config.0;
         let locally_driven = driving.vehicle == Some(entity);
         if editor.open && traffic_input.is_none() {
@@ -2573,6 +2668,21 @@ pub(crate) fn drive_vehicles(
             state.contacts = [None; 4];
             continue;
         }
+        let velocity = forces.linear_velocity();
+        let has_fuel_system = fuel_filler.is_some() && fuel_tank.is_some();
+        if has_fuel_system {
+            consume_vehicle_fuel(
+                fuel_tank.as_deref_mut(),
+                config.fuel_type.as_deref(),
+                config.fuel_usage_l_per_100km,
+                Vec2::new(velocity.x, velocity.z).length() * dt,
+            );
+        }
+        let fuel_power = if has_fuel_system {
+            vehicle_fuel_power_fraction(fuel_tank.as_deref(), config.fuel_type.as_deref())
+        } else {
+            1.0
+        };
         let active = traffic_input.is_some() || !vehicle_menu.open;
         let throttle = if let Some(input) = traffic_input {
             input.throttle.clamp(-1.0, 1.0)
@@ -2617,8 +2727,11 @@ pub(crate) fn drive_vehicles(
             ) else {
                 state.wheel_lengths[index] = max_length;
                 state.wheel_slip[index] = (state.wheel_slip[index]
-                    + throttle * config.acceleration * dt)
-                    .clamp(-config.top_speed, config.top_speed);
+                    + throttle * config.acceleration * fuel_power * dt)
+                    .clamp(
+                        -config.top_speed * fuel_power,
+                        config.top_speed * fuel_power,
+                    );
                 state.wheel_spin[index] += state.wheel_slip[index] * dt / config.wheel_radius;
                 continue;
             };
@@ -2660,12 +2773,12 @@ pub(crate) fn drive_vehicles(
                 };
                 -forward_speed.signum()
                     * (deceleration * corner_mass).min(forward_speed.abs() * corner_mass / dt)
-            } else if (throttle > 0.0 && state.speed >= config.top_speed)
-                || (throttle < 0.0 && state.speed <= -config.reverse_speed)
+            } else if (throttle > 0.0 && state.speed >= config.top_speed * fuel_power)
+                || (throttle < 0.0 && state.speed <= -config.reverse_speed * fuel_power)
             {
                 0.0
             } else {
-                throttle * config.acceleration * corner_mass
+                throttle * config.acceleration * fuel_power * corner_mass
             };
             let lateral = -side_speed
                 * corner_mass
@@ -3195,6 +3308,55 @@ mod tests {
     }
 
     #[test]
+    fn new_vehicle_tanks_start_full_and_saved_fuel_is_preserved() {
+        let full = vehicle_fuel_tank(Some(87.0), Some("petrol"), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(full.amount_liters("petrol"), 87.0);
+
+        let saved = serde_json::json!({"contents_liters": {"petrol": 23.0}});
+        let restored = vehicle_fuel_tank(Some(87.0), Some("petrol"), Some(&saved))
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored.amount_liters("petrol"), 23.0);
+    }
+
+    #[test]
+    fn fuel_use_scales_with_distance_and_low_fuel_reduces_power() {
+        let tank_at_two_percent = crate::liquids::LiquidContainer::from_value(
+            &serde_json::json!({"contents_liters": {"petrol": 1.74}}),
+            87.0,
+        )
+        .unwrap();
+        assert!(
+            (vehicle_fuel_power_fraction(Some(&tank_at_two_percent), Some("petrol")) - 1.0).abs()
+                < 0.001
+        );
+
+        let tank_at_one_percent = crate::liquids::LiquidContainer::from_value(
+            &serde_json::json!({"contents_liters": {"petrol": 0.87}}),
+            87.0,
+        )
+        .unwrap();
+        assert!(
+            (vehicle_fuel_power_fraction(Some(&tank_at_one_percent), Some("petrol")) - 0.5).abs()
+                < 0.001
+        );
+        let empty_tank = crate::liquids::LiquidContainer::new(87.0).unwrap();
+        assert_eq!(
+            vehicle_fuel_power_fraction(Some(&empty_tank), Some("petrol")),
+            0.0
+        );
+        assert_eq!(vehicle_fuel_power_fraction(None, None), 1.0);
+
+        let mut tank = vehicle_fuel_tank(Some(87.0), Some("petrol"), None)
+            .unwrap()
+            .unwrap();
+        consume_vehicle_fuel(Some(&mut tank), Some("petrol"), Some(12.8), 1_000.0);
+        assert!((tank.amount_liters("petrol") - 86.872).abs() < 0.001);
+    }
+
+    #[test]
     fn vehicle_network_snapshots_reject_invalid_identity_and_transforms() {
         let valid = VehicleNetworkState {
             instance_id: 1,
@@ -3570,6 +3732,63 @@ mod tests {
     }
 
     #[test]
+    fn empty_fuel_tank_prevents_vehicle_acceleration() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        app.world_mut()
+            .get_mut::<VehicleConfigComponent>(vehicle)
+            .unwrap()
+            .0
+            .fuel_type = Some("petrol".to_string());
+        app.world_mut()
+            .entity_mut(vehicle)
+            .insert(crate::liquids::LiquidContainer::new(87.0).unwrap());
+        app.world_mut()
+            .entity_mut(vehicle)
+            .insert(crate::fuel_bowser::VehicleFuelFillerAvailable);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+
+        frames(&mut app, 60);
+
+        let velocity = app.world().get::<LinearVelocity>(vehicle).unwrap().0;
+        assert!(Vec2::new(velocity.x, velocity.z).length() < 0.1);
+    }
+
+    #[test]
+    fn moving_vehicle_consumes_configured_fuel_when_it_has_a_filler() {
+        let (mut app, vehicle) = driving_app(2.0, true);
+        {
+            let mut config = app
+                .world_mut()
+                .get_mut::<VehicleConfigComponent>(vehicle)
+                .unwrap();
+            config.0.fuel_type = Some("petrol".to_string());
+            config.0.fuel_usage_l_per_100km = Some(12.8);
+        }
+        app.world_mut().entity_mut(vehicle).insert((
+            vehicle_fuel_tank(Some(87.0), Some("petrol"), None)
+                .unwrap()
+                .unwrap(),
+            crate::fuel_bowser::VehicleFuelFillerAvailable,
+        ));
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+
+        frames(&mut app, 60);
+
+        let fuel = app
+            .world()
+            .get::<crate::liquids::LiquidContainer>(vehicle)
+            .unwrap()
+            .amount_liters("petrol");
+        assert!(fuel < 87.0);
+        let velocity = app.world().get::<LinearVelocity>(vehicle).unwrap().0;
+        assert!(Vec2::new(velocity.x, velocity.z).length() > 0.1);
+    }
+
+    #[test]
     fn vehicle_save_round_trip_restores_transform_motion_and_occupancy() {
         let mut world = World::new();
         world.spawn((
@@ -3717,7 +3936,7 @@ mod tests {
         assert_eq!(pending[0].owner_player_id, 2);
         assert_eq!(pending[0].position, Vec3::new(12.0, 3.0, 4.0));
         assert_eq!(
-            vehicle_fuel_tank(Some(87.0), pending[0].fuel_tank.as_ref()).unwrap(),
+            vehicle_fuel_tank(Some(87.0), Some("petrol"), pending[0].fuel_tank.as_ref()).unwrap(),
             Some(tank)
         );
         assert_eq!(pending[1].instance_id, 8);

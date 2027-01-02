@@ -61,6 +61,9 @@ pub(crate) struct VehicleFuelFiller {
     pub(crate) visual: Entity,
 }
 
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VehicleFuelFillerAvailable;
+
 #[derive(Component)]
 pub(crate) struct PendingFuelNozzleAttachment(pub(crate) u64);
 
@@ -426,17 +429,41 @@ fn find_bowser_nodes(
 #[allow(clippy::type_complexity)]
 fn bind_vehicle_fillers(
     mut commands: Commands,
-    vehicles: Query<(Entity, &Children), (With<Vehicle>, With<LiquidContainer>)>,
+    vehicles: Query<
+        (
+            Entity,
+            Option<&Children>,
+            Option<&LiquidContainer>,
+            Option<&VehicleFuelFillerAvailable>,
+        ),
+        With<Vehicle>,
+    >,
     children: Query<&Children>,
     names: Query<&Name>,
     bound: Query<(Entity, &VehicleFuelFiller)>,
 ) {
     for (marker, filler) in &bound {
-        if vehicles.get(filler.vehicle).is_err() {
+        if !matches!(vehicles.get(filler.vehicle), Ok((_, _, Some(_), _))) {
             commands.entity(marker).remove::<VehicleFuelFiller>();
         }
     }
-    for (vehicle, root_children) in &vehicles {
+    for (vehicle, root_children, tank, available) in &vehicles {
+        if tank.is_none() {
+            if available.is_some() {
+                commands
+                    .entity(vehicle)
+                    .remove::<VehicleFuelFillerAvailable>();
+            }
+            continue;
+        }
+        let Some(root_children) = root_children else {
+            if available.is_some() {
+                commands
+                    .entity(vehicle)
+                    .remove::<VehicleFuelFillerAvailable>();
+            }
+            continue;
+        };
         let mut pending = root_children.iter().collect::<Vec<_>>();
         let mut marker = None;
         let mut visual = None;
@@ -453,11 +480,18 @@ fn bind_vehicle_fillers(
             }
         }
         if let (Some(marker), Some(visual)) = (marker, visual) {
+            if available.is_none() {
+                commands.entity(vehicle).insert(VehicleFuelFillerAvailable);
+            }
             if bound.get(marker).is_err() {
                 commands
                     .entity(marker)
                     .insert(VehicleFuelFiller { vehicle, visual });
             }
+        } else if available.is_some() {
+            commands
+                .entity(vehicle)
+                .remove::<VehicleFuelFillerAvailable>();
         }
     }
 }
@@ -1268,6 +1302,10 @@ mod tests {
             .spawn((ChildOf(scene), Name::new("fuel_filler")))
             .id();
         app.update();
+        assert!(app
+            .world()
+            .get::<VehicleFuelFillerAvailable>(vehicle)
+            .is_some());
         let filler = app.world().get::<VehicleFuelFiller>(marker).unwrap();
         assert_eq!(filler.vehicle, vehicle);
         assert_eq!(filler.visual, visual);
@@ -1282,6 +1320,10 @@ mod tests {
         app.world_mut()
             .spawn((ChildOf(other_vehicle), Name::new("fuel_filler")));
         app.update();
+        assert!(app
+            .world()
+            .get::<VehicleFuelFillerAvailable>(vehicle)
+            .is_none());
         assert!(app.world().get::<VehicleFuelFiller>(marker).is_none());
         assert!(app.world().get::<VehicleFuelFiller>(other_marker).is_none());
     }

@@ -17,6 +17,7 @@ pub struct VehicleDefinition {
     pub economy: Option<VehicleEconomy>,
     pub fuel_capacity_liters: Option<f32>,
     pub fuel_type: Option<String>,
+    pub fuel_usage_l_per_100km: Option<f32>,
     pub seats: Option<SeatLayout>,
     pub registration: Option<RegistrationRequirements>,
     pub runtime: Option<VehicleRuntimeDefinition>,

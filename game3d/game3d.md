@@ -345,7 +345,8 @@
   duplicate mod IDs. Engine parts store physical specifications rather than
   computed power or torque. The Ford F-150 is the first catalog vehicle wired
   to gameplay; model, wheel layout, handling, suspension, mass, and chassis
-  collision settings come from its XML package. Optional sound and script
+  collision settings come from its XML package. Its fuel tank, fuel type, and
+  per-distance fuel use are also defined there. Optional sound and script
   folders are recorded but not loaded or executed; see
   `docs/vehicle_definitions_3d.md`.
 - Vehicle (`src/vehicle.rs`): the low-poly Kei Truck and Ford F-150 are

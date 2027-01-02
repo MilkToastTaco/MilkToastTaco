@@ -64,6 +64,13 @@ Typed sections are independently optional:
 
 - `<dimensions>` uses metres; `<mass>` uses kilograms.
 - `<economy price="...">` stores the purchase price in base-currency credits.
+- `<fuel capacity_l="..." type="..." usage_l_per_100km="...">` configures a
+  liquid fuel tank, its required fuel type, and its driving consumption. New
+  tanks with a valid fuel type start full; consumption is based on distance
+  travelled. Fuel mechanics are enabled only when the model has both
+  `fuel_filler_point` and `fuel_filler`
+  nodes. A tank without a usage rate still needs its configured fuel type to
+  drive, but does not burn fuel until a rate is provided.
 - `<installed_parts>` references parts by globally unique ID. Each reference
   can include a `slot` and a positive `quantity` (default `1`).
 - `<seats>` holds a rated capacity plus optional individual seat roles, rows,
@@ -95,6 +102,11 @@ without changing the runtime code. The Ford F-150 and 1995 Chevrolet pickup pack
 models expose their tires and rims as separate named nodes; XML maps the wheel
 and rim nodes rather than relying on a per-model spawn branch. The Chevrolet
 definition also demonstrates a three-seat single cab.
+
+When a tanked vehicle drops below 2% fuel, its available acceleration and speed
+decrease proportionally with the remaining fuel. An empty tank prevents the
+engine from applying drive power; use a compatible fuel bowser at the model's
+filler to refuel it.
 
 The Vehicles menu and `vehicle.spawn_vehicle` command can spawn multiple
 instances of each supported catalog vehicle. Every instance stores its own

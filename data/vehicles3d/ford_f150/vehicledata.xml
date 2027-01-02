@@ -11,7 +11,7 @@
                 wheelbase_m="3.3969" ground_clearance_m="0.22" />
     <mass curb_kg="2250" gross_vehicle_kg="3200" payload_kg="950" />
     <economy price="38000" />
-    <fuel capacity_l="87" type="petrol" />
+    <fuel capacity_l="87" type="petrol" usage_l_per_100km="12.8" />
     <seats capacity="5">
         <seat id="driver" role="driver" row="1" x_m="-0.35" y_m="0.8" z_m="0.6" />
         <seat id="front_passenger" role="passenger" row="1" x_m="0.35" y_m="0.8" z_m="0.6" />

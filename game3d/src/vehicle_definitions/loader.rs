@@ -472,6 +472,17 @@ pub fn parse_vehicle_data(
             None
         }
     });
+    let fuel_usage_l_per_100km = child(root, "fuel").and_then(|node| {
+        let usage = nonnegative_float_attribute(node, "usage_l_per_100km", "fuel", &mut warnings)?;
+        if usage <= 1_000_000.0 {
+            Some(usage)
+        } else {
+            warnings.push(format!(
+                "<fuel> has invalid usage_l_per_100km={usage}; usage ignored"
+            ));
+            None
+        }
+    });
     let seats = child(root, "seats").map(|node| parse_seats(node, &mut warnings));
     let registration =
         child(root, "registration").map(|node| parse_registration(node, &mut warnings));
@@ -520,6 +531,7 @@ pub fn parse_vehicle_data(
             economy,
             fuel_capacity_liters,
             fuel_type,
+            fuel_usage_l_per_100km,
             seats,
             registration,
             runtime,
@@ -1471,6 +1483,31 @@ mod tests {
             assert!(!warnings.is_empty());
         }
         assert_eq!(parse("").0.fuel_capacity_liters, None);
+    }
+
+    #[test]
+    fn fuel_usage_accepts_nonnegative_rates_and_ignores_invalid_values() {
+        let base = sample_vehicle("fuel_usage_test");
+        let parse = |usage: &str| {
+            parse_vehicle_data(
+                &base.replace(
+                    "</vehicle>",
+                    &format!(r#"<fuel usage_l_per_100km="{usage}" /></vehicle>"#),
+                ),
+                Path::new("fuel_usage_test"),
+            )
+            .unwrap()
+        };
+
+        let (vehicle, warnings) = parse("12.8");
+        assert_eq!(vehicle.fuel_usage_l_per_100km, Some(12.8));
+        assert!(warnings.is_empty());
+
+        for usage in ["-1", "NaN", "1000001"] {
+            let (vehicle, warnings) = parse(usage);
+            assert_eq!(vehicle.fuel_usage_l_per_100km, None);
+            assert!(!warnings.is_empty());
+        }
     }
 
     #[test]
